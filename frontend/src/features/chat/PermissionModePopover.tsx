@@ -77,7 +77,7 @@ export function PermissionModePopover({
       <span
         aria-label="Permission mode: Read-only"
         title={readOnlyReason}
-        className="inline-flex h-7 items-center gap-1 rounded-[8px] px-2 text-[12.5px] font-medium text-muted-foreground"
+        className="inline-flex h-7 items-center gap-1 rounded-[8px] px-2 text-meta font-medium text-muted-foreground"
       >
         <Lock aria-hidden="true" className="size-3 shrink-0" />
         <span>Read-only</span>
@@ -101,7 +101,7 @@ export function PermissionModePopover({
         aria-expanded={open}
         aria-label={`Permission mode: ${label}`}
         onClick={() => setOpen((prev) => !prev)}
-        className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-[8px] px-2.5 text-[12.5px] font-medium transition-colors duration-150 hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50 ${
+        className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-[8px] px-2.5 text-meta font-medium transition-colors duration-150 hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50 ${
           open ? 'bg-muted text-foreground' : 'text-foreground'
         }`}
       >
@@ -115,7 +115,7 @@ export function PermissionModePopover({
           aria-label="Permission mode"
           className="absolute bottom-full left-0 z-40 mb-2 w-[304px] max-w-[calc(100vw-24px)] rounded-[16px] border border-border bg-card p-2 shadow-card-drag"
         >
-          <p className="px-2.5 pt-1 pb-1.5 text-[12.5px] font-medium text-muted-foreground">Permission mode</p>
+          <p className="px-2.5 pt-1 pb-1.5 text-meta font-medium text-muted-foreground">Permission mode</p>
 
           <div role="radiogroup" aria-label="Permission mode choices" className="flex flex-col gap-1">
             <button
@@ -128,8 +128,8 @@ export function PermissionModePopover({
               }`}
             >
               <span className="flex flex-col gap-0.5">
-                <span className="text-[13.5px] font-medium text-foreground">Manual</span>
-                <span className="text-[12.5px] leading-snug text-muted-foreground">
+                <span className="text-ui font-medium text-foreground">Manual</span>
+                <span className="text-meta leading-snug text-muted-foreground">
                   Asks before using new tools or editing workspace files.
                 </span>
               </span>
@@ -146,8 +146,8 @@ export function PermissionModePopover({
               }`}
             >
               <span className="flex flex-col gap-0.5">
-                <span className="text-[13.5px] font-medium text-foreground">Auto</span>
-                <span className="text-[12.5px] leading-snug text-muted-foreground">
+                <span className="text-ui font-medium text-foreground">Auto</span>
+                <span className="text-meta leading-snug text-muted-foreground">
                   Runs edits on its own and pauses to ask if anything looks unsafe.
                 </span>
               </span>
@@ -166,11 +166,11 @@ export function PermissionModePopover({
                   }`}
                 >
                   <span className="flex flex-col gap-0.5">
-                    <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-foreground">
+                    <span className="inline-flex items-center gap-1.5 text-ui font-medium text-foreground">
                       <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
                       <span>Full access</span>
                     </span>
-                    <span className="text-[12px] leading-snug text-muted-foreground">
+                    <span className="text-meta leading-snug text-muted-foreground">
                       Runs workspace edits and commands without prompts. Git guardrails stay on.
                     </span>
                   </span>

@@ -2,9 +2,9 @@ import {
   CheckCircle2,
   FastForward,
   GitCommitHorizontal,
+  HelpCircle,
   Play,
   RotateCcw,
-  Send,
   Upload,
   type LucideIcon,
 } from 'lucide-react'
@@ -24,7 +24,7 @@ const ACTIONS: Record<Exclude<PrimaryActionId, 'runStep'>, PrimaryAction> = {
   startPlan: { id: 'startPlan', label: 'Start Plan', icon: FastForward },
   confirmAc: { id: 'confirmAc', label: 'Confirm AC', icon: CheckCircle2 },
   approve: { id: 'approve', label: 'Approve', icon: CheckCircle2 },
-  answer: { id: 'answer', label: 'Answer', icon: Send },
+  answer: { id: 'answer', label: 'Go to questions', icon: HelpCircle },
   continue: { id: 'continue', label: 'Continue', icon: FastForward },
   runTests: { id: 'runTests', label: 'Run tests', icon: Play },
   retry: { id: 'retry', label: 'Retry', icon: RotateCcw },
@@ -111,22 +111,18 @@ export function resolvePrimaryAction({ column, substate, workflow, delivery, sta
   return null
 }
 
-/** Submits a form rendered in the Overview (AC confirmation, review answers); focuses the first empty answer instead. */
+/** Moves to the first unanswered review question. Its form has the button that sends the answers. */
+export function focusFirstQuestion(formId: string) {
+  const fields = Array.from(document.getElementById(formId)?.querySelectorAll<HTMLTextAreaElement>('textarea') ?? [])
+  const target = fields.find((el) => !el.value.trim()) ?? fields[0]
+  target?.focus()
+}
+
+/** Submits the acceptance criteria form rendered in the Overview. */
 export function submitOverviewForm(formId: string) {
   const form = document.getElementById(formId) as HTMLFormElement | null
 
-  if (!form) {
-    return
-  }
-
-  const empty = Array.from(form.querySelectorAll<HTMLTextAreaElement>('textarea[id^="answer-"]')).find((el) => !el.value.trim())
-
-  if (empty) {
-    empty.focus()
-    return
-  }
-
-  form.requestSubmit()
+  form?.requestSubmit()
 }
 
 /** Scrolls to the Git delivery card and focuses the commit message. */

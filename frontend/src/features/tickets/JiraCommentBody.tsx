@@ -217,7 +217,7 @@ export const JiraCommentBody = memo(function JiraCommentBody({ body, jiraUrl = n
     <div className="flex flex-col gap-1.5 break-words [overflow-wrap:anywhere]">
       {segments.map((seg, index) => {
         if (seg.kind === 'markdown') {
-          return <Markdown key={index} text={seg.text} className="text-[13px] leading-relaxed [overflow-wrap:anywhere]" />
+          return <Markdown key={index} text={seg.text} className="text-ui leading-relaxed [overflow-wrap:anywhere]" />
         }
 
         if (seg.kind === 'json') {
@@ -228,7 +228,7 @@ export const JiraCommentBody = memo(function JiraCommentBody({ body, jiraUrl = n
           return (
             <div
               key={index}
-              className="flex flex-wrap items-center gap-2 rounded-card border border-border bg-card px-2.5 py-2 text-[12.5px]"
+              className="flex flex-wrap items-center gap-2 rounded-card border border-border bg-card px-2.5 py-2 text-meta"
             >
               <ImageIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1 truncate text-foreground">{seg.alt}</span>
@@ -248,7 +248,7 @@ export const JiraCommentBody = memo(function JiraCommentBody({ body, jiraUrl = n
         return (
           <div
             key={index}
-            className="flex flex-wrap items-center gap-2 rounded-card border border-border bg-card px-2.5 py-2 text-[12.5px]"
+            className="flex flex-wrap items-center gap-2 rounded-card border border-border bg-card px-2.5 py-2 text-meta"
           >
             <Paperclip aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
             <span className="min-w-0 flex-1 truncate text-foreground">{seg.label}</span>
@@ -263,7 +263,7 @@ export const JiraCommentBody = memo(function JiraCommentBody({ body, jiraUrl = n
                 <ExternalLink aria-hidden="true" className="size-3.5 shrink-0" />
               </a>
             ) : (
-              <span className="shrink-0 text-[12px] text-muted-foreground">View in Jira</span>
+              <span className="shrink-0 text-meta text-muted-foreground">View in Jira</span>
             )}
           </div>
         )

@@ -22,16 +22,16 @@ export function ImportSummary({ results, onOpenTicket }: ImportSummaryProps) {
         const Icon = ok ? CheckCircle2 : XCircle
 
         return (
-          <li key={r.issueKey} className="flex items-center gap-2 text-[13px]">
+          <li key={r.issueKey} className="flex items-center gap-2 text-ui">
             <Icon aria-hidden="true" className={`size-4 shrink-0 ${ok ? 'text-success' : 'text-danger'}`} />
-            <span className="font-mono text-[12.5px] text-foreground">{r.issueKey}</span>
+            <span className="font-mono text-code text-foreground">{r.issueKey}</span>
             <span className="text-foreground">{OUTCOME_TEXT[r.outcome]}</span>
             {r.version !== null && <span className="text-muted-foreground">v{r.version}</span>}
             {r.error && <span className="text-muted-foreground">— {r.error}</span>}
             {r.ticketId && onOpenTicket && (
               <button
                 type="button"
-                className="ml-auto cursor-pointer text-[13px] font-medium text-link underline"
+                className="ml-auto cursor-pointer text-ui font-medium text-link underline"
                 onClick={() => onOpenTicket(r.ticketId!)}
               >
                 Open

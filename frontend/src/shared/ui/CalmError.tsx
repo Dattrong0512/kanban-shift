@@ -73,7 +73,7 @@ export function CalmError({
   const { summary, detail } = splitError(message, explicitDetail)
 
   return (
-    <div role="alert" className="flex flex-col gap-2 rounded-card border border-danger/35 bg-danger/10 px-3 py-2 text-[13px] text-foreground">
+    <div role="alert" className="flex flex-col gap-2 rounded-card border border-danger/35 bg-danger/10 px-3 py-2 text-ui text-foreground">
       <div className="flex items-center gap-2">
         <XCircle aria-hidden="true" className="size-4 shrink-0 text-danger" />
         <p className="min-w-0 flex-1 break-words leading-snug text-foreground">
@@ -84,7 +84,7 @@ export function CalmError({
             type="button"
             onClick={onAction}
             disabled={actionDisabled}
-            className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-pill px-3 text-[13px] font-medium transition-[background-color,border-color,color,opacity] duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-50 ${
+            className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-pill px-3 text-ui font-medium transition-[background-color,border-color,color,opacity] duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-50 ${
               actionPrimary
                 ? 'bg-primary text-primary-foreground hover:opacity-92'
                 : 'border border-border bg-card text-foreground shadow-card hover:bg-muted'
@@ -97,7 +97,7 @@ export function CalmError({
       </div>
       {detail && (
         <Disclosure title="Details" className="border-danger/25 bg-card">
-          <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-[12.5px] leading-[1.5] text-foreground">
+          <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-code text-foreground">
             <AnsiText text={detail} />
           </pre>
         </Disclosure>

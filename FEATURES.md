@@ -2,6 +2,14 @@
 
 KanbanShift feature history and roadmap.
 
+## v0.9.0
+
+- Plan approval by the user after Plan Review, with a per-project setting.
+- Plan, Changes, Terminal, and Ticket tabs with resizable panes.
+- Permission requests, Stop, and blocked steps always visible above the chat box.
+- Agent switching that asks first, carries a summary over, and resumes the earlier conversation on return.
+- Six consistent text sizes across the app.
+
 ## v0.8.1
 
 - Top-right **Update & Restart** button (`TopBar`, `WorkspaceNavbar`, Command Palette) with verified GitHub Release `SHA256SUMS.txt` download, Windows Job Object breakaway handoff, and atomic executable replacement.

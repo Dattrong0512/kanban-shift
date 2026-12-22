@@ -532,16 +532,16 @@ export function Onboarding({
             <header className="flex items-start gap-3.5">
               <img src="/favicon.svg" alt="" className="mt-0.5 size-10 shrink-0" />
               <div className="flex min-w-0 flex-1 flex-col gap-1">
-                <p className="text-[13px] font-medium text-muted-foreground">Step 2 of 2 · Optional</p>
+                <p className="text-ui font-medium text-muted-foreground">Step 2 of 2 · Optional</p>
                 <h1
                   ref={step2HeadingRef}
                   id="onboarding-title"
                   tabIndex={-1}
-                  className="font-serif text-[24px] font-medium leading-tight text-foreground"
+                  className="font-serif text-heading font-medium leading-tight text-foreground"
                 >
                   Connect your tools
                 </h1>
-                <p className="text-[14px] text-muted-foreground">
+                <p className="text-ui text-muted-foreground">
                   Set up an agent CLI and Atlassian Jira now, or launch the workspace and configure them later in Settings.
                 </p>
               </div>
@@ -549,15 +549,15 @@ export function Onboarding({
 
             {activeProject && (
               <div className="flex flex-col gap-2 rounded-card border border-border bg-card px-3.5 py-3">
-                <div className="flex flex-wrap items-center gap-2 text-[13px]">
+                <div className="flex flex-wrap items-center gap-2 text-ui">
                   <CheckCircle2 aria-hidden="true" className="size-4 shrink-0 text-success" />
                   <span className="font-semibold text-foreground">{activeProject.name}</span>
-                  <code className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-muted-foreground" title={activeProject.repoPath}>
+                  <code className="min-w-0 flex-1 truncate font-mono text-code text-muted-foreground" title={activeProject.repoPath}>
                     {activeProject.repoPath}
                   </code>
                   <Button
                     variant="ghost"
-                    className="ml-auto h-8 px-3 text-[13px]"
+                    className="ml-auto h-8 px-3 text-ui"
                     onClick={() => {
                       setOpenPanel(null)
                       setError(null)
@@ -568,7 +568,7 @@ export function Onboarding({
                   </Button>
                 </div>
                 {activeProject.inSyncedFolder && (
-                  <p className="flex items-center gap-1.5 text-[12px] text-warning">
+                  <p className="flex items-center gap-1.5 text-meta text-warning">
                     <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
                     <span>Synced folder (OneDrive/Dropbox) — git may be slow or hit file locks</span>
                   </p>
@@ -580,7 +580,7 @@ export function Onboarding({
               <div className="overflow-hidden rounded-card border border-border bg-card">
                 <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <span className="text-[14px] font-semibold text-foreground">Agent CLI</span>
+                    <span className="text-ui font-semibold text-foreground">Agent CLI</span>
                     <Chip tone={providerChip.tone} icon={providerChip.icon} spin={providerChip.spin}>
                       {providerChip.text}
                     </Chip>
@@ -611,7 +611,7 @@ export function Onboarding({
               <div className="overflow-hidden rounded-card border border-border bg-card">
                 <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <span className="text-[14px] font-semibold text-foreground">Jira (Atlassian)</span>
+                    <span className="text-ui font-semibold text-foreground">Jira (Atlassian)</span>
                     <Chip tone={jiraChip.tone} icon={jiraChip.icon} spin={jiraChip.spin}>
                       {jiraChip.text}
                     </Chip>
@@ -663,18 +663,18 @@ export function Onboarding({
             <img src="/favicon.svg" alt="" className="mt-0.5 size-10 shrink-0" />
             <div className="flex min-w-0 flex-1 flex-col gap-1">
               <div className="flex items-center justify-between gap-2">
-                <p className="text-[13px] font-medium text-muted-foreground">Step 1 of 2 · Add a project</p>
+                <p className="text-ui font-medium text-muted-foreground">Step 1 of 2 · Add a project</p>
                 {fromWorkspace && onCancel && (
-                  <Button variant="ghost" className="h-8 px-3 text-[13px]" onClick={onCancel}>
+                  <Button variant="ghost" className="h-8 px-3 text-ui" onClick={onCancel}>
                     <ArrowLeft aria-hidden="true" className="size-4" />
                     Back
                   </Button>
                 )}
               </div>
-              <h1 id="onboarding-title" className="font-serif text-[24px] font-medium leading-tight text-foreground">
+              <h1 id="onboarding-title" className="font-serif text-heading font-medium leading-tight text-foreground">
                 {fromWorkspace ? 'Add a project' : 'Welcome to KanbanShift'}
               </h1>
-              <p className="text-[14px] text-muted-foreground">
+              <p className="text-ui text-muted-foreground">
                 {fromWorkspace
                   ? 'Select a local Git repository folder to add to your workspace.'
                   : 'Add a local Git repository to turn Jira tickets into verified code with your installed AI agent.'}
@@ -685,7 +685,7 @@ export function Onboarding({
           <div className="flex flex-col gap-3">
             {showSuggestion && pending?.repoRoot && (
               <div role="status" className="flex flex-wrap items-center gap-3 rounded-card border border-primary/40 bg-card p-3.5">
-                <span className="flex min-w-0 flex-1 items-center gap-2 text-[13px] text-foreground">
+                <span className="flex min-w-0 flex-1 items-center gap-2 text-ui text-foreground">
                   <FolderGit2 aria-hidden="true" className="size-4 shrink-0 text-primary" />
                   <span className="min-w-0 break-all">
                     Detected repository <code className="font-mono">{pending.repoRoot}</code>
@@ -724,7 +724,7 @@ export function Onboarding({
               }}
             >
               <div className="flex flex-col gap-1.5">
-                <label htmlFor="project-path" className="text-[13px] font-medium text-foreground">
+                <label htmlFor="project-path" className="text-ui font-medium text-foreground">
                   Repository folder
                 </label>
                 <div className="flex flex-wrap items-center gap-2">
@@ -735,7 +735,7 @@ export function Onboarding({
                     placeholder="C:\src\my-repo"
                     spellCheck={false}
                     autoComplete="off"
-                    className={`${FIELD_INPUT_CLASS} min-w-0 flex-1 font-mono text-[12.5px]`}
+                    className={`${FIELD_INPUT_CLASS} min-w-0 flex-1 font-mono text-code`}
                   />
                   <Button variant="secondary" disabled={busy !== null} onClick={() => void browse()}>
                     {busy === 'browse' ? (
@@ -749,7 +749,7 @@ export function Onboarding({
               </div>
 
               {error && (
-                <p role="alert" className="flex items-center gap-1.5 text-[13px] text-danger">
+                <p role="alert" className="flex items-center gap-1.5 text-ui text-danger">
                   <XCircle aria-hidden="true" className="size-4 shrink-0" />
                   <span>
                     <InlineCodeText text={error} />
@@ -772,7 +772,7 @@ export function Onboarding({
 
           <div className="flex flex-col gap-2">
             {loadError && (
-              <p role="alert" className="flex items-center gap-1.5 text-[13px] text-danger">
+              <p role="alert" className="flex items-center gap-1.5 text-ui text-danger">
                 <XCircle aria-hidden="true" className="size-4 shrink-0" />
                 <span>
                   <InlineCodeText text={loadError} />
@@ -784,7 +784,7 @@ export function Onboarding({
                 {copyAnnouncement}
               </span>
               {!state && !loadError && (
-                <p className="flex items-center gap-2 text-[13px] text-muted-foreground">
+                <p className="flex items-center gap-2 text-ui text-muted-foreground">
                   <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
                   <span>Checking Windows, Git and agent CLIs…</span>
                 </p>
@@ -792,12 +792,12 @@ export function Onboarding({
               {state && (
                 <div className="flex flex-col gap-3">
                   {noAgentCliInstalled && (
-                    <p className="flex items-center gap-1.5 text-[13px] text-warning">
+                    <p className="flex items-center gap-1.5 text-ui text-warning">
                       <AlertTriangle aria-hidden="true" className="size-4 shrink-0" />
                       <span>No agent CLI is installed — install at least one below.</span>
                     </p>
                   )}
-                  <ul className="flex flex-col gap-2.5 text-[13px]" aria-label="Environment checks">
+                  <ul className="flex flex-col gap-2.5 text-ui" aria-label="Environment checks">
                     {state.checks.map((c) => (
                       <CheckRow
                         key={c.id}
@@ -840,19 +840,19 @@ function CheckRow({
         <Icon aria-hidden="true" className={`size-4 shrink-0 ${tone}`} />
         <span className="text-foreground">{check.label}</span>
         {check.state === 'ok' && check.detail && (
-          <span className="truncate font-mono text-[12px] text-muted-foreground">{check.detail}</span>
+          <span className="truncate font-mono text-code text-muted-foreground">{check.detail}</span>
         )}
         <span className={`ml-auto shrink-0 ${check.state === 'ok' ? 'text-muted-foreground' : tone}`}>{check.summary}</span>
       </div>
       {check.state !== 'ok' && check.detail && (
-        <p className="ml-6 text-[12px] text-muted-foreground">{check.detail}</p>
+        <p className="ml-6 text-meta text-muted-foreground">{check.detail}</p>
       )}
       {showFix && check.fix && (
         <div className="ml-6 flex flex-wrap items-center gap-2 rounded-input border border-border bg-card px-2.5 py-1.5">
-          <code className="min-w-0 flex-1 select-all break-all font-mono text-[12.5px] text-foreground">{check.fix}</code>
+          <code className="min-w-0 flex-1 select-all break-all font-mono text-code text-foreground">{check.fix}</code>
           <Button
             variant="secondary"
-            className="h-8 px-3 text-[13px]"
+            className="h-8 px-3 text-ui"
             aria-label={copied ? `Copied ${check.label} command` : `Copy ${check.label} command`}
             onClick={() => onCopy(check)}
           >

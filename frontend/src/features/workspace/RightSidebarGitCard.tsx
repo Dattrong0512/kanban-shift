@@ -134,6 +134,10 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
     branches?.current ??
     'main'
 
+  // Working directly on the base branch: there is nothing to merge into it, sync from it or clean up (the backend refuses all three).
+  const onBaseBranch = workingBranch !== null && workingBranch === effectiveBase
+  const ownsWorktree = workflow?.workspaceMode !== 'localBranch'
+
   const filePaths = useMemo(() => (status ? changedPaths(status) : []), [status])
   const stagedCount = useMemo(
     () => (status ? status.files.filter((f) => f.kind === 'staged').length : 0),
@@ -502,14 +506,14 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
         className="flex flex-col gap-2.5 rounded-md border border-border bg-card p-3"
       >
         <div className="flex items-center justify-between gap-2">
-          <span className="truncate text-[13px] font-semibold text-foreground">
+          <span className="truncate text-ui font-semibold text-foreground">
             {projectName ?? 'Repository'}
           </span>
 
           {hasWorkspace && status && (
             <span
               aria-label={`Ahead ${ahead}, behind ${behind}`}
-              className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[12px] text-muted-foreground"
+              className="inline-flex shrink-0 items-center gap-1.5 font-mono text-code text-muted-foreground"
             >
               <span className="inline-flex items-center gap-0.5">
                 <ArrowUp aria-hidden="true" className="size-3" />
@@ -527,7 +531,7 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
         <div
           data-testid="right-sidebar-base-branch"
           title={`Base branch: ${effectiveBase}`}
-          className="flex items-center justify-between gap-2 rounded-md bg-surface px-2 py-1 text-[12px]"
+          className="flex items-center justify-between gap-2 rounded-md bg-surface px-2 py-1 text-meta"
         >
           <span className="inline-flex shrink-0 items-center gap-1.5 text-muted-foreground">
             <GitBranch aria-hidden="true" className="size-3.5 shrink-0" />
@@ -552,7 +556,7 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
                   onChange={(e) => setCommitMessage(e.target.value)}
                   onKeyDown={handleMessageKeyDown}
                   placeholder={hasChanges ? 'Commit message…' : 'No uncommitted changes'}
-                  className="w-full resize-none rounded-md border border-input bg-background px-2.5 py-1.5 pr-8 text-[12.5px] leading-snug text-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-60"
+                  className="w-full resize-none rounded-md border border-input bg-background px-2.5 py-1.5 pr-8 text-meta leading-snug text-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-60"
                 />
                 <button
                   type="button"
@@ -571,7 +575,7 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
               </div>
 
               {preview ? (
-                <div className="flex flex-col gap-2 rounded-md border border-border bg-surface p-2.5 text-[12px]">
+                <div className="flex flex-col gap-2 rounded-md border border-border bg-surface p-2.5 text-meta">
                   <p className="font-medium text-foreground">
                     Push {preview.branch} to {preview.remote}
                   </p>
@@ -579,7 +583,7 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
                     <div
                       role="alert"
                       data-testid="right-sidebar-secret-warnings"
-                      className="flex flex-col gap-1.5 rounded-md border border-warning/40 bg-warning/10 p-2 text-[12px] text-foreground"
+                      className="flex flex-col gap-1.5 rounded-md border border-warning/40 bg-warning/10 p-2 text-meta text-foreground"
                     >
                       <p className="flex items-start gap-1.5 font-semibold text-foreground">
                         <AlertTriangle aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-warning" />
@@ -590,13 +594,13 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
                         </span>
                       </p>
                       {preview.secretWarnings.length > 0 && (
-                        <ul className="list-disc space-y-0.5 pl-4 font-mono text-[12px] break-all text-foreground">
+                        <ul className="list-disc space-y-0.5 pl-4 font-mono text-code break-all text-foreground">
                           {preview.secretWarnings.map((warning) => (
                             <li key={warning}>{warning}</li>
                           ))}
                         </ul>
                       )}
-                      <label className="flex cursor-pointer items-start gap-1.5 text-[12px] text-foreground">
+                      <label className="flex cursor-pointer items-start gap-1.5 text-meta text-foreground">
                         <input
                           type="checkbox"
                           checked={secretsReviewed}
@@ -612,7 +616,7 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
                       variant="primary"
                       disabled={busy === 'push' || (needsSecretAck && !secretsReviewed)}
                       onClick={() => void handleConfirmPush()}
-                      className="h-7 flex-1 rounded-md px-2 text-[12px]"
+                      className="h-7 flex-1 rounded-md px-2 text-meta"
                     >
                       {busy === 'push' ? 'Pushing…' : 'Confirm push'}
                     </Button>
@@ -620,7 +624,7 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
                       variant="secondary"
                       disabled={busy === 'push'}
                       onClick={() => setPreview(null)}
-                      className="h-7 rounded-md px-2 text-[12px]"
+                      className="h-7 rounded-md px-2 text-meta"
                     >
                       Cancel
                     </Button>
@@ -633,7 +637,7 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
                       variant="primary"
                       disabled={running || busy !== null || !hasChanges || commitMessage.trim().length === 0}
                       onClick={() => void handleCommit()}
-                      className="h-7 gap-1 rounded-md px-2 text-[12px]"
+                      className="h-7 gap-1 rounded-md px-2 text-meta"
                     >
                       <GitCommitHorizontal aria-hidden="true" className="size-3.5 shrink-0" />
                       <span>{busy === 'commit' ? 'Committing…' : 'Commit'}</span>
@@ -643,49 +647,53 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
                       variant="secondary"
                       disabled={!canPush || busy !== null}
                       onClick={() => void handleStartPush()}
-                      className="h-7 gap-1 rounded-md px-2 text-[12px]"
+                      className="h-7 gap-1 rounded-md px-2 text-meta"
                     >
                       <Upload aria-hidden="true" className="size-3.5 shrink-0" />
                       <span>{pushLabel}</span>
                     </Button>
 
-                    <Button
-                      variant="secondary"
-                      disabled={running || busy !== null || !workingBranch}
-                      onClick={() => setMergeOpen(true)}
-                      className="h-7 gap-1 rounded-md px-2 text-[12px]"
-                    >
-                      <GitMerge aria-hidden="true" className="size-3.5 shrink-0" />
-                      <span>Merge</span>
-                    </Button>
+                    {!onBaseBranch && (
+                      <Button
+                        variant="secondary"
+                        disabled={running || busy !== null || !workingBranch}
+                        onClick={() => setMergeOpen(true)}
+                        className="h-7 gap-1 rounded-md px-2 text-meta"
+                      >
+                        <GitMerge aria-hidden="true" className="size-3.5 shrink-0" />
+                        <span>Merge</span>
+                      </Button>
+                    )}
 
                     <Button
                       variant="secondary"
                       disabled={busy !== null}
                       onClick={() => void handleCopyPr()}
-                      className="h-7 gap-1 rounded-md px-2 text-[12px]"
+                      className="h-7 gap-1 rounded-md px-2 text-meta"
                     >
                       <ClipboardCopy aria-hidden="true" className="size-3.5 shrink-0" />
                       <span>Copy PR</span>
                     </Button>
 
-                    <Button
-                      variant="secondary"
-                      aria-expanded={syncOpen}
-                      disabled={running || busy !== null || !workingBranch}
-                      onClick={handleToggleSync}
-                      className="h-7 gap-1 rounded-md px-2 text-[12px]"
-                    >
-                      <RefreshCw aria-hidden="true" className="size-3.5 shrink-0" />
-                      <span>Sync</span>
-                    </Button>
+                    {!onBaseBranch && (
+                      <Button
+                        variant="secondary"
+                        aria-expanded={syncOpen}
+                        disabled={running || busy !== null || !workingBranch}
+                        onClick={handleToggleSync}
+                        className="h-7 gap-1 rounded-md px-2 text-meta"
+                      >
+                        <RefreshCw aria-hidden="true" className="size-3.5 shrink-0" />
+                        <span>Sync</span>
+                      </Button>
+                    )}
 
                     <Button
                       variant="secondary"
                       aria-expanded={commitsOpen}
                       disabled={busy === 'revert' || (!commitsOpen && (running || busy !== null || !workingBranch))}
                       onClick={handleToggleCommits}
-                      className="h-7 gap-1 rounded-md px-2 text-[12px]"
+                      className="h-7 gap-1 rounded-md px-2 text-meta"
                     >
                       <Undo2 aria-hidden="true" className="size-3.5 shrink-0" />
                       <span>Revert</span>
@@ -695,7 +703,7 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
                   {syncOpen && (
                     <div
                       data-testid="right-sidebar-sync-panel"
-                      className="flex flex-col gap-2 rounded-md border border-border bg-surface p-2.5 text-[12px]"
+                      className="flex flex-col gap-2 rounded-md border border-border bg-surface p-2.5 text-meta"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="min-w-0 truncate font-medium text-foreground" title={`Sync from ${effectiveBase}`}>
@@ -714,7 +722,7 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
                               aria-checked={syncStrategy === strategy}
                               disabled={busy === 'sync'}
                               onClick={() => setSyncStrategy(strategy)}
-                              className={`h-6 cursor-pointer rounded px-2 text-[12px] transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50 ${
+                              className={`h-6 cursor-pointer rounded px-2 text-meta transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50 ${
                                 syncStrategy === strategy
                                   ? 'bg-muted font-semibold text-foreground'
                                   : 'text-muted-foreground hover:text-foreground'
@@ -730,7 +738,7 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
                           variant="primary"
                           disabled={running || busy !== null}
                           onClick={() => void handleConfirmSync()}
-                          className="h-7 flex-1 rounded-md px-2 text-[12px]"
+                          className="h-7 flex-1 rounded-md px-2 text-meta"
                         >
                           {busy === 'sync' ? (
                             <>
@@ -745,7 +753,7 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
                           variant="secondary"
                           disabled={busy === 'sync'}
                           onClick={() => setSyncOpen(false)}
-                          className="h-7 rounded-md px-2 text-[12px]"
+                          className="h-7 rounded-md px-2 text-meta"
                         >
                           Cancel
                         </Button>
@@ -756,7 +764,7 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
                   {commitsOpen && (
                     <div
                       data-testid="right-sidebar-commits-panel"
-                      className="flex flex-col gap-1.5 rounded-md border border-border bg-surface p-2 text-[12px]"
+                      className="flex flex-col gap-1.5 rounded-md border border-border bg-surface p-2 text-meta"
                     >
                       <div className="flex items-center justify-between gap-2 px-0.5">
                         <span className="font-medium text-foreground">Recent commits</span>
@@ -792,10 +800,10 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
                                 className="flex flex-col gap-1.5 rounded border border-border/70 bg-card px-2 py-1.5"
                               >
                                 <div className="flex items-center gap-1.5">
-                                  <code className="shrink-0 font-mono text-[12px] text-muted-foreground">
+                                  <code className="shrink-0 font-mono text-code text-muted-foreground">
                                     {commit.shortSha}
                                   </code>
-                                  <span className="min-w-0 flex-1 truncate text-[12px] text-foreground" title={commit.subject}>
+                                  <span className="min-w-0 flex-1 truncate text-meta text-foreground" title={commit.subject}>
                                     {commit.subject}
                                   </span>
                                   {!confirming && (
@@ -813,7 +821,7 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
                                           : `Revert ${commit.shortSha}`
                                       }
                                       aria-label={`Revert ${commit.shortSha}`}
-                                      className="inline-flex h-6 shrink-0 cursor-pointer items-center rounded border border-border bg-surface px-1.5 text-[12px] font-medium text-foreground transition-colors duration-150 hover:bg-muted disabled:cursor-not-allowed disabled:opacity-45"
+                                      className="inline-flex h-6 shrink-0 cursor-pointer items-center rounded border border-border bg-surface px-1.5 text-meta font-medium text-foreground transition-colors duration-150 hover:bg-muted disabled:cursor-not-allowed disabled:opacity-45"
                                     >
                                       Revert
                                     </button>
@@ -827,7 +835,7 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
                                         variant="primary"
                                         disabled={running || busy === 'revert'}
                                         onClick={() => void handleConfirmRevert(commit)}
-                                        className="h-6 rounded px-2 text-[12px]"
+                                        className="h-6 rounded px-2 text-meta"
                                       >
                                         {busy === 'revert' ? 'Reverting…' : 'Confirm'}
                                       </Button>
@@ -835,7 +843,7 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
                                         variant="secondary"
                                         disabled={busy === 'revert'}
                                         onClick={() => setConfirmRevertSha(null)}
-                                        className="h-6 rounded px-2 text-[12px]"
+                                        className="h-6 rounded px-2 text-meta"
                                       >
                                         Cancel
                                       </Button>
@@ -854,18 +862,18 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
             </div>
           </>
         ) : (
-          <p className="text-[12px] text-muted-foreground">Start the ticket to enable Git actions.</p>
+          <p className="text-meta text-muted-foreground">Start the ticket to enable Git actions.</p>
         )}
 
         {notice && (
-          <p role="status" className="flex items-center gap-1.5 text-[12px] text-success">
+          <p role="status" className="flex items-center gap-1.5 text-meta text-success">
             <CheckCircle2 aria-hidden="true" className="size-3.5 shrink-0" />
             <span className="truncate">{notice}</span>
           </p>
         )}
 
         {error && (
-          <p role="alert" className="flex items-start gap-1.5 text-[12px] text-danger">
+          <p role="alert" className="flex items-start gap-1.5 text-meta text-danger">
             <AlertTriangle aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
             <span>{error}</span>
           </p>
@@ -878,12 +886,12 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
         className="flex flex-col gap-1.5 rounded-md border border-border bg-card p-3"
       >
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-[12px] font-medium text-muted-foreground">
+          <div className="flex items-center gap-1.5 text-meta font-medium text-muted-foreground">
             <GitBranch aria-hidden="true" className="size-3.5 shrink-0" />
             <span>Working Branch</span>
           </div>
 
-          {hasWorkspace && workingBranch && !cleanupConfirmOpen && (
+          {hasWorkspace && ownsWorktree && workingBranch && !cleanupConfirmOpen && (
             <button
               type="button"
               disabled={running || busy !== null}
@@ -893,7 +901,7 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
                 setCleanupConfirmOpen(true)
               }}
               title="Remove worktree & delete merged branch"
-              className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[12px] font-medium text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-meta font-medium text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-45"
             >
               <Trash2 aria-hidden="true" className="size-3.5 shrink-0" />
               <span>Clean up</span>
@@ -903,7 +911,7 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
 
         <div className="flex items-center justify-between gap-1.5 rounded-md bg-surface px-2 py-1.5">
           <span
-            className="min-w-0 flex-1 truncate font-mono text-[12px] text-foreground"
+            className="min-w-0 flex-1 truncate font-mono text-code text-foreground"
             title={workingBranch ?? 'Not started'}
           >
             {workingBranch ?? 'Not started'}
@@ -929,7 +937,7 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
         {cleanupConfirmOpen && (
           <div
             data-testid="right-sidebar-cleanup-confirm"
-            className="flex flex-col gap-2 rounded-md border border-border bg-surface p-2 text-[12px]"
+            className="flex flex-col gap-2 rounded-md border border-border bg-surface p-2 text-meta"
           >
             <p className="font-medium text-foreground">Remove worktree &amp; delete merged branch?</p>
             <div className="flex items-center gap-1.5">
@@ -937,7 +945,7 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
                 variant="primary"
                 disabled={running || busy === 'cleanup'}
                 onClick={() => void handleConfirmCleanup()}
-                className="h-7 flex-1 rounded-md px-2 text-[12px]"
+                className="h-7 flex-1 rounded-md px-2 text-meta"
               >
                 {busy === 'cleanup' ? 'Cleaning up…' : 'Confirm'}
               </Button>
@@ -945,7 +953,7 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
                 variant="secondary"
                 disabled={busy === 'cleanup'}
                 onClick={() => setCleanupConfirmOpen(false)}
-                className="h-7 rounded-md px-2 text-[12px]"
+                className="h-7 rounded-md px-2 text-meta"
               >
                 Cancel
               </Button>

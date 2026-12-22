@@ -463,7 +463,7 @@ export function MultiFileDiffFeed({
   if (!isControlled && storeSlice.loading && effectiveChanges === null) {
     return (
       <div className={`flex min-h-0 flex-1 items-center justify-center bg-surface p-6 ${className ?? ''}`}>
-        <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
+        <span className="inline-flex items-center gap-2 text-ui text-muted-foreground">
           <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
           <span>Loading changes…</span>
         </span>
@@ -477,7 +477,7 @@ export function MultiFileDiffFeed({
         data-testid="diff-feed-empty"
         className={`flex min-h-0 flex-1 items-center justify-center bg-surface p-6 ${className ?? ''}`}
       >
-        <p className="text-sm text-muted-foreground">No changes yet</p>
+        <p className="text-ui text-muted-foreground">No changes yet</p>
       </div>
     )
   }
@@ -500,7 +500,7 @@ export function MultiFileDiffFeed({
         <div
           role="alert"
           data-testid="diff-stage-error"
-          className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-danger/10 px-3 py-1.5 text-[12.5px] text-danger"
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-danger/10 px-3 py-1.5 text-meta text-danger"
         >
           <span className="flex min-w-0 items-center gap-1.5">
             <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
@@ -725,7 +725,7 @@ const DiffFileCard = memo(function DiffFileCard({
       aria-label={`Diff of ${file.path}`}
       className="overflow-clip rounded-[8px] border border-border bg-card shadow-card"
     >
-      <header className="sticky top-0 z-10 flex min-h-[38px] items-center gap-2 border-b border-border bg-card px-3 font-mono text-[12.5px]">
+      <header className="sticky top-0 z-10 flex min-h-[38px] items-center gap-2 border-b border-border bg-card px-3 font-mono text-code">
         <button
           type="button"
           onClick={() => onToggleCollapse(file.path)}
@@ -762,9 +762,9 @@ const DiffFileCard = memo(function DiffFileCard({
         </button>
 
         {file.binary ? (
-          <span className="shrink-0 font-mono text-[12px] text-muted-foreground">binary</span>
+          <span className="shrink-0 font-mono text-code text-muted-foreground">binary</span>
         ) : (
-          <span className="flex shrink-0 items-center gap-1 font-mono text-[12px] tabular-nums">
+          <span className="flex shrink-0 items-center gap-1 font-mono text-code tabular-nums">
             <span className="text-success">+{file.additions}</span>
             <span className="text-danger">-{file.deletions}</span>
           </span>
@@ -844,7 +844,7 @@ function DiffFileCardBody({
   if (file.kind === 'nestedRepository') {
     const displayPath = file.path.replace(/\/+$/, '')
     return (
-      <p className="p-3.5 text-[13px] text-muted-foreground">
+      <p className="p-3.5 text-ui text-muted-foreground">
         <InlineCodeText
           text={`\`${displayPath}\` is a separate Git repository inside this workspace, so its files are not shown here.`}
         />
@@ -855,19 +855,19 @@ function DiffFileCardBody({
   if (file.kind === 'directory') {
     const displayPath = file.path.replace(/\/+$/, '')
     return (
-      <p className="p-3.5 text-[13px] text-muted-foreground">
+      <p className="p-3.5 text-ui text-muted-foreground">
         <InlineCodeText text={`\`${displayPath}\` is a directory, so no file diff is shown.`} />
       </p>
     )
   }
 
   if (file.binary) {
-    return <p className="p-3.5 text-[13px] text-muted-foreground">Binary file — no text diff.</p>
+    return <p className="p-3.5 text-ui text-muted-foreground">Binary file — no text diff.</p>
   }
 
   if (file.contentOmitted || file.tooLarge) {
     return (
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-surface/60 px-3.5 py-3 text-[13px] text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-surface/60 px-3.5 py-3 text-ui text-muted-foreground">
         <span>
           Diff content omitted by default to keep the workspace fast (+{file.additions} -{file.deletions}).
         </span>
@@ -875,7 +875,7 @@ function DiffFileCardBody({
           variant="secondary"
           onClick={onLoadFull}
           disabled={loadingFull}
-          className="h-7 rounded-[6px] px-2.5 text-[12.5px]"
+          className="h-7 rounded-[6px] px-2.5 text-meta"
         >
           {loadingFull && <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />}
           <span>Load full diff</span>
@@ -891,7 +891,7 @@ function DiffFileCardBody({
         : file.status === 'added' || file.status === 'untracked' || file.status === 'deleted'
           ? 'Empty file'
           : 'No content changes'
-    return <p className="break-all p-3.5 text-[13px] text-muted-foreground">{message}</p>
+    return <p className="break-all p-3.5 text-ui text-muted-foreground">{message}</p>
   }
 
   const textWrapClass = wrapText ? 'whitespace-pre-wrap break-words [overflow-wrap:anywhere]' : 'whitespace-pre'
@@ -901,7 +901,7 @@ function DiffFileCardBody({
       <div
         data-diff-mode={viewMode}
         data-diff-wrap={wrapText ? 'on' : 'off'}
-        className={`${wrapText ? 'w-full' : 'w-max min-w-full'} font-mono text-[12.5px] leading-[1.55] text-foreground`}
+        className={`${wrapText ? 'w-full' : 'w-max min-w-full'} font-mono text-code text-foreground`}
       >
         {viewMode === 'split'
           ? splitRows.map((row) => {
@@ -911,7 +911,7 @@ function DiffFileCardBody({
 
               if (row.type === 'hunk') {
                 return (
-                  <div key={row.key} className="border-y border-border/60 bg-muted/60 px-3 py-0.5 text-[12px] text-muted-foreground">
+                  <div key={row.key} className="border-y border-border/60 bg-muted/60 px-3 py-0.5 text-meta text-muted-foreground">
                     {row.text}
                   </div>
                 )
@@ -938,7 +938,7 @@ function DiffFileCardBody({
 
               if (row.type === 'hunk') {
                 return (
-                  <div key={row.key} className="border-y border-border/60 bg-muted/60 px-3 py-0.5 text-[12px] text-muted-foreground">
+                  <div key={row.key} className="border-y border-border/60 bg-muted/60 px-3 py-0.5 text-meta text-muted-foreground">
                     {row.text}
                   </div>
                 )
@@ -992,7 +992,7 @@ function GapRow({ hiddenCount, onExpand }: { hiddenCount: number; onExpand: () =
       <button
         type="button"
         onClick={onExpand}
-        className="inline-flex cursor-pointer items-center gap-1.5 rounded-[5px] px-2 py-0.5 font-sans text-[12px] font-medium text-muted-foreground transition-colors duration-150 ease-out hover:bg-muted hover:text-foreground"
+        className="inline-flex cursor-pointer items-center gap-1.5 rounded-[5px] px-2 py-0.5 font-sans text-meta font-medium text-muted-foreground transition-colors duration-150 ease-out hover:bg-muted hover:text-foreground"
       >
         <UnfoldVertical aria-hidden="true" className="size-3.5 shrink-0" />
         <span>

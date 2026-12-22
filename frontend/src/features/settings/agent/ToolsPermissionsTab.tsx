@@ -512,7 +512,7 @@ export function ToolsPermissionsTab({
           <CardHeader>
             <div className="flex flex-col gap-0.5">
               <CardTitle serif>Tools &amp; permissions</CardTitle>
-              <p className="text-[13px] text-muted-foreground">
+              <p className="text-ui text-muted-foreground">
                 Configure per-project approval defaults, project MCP read tools, and custom command or tool rules.
               </p>
             </div>
@@ -533,8 +533,8 @@ export function ToolsPermissionsTab({
             {/* 1. Per-project approval defaults (moved from Settings -> Providers) */}
             <section aria-label="Approval defaults" className="flex flex-col gap-3">
               <div className="flex flex-col gap-0.5">
-                <h3 className="text-[15px] font-semibold text-foreground">Default approval levels</h3>
-                <p className="text-[13px] text-muted-foreground">
+                <h3 className="text-body font-semibold text-foreground">Default approval levels</h3>
+                <p className="text-ui text-muted-foreground">
                   Choose the starting approval level for each provider in {projectName}. Always-denied Git and credential guardrails stay active at every level.
                 </p>
               </div>
@@ -550,7 +550,7 @@ export function ToolsPermissionsTab({
                   return (
                     <li key={kind} className="flex flex-col gap-1.5 rounded-card border border-border bg-surface p-3.5">
                       <div className="flex flex-wrap items-center justify-between gap-2.5">
-                        <span className="inline-flex items-center gap-2 text-[14px] font-semibold text-foreground">
+                        <span className="inline-flex items-center gap-2 text-ui font-semibold text-foreground">
                           <Bot aria-hidden="true" className="size-4 text-muted-foreground" />
                           <span>{label}</span>
                         </span>
@@ -571,7 +571,7 @@ export function ToolsPermissionsTab({
                           </select>
                         </div>
                       </div>
-                      <p className="text-[13px] text-muted-foreground">{approvalMeta.help}</p>
+                      <p className="text-ui text-muted-foreground">{approvalMeta.help}</p>
                     </li>
                   )
                 })}
@@ -583,8 +583,8 @@ export function ToolsPermissionsTab({
             {/* 2. Project MCP read tools */}
             <section aria-label="Project MCP read tools" className="flex flex-col gap-3 border-t border-border pt-5">
               <div className="flex flex-col gap-0.5">
-                <h3 className="text-[15px] font-semibold text-foreground">Project MCP read tools</h3>
-                <p className="text-[13px] text-muted-foreground">
+                <h3 className="text-body font-semibold text-foreground">Project MCP read tools</h3>
+                <p className="text-ui text-muted-foreground">
                   Register project-scoped read-only MCP tools exposed through the KanbanShift proxy. Each tool requires review before agents can call it.
                 </p>
               </div>
@@ -596,7 +596,7 @@ export function ToolsPermissionsTab({
                     placeholder="get_build_status"
                     disabled={mcpBusy}
                     onChange={(e) => setMcpDraft((prev) => ({ ...prev, name: e.target.value }))}
-                    className={`${FIELD_INPUT_CLASS} font-mono text-[12.5px]`}
+                    className={`${FIELD_INPUT_CLASS} font-mono text-code`}
                   />
                 </Field>
 
@@ -611,7 +611,7 @@ export function ToolsPermissionsTab({
                     placeholder="https://127.0.0.1:8080/mcp"
                     value={mcpDraft.body}
                     onChange={(e) => setMcpDraft((prev) => ({ ...prev, body: e.target.value }))}
-                    className="w-full rounded-input border border-input bg-card p-3 font-mono text-[12.5px] text-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                    className="w-full rounded-input border border-input bg-card p-3 font-mono text-code text-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
                   />
                 </Field>
 
@@ -631,7 +631,7 @@ export function ToolsPermissionsTab({
 
               <FormFeedback error={mcpListError} />
 
-              {automation && mcpTools.length === 0 && <p className="text-[14px] text-muted-foreground">No project MCP read tools configured yet.</p>}
+              {automation && mcpTools.length === 0 && <p className="text-ui text-muted-foreground">No project MCP read tools configured yet.</p>}
 
               {mcpTools.length > 0 && (
                 <div aria-label="Configured MCP read tools" className="flex flex-col gap-2.5">
@@ -658,11 +658,11 @@ export function ToolsPermissionsTab({
               {mcpCatalog && (
                 <section aria-label="Available MCP tools catalog" className="mt-2 flex flex-col gap-3 rounded-card border border-border bg-card p-3.5">
                   <div className="flex flex-col gap-0.5">
-                    <h4 className="flex items-center gap-1.5 text-[14px] font-semibold text-foreground">
+                    <h4 className="flex items-center gap-1.5 text-ui font-semibold text-foreground">
                       <Wrench aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
                       <span>Available MCP tools</span>
                     </h4>
-                    <p className="text-[13px] text-muted-foreground">
+                    <p className="text-ui text-muted-foreground">
                       Click any tool to read a plain-English explanation of what data it reads, its parameters, scope, and when agents use it.
                     </p>
                   </div>
@@ -674,8 +674,8 @@ export function ToolsPermissionsTab({
             {/* 3. Permission rules (D15) */}
             <section aria-label="Permission rules" className="flex flex-col gap-3 border-t border-border pt-5">
               <div className="flex flex-col gap-0.5">
-                <h3 className="text-[15px] font-semibold text-foreground">Permission rules</h3>
-                <p className="text-[13px] text-muted-foreground">
+                <h3 className="text-body font-semibold text-foreground">Permission rules</h3>
+                <p className="text-ui text-muted-foreground">
                   Control built-in D15 guardrails and custom command or tool rules for structured agent runs in {projectName}. Interactive terminals follow D33.
                 </p>
               </div>
@@ -703,22 +703,22 @@ export function ToolsPermissionsTab({
                 permissions && (
                   <div className="grid gap-3 @[480px]:grid-cols-2">
                     <section aria-label="Always denied" className="min-w-0 break-words rounded-card border border-border bg-surface p-3">
-                      <h4 className="flex items-center gap-1.5 text-[13px] font-semibold text-danger">
+                      <h4 className="flex items-center gap-1.5 text-ui font-semibold text-danger">
                         <ShieldX aria-hidden="true" className="size-4 shrink-0" />
                         <span>Always denied</span>
                       </h4>
-                      <ul className="mt-1.5 ml-5 list-disc text-[13px] text-muted-foreground">
+                      <ul className="mt-1.5 ml-5 list-disc text-ui text-muted-foreground">
                         {permissions.builtIn.alwaysDenied.map((item) => (
                           <li key={item}>{item}</li>
                         ))}
                       </ul>
                     </section>
                     <section aria-label="Allowed without asking" className="min-w-0 break-words rounded-card border border-border bg-surface p-3">
-                      <h4 className="flex items-center gap-1.5 text-[13px] font-semibold text-success">
+                      <h4 className="flex items-center gap-1.5 text-ui font-semibold text-success">
                         <ShieldCheck aria-hidden="true" className="size-4 shrink-0" />
                         <span>Allowed without asking</span>
                       </h4>
-                      <ul className="mt-1.5 ml-5 list-disc text-[13px] text-muted-foreground">
+                      <ul className="mt-1.5 ml-5 list-disc text-ui text-muted-foreground">
                         {permissions.builtIn.alwaysAllowed.map((item) => (
                           <li key={item}>{item}</li>
                         ))}
@@ -728,17 +728,17 @@ export function ToolsPermissionsTab({
                 )
               )}
 
-              <p className="text-[13px] text-muted-foreground">
+              <p className="text-ui text-muted-foreground">
                 Enabled built-in denials always win, then custom deny rules, then allow rules; anything else asks you in structured runs.
               </p>
 
               <FormFeedback error={permListError} />
 
-              {permissions && permissions.rules.length === 0 && <p className="text-[14px] text-muted-foreground">No custom rules yet.</p>}
+              {permissions && permissions.rules.length === 0 && <p className="text-ui text-muted-foreground">No custom rules yet.</p>}
               {permissions && permissions.rules.length > 0 && (
                 <ul aria-label="Custom permission rules" className="flex flex-col gap-2">
                   {permissions.rules.map((rule) => (
-                    <li key={rule.id} className="flex flex-wrap items-center gap-2 rounded-card border border-border bg-surface px-3 py-2 text-[13px]">
+                    <li key={rule.id} className="flex flex-wrap items-center gap-2 rounded-card border border-border bg-surface px-3 py-2 text-ui">
                       {rule.decision === 'allow' ? (
                         <Chip tone="success" icon={ShieldCheck}>
                           Allow
@@ -749,10 +749,10 @@ export function ToolsPermissionsTab({
                         </Chip>
                       )}
                       <span className="text-muted-foreground">{rule.kind === 'command' ? 'command' : 'tool'}</span>
-                      <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-foreground" title={rule.pattern}>
+                      <span className="min-w-0 flex-1 truncate font-mono text-code text-foreground" title={rule.pattern}>
                         {rule.pattern}
                       </span>
-                      <span className="text-[12px] text-muted-foreground">{rule.ticketId ? 'this ticket only' : 'project'}</span>
+                      <span className="text-meta text-muted-foreground">{rule.ticketId ? 'this ticket only' : 'project'}</span>
                       <Button
                         variant="icon"
                         disabled={permBusy}
@@ -799,7 +799,7 @@ export function ToolsPermissionsTab({
                       onChange={(e) => setRulePattern(e.target.value)}
                       placeholder={ruleKind === 'command' ? 'npm install *' : 'WebFetch'}
                       aria-describedby="settings-rule-pattern-hint"
-                      className={`${FIELD_INPUT_CLASS} font-mono text-[12.5px]`}
+                      className={`${FIELD_INPUT_CLASS} font-mono text-code`}
                     />
                   </Field>
                   <Button type="submit" variant="primary" disabled={permBusy || !rulePattern.trim()}>
@@ -807,7 +807,7 @@ export function ToolsPermissionsTab({
                     Add rule
                   </Button>
                 </div>
-                <p id="settings-rule-pattern-hint" className="text-[13px] text-muted-foreground">
+                <p id="settings-rule-pattern-hint" className="text-ui text-muted-foreground">
                   A trailing * matches any command starting with the prefix.
                 </p>
                 <FormFeedback error={permFormError} status={permFormStatus} />
@@ -873,11 +873,11 @@ function BuiltInRulesPanel({
   return (
     <section aria-label={ariaLabel} className="flex flex-col gap-2 rounded-card border border-border bg-surface p-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h4 className={`flex items-center gap-1.5 text-[13px] font-semibold ${isDeny ? 'text-danger' : 'text-success'}`}>
+        <h4 className={`flex items-center gap-1.5 text-ui font-semibold ${isDeny ? 'text-danger' : 'text-success'}`}>
           <HeadingIcon aria-hidden="true" className="size-4 shrink-0" />
           <span>{title}</span>
         </h4>
-        <span className="font-mono text-[12px] text-muted-foreground">
+        <span className="font-mono text-code text-muted-foreground">
           {rules.filter((r) => r.enabled).length}/{rules.length} on
         </span>
       </div>
@@ -891,7 +891,7 @@ function BuiltInRulesPanel({
             >
               <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[13.5px] font-medium text-foreground">{rule.title}</span>
+                  <span className="text-ui font-medium text-foreground">{rule.title}</span>
                   {rule.enabled ? (
                     <Chip tone={isDeny ? 'danger' : 'success'} icon={isDeny ? ShieldX : ShieldCheck}>
                       On
@@ -902,7 +902,7 @@ function BuiltInRulesPanel({
                     </Chip>
                   )}
                 </div>
-                <span className="text-[12.5px] text-muted-foreground">{rule.description}</span>
+                <span className="text-meta text-muted-foreground">{rule.description}</span>
               </div>
 
               <button
@@ -912,7 +912,7 @@ function BuiltInRulesPanel({
                 aria-label={rule.title}
                 disabled={savingId !== null}
                 onClick={() => onToggle(rule)}
-                className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-pill border px-3 text-[12.5px] font-medium transition-colors duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-50 ${
+                className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-pill border px-3 text-meta font-medium transition-colors duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-50 ${
                   rule.enabled
                     ? 'border-primary bg-primary text-primary-foreground'
                     : 'border-input bg-surface text-foreground hover:bg-muted'

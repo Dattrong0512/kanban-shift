@@ -193,7 +193,7 @@ export function ThroughputCacheSparkline({ turns }: ThroughputCacheSparklineProp
     return (
       <div
         data-testid="throughput-sparkline-empty"
-        className="flex h-[68px] items-center justify-center rounded-[8px] border border-dashed border-border text-[12px] text-muted-foreground"
+        className="flex h-[68px] items-center justify-center rounded-[8px] border border-dashed border-border text-meta text-muted-foreground"
       >
         Waiting for turn telemetry
       </div>
@@ -380,29 +380,29 @@ export function DistributionDonut({
           ))}
         </svg>
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
-          <span className="max-w-[96px] truncate font-mono text-[16px] font-semibold tabular-nums text-foreground">
+          <span className="max-w-[96px] truncate font-mono text-body font-semibold tabular-nums text-foreground">
             {centerPrimary}
           </span>
-          <span className="text-[12px] text-muted-foreground">{centerSecondary}</span>
+          <span className="text-meta text-muted-foreground">{centerSecondary}</span>
         </div>
       </div>
 
       {positiveSlices.length === 0 ? (
-        <div className="flex-1 text-[13px] text-muted-foreground">{emptyText}</div>
+        <div className="flex-1 text-ui text-muted-foreground">{emptyText}</div>
       ) : (
         <ul className="m-0 flex w-full flex-1 list-none flex-col gap-2.5 p-0">
           {positiveSlices.slice(0, 6).map((slice, idx) => {
             const dotClass = SERIES_DOT_CLASSES[idx % SERIES_DOT_CLASSES.length] ?? 'bg-primary'
 
             return (
-              <li key={slice.id} className="flex items-center justify-between gap-3 text-[13px]">
+              <li key={slice.id} className="flex items-center justify-between gap-3 text-ui">
                 <span className="flex min-w-0 items-center gap-2">
                   <span aria-hidden="true" className={`inline-block size-2.5 shrink-0 rounded-full ${dotClass}`} />
-                  <span className="truncate font-mono text-[12.5px] text-foreground" title={slice.label}>
+                  <span className="truncate font-mono text-code text-foreground" title={slice.label}>
                     {slice.label}
                   </span>
                 </span>
-                <span className="flex shrink-0 items-center gap-3 font-mono text-[12.5px] tabular-nums">
+                <span className="flex shrink-0 items-center gap-3 font-mono text-code tabular-nums">
                   <span className="font-medium text-foreground">{slice.formattedValue}</span>
                   <span className="w-[46px] text-right text-muted-foreground">{slice.sharePercent.toFixed(1)}%</span>
                 </span>

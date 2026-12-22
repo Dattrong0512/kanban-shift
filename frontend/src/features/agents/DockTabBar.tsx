@@ -88,7 +88,7 @@ const DockTerminalTabItem = memo(function DockTerminalTabItem({
         data-tab-status={status.kind}
         title={`${terminal.ticketKey} · ${roleLabel} (${status.label})`}
         onClick={(e) => onTabClick(e, terminal.terminalId, true)}
-        className={`inline-flex h-full cursor-pointer items-center gap-1.5 whitespace-nowrap pl-2.5 pr-8 text-[12.5px] ${
+        className={`inline-flex h-full cursor-pointer items-center gap-1.5 whitespace-nowrap pl-2.5 pr-8 text-meta ${
           selected ? 'font-semibold text-foreground' : 'font-medium text-muted-foreground hover:text-foreground'
         }`}
       >
@@ -98,7 +98,7 @@ const DockTerminalTabItem = memo(function DockTerminalTabItem({
         />
         <span className="font-mono">{terminal.ticketKey}</span>
         {' · '}
-        <span className="text-[12px] font-normal text-muted-foreground">{roleLabel}</span>
+        <span className="text-meta font-normal text-muted-foreground">{roleLabel}</span>
       </button>
     </div>
   )
@@ -182,7 +182,7 @@ export function DockTabBar({
             aria-controls="dock-panel-activity"
             title="Activity feed (Alt+1)"
             onClick={(e) => onTabClick(e, ACTIVITY_TAB_ID, false)}
-            className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap border-b-2 px-2.5 text-[12.5px] transition-colors duration-150 ease-out ${
+            className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap border-b-2 px-2.5 text-meta transition-colors duration-150 ease-out ${
               effectiveTab === ACTIVITY_TAB_ID
                 ? 'border-primary font-semibold text-foreground'
                 : 'border-transparent font-medium text-muted-foreground hover:text-foreground'
@@ -200,7 +200,7 @@ export function DockTabBar({
             aria-controls="dock-panel-logs"
             title={selectedTicketKey ? `Logs for ${selectedTicketKey} (Alt+2)` : 'Selected ticket logs (Alt+2)'}
             onClick={(e) => onTabClick(e, LOGS_TAB_ID, false)}
-            className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap border-b-2 px-2.5 text-[12.5px] transition-colors duration-150 ease-out ${
+            className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap border-b-2 px-2.5 text-meta transition-colors duration-150 ease-out ${
               effectiveTab === LOGS_TAB_ID
                 ? 'border-primary font-semibold text-foreground'
                 : 'border-transparent font-medium text-muted-foreground hover:text-foreground'

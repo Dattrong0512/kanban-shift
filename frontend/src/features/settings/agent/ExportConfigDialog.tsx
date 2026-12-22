@@ -286,11 +286,11 @@ function ExportConfigDialogBody({
           <div className="flex items-start gap-2.5">
             <FileOutput aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-primary" />
             <div className="flex flex-col gap-0.5">
-              <h2 id={`${baseId}-title`} className="font-serif text-[20px] font-medium leading-snug text-foreground">
+              <h2 id={`${baseId}-title`} className="font-serif text-title font-medium leading-snug text-foreground">
                 Export to repository
               </h2>
-              <p id={`${baseId}-body`} className="text-[13px] text-muted-foreground">
-                Export trusted AI agent configuration for {projectName} to <code className="font-mono text-[12.5px]">.kanbanshift/</code>.
+              <p id={`${baseId}-body`} className="text-ui text-muted-foreground">
+                Export trusted AI agent configuration for {projectName} to <code className="font-mono text-code">.kanbanshift/</code>.
               </p>
             </div>
           </div>
@@ -307,14 +307,14 @@ function ExportConfigDialogBody({
           </Button>
         </div>
 
-        <p className="flex items-center gap-2 rounded-card border border-border bg-surface px-3 py-2 text-[13px] text-muted-foreground">
+        <p className="flex items-center gap-2 rounded-card border border-border bg-surface px-3 py-2 text-ui text-muted-foreground">
           <GitBranch aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
           <span>Files are written to your repository root without committing to Git.</span>
         </p>
 
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-0.5">
           {loading && (
-            <p className="flex items-center gap-2 py-4 text-[13px] text-muted-foreground">
+            <p className="flex items-center gap-2 py-4 text-ui text-muted-foreground">
               <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
               <span>Previewing repository manifest files…</span>
             </p>
@@ -322,7 +322,7 @@ function ExportConfigDialogBody({
 
           {loadError && (
             <div className="flex flex-col items-start gap-2">
-              <p role="alert" className="flex items-start gap-1.5 text-[13px] text-danger">
+              <p role="alert" className="flex items-start gap-1.5 text-ui text-danger">
                 <XCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
                 <span>{loadError}</span>
               </p>
@@ -334,7 +334,7 @@ function ExportConfigDialogBody({
           )}
 
           {writtenFiles !== null && (
-            <div role="status" className="flex flex-col gap-2 rounded-card border border-success/40 bg-surface p-3.5 text-[13px]">
+            <div role="status" className="flex flex-col gap-2 rounded-card border border-success/40 bg-surface p-3.5 text-ui">
               <p className="flex items-center gap-1.5 font-semibold text-foreground">
                 <CheckCircle2 aria-hidden="true" className="size-4 shrink-0 text-success" />
                 <span>
@@ -342,7 +342,7 @@ function ExportConfigDialogBody({
                 </span>
               </p>
               {writtenFiles.length > 0 && (
-                <ul aria-label="Written files" className="ml-5 list-disc font-mono text-[12.5px] text-foreground">
+                <ul aria-label="Written files" className="ml-5 list-disc font-mono text-code text-foreground">
                   {writtenFiles.map((filePath) => (
                     <li key={filePath}>{filePath}</li>
                   ))}
@@ -352,14 +352,14 @@ function ExportConfigDialogBody({
           )}
 
           {!loading && preview && preview.files.length === 0 && writtenFiles === null && (
-            <p className="rounded-card border border-border bg-surface p-4 text-[14px] text-muted-foreground">
+            <p className="rounded-card border border-border bg-surface p-4 text-ui text-muted-foreground">
               No trusted project skills, hooks, MCP tools, verification commands, or custom permission rules are configured to export yet.
             </p>
           )}
 
           {!loading && preview && preview.files.length > 0 && (
             <>
-              <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
+              <div className="flex flex-wrap items-center gap-2 text-ui text-muted-foreground">
                 <span>
                   {preview.files.length} {preview.files.length === 1 ? 'file' : 'files'} inspected:
                 </span>
@@ -381,7 +381,7 @@ function ExportConfigDialogBody({
               </div>
 
               {nothingToWrite && writtenFiles === null && (
-                <p className="rounded-card border border-border bg-surface p-3 text-[13px] text-muted-foreground">
+                <p className="rounded-card border border-border bg-surface p-3 text-ui text-muted-foreground">
                   All repository manifest files already match your trusted configuration. Nothing needs to be written.
                 </p>
               )}
@@ -400,7 +400,7 @@ function ExportConfigDialogBody({
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex min-w-0 flex-wrap items-center gap-2">
-                          <span className="truncate font-mono text-[12.5px] font-medium text-foreground" title={file.path}>
+                          <span className="truncate font-mono text-code font-medium text-foreground" title={file.path}>
                             {file.path}
                           </span>
                           <Chip tone={badge.tone} icon={badge.icon}>
@@ -435,12 +435,12 @@ function ExportConfigDialogBody({
 
                           {file.status === 'changed' && file.currentContent === null && (
                             <>
-                              <p className="text-[13px] text-muted-foreground">
+                              <p className="text-ui text-muted-foreground">
                                 Existing file could not be shown as UTF-8 text. Overwriting will replace it with:
                               </p>
                               <pre
                                 aria-label={`Proposed content for ${file.path}`}
-                                className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-input border border-border bg-card p-3 font-mono text-[12.5px] text-foreground"
+                                className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-input border border-border bg-card p-3 font-mono text-code text-foreground"
                               >
                                 {file.proposedContent}
                               </pre>
@@ -458,7 +458,7 @@ function ExportConfigDialogBody({
                           {file.status === 'unchanged' && (
                             <pre
                               aria-label={`Content of ${file.path}`}
-                              className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-input border border-border bg-card p-3 font-mono text-[12.5px] text-foreground"
+                              className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-input border border-border bg-card p-3 font-mono text-code text-foreground"
                             >
                               {file.proposedContent}
                             </pre>
@@ -473,7 +473,7 @@ function ExportConfigDialogBody({
           )}
 
           {hasConflicts && writtenFiles === null && (
-            <label className="flex items-start gap-2.5 rounded-card border border-warning/40 bg-surface p-3 text-[13px] text-foreground">
+            <label className="flex items-start gap-2.5 rounded-card border border-warning/40 bg-surface p-3 text-ui text-foreground">
               <input
                 type="checkbox"
                 checked={confirmOverwrite}
@@ -488,7 +488,7 @@ function ExportConfigDialogBody({
           )}
 
           {writeError && (
-            <p role="alert" className="flex items-start gap-1.5 text-[13px] text-danger">
+            <p role="alert" className="flex items-start gap-1.5 text-ui text-danger">
               <XCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
               <span>{writeError}</span>
             </p>

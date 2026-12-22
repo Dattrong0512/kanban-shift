@@ -104,14 +104,14 @@ export function ProvidersSettings({
 
   const content = (
     <div className={compact ? 'flex min-w-0 flex-col gap-3' : 'flex max-w-4xl flex-col gap-4'}>
-      {!isEmbedded && <h1 className="font-serif text-[24px] font-medium leading-tight text-foreground">Settings</h1>}
+      {!isEmbedded && <h1 className="font-serif text-heading font-medium leading-tight text-foreground">Settings</h1>}
       {failure && (
         <p role="alert" className="text-danger">
           <InlineCodeText text={failure} />
         </p>
       )}
       {!providers && !failure && (
-        <p role="status" className="flex items-center gap-2 text-[13px] text-muted-foreground">
+        <p role="status" className="flex items-center gap-2 text-ui text-muted-foreground">
           <Loader2 aria-hidden="true" className="size-4 shrink-0 animate-spin motion-reduce:animate-none" />
           <span>Checking…</span>
         </p>
@@ -194,7 +194,7 @@ function ProviderCard({
 
   return (
     <section aria-label={p.displayName} className={`min-w-0 rounded-card border border-border ${compact ? 'bg-card' : 'bg-surface'}`}>
-      <h2 className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2 text-[14px] font-semibold">
+      <h2 className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2 text-ui font-semibold">
         <Bot aria-hidden="true" className="size-4 shrink-0" /> {p.displayName}
         <span className="ml-auto">
           <button type="button" className={secondaryButton} disabled={busy !== null} onClick={() => void refresh()}>
@@ -209,7 +209,7 @@ function ProviderCard({
       </h2>
       <div className="flex flex-col gap-3 p-3">
         {isChecking ? (
-          <p role="status" className="flex items-center gap-2 text-[13px] text-muted-foreground">
+          <p role="status" className="flex items-center gap-2 text-ui text-muted-foreground">
             <Loader2 aria-hidden="true" className="size-4 shrink-0 animate-spin motion-reduce:animate-none" />
             <span>Checking…</span>
           </p>
@@ -217,7 +217,7 @@ function ProviderCard({
           <p>
             Not detected.{' '}
             <span className="text-muted-foreground">
-              Install with <code className="break-all rounded-md bg-muted px-1 font-mono text-[12.5px]">{p.installHint}</code> or set the executable below.
+              Install with <code className="break-all rounded-md bg-muted px-1 font-mono text-code">{p.installHint}</code> or set the executable below.
             </span>
           </p>
         ) : (
@@ -241,7 +241,7 @@ function ProviderCard({
                 <AuthIcon aria-hidden="true" className="size-4 shrink-0" /> {auth.label}
               </span>
               {p.auth.account && <span className="min-w-0 break-all">{p.auth.account}</span>}
-              {p.auth.plan && <span className="rounded-badge border border-border px-1 text-[12px]">{p.auth.plan}</span>}
+              {p.auth.plan && <span className="rounded-badge border border-border px-1 text-meta">{p.auth.plan}</span>}
             </dd>
             {p.auth.detail && (
               <>
@@ -272,13 +272,13 @@ function ProviderCard({
               <LogIn aria-hidden="true" className="size-4" /> Sign in
             </button>
             <span className="min-w-0 text-muted-foreground">
-              or run <code className="break-all rounded-md bg-muted px-1 font-mono text-[12.5px]">{p.loginCommand}</code>
+              or run <code className="break-all rounded-md bg-muted px-1 font-mono text-code">{p.loginCommand}</code>
             </span>
           </div>
         )}
 
         <form onSubmit={savePath} aria-label={`${p.displayName} executable`} className="flex flex-wrap items-end gap-2">
-          <label className={`flex min-w-0 ${compact ? 'basis-44' : 'basis-56'} flex-1 flex-col gap-1 text-[12px] text-muted-foreground`}>
+          <label className={`flex min-w-0 ${compact ? 'basis-44' : 'basis-56'} flex-1 flex-col gap-1 text-meta text-muted-foreground`}>
             Executable override (leave empty to auto-detect)
             <input className={`${input} w-full min-w-0`} value={path} placeholder="C:\path\to\tool.exe" onChange={(e) => setPath(e.target.value)} />
           </label>
@@ -337,12 +337,12 @@ function Profiles({
 
   return (
     <div className="flex flex-col gap-2">
-      <h3 className="text-[13px] font-semibold">Profiles</h3>
+      <h3 className="text-ui font-semibold">Profiles</h3>
       <ul aria-label={`${p.displayName} profiles`} className="flex flex-col divide-y divide-border/60 rounded-card border border-border">
         {p.profiles.map((profile) => (
           <li key={profile.id} className="flex flex-wrap items-center gap-2 px-2 py-1.5">
             <span className="font-semibold">{profile.name}</span>
-            <span className="rounded-badge border border-border px-1 text-[12px]">
+            <span className="rounded-badge border border-border px-1 text-meta">
               {profile.authMode === 'apiKey' ? (
                 <span className="inline-flex items-center gap-1">
                   <KeyRound aria-hidden="true" className="size-3" /> API key
@@ -352,11 +352,11 @@ function Profiles({
               )}
             </span>
             {profile.isDefault && (
-              <span className="inline-flex items-center gap-1 text-[12px] text-success">
+              <span className="inline-flex items-center gap-1 text-meta text-success">
                 <Star aria-hidden="true" className="size-3" /> Default
               </span>
             )}
-            <label className="ml-auto flex items-center gap-1 text-[12px] text-muted-foreground">
+            <label className="ml-auto flex items-center gap-1 text-meta text-muted-foreground">
               Model
               <select
                 className={input}
@@ -412,19 +412,19 @@ function Profiles({
         </button>
       ) : (
         <form onSubmit={submit} aria-label={`New ${p.displayName} profile`} className="grid gap-2 sm:grid-cols-[repeat(3,minmax(0,1fr))_auto]">
-          <label className="flex flex-col gap-1 text-[12px] text-muted-foreground">
+          <label className="flex flex-col gap-1 text-meta text-muted-foreground">
             Name
             <input className={input} required maxLength={60} value={name} onChange={(e) => setName(e.target.value)} />
           </label>
           {canUseKey ? (
-            <label className="flex flex-col gap-1 text-[12px] text-muted-foreground">
+            <label className="flex flex-col gap-1 text-meta text-muted-foreground">
               API key (optional, stored in Windows Credential Manager)
               <input className={input} type="password" autoComplete="off" value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
             </label>
           ) : (
-            <p className="self-end text-[12px] text-muted-foreground">Codex profiles use KanbanShift's Codex sign-in.</p>
+            <p className="self-end text-meta text-muted-foreground">Codex profiles use KanbanShift's Codex sign-in.</p>
           )}
-          <label className="flex flex-col gap-1 text-[12px] text-muted-foreground">
+          <label className="flex flex-col gap-1 text-meta text-muted-foreground">
             Model
             <select className={input} value={model} onChange={(e) => setModel(e.target.value)}>
               <option value="">Provider default</option>
@@ -500,7 +500,7 @@ function AdditionalProviders({ compact }: { compact: boolean }) {
       className={`flex min-w-0 flex-col gap-3 rounded-card border border-border ${compact ? 'bg-card p-3' : 'bg-surface p-4'}`}
     >
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-[14px] font-semibold">Gemini CLI</h2>
+        <h2 className="text-ui font-semibold">Gemini CLI</h2>
         <button type="button" className={secondaryButton + ' ml-auto'} disabled={checking} onClick={() => void check()}>
           {checking ? (
             <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
@@ -510,7 +510,7 @@ function AdditionalProviders({ compact }: { compact: boolean }) {
           {checking ? 'Checking…' : 'Check additional CLIs'}
         </button>
       </div>
-      <p className="text-[12px] text-muted-foreground">
+      <p className="text-meta text-muted-foreground">
         Capability-based adapters run in isolated KanbanShift homes. When ACP is detected, Ask, Write, workflow steps, and all three approval levels are enabled; older CLIs stay restricted to read-only Ask.
       </p>
       {failed && (
@@ -519,7 +519,7 @@ function AdditionalProviders({ compact }: { compact: boolean }) {
         </p>
       )}
       {!loaded && !failed && checks.length === 0 && (
-        <p role="status" className="flex items-center gap-2 text-[13px] text-muted-foreground">
+        <p role="status" className="flex items-center gap-2 text-ui text-muted-foreground">
           <Loader2 aria-hidden="true" className="size-4 shrink-0 animate-spin motion-reduce:animate-none" />
           <span>Checking…</span>
         </p>
@@ -587,43 +587,43 @@ function AdditionalCliCard({
     >
       <div className="flex flex-wrap items-center gap-2">
         <Bot aria-hidden="true" className="size-4" />
-        <strong className="text-[13px] font-semibold">
+        <strong className="text-ui font-semibold">
           {entry.name}
           {entry.version ? ` ${entry.version}` : ''}
         </strong>
         {entry.installed && entry.verifiedVersion && !entry.versionVerified && (
-          <span className="inline-flex items-center gap-1 text-[12px] text-warning">
+          <span className="inline-flex items-center gap-1 text-meta text-warning">
             <AlertTriangle aria-hidden="true" className="size-3.5" /> Not verified (tested with {entry.verifiedVersion})
           </span>
         )}
       </div>
 
       {readyForWrite ? (
-        <p className="flex items-center gap-1.5 text-[12px] text-success">
+        <p className="flex items-center gap-1.5 text-meta text-success">
           <CheckCircle2 aria-hidden="true" className="size-3.5 shrink-0" />
           <span>Ready: Ask, Write &amp; workflow (ACP)</span>
         </p>
       ) : entry.readyForAsk ? (
-        <p className="flex items-center gap-1.5 text-[12px] text-success">
+        <p className="flex items-center gap-1.5 text-meta text-success">
           <CheckCircle2 aria-hidden="true" className="size-3.5 shrink-0" />
           <span>Ready: Ask (read-only)</span>
         </p>
       ) : (
-        <p className="flex items-center gap-1.5 text-[12px] text-warning">
+        <p className="flex items-center gap-1.5 text-meta text-warning">
           <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
           <span>Blocked: {entry.blockedReason ?? 'Verification required.'}</span>
         </p>
       )}
 
       {entry.readyForAsk && !readyForWrite && (
-        <p className="flex items-center gap-1.5 text-[12px] text-warning">
+        <p className="flex items-center gap-1.5 text-meta text-warning">
           <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
           <span>Write &amp; workflow steps — Blocked: {writeReason}</span>
         </p>
       )}
 
       {verifiedBadges.length > 0 && (
-        <ul aria-label={`${entry.name} verified capabilities`} className="flex flex-wrap gap-1.5 text-[12px]">
+        <ul aria-label={`${entry.name} verified capabilities`} className="flex flex-wrap gap-1.5 text-meta">
           {verifiedBadges.map((cap) => (
             <li key={cap} className="rounded-badge border border-border bg-surface px-1.5 py-0.5 text-muted-foreground">
               {cap}
@@ -633,7 +633,7 @@ function AdditionalCliCard({
       )}
 
       {entry.installed && (
-        <p className="text-[12px] text-muted-foreground">
+        <p className="text-meta text-muted-foreground">
           JSON events {entry.jsonEvents ? 'detected' : 'unknown'} · Read-only flag {entry.planMode ? 'detected' : 'unknown'}
           {Array.isArray(entry.models) && entry.models.length > 0
             ? ` · ${entry.models.length} model${entry.models.length === 1 ? '' : 's'} discovered`
@@ -644,17 +644,17 @@ function AdditionalCliCard({
       )}
 
       {entry.installed && (
-        <p className="text-[12px] text-muted-foreground">
+        <p className="text-meta text-muted-foreground">
           Thinking budget/level is managed in Gemini CLI settings via{' '}
-          <code className="rounded-md bg-muted px-1 font-mono text-[12px]">modelConfigs.customOverrides</code> (
-          <code className="rounded-md bg-muted px-1 font-mono text-[12px]">thinkingBudget</code> for 2.5,{' '}
-          <code className="rounded-md bg-muted px-1 font-mono text-[12px]">thinkingLevel</code> for 3.x).
+          <code className="rounded-md bg-muted px-1 font-mono text-code">modelConfigs.customOverrides</code> (
+          <code className="rounded-md bg-muted px-1 font-mono text-code">thinkingBudget</code> for 2.5,{' '}
+          <code className="rounded-md bg-muted px-1 font-mono text-code">thinkingLevel</code> for 3.x).
         </p>
       )}
 
       {entry.kind && (
         <form onSubmit={(e) => void savePath(e)} aria-label={`${entry.name} executable`} className="flex flex-wrap items-end gap-2">
-          <label className={`flex min-w-0 ${compact ? 'basis-44' : 'min-w-56'} flex-1 flex-col gap-1 text-[12px] text-muted-foreground`}>
+          <label className={`flex min-w-0 ${compact ? 'basis-44' : 'min-w-56'} flex-1 flex-col gap-1 text-meta text-muted-foreground`}>
             Executable override (leave empty to auto-detect)
             <input
               className={`${input} w-full min-w-0`}
@@ -670,7 +670,7 @@ function AdditionalCliCard({
       )}
 
       {error && (
-        <p role="alert" className="text-[12px] text-danger">
+        <p role="alert" className="text-meta text-danger">
           <InlineCodeText text={error} />
         </p>
       )}

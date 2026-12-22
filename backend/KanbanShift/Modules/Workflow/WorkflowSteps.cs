@@ -160,6 +160,23 @@ internal sealed partial class WorkflowEngine : IEventHandler
         return true;
     }
 
+    /// <summary>What the user asked for when this step started, while no run of it has succeeded: a retry must not lose it.</summary>
+    private async Task<string?> UnfinishedRequestAsync(string ticketId, Column step, int revision)
+    {
+        await using var c = await db.OpenReadAsync(default).ConfigureAwait(false);
+        return await c.QueryFirstOrDefaultAsync<string?>(new CommandDefinition(
+            """
+            SELECT note FROM step_runs WHERE ticket_id = @ticketId AND step = @step AND revision = @revision AND attempt = 1
+                AND NOT EXISTS (SELECT 1 FROM step_runs d WHERE d.ticket_id = @ticketId AND d.step = @step AND d.revision = @revision
+                    AND d.status = 'succeeded')
+            """, new
+            {
+                ticketId,
+                step = ColumnDb(step),
+                revision,
+            })).ConfigureAwait(false);
+    }
+
     private async Task StartStepAsync(string ticketId, int revision, Column step, string? note)
     {
         var row = await ReadRowAsync(ticketId, default).ConfigureAwait(false);
@@ -248,6 +265,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
             model = row.Code_Model;
             effort = row.Code_Effort;
         }
+        note ??= await UnfinishedRequestAsync(ticketId, step, revision).ConfigureAwait(false);
         var (openFindings, decisions) = await ReadDialogueAsync(ticketId, step, revision).ConfigureAwait(false);
         var sections = StepContracts.BriefSections(spec, new BriefInput(ticket.IssueKey, ticket.Title, ticket.Description, ticket.Version, revision,
             ac?.Items ?? [], ac?.Source == "jira", plan, note)

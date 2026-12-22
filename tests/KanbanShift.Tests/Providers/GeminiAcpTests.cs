@@ -110,6 +110,11 @@ public sealed class GeminiAcpTests
                 return wf;
             }
 
+            if (WorkflowTests.NeedsPlanApproval(wf))
+            {
+                await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.TicketId}/workflow/approveImplementation");
+            }
+
             await Task.Delay(120);
         }
 

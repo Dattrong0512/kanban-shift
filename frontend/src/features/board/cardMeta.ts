@@ -38,7 +38,7 @@ const PROVIDER_MAP: Record<string, ProviderMeta> = {
 }
 
 const REASON_LABEL: Record<WorkflowReason, string> = {
-  approveImplementation: 'Approve implementation',
+  approveImplementation: 'Approve plan',
   branch_changed: 'Branch changed',
   hookFailed: 'Hook failed',
   confirmAc: 'Confirm AC',

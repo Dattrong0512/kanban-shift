@@ -25,14 +25,11 @@ import { getTicket, type TicketDetail } from '../jira/jiraApi'
 import { filterVisibleModels } from '../providers/ModelEffortPicker'
 import { isProviderReady, listProviders, type ProviderKind, type ProviderStatus } from '../providers/providerApi'
 import {
-  answerReview,
-  confirmAc,
   dragTicket,
   getWorkflow,
   updateTicketModels,
   workflowAction,
   type Column,
-  type ReviewAnswer,
   type Workflow,
 } from '../workflow/workflowApi'
 import {
@@ -51,8 +48,10 @@ import {
   type ChatIntent,
   type QueuedFollowUpMessage,
 } from './chatApi'
+import type { PendingAgentSwitch } from './SwitchAgentDialog'
 import {
   buildMultiSessionTimeline,
+  unansweredPrompt,
   type ChatHistorySession,
   type ChatTimelineEntry,
 } from './chatStreamModel'
@@ -335,65 +334,9 @@ function pickFallbackCandidate(params: {
     return list
   }
 
-  const otherProviderCandidates = (): FallbackCandidate[] => {
-    const list: FallbackCandidate[] = []
-
-    for (const status of providers) {
-      if (status.kind === currentProvider || !isProviderCompatibleWithMode(status, targetMode, approvalDefaults)) {
-        continue
-      }
-
-      const visible = filterVisibleModels(status.models)
-
-      if (visible.length === 0) {
-        const key = candidateKey(status.kind, null)
-
-        if (!triedKeys.has(key)) {
-          list.push({
-            provider: status.kind,
-            model: null,
-            effort: null,
-            providerLabel: status.displayName,
-          })
-        }
-
-        continue
-      }
-
-      const ordered = [
-        ...visible.filter((m) => m.isDefault),
-        ...visible.filter((m) => !m.isDefault),
-      ]
-
-      for (const model of ordered) {
-        const key = candidateKey(status.kind, model.id)
-
-        if (triedKeys.has(key)) {
-          continue
-        }
-
-        list.push({
-          provider: status.kind,
-          model: model.id,
-          effort: status.kind === 'geminiCli' ? null : (model.defaultEffort ?? model.efforts?.[0] ?? null),
-          providerLabel: status.displayName,
-        })
-        break
-      }
-    }
-
-    return list
-  }
-
-  if (category === 'model') {
-    return sameProviderCandidates()[0] ?? otherProviderCandidates()[0] ?? null
-  }
-
-  if (category === 'provider') {
-    return otherProviderCandidates()[0] ?? null
-  }
-
-  return otherProviderCandidates()[0] ?? sameProviderCandidates()[0] ?? null
+  // D5: only a broken model is replaced automatically, and only by the same provider. Changing provider ends the
+  // conversation and sends it elsewhere, so the user decides that.
+  return category === 'model' ? (sameProviderCandidates()[0] ?? null) : null
 }
 
 function formatAutoSwitchNotice(
@@ -433,6 +376,18 @@ function readEventString(data: Record<string, unknown> | undefined, key: string)
   return null
 }
 
+/** The latest chat session failed; rebuilt from the saved session, so it survives a reload. */
+export interface ChatFailure {
+  provider: ProviderKind
+  code: string | null
+  message: string
+  resetsAt: number | null
+  /** The message nobody answered. */
+  prompt: string | null
+  /** Another ready agent that could take over. */
+  alternative: ProviderKind | null
+}
+
 export interface UseTicketChatResult {
   ticket: TicketDetail | null
   workflow: Workflow | null
@@ -456,6 +411,12 @@ export interface UseTicketChatResult {
   streamError: string | null
   autoSwitchNotice: string | null
   fullAccessDialogOpen: boolean
+  failure: ChatFailure | null
+  pendingSwitch: PendingAgentSwitch | null
+  confirmSwitch: (includeSummary: boolean) => Promise<boolean>
+  cancelSwitch: () => void
+  retryFailed: () => Promise<boolean>
+  switchAfterFailure: () => void
   setIntent: (intent: ChatIntent) => void
   dismissAutoSwitchNotice: () => void
   sendMessage: (text: string) => Promise<boolean>
@@ -467,11 +428,16 @@ export interface UseTicketChatResult {
   cancelFullAccess: () => void
   continueFromTerminal: (terminalId: string) => Promise<void>
   resolvePendingApproval: (sessionId: string, requestId: string, choice: ApprovalChoice) => Promise<void>
-  moveToPlan: () => Promise<boolean>
+  moveToPlan: (answers?: string) => Promise<boolean>
+  stopStep: () => Promise<boolean>
   runAction: (action: 'approveImplementation' | 'continue' | 'runStep' | 'runTests' | 'retry') => Promise<boolean>
-  confirmWorkflowAc: (items: string[]) => Promise<boolean>
-  answerWorkflowReview: (answers: ReviewAnswer[]) => Promise<boolean>
   formatTicketBrief: () => string
+}
+
+interface AgentTarget {
+  provider: ProviderKind
+  model: string | null
+  effort: string | null
 }
 
 export function useTicketChat(
@@ -504,6 +470,7 @@ export function useTicketChat(
   const [streamError, setStreamError] = useState<string | null>(null)
   const [autoSwitchNotice, setAutoSwitchNotice] = useState<string | null>(null)
   const [fullAccessDialogOpen, setFullAccessDialogOpen] = useState(false)
+  const [pendingSwitch, setPendingSwitch] = useState<PendingAgentSwitch | null>(null)
   const [fullAccessConfirmedLocal, setFullAccessConfirmedLocal] = useState(false)
 
   const ticketIdRef = useRef(ticketId)
@@ -517,6 +484,8 @@ export function useTicketChat(
   const fullAccessConfirmedRef = useRef(false)
   const lastSeqRef = useRef(0)
   const pendingFullAccessPromptRef = useRef<string | null>(null)
+  /** The user's choice in the switch dialog, used by the next new session. */
+  const includeSummaryRef = useRef(true)
   const snapshotRequestIdRef = useRef(0)
   const sessionsRequestIdRef = useRef(0)
   const queueRequestIdRef = useRef(0)
@@ -872,6 +841,7 @@ export function useTicketChat(
     setSelectedModel(null)
     setSelectedEffort(null)
     setSelectedApprovalMode(null)
+    setPendingSwitch(null)
   }
 
   useEffect(() => {
@@ -883,6 +853,7 @@ export function useTicketChat(
     activeStreamRef.current = EMPTY_ACTIVE_STREAM
     lastSeqRef.current = 0
     pendingFullAccessPromptRef.current = null
+    includeSummaryRef.current = true
     autoSwitchStateRef.current = null
     priorDetailsCacheRef.current.clear()
 
@@ -1259,6 +1230,8 @@ export function useTicketChat(
               effort: fallback.effort,
               approvalMode: fallbackApproval,
               confirmFullAccess: fallbackApproval === 'fullAccess' && fullAccessConfirmedRef.current,
+              continueConversation: true,
+              includeSummary: includeSummaryRef.current,
             })
 
             if (ticketIdRef.current !== requestTicketId) {
@@ -1317,7 +1290,7 @@ export function useTicketChat(
   }, [])
 
   const executeSendMessage = useCallback(
-    async (text: string, confirmedFullAccessOverride?: boolean): Promise<boolean> => {
+    async (text: string, confirmedFullAccessOverride?: boolean, target?: AgentTarget): Promise<boolean> => {
       const trimmed = text.trim()
 
       if (!trimmed) {
@@ -1342,14 +1315,19 @@ export function useTicketChat(
 
         const targetMode: 'ask' | 'write' = intent === 'ask' ? 'ask' : 'write'
         const isFullAccessConfirmed = confirmedFullAccessOverride ?? fullAccessConfirmed
+        const firstTarget: AgentTarget = target ?? {
+          provider: effectiveProvider,
+          model: effectiveModel,
+          effort: effectiveEffort,
+        }
         const initialCanonical = resolveCanonicalModelId(
-          providers.find((p) => p.kind === effectiveProvider),
-          effectiveModel,
+          providers.find((p) => p.kind === firstTarget.provider),
+          firstTarget.model,
         )
-        const triedKeys = new Set<string>([candidateKey(effectiveProvider, effectiveModel)])
+        const triedKeys = new Set<string>([candidateKey(firstTarget.provider, firstTarget.model)])
 
         if (initialCanonical) {
-          triedKeys.add(candidateKey(effectiveProvider, initialCanonical))
+          triedKeys.add(candidateKey(firstTarget.provider, initialCanonical))
         }
 
         const switchState: PromptAutoSwitchState = {
@@ -1363,11 +1341,16 @@ export function useTicketChat(
         }
         autoSwitchStateRef.current = switchState
 
-        let attemptProvider: ProviderKind = effectiveProvider
-        let attemptModel: string | null = effectiveModel
-        let attemptEffort: string | null = effectiveEffort
-        let attemptApproval: ApprovalMode = targetMode === 'ask' ? 'readOnly' : effectiveApprovalMode
-        let forceNewSession = false
+        let attemptProvider: ProviderKind = firstTarget.provider
+        let attemptModel: string | null = firstTarget.model
+        let attemptEffort: string | null = firstTarget.effort
+        let attemptApproval: ApprovalMode =
+          targetMode === 'ask'
+            ? 'readOnly'
+            : target
+              ? resolveApprovalModeForProvider(target.provider, targetMode, providers, approvalDefaults, selectedApprovalMode)
+              : effectiveApprovalMode
+        let forceNewSession = target !== undefined
 
         while (true) {
           const canReuseSession = Boolean(
@@ -1398,7 +1381,10 @@ export function useTicketChat(
                 effort: attemptEffort,
                 approvalMode: attemptApproval,
                 confirmFullAccess: attemptApproval === 'fullAccess' && isFullAccessConfirmed,
+                continueConversation: true,
+                includeSummary: includeSummaryRef.current,
               })
+              includeSummaryRef.current = true
               archiveCurrentSessionIntoHistory()
               setActiveStream({
                 sessionId: updated.id,
@@ -1556,8 +1542,128 @@ export function useTicketChat(
     }
   }, [session, loadSessionSnapshot])
 
+  const priorProviders = useMemo(
+    () => new Set([...priorSessions.map((item) => item.session), session].filter((s) => s?.cliSessionId).map((s) => s!.provider)),
+    [priorSessions, session],
+  )
+
+  /** Changing provider ends the conversation, so it is confirmed first (D8). Returns false when there is nothing to confirm. */
+  const askToSwitch = useCallback(
+    (target: AgentTarget, resendText: string | null): boolean => {
+      if (!session || session.provider === target.provider || timeline.length === 0) {
+        return false
+      }
+
+      setPendingSwitch({
+        from: session.provider,
+        ...target,
+        returning: priorProviders.has(target.provider),
+        running: streaming || session.status === 'awaitingApproval',
+        resendText,
+      })
+      return true
+    },
+    [session, timeline.length, priorProviders, streaming],
+  )
+
+  const confirmSwitch = useCallback(
+    async (includeSummary: boolean): Promise<boolean> => {
+      const next = pendingSwitch
+
+      if (!next) {
+        return false
+      }
+
+      setBusy(true)
+      setStreamError(null)
+      autoSwitchStateRef.current = null
+
+      try {
+        if (session && isActive(session.status)) {
+          const ended = await stopSession(session.id, 'switched_agent')
+          setSession(ended)
+          sessionRef.current = ended
+        }
+      } catch (error: unknown) {
+        setStreamError(apiErrorMessage(error, 'Could not stop the current agent.'))
+        setPendingSwitch(null)
+        setBusy(false)
+        return false
+      }
+
+      includeSummaryRef.current = includeSummary
+      setSelectedProvider(next.provider)
+      setSelectedModel(next.model)
+      setSelectedEffort(next.effort)
+      setPendingSwitch(null)
+      setBusy(false)
+
+      if (next.resendText) {
+        return executeSendMessage(next.resendText, undefined, next)
+      }
+
+      setAutoSwitchNotice(`${terminalProviderLabel(next.provider)} answers your next message.`)
+      return true
+    },
+    [pendingSwitch, session, executeSendMessage],
+  )
+
+  const cancelSwitch = useCallback(() => {
+    setPendingSwitch(null)
+  }, [])
+
+  const failure = useMemo((): ChatFailure | null => {
+    if (!session || session.status !== 'failed' || effectiveProvider !== session.provider) {
+      return null
+    }
+
+    // The ticket moved on since then.
+    if (workflow?.steps?.some((step) => step.startedAt > session.createdAt)) {
+      return null
+    }
+
+    const status = providers.find((p) => p.kind === session.provider)
+    const alternative = providers.find(
+      (p) => p.kind !== session.provider && isProviderCompatibleWithMode(p, session.mode === 'write' ? 'write' : 'ask', approvalDefaults),
+    )
+    return {
+      provider: session.provider,
+      code: session.statusCode,
+      message: session.statusDetail ?? 'The agent stopped before it could answer.',
+      resetsAt: session.statusCode === 'rate_limited' ? (status?.quota?.resetsAt ?? null) : null,
+      prompt: unansweredPrompt(timeline),
+      alternative: alternative?.kind ?? null,
+    }
+  }, [session, workflow?.steps, effectiveProvider, providers, approvalDefaults, timeline])
+
+  const retryFailed = useCallback(async (): Promise<boolean> => {
+    return failure?.prompt ? executeSendMessage(failure.prompt) : false
+  }, [failure, executeSendMessage])
+
+  const switchAfterFailure = useCallback(() => {
+    if (!failure?.alternative) {
+      return
+    }
+
+    const status = providers.find((p) => p.kind === failure.alternative)
+    const visible = filterVisibleModels(status?.models ?? [])
+    const model = visible.find((m) => m.isDefault) ?? visible[0]
+    askToSwitch(
+      {
+        provider: failure.alternative,
+        model: model?.id ?? null,
+        effort: failure.alternative === 'geminiCli' ? null : (model?.defaultEffort ?? null),
+      },
+      failure.prompt,
+    )
+  }, [failure, providers, askToSwitch])
+
   const updateModelEffort = useCallback(
     async (next: { provider: ProviderKind; model: string; effort: string }) => {
+      if (askToSwitch({ provider: next.provider, model: next.model || null, effort: next.effort || null }, null)) {
+        return
+      }
+
       setSelectedProvider(next.provider)
       setSelectedModel(next.model || null)
       setSelectedEffort(next.effort || null)
@@ -1572,8 +1678,8 @@ export function useTicketChat(
           })
           setSession(updated)
           sessionRef.current = updated
-        } catch {
-          // Graceful fallback if the session finished or backend uses settings on next turn.
+        } catch (error: unknown) {
+          setStreamError(apiErrorMessage(error, 'Could not change the model of the running session. It applies to the next one.'))
         }
       }
 
@@ -1603,7 +1709,7 @@ export function useTicketChat(
           .catch(() => undefined)
       }
     },
-    [session, workflow, ticketId, projectId],
+    [askToSwitch, session, workflow, ticketId, projectId],
   )
 
   const applyApprovalMode = useCallback(
@@ -1749,24 +1855,16 @@ export function useTicketChat(
   )
 
   const moveToPlan = useCallback(
-    () => runWorkflowMutation(() => dragTicket(ticketId, 'plan'), 'plan'),
+    (answers?: string) => runWorkflowMutation(() => dragTicket(ticketId, 'plan', answers), 'plan'),
     [ticketId, runWorkflowMutation],
   )
+
+  const stopStep = useCallback(() => runWorkflowMutation(() => workflowAction(ticketId, 'cancel')), [ticketId, runWorkflowMutation])
 
   const runAction = useCallback(
     (action: 'approveImplementation' | 'continue' | 'runStep' | 'runTests' | 'retry') =>
       runWorkflowMutation(() => workflowAction(ticketId, action), workflow?.column),
     [ticketId, workflow?.column, runWorkflowMutation],
-  )
-
-  const confirmWorkflowAc = useCallback(
-    (items: string[]) => runWorkflowMutation(() => confirmAc(ticketId, items)),
-    [ticketId, runWorkflowMutation],
-  )
-
-  const answerWorkflowReview = useCallback(
-    (answers: ReviewAnswer[]) => runWorkflowMutation(() => answerReview(ticketId, answers)),
-    [ticketId, runWorkflowMutation],
   )
 
   const formatTicketBrief = useCallback(() => {
@@ -1811,6 +1909,12 @@ export function useTicketChat(
     streamError,
     autoSwitchNotice,
     fullAccessDialogOpen,
+    failure,
+    pendingSwitch,
+    confirmSwitch,
+    cancelSwitch,
+    retryFailed,
+    switchAfterFailure,
     setIntent,
     dismissAutoSwitchNotice,
     sendMessage,
@@ -1823,9 +1927,8 @@ export function useTicketChat(
     continueFromTerminal,
     resolvePendingApproval,
     moveToPlan,
+    stopStep,
     runAction,
-    confirmWorkflowAc,
-    answerWorkflowReview,
     formatTicketBrief,
   }
 }

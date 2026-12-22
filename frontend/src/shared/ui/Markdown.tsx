@@ -22,24 +22,24 @@ const components: Components = {
     ) : (
       <span>[image: {alt}]</span>
     ),
-  h1: ({ children }) => <p className="mb-1.5 mt-3 text-[15px] font-semibold tracking-[-0.015em] text-foreground first:mt-0">{children}</p>,
-  h2: ({ children }) => <p className="mb-1.5 mt-3 text-[14.5px] font-semibold tracking-[-0.015em] text-foreground first:mt-0">{children}</p>,
-  h3: ({ children }) => <p className="mb-1 mt-2.5 text-[13.5px] font-semibold tracking-[-0.01em] text-foreground first:mt-0">{children}</p>,
-  h4: ({ children }) => <p className="mb-1 mt-2 text-[13px] font-semibold text-foreground first:mt-0">{children}</p>,
+  h1: ({ children }) => <p className="mb-1.5 mt-4 text-title font-semibold tracking-[-0.015em] text-foreground first:mt-0">{children}</p>,
+  h2: ({ children }) => <p className="mb-1.5 mt-4 text-title font-semibold tracking-[-0.015em] text-foreground first:mt-0">{children}</p>,
+  h3: ({ children }) => <p className="mb-1 mt-2.5 text-body font-semibold tracking-[-0.01em] text-foreground first:mt-0">{children}</p>,
+  h4: ({ children }) => <p className="mb-1 mt-2 text-ui font-semibold text-foreground first:mt-0">{children}</p>,
   p: ({ children }) => <p className="my-2 first:mt-0 last:mb-0">{children}</p>,
   ul: ({ children }) => <ul className="my-2 list-disc space-y-1 pl-5 first:mt-0 last:mb-0">{children}</ul>,
   ol: ({ children }) => <ol className="my-2 list-decimal space-y-1 pl-5 first:mt-0 last:mb-0">{children}</ol>,
-  li: ({ children }) => <li className="leading-[1.65]">{children}</li>,
+  li: ({ children }) => <li>{children}</li>,
   blockquote: ({ children }) => <blockquote className="my-2 border-l-2 border-border pl-3 text-muted-foreground">{children}</blockquote>,
   pre: ({ children }) => (
-    <pre className="my-2.5 overflow-x-auto rounded-card border border-border bg-surface p-3 font-mono text-[12.5px] leading-[1.6]">{children}</pre>
+    <pre className="my-2.5 overflow-x-auto rounded-card border border-border bg-surface p-3 font-mono text-code">{children}</pre>
   ),
   code: ({ className, children }) => (
     <code
       className={
         className
           ? `${className} font-mono`
-          : 'rounded-md border border-border/70 bg-muted px-1.5 py-0.5 font-mono text-[12.5px] text-foreground'
+          : 'rounded-md border border-border/70 bg-muted px-1.5 py-0.5 font-mono text-code text-foreground'
       }
     >
       {children}
@@ -47,7 +47,7 @@ const components: Components = {
   ),
   table: ({ children }) => (
     <div className="my-2 overflow-x-auto">
-      <table className="border-collapse text-[13px]">{children}</table>
+      <table className="border-collapse text-ui">{children}</table>
     </div>
   ),
   th: ({ children }) => <th className="border border-border bg-surface px-2.5 py-1.5 text-left font-semibold text-foreground">{children}</th>,
@@ -75,7 +75,7 @@ function urlTransform(url: string): string {
 export const Markdown = memo(function Markdown({ text, className }: { text: string; className?: string }) {
   const clean = stripAnsi(text)
   return (
-    <div className={`break-words leading-[1.65] text-foreground ${className ?? ''}`}>
+    <div className={`break-words text-foreground ${className ?? ''}`}>
       <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml urlTransform={urlTransform} components={components}>
         {clean}
       </ReactMarkdown>

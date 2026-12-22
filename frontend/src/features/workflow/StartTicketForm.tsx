@@ -51,10 +51,8 @@ export function defaultSetupPermissionMode(provider: ProviderKind | ''): Termina
 interface Props {
   projectId: string
   ticketId: string
-  ticketKey?: string
   busy: boolean
   embedded?: boolean
-  compact?: boolean
   previewRefreshKey?: number
   startError?: string | null
   defaultOpenTerminal?: boolean
@@ -66,16 +64,14 @@ interface Props {
 
 /**
  * Start form: pick code & review agents (with independent review model/effort), explicit CLI permission mode,
- * workspace mode (worktree vs current folder with escape hatch), editable Title-Case branch name,
+ * workspace mode (Worktree or Local branch, with an escape hatch), editable Title-Case branch name,
  * optional reuse of current/existing branch, and a single searchable BaseBranchCombobox.
  */
 export function StartTicketForm({
   projectId,
   ticketId,
-  ticketKey,
   busy,
   embedded = false,
-  compact = false,
   previewRefreshKey = 0,
   startError = null,
   defaultOpenTerminal,
@@ -127,7 +123,7 @@ export function StartTicketForm({
     Promise.all([
       listProviders().catch(() => []),
       listAdditionalProviders().catch(() => []),
-      compact ? getProjectWorkflowDefaults(projectId).catch(() => null) : Promise.resolve(null),
+      getProjectWorkflowDefaults(projectId).catch(() => null),
     ])
       .then(([primary, additional, defaults]) => {
         if (cancelled) {
@@ -190,7 +186,7 @@ export function StartTicketForm({
           }
         }
 
-        if (compact && !resolvedCode && !userToggledAgentOptionsRef.current) {
+        if (!resolvedCode && !userToggledAgentOptionsRef.current) {
           setAgentOptionsOpen(true)
         }
       })
@@ -199,7 +195,7 @@ export function StartTicketForm({
           setProviders([])
           setReviewProviders([])
 
-          if (compact && !userToggledAgentOptionsRef.current) {
+          if (!userToggledAgentOptionsRef.current) {
             setAgentOptionsOpen(true)
           }
         }
@@ -208,7 +204,7 @@ export function StartTicketForm({
     return () => {
       cancelled = true
     }
-  }, [projectId, compact])
+  }, [projectId])
 
   const refreshProviderModels = async (kind: ProviderKind) => {
     if (refreshingKind !== null || busy) {
@@ -515,20 +511,9 @@ export function StartTicketForm({
   const effectiveReviewKind = (review || code) as ProviderKind | ''
   const reviewProviderEntry =
     reviewProviders.find((p) => p.kind === effectiveReviewKind) ?? providers.find((p) => p.kind === effectiveReviewKind)
-  const modelSummary =
-    codeChoice.model || codeChoice.effort || reviewChoice.model || reviewChoice.effort
-      ? 'Custom'
-      : 'Defaults (adjust next to Filter later)'
   const permissionOptions = canOpenInteractiveTerminal ? permissionModesForProvider(code) : []
   const selectedPermissionOption = permissionOptions.find((opt) => opt.value === permissionMode) ?? permissionOptions[0]
 
-  const workspaceSummary = reuse ? 'Uses current branch' : `${displayedBaseBranch || preview?.baseBranch || 'Default base'}`
-  const worktreeHint =
-    mode === 'worktree' && preview?.path
-      ? preview.path
-      : `<repo>.worktrees\\${ticketKey ?? 'TICKET-KEY'}`
-  const currentFolderHint =
-    mode === 'localBranch' && preview?.path ? preview.path : 'Works directly in your current repo folder'
   const agentOptionsSummary = (() => {
     if (!code) {
       return 'Select agent'
@@ -544,17 +529,17 @@ export function StartTicketForm({
 
     return parts.join(' · ')
   })()
-  const compactSubmitLabel =
+  const submitLabel =
     targetColumn && targetColumn !== 'explain' ? `Start ${columnLabel(targetColumn)}` : 'Start Explain'
 
-  const renderAgentControls = (nestedModelPickers: boolean) => (
+  const agentControls = (
     <div className="flex flex-col gap-2">
       <label className="flex items-center justify-between gap-3">
         <span>Code agent</span>
         <select
           value={code}
           onChange={(e) => handleCodeProviderChange(e.target.value as ProviderKind)}
-          className="h-9 min-w-44 rounded-input border border-input bg-card px-3 text-[13px] text-foreground"
+          className="h-9 min-w-44 rounded-input border border-input bg-card px-3 text-ui text-foreground"
         >
           {!code && <option value="">No agent ready</option>}
           {providers.map((p) => (
@@ -591,7 +576,7 @@ export function StartTicketForm({
             setReviewProfileId(null)
             setReviewChoice(DEFAULT_CHOICE)
           }}
-          className="h-9 min-w-44 rounded-input border border-input bg-card px-3 text-[13px] text-foreground"
+          className="h-9 min-w-44 rounded-input border border-input bg-card px-3 text-ui text-foreground"
         >
           <option value="">Same as code agent</option>
           {reviewProviders.map((p) => (
@@ -601,88 +586,46 @@ export function StartTicketForm({
           ))}
         </select>
       </label>
-      {(code || effectiveReviewKind) &&
-        (nestedModelPickers ? (
-          <Disclosure title="Model & reasoning" summary={modelSummary}>
-            <div className="flex flex-col gap-2.5">
-              {code && (
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[12px] text-muted-foreground">Code agent</span>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <ModelEffortPicker
-                      idPrefix={`start-${ticketId}-code`}
-                      providerKind={code}
-                      models={codeProviderEntry?.models ?? []}
-                      unavailableReason={codeProviderEntry?.modelsUnavailableReason}
-                      value={codeChoice}
-                      disabled={busy}
-                      refreshing={refreshingKind === code}
-                      onRefresh={() => void refreshProviderModels(code)}
-                      onChange={setCodeChoice}
-                    />
-                  </div>
-                </div>
-              )}
-              {effectiveReviewKind && (
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[12px] text-muted-foreground">Review agent</span>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <ModelEffortPicker
-                      idPrefix={`start-${ticketId}-review`}
-                      providerKind={effectiveReviewKind}
-                      models={reviewProviderEntry?.models ?? []}
-                      unavailableReason={reviewProviderEntry?.modelsUnavailableReason}
-                      value={reviewChoice}
-                      disabled={busy}
-                      refreshing={refreshingKind === effectiveReviewKind}
-                      onRefresh={() => void refreshProviderModels(effectiveReviewKind)}
-                      onChange={setReviewChoice}
-                    />
-                  </div>
-                </div>
-              )}
+      {(code || effectiveReviewKind) && (
+        <div className="flex flex-col gap-2 border-t border-border/60 pt-2">
+          {code && (
+            <div className="flex flex-col gap-1.5">
+              <span className="text-meta font-medium text-muted-foreground">Code model</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <ModelEffortPicker
+                  idPrefix={`start-${ticketId}-code`}
+                  providerKind={code}
+                  models={codeProviderEntry?.models ?? []}
+                  unavailableReason={codeProviderEntry?.modelsUnavailableReason}
+                  value={codeChoice}
+                  disabled={busy}
+                  refreshing={refreshingKind === code}
+                  onRefresh={() => void refreshProviderModels(code)}
+                  onChange={setCodeChoice}
+                />
+              </div>
             </div>
-          </Disclosure>
-        ) : (
-          <div className="flex flex-col gap-2 border-t border-border/60 pt-2">
-            {code && (
-              <div className="flex flex-col gap-1.5">
-                <span className="text-[12px] font-medium text-muted-foreground">Code model</span>
-                <div className="flex flex-wrap items-center gap-2">
-                  <ModelEffortPicker
-                    idPrefix={`start-${ticketId}-code`}
-                    providerKind={code}
-                    models={codeProviderEntry?.models ?? []}
-                    unavailableReason={codeProviderEntry?.modelsUnavailableReason}
-                    value={codeChoice}
-                    disabled={busy}
-                    refreshing={refreshingKind === code}
-                    onRefresh={() => void refreshProviderModels(code)}
-                    onChange={setCodeChoice}
-                  />
-                </div>
+          )}
+          {effectiveReviewKind && (
+            <div className="flex flex-col gap-1.5">
+              <span className="text-meta font-medium text-muted-foreground">Review model</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <ModelEffortPicker
+                  idPrefix={`start-${ticketId}-review`}
+                  providerKind={effectiveReviewKind}
+                  models={reviewProviderEntry?.models ?? []}
+                  unavailableReason={reviewProviderEntry?.modelsUnavailableReason}
+                  value={reviewChoice}
+                  disabled={busy}
+                  refreshing={refreshingKind === effectiveReviewKind}
+                  onRefresh={() => void refreshProviderModels(effectiveReviewKind)}
+                  onChange={setReviewChoice}
+                />
               </div>
-            )}
-            {effectiveReviewKind && (
-              <div className="flex flex-col gap-1.5">
-                <span className="text-[12px] font-medium text-muted-foreground">Review model</span>
-                <div className="flex flex-wrap items-center gap-2">
-                  <ModelEffortPicker
-                    idPrefix={`start-${ticketId}-review`}
-                    providerKind={effectiveReviewKind}
-                    models={reviewProviderEntry?.models ?? []}
-                    unavailableReason={reviewProviderEntry?.modelsUnavailableReason}
-                    value={reviewChoice}
-                    disabled={busy}
-                    refreshing={refreshingKind === effectiveReviewKind}
-                    onRefresh={() => void refreshProviderModels(effectiveReviewKind)}
-                    onChange={setReviewChoice}
-                  />
-                </div>
-              </div>
-            )}
-          </div>
-        ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {canOpenInteractiveTerminal && permissionOptions.length > 0 && (
         <div className="mt-1 flex flex-col gap-1 border-t border-border/60 pt-2">
@@ -693,7 +636,7 @@ export function StartTicketForm({
               value={permissionMode}
               disabled={busy}
               onChange={(e) => setPermissionMode(e.target.value as TerminalPermissionMode)}
-              className="h-9 min-w-44 rounded-input border border-input bg-card px-3 text-[13px] text-foreground disabled:opacity-50"
+              className="h-9 min-w-44 rounded-input border border-input bg-card px-3 text-ui text-foreground disabled:opacity-50"
             >
               {permissionOptions.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -703,17 +646,17 @@ export function StartTicketForm({
             </select>
           </label>
           {selectedPermissionOption && (
-            <p className="text-right text-[12px] text-muted-foreground">{selectedPermissionOption.hint}</p>
+            <p className="text-right text-meta text-muted-foreground">{selectedPermissionOption.hint}</p>
           )}
         </div>
       )}
     </div>
   )
 
-  const compactFormContent = (
-    <form onSubmit={submit} aria-label="Start ticket" className="flex flex-col gap-3 text-[13px]">
+  const formContent = (
+    <form onSubmit={submit} aria-label="Start ticket" className="flex flex-col gap-3 text-ui">
       {startError && (
-        <div role="alert" className="flex flex-wrap items-center gap-2 text-[12.5px] text-danger">
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-meta text-danger">
           <p className="flex min-w-0 flex-1 items-start gap-1.5">
             <XCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
             <span>
@@ -721,16 +664,16 @@ export function StartTicketForm({
             </span>
           </p>
           {needsWorktreeEscapeHatch(startError) && (
-            <Button variant="secondary" disabled={busy} onClick={switchToWorktree} className="h-7 shrink-0 px-2.5 text-[12px]">
+            <Button variant="secondary" disabled={busy} onClick={switchToWorktree} className="h-7 shrink-0 px-2.5 text-meta">
               Use a worktree instead
             </Button>
           )}
         </div>
       )}
 
-      {/* 1. Compact Workspace selector: Worktree vs Local branch */}
+      {/* 1. Workspace: Worktree or Local branch */}
       <fieldset className="flex flex-col gap-1.5">
-        <legend className="mb-1 text-[12.5px] font-semibold text-muted-foreground">Workspace</legend>
+        <legend className="mb-1 text-meta font-semibold text-muted-foreground">Workspace</legend>
         <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
@@ -743,11 +686,11 @@ export function StartTicketForm({
                 : 'border-border bg-card text-foreground hover:bg-muted/50'
             }`}
           >
-            <span className="inline-flex items-center gap-1.5 text-[13px] font-medium">
+            <span className="inline-flex items-center gap-1.5 text-ui font-medium">
               <FolderGit2 aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
               <span>Worktree</span>
             </span>
-            <span className="text-[12px] text-muted-foreground">Isolated folder · recommended</span>
+            <span className="text-meta text-muted-foreground">Isolated folder · recommended</span>
           </button>
 
           <button
@@ -761,33 +704,33 @@ export function StartTicketForm({
                 : 'border-border bg-card text-foreground hover:bg-muted/50'
             }`}
           >
-            <span className="inline-flex items-center gap-1.5 text-[13px] font-medium">
+            <span className="inline-flex items-center gap-1.5 text-ui font-medium">
               <Folder aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
               <span>Local branch</span>
             </span>
-            <span className="text-[12px] text-muted-foreground">Current repo folder</span>
+            <span className="text-meta text-muted-foreground">Current repo folder</span>
           </button>
         </div>
 
         {mode === 'localBranch' && (
-          <p className="flex items-center gap-1.5 text-[12px] text-warning">
+          <p className="flex items-center gap-1.5 text-meta text-warning">
             <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
             <span>Writes directly in your current repo folder.</span>
           </p>
         )}
       </fieldset>
 
-      {/* 2. Compact Branch selector: Base branch (or Existing local branch) + Branch name + Use existing branch */}
+      {/* 2. Branch: Base branch (or Existing local branch) + Branch name + Use existing branch */}
       <div aria-label="Branch options" className="flex flex-col gap-2.5 rounded-card border border-border bg-surface p-3">
         {reuse ? (
-          <label className="flex flex-col gap-1 text-[12px] font-medium text-muted-foreground">
+          <label className="flex flex-col gap-1 text-meta font-medium text-muted-foreground">
             <span>Existing local branch</span>
             <select
               aria-label="Existing local branch"
               value={localBranchNames.includes(displayedBranch) ? displayedBranch : ''}
               disabled={busy}
               onChange={(e) => handleLocalBranchSelect(e.target.value)}
-              className={`${FIELD_INPUT_CLASS} h-8 w-full font-mono text-[12px]`}
+              className={`${FIELD_INPUT_CLASS} h-8 w-full font-mono text-code`}
             >
               <option value="">Choose a local branch…</option>
               {localBranchNames.map((name) => (
@@ -815,18 +758,18 @@ export function StartTicketForm({
 
         <div className="flex flex-col gap-1">
           <div className="flex items-center justify-between gap-2">
-            <label htmlFor={`start-${ticketId}-branch`} className="inline-flex items-center gap-1.5 text-[12px] font-medium text-muted-foreground">
+            <label htmlFor={`start-${ticketId}-branch`} className="inline-flex items-center gap-1.5 text-meta font-medium text-muted-foreground">
               <GitBranch aria-hidden="true" className="size-3.5 shrink-0" />
               <span>Branch name</span>
             </label>
-            <div className="flex items-center gap-2 text-[12px]">
+            <div className="flex items-center gap-2 text-meta">
               {preview?.branchExists && <span className="rounded-pill bg-muted px-2 py-0.5 text-muted-foreground">exists</span>}
               {!preview && !previewError && <span className="text-muted-foreground">Checking…</span>}
               {branchEdited && recommendedBranch && branchName !== recommendedBranch && (
                 <button
                   type="button"
                   onClick={resetBranchToRecommended}
-                  className="inline-flex cursor-pointer items-center gap-1 text-[12px] text-link hover:underline"
+                  className="inline-flex cursor-pointer items-center gap-1 text-meta text-link hover:underline"
                 >
                   <RotateCcw aria-hidden="true" className="size-3" />
                   <span>Recommended</span>
@@ -846,11 +789,11 @@ export function StartTicketForm({
               setBranchName(e.target.value)
               setBranchEdited(true)
             }}
-            className={`${FIELD_INPUT_CLASS} h-8 font-mono text-[12px]`}
+            className={`${FIELD_INPUT_CLASS} h-8 font-mono text-code`}
           />
         </div>
 
-        <label className="flex cursor-pointer items-center gap-2 text-[12.5px] text-foreground">
+        <label className="flex cursor-pointer items-center gap-2 text-meta text-foreground">
           <input
             type="checkbox"
             checked={reuse}
@@ -872,9 +815,9 @@ export function StartTicketForm({
         }}
       >
         <div className="flex flex-col gap-3">
-          {renderAgentControls(false)}
+          {agentControls}
           {showTerminalToggle && (
-            <label className="flex cursor-pointer items-start gap-2 border-t border-border/60 pt-2 text-[12.5px]">
+            <label className="flex cursor-pointer items-start gap-2 border-t border-border/60 pt-2 text-meta">
               <input
                 type="checkbox"
                 checked={openTerminal && canOpenInteractiveTerminal}
@@ -892,7 +835,7 @@ export function StartTicketForm({
       </Disclosure>
 
       {problems.length > 0 && (
-        <ul role="alert" className="flex flex-col gap-1.5 text-[12px] text-warning">
+        <ul role="alert" className="flex flex-col gap-1.5 text-meta text-warning">
           {problems.map((p) => (
             <li key={p} className="flex flex-wrap items-center gap-2">
               <span className="flex min-w-0 flex-1 items-start gap-1.5">
@@ -900,7 +843,7 @@ export function StartTicketForm({
                 <span>{p}</span>
               </span>
               {needsWorktreeEscapeHatch(p) && (
-                <Button variant="secondary" disabled={busy} onClick={switchToWorktree} className="h-7 shrink-0 px-2.5 text-[12px]">
+                <Button variant="secondary" disabled={busy} onClick={switchToWorktree} className="h-7 shrink-0 px-2.5 text-meta">
                   Use a worktree instead
                 </Button>
               )}
@@ -917,230 +860,7 @@ export function StartTicketForm({
         )}
         <Button variant="primary" type="submit" disabled={busy || !code || !preview || fetching || problems.length > 0}>
           {busy ? <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" /> : <Play aria-hidden="true" className="size-4" />}
-          {compactSubmitLabel}
-        </Button>
-      </div>
-    </form>
-  )
-
-  const formContent = compact ? compactFormContent : (
-    <form onSubmit={submit} aria-label="Start ticket" className="flex flex-col gap-3.5 text-[13px]">
-      {startError && (
-        <div role="alert" className="flex flex-wrap items-center gap-2 text-[12.5px] text-danger">
-          <p className="flex min-w-0 flex-1 items-start gap-1.5">
-            <XCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-            <span>
-              <InlineCodeText text={startError} />
-            </span>
-          </p>
-          {needsWorktreeEscapeHatch(startError) && (
-            <Button variant="secondary" disabled={busy} onClick={switchToWorktree} className="h-7 shrink-0 px-2.5 text-[12px]">
-              Use a worktree instead
-            </Button>
-          )}
-        </div>
-      )}
-      <p className="text-muted-foreground">Choose the agent, workspace, and branch. Nothing is committed or pushed until you click.</p>
-
-      <fieldset className="flex flex-col gap-2">
-        <legend className="mb-1 text-[13px] font-semibold text-muted-foreground">Agents</legend>
-        {renderAgentControls(true)}
-      </fieldset>
-
-      <fieldset className="flex flex-col gap-2">
-        <legend className="mb-1 text-[13px] font-semibold text-muted-foreground">Workspace</legend>
-        <div className="grid gap-2 sm:grid-cols-2">
-          <label
-            className={`flex cursor-pointer items-start gap-2.5 rounded-card border p-2.5 transition-colors duration-150 ${
-              mode === 'worktree' ? 'border-primary bg-surface' : 'border-border bg-card hover:bg-muted/50'
-            }`}
-          >
-            <input
-              type="radio"
-              name="mode"
-              checked={mode === 'worktree'}
-              onChange={() => handleModeChange('worktree')}
-              className="mt-1 shrink-0"
-            />
-            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="text-[13px] font-medium text-foreground">
-                Create new worktree <span className="text-[12px] font-normal text-muted-foreground">(recommended)</span>
-              </span>
-              <span className="break-all font-mono text-[12px] text-muted-foreground" title={worktreeHint}>
-                {worktreeHint}
-              </span>
-            </span>
-          </label>
-
-          <label
-            className={`flex cursor-pointer items-start gap-2.5 rounded-card border p-2.5 transition-colors duration-150 ${
-              mode === 'localBranch' ? 'border-primary bg-surface' : 'border-border bg-card hover:bg-muted/50'
-            }`}
-          >
-            <input
-              type="radio"
-              name="mode"
-              checked={mode === 'localBranch'}
-              onChange={() => handleModeChange('localBranch')}
-              className="mt-1 shrink-0"
-            />
-            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="text-[13px] font-medium text-foreground">Use current folder</span>
-              <span className="break-all font-mono text-[12px] text-muted-foreground" title={currentFolderHint}>
-                {currentFolderHint}
-              </span>
-            </span>
-          </label>
-        </div>
-
-        {mode === 'localBranch' && (
-          <p className="flex items-center gap-1.5 text-[12px] text-warning">
-            <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
-            <span>The agent writes directly into your working folder.</span>
-          </p>
-        )}
-      </fieldset>
-
-      <div aria-label="Branch preview" className="flex flex-col gap-2 rounded-card border border-border bg-surface p-3">
-        <div className="flex items-center justify-between gap-2">
-          <label htmlFor={`start-${ticketId}-branch`} className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-foreground">
-            <GitBranch aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-            <span>Branch name</span>
-          </label>
-          <div className="flex items-center gap-2 text-[12px]">
-            {preview?.branchExists && <span className="rounded-pill bg-muted px-2 py-0.5 text-muted-foreground">exists</span>}
-            {!preview && !previewError && <span className="text-muted-foreground">Checking workspace…</span>}
-            {branchEdited && recommendedBranch && branchName !== recommendedBranch && (
-              <button
-                type="button"
-                onClick={resetBranchToRecommended}
-                className="inline-flex cursor-pointer items-center gap-1 text-[12px] text-link hover:underline"
-              >
-                <RotateCcw aria-hidden="true" className="size-3" />
-                <span>Recommended</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        <input
-          id={`start-${ticketId}-branch`}
-          type="text"
-          value={displayedBranch}
-          disabled={busy}
-          placeholder={recommendedBranch || 'Recommended Title-Case branch name'}
-          onChange={(e) => {
-            setPreview(null)
-            setBranchName(e.target.value)
-            setBranchEdited(true)
-          }}
-          className={`${FIELD_INPUT_CLASS} font-mono text-[12.5px]`}
-        />
-
-        <label className="flex cursor-pointer items-center gap-2 text-[12.5px] text-foreground">
-          <input
-            type="checkbox"
-            checked={reuse}
-            disabled={busy}
-            onChange={(e) => handleReuseChange(e.target.checked)}
-          />
-          <span>Reuse existing branch (code on current branch)</span>
-        </label>
-
-        {reuse && (
-          <label className="flex items-center justify-between gap-2 text-[12px] text-muted-foreground">
-            <span className="shrink-0">Existing local branch</span>
-            <select
-              aria-label="Existing local branch"
-              value={localBranchNames.includes(displayedBranch) ? displayedBranch : ''}
-              disabled={busy}
-              onChange={(e) => handleLocalBranchSelect(e.target.value)}
-              className={`${FIELD_INPUT_CLASS} h-8 min-w-0 flex-1 font-mono text-[12px]`}
-            >
-              <option value="">Choose a local branch…</option>
-              {localBranchNames.map((name) => (
-                <option key={name} value={name}>
-                  {name === currentRepoBranch ? `${name} (current)` : name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-      </div>
-
-      <Disclosure title="Workspace options" summary={workspaceSummary}>
-        <div className="flex flex-col gap-3">
-          {reuse ? (
-            <p className="rounded-card border border-border bg-surface px-3 py-2 text-[12.5px] text-muted-foreground">
-              Uses the branch as it is
-            </p>
-          ) : (
-            <BaseBranchCombobox
-              id={`start-${ticketId}-base`}
-              label="Base branch"
-              value={displayedBaseBranch}
-              recommendedBase={recommendedBase}
-              branches={branches}
-              disabled={busy}
-              fetching={fetching}
-              error={branchError}
-              onChange={handleBaseBranchChange}
-              onFetch={fetchBranches}
-            />
-          )}
-        </div>
-      </Disclosure>
-
-      {showTerminalToggle && (
-        <label className="flex cursor-pointer items-start gap-2 rounded-card border border-border bg-surface px-3 py-2 text-[12.5px]">
-          <input
-            type="checkbox"
-            checked={openTerminal && canOpenInteractiveTerminal}
-            disabled={busy || !canOpenInteractiveTerminal}
-            onChange={(e) => setOpenTerminal(e.target.checked)}
-            className="mt-0.5 shrink-0"
-          />
-          <span className="flex flex-col gap-0.5">
-            <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-              <Terminal aria-hidden="true" className="size-3.5 text-primary" />
-              <span>Open live interactive terminal</span>
-            </span>
-            <span className="text-[12px] text-muted-foreground">
-              {canOpenInteractiveTerminal
-                ? 'Starts the workspace and opens the interactive CLI live in the bottom dock.'
-                : 'Interactive terminals currently support Claude Code and Codex; automated workflow will run instead.'}
-            </span>
-          </span>
-        </label>
-      )}
-
-      {problems.length > 0 && (
-        <ul role="alert" className="flex flex-col gap-1.5 text-[12px] text-warning">
-          {problems.map((p) => (
-            <li key={p} className="flex flex-wrap items-center gap-2">
-              <span className="flex min-w-0 flex-1 items-start gap-1.5">
-                <AlertTriangle aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-                <span>{p}</span>
-              </span>
-              {needsWorktreeEscapeHatch(p) && (
-                <Button variant="secondary" disabled={busy} onClick={switchToWorktree} className="h-7 shrink-0 px-2.5 text-[12px]">
-                  Use a worktree instead
-                </Button>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-
-      <div className="flex items-center justify-end gap-2 pt-1">
-        {onCancel && (
-          <Button variant="ghost" disabled={busy} onClick={onCancel}>
-            Cancel
-          </Button>
-        )}
-        <Button variant="primary" type="submit" disabled={busy || !code || !preview || fetching || problems.length > 0}>
-          {busy ? <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" /> : <Play aria-hidden="true" className="size-4" />}
-          Start
+          {submitLabel}
         </Button>
       </div>
     </form>

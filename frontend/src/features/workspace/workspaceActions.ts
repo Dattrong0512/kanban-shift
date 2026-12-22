@@ -1,5 +1,5 @@
 export interface WorkspaceShortcutMeta {
-  id: 'toggleLeftSidebar' | 'toggleChanges' | 'toggleRightSidebar'
+  id: 'toggleLeftSidebar' | 'toggleMainPane' | 'toggleRightSidebar'
   label: string
   shortcut: string
 }
@@ -10,9 +10,9 @@ export const WORKSPACE_SHORTCUTS: Record<WorkspaceShortcutMeta['id'], WorkspaceS
     label: 'Workspaces sidebar',
     shortcut: 'Ctrl+Shift+B',
   },
-  toggleChanges: {
-    id: 'toggleChanges',
-    label: 'Code changes',
+  toggleMainPane: {
+    id: 'toggleMainPane',
+    label: 'Main pane',
     shortcut: 'Ctrl+Shift+C',
   },
   toggleRightSidebar: {

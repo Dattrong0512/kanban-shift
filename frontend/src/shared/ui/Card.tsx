@@ -62,8 +62,8 @@ export interface CardTitleProps extends HTMLAttributes<HTMLHeadingElement> {
 export function CardTitle({ as = 'h2', serif = false, className, children, ...rest }: CardTitleProps) {
   const Tag = as
   const typography = serif
-    ? 'font-serif text-[18px] font-medium leading-snug tracking-[-0.015em] text-foreground'
-    : 'text-[15px] font-semibold tracking-[-0.01em] text-foreground'
+    ? 'font-serif text-title font-medium leading-snug tracking-[-0.015em] text-foreground'
+    : 'text-body font-semibold tracking-[-0.01em] text-foreground'
   const classes = [typography, className].filter(Boolean).join(' ')
   return (
     <Tag {...rest} className={classes}>

@@ -22,7 +22,12 @@ public sealed record StartTicketSessionRequest(
     bool ConfirmFullAccess = false,
     string? Effort = null,
     string? ResumeCliSessionId = null,
-    string? ResumeTerminalId = null);
+    string? ResumeTerminalId = null,
+    bool ContinueConversation = false,
+    bool IncludeSummary = false);
+
+/// <summary>Why the user stopped a session; <c>switched_agent</c> marks a handover instead of a plain stop.</summary>
+public sealed record StopSessionRequest(string? Reason);
 
 public sealed record SendSessionMessageRequest(
     string Text,
@@ -86,6 +91,8 @@ public sealed class SessionsModule : IAppModule
                     ResumeCliSessionId = body.ResumeCliSessionId,
                     ResumeTerminalId = body.ResumeTerminalId,
                     InferProviderFromTerminal = body.Provider is null,
+                    ContinueConversation = body.ContinueConversation,
+                    IncludeSummary = body.IncludeSummary,
                 }, ct);
             }));
 
@@ -124,8 +131,15 @@ public sealed class SessionsModule : IAppModule
                 return Error(ex);
             }
         });
-        session.MapPost("/stop", (string sessionId, SessionManager sessions, CancellationToken ct) =>
-            Run(() => sessions.StopAsync(sessionId, ct)));
+        session.MapPost("/stop", async (string sessionId, HttpRequest request, SessionManager sessions, CancellationToken ct) =>
+        {
+            var body = request.HasJsonContentType() && request.ContentLength != 0
+                ? await request.ReadFromJsonAsync<StopSessionRequest>(ct).ConfigureAwait(false)
+                : null;
+            return await Run(() => body?.Reason == SessionManager.SwitchedAgentCode
+                ? sessions.EndAsync(sessionId, SessionStatus.Completed, SessionManager.SwitchedAgentCode, ct)
+                : sessions.StopAsync(sessionId, ct)).ConfigureAwait(false);
+        });
         session.MapPost("/run-next", (string sessionId, SessionManager sessions, CancellationToken ct) =>
             Run(() => sessions.RunNextAsync(sessionId, ct)));
         session.MapPost("/approvals/{requestId}", (string sessionId, string requestId, ResolveApprovalRequest body, SessionManager sessions,

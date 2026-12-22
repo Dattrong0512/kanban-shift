@@ -105,17 +105,17 @@ export function AgentItemRow({
   return (
     <article
       aria-label={`${entry.rule.name} (${scope.label})`}
-      className="flex flex-col gap-2.5 rounded-card border border-border bg-surface p-3.5 text-[13px]"
+      className="flex flex-col gap-2.5 rounded-card border border-border bg-surface p-3.5 text-ui"
     >
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[14px] font-semibold text-foreground">{entry.rule.name}</span>
+        <span className="text-ui font-semibold text-foreground">{entry.rule.name}</span>
         <Chip tone={scope.tone} icon={scope.icon}>
           {scope.label}
         </Chip>
         <Chip tone={status.tone} icon={status.icon}>
           {status.label}
         </Chip>
-        <span className="font-mono text-[12.5px] text-muted-foreground">v{entry.version}</span>
+        <span className="font-mono text-code text-muted-foreground">v{entry.version}</span>
         {overridesGlobalName && (
           <Chip tone="warning" icon={Layers}>
             overrides Global {overridesGlobalName}
@@ -134,7 +134,7 @@ export function AgentItemRow({
               {usageLabel}
             </Chip>
           )}
-          {usedByNames.length > 0 && <span className="text-[13px] text-muted-foreground">{usedByNames}</span>}
+          {usedByNames.length > 0 && <span className="text-ui text-muted-foreground">{usedByNames}</span>}
           {overriddenByNames.length > 0 && (
             <Chip tone="warning" icon={Layers}>
               {`Overridden in ${overriddenByNames}`}
@@ -143,15 +143,15 @@ export function AgentItemRow({
         </div>
       )}
 
-      <p className="text-[13px] text-muted-foreground">{appliesToSummary(entry)}</p>
+      <p className="text-ui text-muted-foreground">{appliesToSummary(entry)}</p>
 
-      {readOnlyNotice && <p className="text-[13px] text-muted-foreground">{readOnlyNotice}</p>}
+      {readOnlyNotice && <p className="text-ui text-muted-foreground">{readOnlyNotice}</p>}
 
       {entry.rule.sourceHash && (
-        <p className="break-all font-mono text-[12px] text-muted-foreground">Repository SHA-256 {entry.rule.sourceHash}</p>
+        <p className="break-all font-mono text-code text-muted-foreground">Repository SHA-256 {entry.rule.sourceHash}</p>
       )}
 
-      <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-input bg-muted p-2.5 font-mono text-[12.5px] text-foreground">
+      <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-input bg-muted p-2.5 font-mono text-code text-foreground">
         {entry.rule.body}
       </pre>
 

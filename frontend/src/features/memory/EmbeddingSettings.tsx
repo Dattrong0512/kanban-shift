@@ -47,7 +47,7 @@ export function EmbeddingSettings({ path, refresh }: { path: string; refresh: ()
 
   return (
     <details className="rounded-card border border-border bg-surface p-3.5">
-      <summary className="cursor-pointer text-[13px] font-semibold text-muted-foreground">Search settings</summary>
+      <summary className="cursor-pointer text-ui font-semibold text-muted-foreground">Search settings</summary>
       {profile && (
         <fieldset disabled={busy} className="mt-3 flex flex-col gap-2.5">
           <select
@@ -65,15 +65,15 @@ export function EmbeddingSettings({ path, refresh }: { path: string; refresh: ()
             <option value="openai">OpenAI-compatible endpoint</option>
           </select>
           {profile.provider === 'local' && (
-            <p className="text-[13px] text-muted-foreground">Downloads 531 MB on first use. Queries and memories stay on this computer.</p>
+            <p className="text-ui text-muted-foreground">Downloads 531 MB on first use. Queries and memories stay on this computer.</p>
           )}
           {profile.provider === 'openai' && (
             <>
-              <p className="flex items-start gap-1.5 text-[13px] text-warning">
+              <p className="flex items-start gap-1.5 text-ui text-warning">
                 <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
                 <span>This endpoint receives search text, ticket titles, descriptions and verified memories. Usage may incur charges.</span>
               </p>
-              <p className="text-[13px] text-muted-foreground">
+              <p className="text-ui text-muted-foreground">
                 For multilingual E5 or larger local transformers, point this loopback endpoint at local Ollama or LM Studio (for example{' '}
                 <code className="font-mono">http://127.0.0.1:11434/v1/embeddings</code>).
               </p>

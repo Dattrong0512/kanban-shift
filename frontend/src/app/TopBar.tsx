@@ -52,7 +52,7 @@ const ConnectionIndicator = memo(function ConnectionIndicator({ status }: { stat
         role="status"
         aria-label="Connection"
         title={text}
-        className="inline-flex h-8 items-center justify-center rounded-pill px-2 text-[13px] text-muted-foreground"
+        className="inline-flex h-8 items-center justify-center rounded-pill px-2 text-ui text-muted-foreground"
       >
         <span aria-hidden="true" className="size-2.5 rounded-full bg-success" />
         <span className="sr-only">{text}</span>
@@ -65,7 +65,7 @@ const ConnectionIndicator = memo(function ConnectionIndicator({ status }: { stat
       role="status"
       aria-label="Connection"
       title={text}
-      className="inline-flex h-8 items-center gap-1.5 rounded-pill border border-border bg-muted px-2.5 text-[13px] font-medium text-foreground"
+      className="inline-flex h-8 items-center gap-1.5 rounded-pill border border-border bg-muted px-2.5 text-ui font-medium text-foreground"
     >
       <WifiOff aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
       <span>{text}</span>
@@ -102,7 +102,7 @@ export const TopBar = memo(function TopBar({
         className="flex shrink-0 cursor-pointer items-center gap-3 rounded-pill focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
       >
         <img src="/favicon.svg" alt="" className="size-5 shrink-0" />
-        <span className="font-serif text-[17px] font-medium text-foreground">KanbanShift</span>
+        <span className="font-serif text-title font-medium text-foreground">KanbanShift</span>
       </button>
       <span className="text-muted-foreground" aria-hidden="true">
         /
@@ -123,7 +123,7 @@ export const TopBar = memo(function TopBar({
             onSelectProject?.(e.target.value)
           }
         }}
-        className="h-9 max-w-[240px] cursor-pointer rounded-full border border-input bg-card px-3.5 text-[13px] text-foreground shadow-card transition-colors duration-150 ease-out hover:bg-muted"
+        className="h-9 max-w-[240px] cursor-pointer rounded-full border border-input bg-card px-3.5 text-ui text-foreground shadow-card transition-colors duration-150 ease-out hover:bg-muted"
       >
         {projects.length === 0 && <option value="">No project selected</option>}
         {projects.map((p) => (
@@ -143,11 +143,11 @@ export const TopBar = memo(function TopBar({
           onClick={onOpenPalette}
           aria-label="Open command palette (Ctrl+K)"
           title="Search or run command (Ctrl+K)"
-          className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-full border border-input bg-card px-3 text-[13px] text-muted-foreground shadow-card transition-colors duration-150 ease-out hover:bg-muted hover:text-foreground"
+          className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-full border border-input bg-card px-3 text-ui text-muted-foreground shadow-card transition-colors duration-150 ease-out hover:bg-muted hover:text-foreground"
         >
           <Search aria-hidden="true" className="size-3.5 shrink-0" />
           <span className="hidden sm:inline">Search…</span>
-          <kbd className="rounded-pill border border-border bg-muted px-1.5 py-0.5 font-mono text-[12px] text-muted-foreground">Ctrl+K</kbd>
+          <kbd className="rounded-pill border border-border bg-muted px-1.5 py-0.5 font-mono text-code text-muted-foreground">Ctrl+K</kbd>
         </button>
         <ConnectionIndicator status={connection} />
         <UpdateButton variant="topbar" />

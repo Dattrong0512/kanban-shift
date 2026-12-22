@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.9.0
+
+- **You approve the plan.** A ticket stops after Plan Review until you approve the plan or request changes. Turn it off per project with **Require plan approval**.
+- **The plan has its own pane.** The ticket workspace has Plan, Changes, Terminal, and Ticket tabs, and opens the one the current step needs. Drag the pane borders to resize.
+- **Actions stay in view.** Permission requests, the running step with **Stop**, and every blocked step with its reason sit above the chat box.
+- **Switching agent asks first.** Going from Claude to Codex stops the current session and carries a summary over. Going back resumes the earlier conversation.
+- **Messages are never re-sent to another provider on their own.** On a usage limit the chat shows the reason and offers the switch.
+- **Chat fixes.** Changing agent or mode no longer fails with "already has an active agent session". Scope requests, step results, and errors stay in the chat after a reload.
+- **Answer Explain's questions** before moving to Plan.
+- **Larger, consistent text.** Six text sizes replace over 1,200 hard-coded ones.
+- **Git and setup fixes.** Actions that cannot work are hidden, nested repositories no longer count as changed files, and starting a ticket uses one dialog.
+
 ## 0.8.1
 
 - **Top-right Update & Restart (`TopBar`, `WorkspaceNavbar`, Command Palette):** added one-click self-update with verified GitHub Release `SHA256SUMS.txt` download, Windows Job Object breakaway handoff, and atomic executable replacement.

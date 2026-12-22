@@ -110,6 +110,16 @@ internal static class FakeCodex
                     break;
                 case "thread/start":
                 case "thread/resume":
+                    if (method == "thread/resume" && FakeIo.Setting("conversations") == "lost")
+                    {
+                        FakeIo.Send(new JsonObject
+                        {
+                            ["id"] = id,
+                            ["error"] = new JsonObject { ["code"] = -32600, ["message"] = "no rollout found for thread id " + p?["threadId"] },
+                        });
+                        break;
+                    }
+
                     _threadId = p?["threadId"]?.GetValue<string>() ?? Guid.NewGuid().ToString();
                     _developerInstructions = p?["developerInstructions"]?.GetValue<string>();
                     _approvalPolicy = p?["approvalPolicy"]?.GetValue<string>() ?? _approvalPolicy;
@@ -120,6 +130,8 @@ internal static class FakeCodex
                         ["approvalPolicy"] = _approvalPolicy,
                         ["approvalsReviewer"] = _approvalsReviewer,
                         ["sandbox"] = _sandbox,
+                        ["threadId"] = _threadId,
+                        ["developerInstructions"] = _developerInstructions,
                     });
                     Reply(id, new JsonObject
                     {

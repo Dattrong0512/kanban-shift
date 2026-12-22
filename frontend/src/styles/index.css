@@ -105,6 +105,20 @@
   --font-serif: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', 'Cascadia Mono', Consolas, ui-monospace, monospace;
 
+  /* The only text sizes in the app. `typeScale.test.ts` rejects hard-coded sizes. */
+  --text-meta: 13px;
+  --text-meta--line-height: 18px;
+  --text-ui: 14px;
+  --text-ui--line-height: 20px;
+  --text-body: 16px;
+  --text-body--line-height: 26px;
+  --text-title: 18px;
+  --text-title--line-height: 26px;
+  --text-heading: 22px;
+  --text-heading--line-height: 30px;
+  --text-code: 13.5px;
+  --text-code--line-height: 20px;
+
   --radius-control: 6px;
   --radius-card: 8px;
   --radius-input: 8px;
@@ -143,8 +157,8 @@
     background: var(--background);
     color: var(--foreground);
     font-family: var(--font-sans);
-    font-size: 14px;
-    line-height: 1.65;
+    font-size: var(--text-ui);
+    line-height: var(--text-ui--line-height);
     text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -168,7 +182,7 @@
   kbd,
   pre {
     font-family: var(--font-mono);
-    font-size: 12.5px;
+    font-size: var(--text-code);
   }
 
   *,

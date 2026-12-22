@@ -34,7 +34,7 @@ export function ProjectSettingsSplit({ children, editor }: { children: ReactNode
           variant="secondary"
           aria-expanded={jsonOpen}
           onClick={() => setJsonOpen((open) => !open)}
-          className="h-8 px-3 text-[13px]"
+          className="h-8 px-3 text-ui"
         >
           <Braces aria-hidden="true" className="size-3.5" />
           <span>{jsonOpen ? 'Hide JSON' : 'Edit JSON'}</span>
@@ -259,11 +259,11 @@ export function ProjectJsonEditor({
             </Button>
           </div>
         </div>
-        <p className="text-[13px] text-muted-foreground">{description}</p>
+        <p className="text-ui text-muted-foreground">{description}</p>
       </CardHeader>
 
       <div className="flex flex-col gap-3 p-4">
-        {hint && <p className="text-[13px] text-muted-foreground">{hint}</p>}
+        {hint && <p className="text-ui text-muted-foreground">{hint}</p>}
 
         <textarea
           aria-label={title}
@@ -277,25 +277,25 @@ export function ProjectJsonEditor({
             setApplyError(null)
             setStatusMessage(null)
           }}
-          className="min-h-[340px] w-full resize-y rounded-input border border-input bg-surface p-3 font-mono text-[12.5px] leading-relaxed text-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
+          className="min-h-[340px] w-full resize-y rounded-input border border-input bg-surface p-3 font-mono text-code leading-relaxed text-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
         />
 
         {!validation.ok && (
-          <p role="alert" className="flex items-start gap-1.5 text-[13px] text-danger">
+          <p role="alert" className="flex items-start gap-1.5 text-ui text-danger">
             <XCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
             <span>{validation.error}</span>
           </p>
         )}
 
         {validation.ok && applyError && (
-          <p ref={applyAlertRef} tabIndex={-1} role="alert" className="flex items-start gap-1.5 text-[13px] text-danger">
+          <p ref={applyAlertRef} tabIndex={-1} role="alert" className="flex items-start gap-1.5 text-ui text-danger">
             <XCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
             <span>{applyError}</span>
           </p>
         )}
 
         {statusMessage && (
-          <p role="status" className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
+          <p role="status" className="flex items-center gap-1.5 text-ui text-muted-foreground">
             <CheckCircle2 aria-hidden="true" className="size-4 shrink-0 text-success" />
             <span>{statusMessage}</span>
           </p>

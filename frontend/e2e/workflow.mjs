@@ -20,6 +20,7 @@ try {
   const button = (name) => page.getByRole('button', { name, exact: typeof name === 'string' })
   const tab = (name) => page.getByRole('tab', { name })
   const workspace = page.getByRole('dialog').filter({ has: button('Back to board') })
+  const workspaceTab = (name) => workspace.getByRole('tablist', { name: 'Ticket workspace' }).getByRole('tab', { name })
   const environmentRequests = []
   page.on('request', (request) => {
     if (request.url().includes('/api/onboarding')) {
@@ -35,7 +36,7 @@ try {
   await button('Import 1 to Backlog').click()
   await page.getByLabel('Import results').getByRole('button', { name: 'Open' }).click()
   await workspace.waitFor()
-  // Start opens the compact Worktree / Branch quick-start modal.
+  // Start opens the Worktree / Local branch dialog.
   await workspace.getByRole('button', { name: 'Start ticket', exact: true }).click()
   const setupDialog = page.getByRole('dialog', { name: /Start PROJ-2/ })
   const startForm = setupDialog.getByRole('form', { name: 'Start ticket' })
@@ -51,12 +52,12 @@ try {
   await startForm.getByRole('button', { name: 'Start Explain', exact: true }).click()
   await setupDialog.waitFor({ state: 'detached' })
   await workspace.waitFor()
-  const promotedTerminal = workspace.getByTestId('promoted-workspace-terminal')
-  await promotedTerminal.waitFor()
-  const terminalTab = promotedTerminal.locator('[data-terminal-tab]').first()
+  const ticketTerminal = workspace.getByTestId('workspace-terminal')
+  await ticketTerminal.waitFor()
+  const terminalTab = ticketTerminal.locator('[data-terminal-tab]').first()
   await terminalTab.waitFor()
   const id = await terminalTab.getAttribute('data-terminal-tab')
-  assert.ok(id, 'Expected promoted agent terminal id')
+  assert.ok(id, 'Expected ticket agent terminal id')
   const terminalUrl = origin + '/api/terminals/' + id
   const terminalTailUrl = terminalUrl + '?tailBytes=16384'
   const waitForTerminal = async (predicate, label, timeoutMs = 45000) => {
@@ -76,7 +77,7 @@ try {
     await waitForTerminal((snap) => snap.scrollback.includes(text), `output containing ${JSON.stringify(text)}`, timeoutMs)
   }
   await waitForOutput('FAKE_TERM_READY')
-  const input = promotedTerminal.locator('.xterm-helper-textarea')
+  const input = ticketTerminal.locator('.xterm-helper-textarea')
   await input.focus()
   await page.keyboard.type('PASTE_MODE')
   await page.keyboard.press('Enter')
@@ -111,26 +112,27 @@ try {
   // Open PROJ-1 (Backlog) workspace and verify strict per-ticket terminal isolation (zero PROJ-2 leakage, zero Activity/Logs).
   await page.locator('[data-card]').filter({ hasText: 'PROJ-1' }).first().click()
   await workspace.waitFor()
-  await workspace.getByRole('region', { name: 'Workspace changes' }).waitFor()
+  await workspace.getByRole('complementary', { name: 'Ticket panel' }).waitFor()
+  assert.equal(await workspaceTab('Ticket').getAttribute('aria-selected'), 'true', 'A Backlog ticket opens on its requirements')
+  await workspaceTab(/^Terminal/).click()
+  await ticketTerminal.waitFor()
   assert.equal(await workspace.getByRole('tab', { name: 'Activity' }).count(), 0)
   assert.equal(await workspace.getByRole('tab', { name: 'Logs' }).count(), 0)
   assert.equal(await workspace.locator(`[data-terminal-tab="${id}"]`).count(), 0, 'PROJ-1 workspace must not leak PROJ-2 terminals')
   await workspace.getByRole('button', { name: 'Back to board' }).click()
   await workspace.waitFor({ state: 'detached' })
 
-  // Clicking PROJ-2 opens the 4-zone workspace defaulting to Changes; expanding ⤢ restores the exact running PTY with bracketed paste preserved.
+  // The Terminal tab of PROJ-2 restores the exact running PTY with bracketed paste preserved.
   await button(/^PROJ-2 .*Explain/).click()
   await workspace.waitFor()
-  await workspace.getByRole('region', { name: 'Workspace changes' }).waitFor()
-  const rightSidebar = workspace.getByTestId('workspace-right-sidebar')
   await Promise.all([
     page.waitForResponse(
       (r) => r.url().startsWith(terminalUrl) && r.request().method() === 'GET' && r.status() === 200,
     ),
-    rightSidebar.getByRole('button', { name: 'Expand terminal to main pane' }).click(),
+    workspaceTab(/^Terminal/).click(),
   ])
-  await promotedTerminal.waitFor()
-  await promotedTerminal.locator(`[data-terminal-tab="${id}"]`).waitFor()
+  await ticketTerminal.waitFor()
+  await ticketTerminal.locator(`[data-terminal-tab="${id}"]`).waitFor()
   await page.waitForTimeout(200)
   await input.focus()
   await input.evaluate((element) => {
@@ -142,21 +144,19 @@ try {
   await waitForOutput('fifth')
   assert.ok(inputs.includes('\x1b[200~first\rsecond\rthird\rfourth\rfifth\x1b[201~'), 'Expected a single bracketed paste')
 
-  // Demoting to the Right Sidebar accordion and expanding back resizes the active PTY without dropping it.
-  const fullTerminalSize = await waitForTerminal(() => true, 'workspace promoted terminal size')
-  await promotedTerminal.getByRole('button', { name: 'Collapse terminal to sidebar' }).click()
+  // Reading another tab and dragging a pane border keep the PTY; it follows the new width.
+  await workspaceTab(/^Changes/).click()
   await workspace.getByRole('region', { name: 'Workspace changes' }).waitFor()
-  await workspace.getByTestId('sidebar-workspace-terminal').waitFor()
-  const sidebarSnapshot = await waitForTerminal(
-    (snap) => snap.terminal.cols !== fullTerminalSize.terminal.cols || snap.terminal.rows !== fullTerminalSize.terminal.rows,
-    'terminal resize when demoted to right sidebar',
-  )
-  await rightSidebar.getByRole('button', { name: 'Expand terminal to main pane' }).click()
-  await promotedTerminal.waitFor()
-  await waitForTerminal(
-    (snap) => snap.terminal.cols > sidebarSnapshot.terminal.cols || snap.terminal.rows > sidebarSnapshot.terminal.rows,
-    'terminal resize back to promoted main pane',
-  )
+  await workspaceTab(/^Terminal/).click()
+  await ticketTerminal.locator(`[data-terminal-tab="${id}"]`).waitFor()
+  const beforeDrag = await waitForTerminal(() => true, 'ticket terminal size')
+  const separator = workspace.getByRole('separator', { name: 'Resize files and Git' })
+  const separatorBox = await separator.boundingBox()
+  await page.mouse.move(separatorBox.x + separatorBox.width / 2, separatorBox.y + 200)
+  await page.mouse.down()
+  await page.mouse.move(separatorBox.x - 120, separatorBox.y + 200, { steps: 8 })
+  await page.mouse.up()
+  await waitForTerminal((snap) => snap.terminal.cols < beforeDrag.terminal.cols, 'terminal resize after dragging the sidebar')
 
   const originalViewport = page.viewportSize()
   const cdp = originalViewport ? null : await context.newCDPSession(page)
@@ -280,15 +280,20 @@ try {
     `(backend ${initialBackendSize.cols}x${initialBackendSize.rows} -> ${compactBackendSize.cols}x${compactBackendSize.rows} -> ${restoredBackendSize.cols}x${restoredBackendSize.rows}, events=${resizes.length})`,
   )
 
-  // Expand Right Sidebar Ticket accordion, verify Run Explain, hand back terminal lease (starts Explain),
-  // wait for Explain ready (D16 manual gate), then click Move to Plan.
-  await rightSidebar.getByRole('button', { name: /^Ticket/ }).click()
-  const panel = rightSidebar.getByRole('complementary', { name: 'Ticket panel' })
-  await panel.getByRole('button', { name: 'Run Explain' }).waitFor()
+  // Hand back the terminal lease (starts Explain), wait for Explain ready (D16 manual gate), then click Move to Plan.
+  await workspaceTab('Ticket').click()
+  const panel = workspace.getByRole('complementary', { name: 'Ticket panel' })
   await panel.getByRole('button', { name: 'Hand back to workflow' }).click()
   const explainReady = workspace.getByRole('region', { name: 'Explain ready' })
   await explainReady.waitFor({ timeout: 30000 })
   await explainReady.getByRole('button', { name: 'Move to Plan' }).click()
+
+  // The workflow stops after Plan Review: no code changes before the user approves the plan.
+  await workspace.getByRole('region', { name: 'Plan ready' }).getByRole('button', { name: 'Open Plan' }).click({ timeout: 60000 })
+  await workspace.getByRole('article', { name: 'Implementation plan' }).waitFor()
+  const waiting = await (await context.request.get(`${origin}/api/projects/${projectId}/workflows`)).json()
+  assert.deepEqual(waiting.filter((w) => w.reason === 'approveImplementation').map((w) => [w.column, w.substate]), [['planReview', 'awaitingUser']])
+  await workspace.getByRole('group', { name: 'Plan decision' }).getByRole('button', { name: 'Approve' }).click()
 
   // Wait for ticket workflow to reach Done.
   await workspace.getByRole('button', { name: 'Back to board' }).click()
@@ -297,12 +302,9 @@ try {
   await page.locator('[data-column="done"] [data-card]').filter({ hasText: 'PROJ-2' }).click()
   await workspace.waitFor()
 
-  // Center-Right defaults to MultiFileDiffFeed (Changes) paired with RightSidebar FileTree & Git delivery card.
+  // A finished ticket opens on Changes, paired with the file tree and Git card.
   const doneSidebar = workspace.getByTestId('workspace-right-sidebar')
   const changes = workspace.getByRole('region', { name: 'Workspace changes' })
-  if (!(await changes.isVisible())) {
-    await workspace.getByRole('button', { name: 'Toggle changes pane' }).click()
-  }
   await changes.waitFor()
   const fileTree = doneSidebar.getByRole('tree', { name: 'Changed files' })
   await fileTree.getByRole('button', { name: /login\.txt/ }).click()
@@ -321,15 +323,12 @@ try {
   assert.equal((await committed).status(), 200)
   await gitCard.getByRole('status').filter({ hasText: /^Committed [a-f0-9]{7}/ }).waitFor()
 
-  // Verify zero Activity/Logs leakage and Advanced -> Jira watcher inside RightSidebar Ticket accordion.
+  // Verify zero Activity/Logs leakage and Advanced -> Jira watcher in the Ticket tab.
   assert.equal(await workspace.getByRole('tab', { name: 'Activity' }).count(), 0)
   assert.equal(await workspace.getByRole('tab', { name: 'Logs' }).count(), 0)
 
-  const doneTicketBtn = doneSidebar.getByRole('button', { name: /^Ticket/ })
-  if ((await doneTicketBtn.getAttribute('aria-expanded')) !== 'true') {
-    await doneTicketBtn.click()
-  }
-  const donePanel = doneSidebar.getByRole('complementary', { name: 'Ticket panel' })
+  await workspaceTab('Ticket').click()
+  const donePanel = workspace.getByRole('complementary', { name: 'Ticket panel' })
   await donePanel.getByRole('button', { name: 'Advanced' }).click()
   await donePanel.getByText(/Jira watcher · disabled/).click()
   await donePanel.getByLabel('Watch mode').selectOption('notify')

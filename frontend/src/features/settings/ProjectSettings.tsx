@@ -7,6 +7,7 @@ import { MemoryCard } from './ProjectMemoryCard'
 import { AgentOverviewSlot } from './agent/AgentOverviewSlot'
 import { AgentTabPanel, AgentTabs } from './agent/AgentTabs'
 import { ExportConfigDialog } from './agent/ExportConfigDialog'
+import { PlanApprovalCard } from './agent/PlanApprovalCard'
 import { HooksTab } from './agent/HooksTab'
 import { SkillsTab } from './agent/SkillsTab'
 import { ToolsPermissionsTab } from './agent/ToolsPermissionsTab'
@@ -45,8 +46,8 @@ export function ProjectSettings({ project, section, realtime = null, onSectionCh
     return (
       <Card as="section" aria-label="No project selected" padding="md">
         <div className="flex flex-col items-start gap-3 py-2">
-          <h2 className="font-serif text-[24px] font-medium leading-tight text-foreground">No project selected</h2>
-          <p className="text-[14px] text-muted-foreground">
+          <h2 className="font-serif text-heading font-medium leading-tight text-foreground">No project selected</h2>
+          <p className="text-ui text-muted-foreground">
             Add or select a local Git repository to configure AI agent skills, hooks, tools, verification, and memory.
           </p>
           {onAddProject && (
@@ -74,7 +75,7 @@ export function ProjectSettings({ project, section, realtime = null, onSectionCh
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-ui text-muted-foreground">
         <div className="flex flex-wrap items-center gap-2">
           <span>Active project</span>
           <Chip icon={FolderGit2}>{project.name}</Chip>
@@ -89,7 +90,10 @@ export function ProjectSettings({ project, section, realtime = null, onSectionCh
 
       <AgentTabPanel tabId={activeTab}>
         {activeTab === 'overview' && (
-          <AgentOverviewSlot key={project.id} projectId={project.id} projectName={project.name} onSelectTab={handleSelectTab} />
+          <div className="flex flex-col gap-4">
+            <PlanApprovalCard key={project.id} projectId={project.id} />
+            <AgentOverviewSlot key={project.id} projectId={project.id} projectName={project.name} onSelectTab={handleSelectTab} />
+          </div>
         )}
         {activeTab === 'skills' && <SkillsTab key={project.id} projectId={project.id} externalRefreshKey={exportRefreshKey} />}
         {activeTab === 'hooks' && <HooksTab key={project.id} projectId={project.id} externalRefreshKey={exportRefreshKey} />}

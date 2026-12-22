@@ -177,7 +177,7 @@ describe('JiraConnectPanel', () => {
 
     render(<JiraConnectPanel />)
 
-    expect(screen.getByRole('heading', { name: 'Atlassian connection' })).toHaveClass('font-serif', 'text-[18px]', 'font-medium')
+    expect(screen.getByRole('heading', { name: 'Atlassian connection' })).toHaveClass('font-serif', 'text-title', 'font-medium')
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('Reconnect required')
     expect(alert).toHaveTextContent('Atlassian rejected the API token.')

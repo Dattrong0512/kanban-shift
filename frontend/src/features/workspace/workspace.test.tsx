@@ -12,6 +12,10 @@ import {
   promoteTerminal,
   resetWorkspaceLayoutForTests,
   RightSidebarGitCard,
+  setRightMainMode,
+  setRightSidebarWidth,
+  syncTicketStep,
+  WORKSPACE_LAYOUT_STORAGE_KEY,
   WorkspaceLeftSidebar,
   WorkspaceNavbar,
   WorkspaceRightSidebar,
@@ -159,27 +163,56 @@ describe('4-Zone Workspace modules', () => {
     vi.restoreAllMocks()
   })
 
-  it('defaults rightMainMode to changes ALWAYS, collapses left sidebar on <= 1600px, and sets expected right accordion defaults', () => {
+  it('opens the tab that fits the step, keeps the tab the user picked until the step group changes, and never takes a terminal away', () => {
+    const tab = () => getWorkspaceLayoutState().byTicket['t1']?.rightMainMode
+    syncTicketStep('t1', 'explain')
+    expect(tab()).toBe('ticket')
+    syncTicketStep('t1', 'plan')
+    expect(tab()).toBe('plan')
+
+    setRightMainMode('t1', 'ticket')
+    syncTicketStep('t1', 'planReview')
+    expect(tab()).toBe('ticket')
+    syncTicketStep('t1', 'implement')
+    expect(tab()).toBe('changes')
+
+    promoteTerminal('t1')
+    syncTicketStep('t1', 'plan')
+    expect(tab()).toBe('terminal')
+
+    setRightMainMode('t1', null)
+    syncTicketStep('t1', 'implement')
+    expect(tab()).toBeNull()
+  })
+
+  it('keeps the saved widths and moves the v1 layout over', () => {
     const state = getWorkspaceLayoutState()
     expect(state.leftSidebarOpen).toBe(false)
     expect(state.rightSidebarOpen).toBe(true)
     expect(state.chatSplitPercent).toBe(50)
-    expect(state.rightSectionsExpanded).toEqual({
-      changes: true,
-      git: true,
-      terminal: false,
-      ticket: false,
-    })
+    expect(state.rightSidebarWidth).toBe(300)
+    expect(state.rightSectionsExpanded).toEqual({ files: true, git: true })
 
-    // Per-ticket layout defaults to 'changes' even for brand-new tickets with 0 changes.
-    promoteTerminal('t-other')
-    expect(getWorkspaceLayoutState().byTicket['t-other']?.rightMainMode).toBe('terminal')
-    expect(getWorkspaceLayoutState().byTicket['t-new']).toBeUndefined()
+    setRightSidebarWidth(900)
+    expect(getWorkspaceLayoutState().rightSidebarWidth).toBe(480)
+    setRightSidebarWidth(100)
+    expect(getWorkspaceLayoutState().rightSidebarWidth).toBe(240)
+    expect(JSON.parse(localStorage.getItem(WORKSPACE_LAYOUT_STORAGE_KEY)!)).toMatchObject({ rightSidebarWidth: 240 })
 
-    // On > 1600px viewports, left sidebar defaults open.
+    // On > 1600px viewports, the left sidebar opens by default.
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1720 })
     resetWorkspaceLayoutForTests()
     expect(getWorkspaceLayoutState().leftSidebarOpen).toBe(true)
+  })
+
+  it('reads the v1 layout once there is no v2 layout', async () => {
+    localStorage.setItem(
+      'kanbanshift.workspaceLayout.v1',
+      JSON.stringify({ chatSplitPercent: 40, rightSectionsExpanded: { changes: false, git: true, terminal: true, ticket: true } }),
+    )
+    vi.resetModules()
+    const fresh = await import('./workspaceLayoutStore')
+    expect(fresh.getWorkspaceLayoutState()).toMatchObject({ chatSplitPercent: 40, rightSectionsExpanded: { files: false, git: true } })
   })
 
   it('renders WorkspaceNavbar with theme toggle, contextual diff controls (including Wrap toggle) only in changes mode, single-line title, 4 pane toggles, and overflow actions', () => {
@@ -205,10 +238,9 @@ describe('4-Zone Workspace modules', () => {
         diffViewMode="split"
         wrapDiffLines
         allDiffsCollapsed={false}
-        diffStats={{ filesChanged: 0, linesAdded: 0, linesRemoved: 0 }}
         onToggleLeftSidebar={vi.fn()}
         onToggleChat={vi.fn()}
-        onToggleChanges={vi.fn()}
+        onToggleMainPane={vi.fn()}
         onToggleRightSidebar={vi.fn()}
         onDiffViewModeChange={onDiffViewModeChange}
         onToggleWrapDiffLines={onToggleWrapDiffLines}
@@ -260,10 +292,9 @@ describe('4-Zone Workspace modules', () => {
         rightMainMode="terminal"
         diffViewMode="split"
         allDiffsCollapsed={false}
-        diffStats={{ filesChanged: 0, linesAdded: 0, linesRemoved: 0 }}
         onToggleLeftSidebar={vi.fn()}
         onToggleChat={vi.fn()}
-        onToggleChanges={vi.fn()}
+        onToggleMainPane={vi.fn()}
         onToggleRightSidebar={vi.fn()}
         onDiffViewModeChange={onDiffViewModeChange}
         onToggleCollapseAllDiffs={onToggleCollapseAllDiffs}
@@ -362,7 +393,7 @@ describe('4-Zone Workspace modules', () => {
     expect(unsubscribeCalls).toEqual([])
   })
 
-  it('renders WorkspaceRightSidebar with Changes & Git expanded, Terminal & Ticket collapsed, and Git Repo + Working Branch cards', () => {
+  it('renders WorkspaceRightSidebar with Files, Git, and a resize handle', () => {
     vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(json({}))))
 
     render(
@@ -373,31 +404,22 @@ describe('4-Zone Workspace modules', () => {
         realtime={null}
         diffStats={{ filesChanged: 0, linesAdded: 0, linesRemoved: 0 }}
         selectedFilePath={null}
-        expandedSections={{ changes: true, git: true, terminal: false, ticket: false }}
-        terminalPromoted={false}
-        launchingShell={false}
-        shellError={null}
+        expandedSections={{ files: true, git: true }}
+        width={300}
+        onWidthChange={vi.fn()}
         onToggleSection={vi.fn()}
         onSelectFile={vi.fn()}
-        onLaunchShell={vi.fn()}
-        onOpenAgentCli={vi.fn()}
-        onPromoteTerminal={vi.fn()}
-        onDemoteTerminal={vi.fn()}
-        ticketInfoPanel={<div data-testid="ticket-info-body">Ticket details</div>}
       />,
     )
 
-    expect(screen.getByRole('button', { name: /^Changes/ })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: /^Files/ })).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByRole('button', { name: /^Git/ })).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByRole('button', { name: /^Terminal/ })).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.getByRole('button', { name: /^Ticket/ })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('separator', { name: 'Resize files and Git' })).toHaveAttribute('aria-valuenow', '300')
 
     // Two distinct white Git cards render inside the Git accordion.
     expect(screen.getByTestId('right-sidebar-git-repo-card')).toHaveTextContent('kanban-shift')
     expect(screen.getByTestId('right-sidebar-working-branch-card')).toHaveTextContent('Working Branch')
 
-    // Ticket details stay unmounted while collapsed; ZERO Activity or Logs tabs exist.
-    expect(screen.queryByTestId('ticket-info-body')).not.toBeInTheDocument()
     expect(screen.queryByRole('tab', { name: 'Activity' })).not.toBeInTheDocument()
     expect(screen.queryByRole('tab', { name: 'Logs' })).not.toBeInTheDocument()
   })
@@ -509,16 +531,11 @@ describe('4-Zone Workspace modules', () => {
         realtime={null}
         diffStats={{ filesChanged: 1, linesAdded: 2, linesRemoved: 0 }}
         selectedFilePath={null}
-        expandedSections={{ changes: true, git: true, terminal: false, ticket: false }}
-        terminalPromoted={false}
-        launchingShell={false}
-        shellError={null}
+        expandedSections={{ files: true, git: true }}
+        width={300}
+        onWidthChange={vi.fn()}
         onToggleSection={vi.fn()}
         onSelectFile={vi.fn()}
-        onLaunchShell={vi.fn()}
-        onOpenAgentCli={vi.fn()}
-        onPromoteTerminal={vi.fn()}
-        onDemoteTerminal={vi.fn()}
       />,
     )
 
@@ -554,16 +571,11 @@ describe('4-Zone Workspace modules', () => {
         realtime={null}
         diffStats={{ filesChanged: 1, linesAdded: 2, linesRemoved: 0 }}
         selectedFilePath={null}
-        expandedSections={{ changes: true, git: true, terminal: false, ticket: false }}
-        terminalPromoted={false}
-        launchingShell={false}
-        shellError={null}
+        expandedSections={{ files: true, git: true }}
+        width={300}
+        onWidthChange={vi.fn()}
         onToggleSection={vi.fn()}
         onSelectFile={vi.fn()}
-        onLaunchShell={vi.fn()}
-        onOpenAgentCli={vi.fn()}
-        onPromoteTerminal={vi.fn()}
-        onDemoteTerminal={vi.fn()}
       />,
     )
 
@@ -578,14 +590,13 @@ describe('4-Zone Workspace modules', () => {
         projectId="p1"
         ticketId="t1"
         realtime={null}
-        promoted
         canLaunchShell
         onLaunchShell={vi.fn()}
         onOpenAgentCli={vi.fn()}
       />,
     )
 
-    const panel = screen.getByTestId('promoted-workspace-terminal')
+    const panel = screen.getByTestId('workspace-terminal')
     expect(panel.className).toContain('bg-surface')
     expect(panel.className).not.toContain('bg-card')
   })
@@ -673,82 +684,7 @@ describe('4-Zone Workspace modules', () => {
     expect(warningBox).toHaveTextContent('Could not verify outgoing commits for secrets')
   })
 
-  it('promotes terminal to full Center-Right on Terminal header or + click, gives docked panel generous sizing, and renders IconRail without pending memory badge', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn((input: string | URL | Request) => {
-        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-
-        if (url.includes('/workflows')) {
-          return Promise.resolve(
-            json([
-              {
-                ticketId: 't-prom',
-                column: 'implement',
-                substate: 'idle',
-                reason: null,
-                revision: 1,
-                branch: 'DSDR-2472-term',
-                codeProvider: 'claudeCode',
-                lastTest: null,
-                lastCodeReview: null,
-                updatedAt: 1000,
-              },
-            ]),
-          )
-        }
-
-        return Promise.resolve(json({}))
-      }),
-    )
-
-    refreshWorkflowCards('p-prom')
-
-    const onPromoteTerminal = vi.fn()
-    const onLaunchShell = vi.fn()
-    const onToggleSection = vi.fn()
-
-    render(
-      <WorkspaceRightSidebar
-        projectId="p-prom"
-        projectName="kanban-shift"
-        ticketId="t-prom"
-        realtime={null}
-        diffStats={{ filesChanged: 0, linesAdded: 0, linesRemoved: 0 }}
-        selectedFilePath={null}
-        expandedSections={{ changes: false, git: false, terminal: true, ticket: false }}
-        terminalPromoted={false}
-        launchingShell={false}
-        shellError={null}
-        onToggleSection={onToggleSection}
-        onSelectFile={vi.fn()}
-        onLaunchShell={onLaunchShell}
-        onOpenAgentCli={vi.fn()}
-        onPromoteTerminal={onPromoteTerminal}
-        onDemoteTerminal={vi.fn()}
-      />,
-    )
-
-    // Docked sidebar terminal has generous minimum height and full width, plus "Open full terminal" action.
-    const dockedPanel = screen.getByTestId('sidebar-workspace-terminal')
-    expect(dockedPanel.className).toContain('h-[360px]')
-    expect(dockedPanel.className).toContain('min-h-[280px]')
-    expect(dockedPanel.className).toContain('min-w-0')
-    expect(dockedPanel.className).toContain('w-full')
-
-    // One click on Terminal header promotes cleanly instead of trapping inside sidebar.
-    fireEvent.click(screen.getByRole('button', { name: /^Terminal/ }))
-    expect(onPromoteTerminal).toHaveBeenCalledTimes(1)
-    expect(onToggleSection).not.toHaveBeenCalled()
-
-    // Clicking '+' promotes and launches shell.
-    const addShellBtn = screen.getByRole('button', { name: 'New workspace shell' })
-    await waitFor(() => expect(addShellBtn).toBeEnabled())
-    fireEvent.click(addShellBtn)
-    expect(onPromoteTerminal).toHaveBeenCalledTimes(2)
-    expect(onLaunchShell).toHaveBeenCalledTimes(1)
-
-    // IconRail never renders pending review badge on Memory icon.
+  it('never shows a pending review badge on the Memory icon', () => {
     render(<IconRail view="board" projectId="p-prom" memoryPendingCount={5} onSelectView={vi.fn()} />)
     expect(screen.queryByTestId('memory-pending-badge')).not.toBeInTheDocument()
   })
@@ -1021,5 +957,73 @@ describe('4-Zone Workspace modules', () => {
     fireEvent.click(within(cleanupBox).getByRole('button', { name: 'Confirm' }))
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Cleaned up (worktree removed, deleted DSDR-2475-git)'))
     expect(cleanupBodies).toEqual([{ deleteBranch: true }])
+  })
+
+  it.each([
+    { name: 'the base branch itself', branch: 'main', workspaceMode: 'localBranch', merge: false, cleanUp: false },
+    { name: 'another local branch', branch: 'feature/login', workspaceMode: 'localBranch', merge: true, cleanUp: false },
+    { name: 'a worktree', branch: 'PROJ-7-Login', workspaceMode: 'worktree', merge: true, cleanUp: true },
+  ])('offers only the Git actions that can work on $name', async ({ branch, workspaceMode, merge, cleanUp }) => {
+    const projectId = `p-actions-${branch}`
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+
+        if (url.includes('/workflows')) {
+          return Promise.resolve(
+            json([
+              {
+                ticketId: 't-actions',
+                column: 'done',
+                substate: 'idle',
+                reason: null,
+                revision: 1,
+                branch,
+                workspaceMode,
+                codeProvider: 'claudeCode',
+                lastTest: null,
+                lastCodeReview: null,
+                updatedAt: 1000,
+              },
+            ]),
+          )
+        }
+
+        if (url.includes('/git/branches')) {
+          return Promise.resolve(json({ current: 'main', defaultBase: 'main', local: [{ name: 'main', isCurrent: true }], remote: [] }))
+        }
+
+        if (url.includes('/git/status')) {
+          return Promise.resolve(
+            json({
+              branch,
+              detached: false,
+              headSha: 'a1b2c3d4',
+              upstream: null,
+              ahead: 0,
+              behind: 0,
+              hasCommits: true,
+              hasRemote: true,
+              files: [],
+              lastFetchedAt: null,
+              hasTrackedChanges: false,
+              isClean: true,
+            }),
+          )
+        }
+
+        return Promise.resolve(json({}))
+      }),
+    )
+
+    refreshWorkflowCards(projectId)
+    render(<RightSidebarGitCard projectId={projectId} projectName="shop" ticketId="t-actions" realtime={null} />)
+
+    expect(await screen.findByRole('button', { name: 'Revert' })).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Merge' }) !== null).toBe(merge))
+    expect(screen.queryByRole('button', { name: 'Sync' }) !== null).toBe(merge)
+    expect(screen.queryByRole('button', { name: 'Clean up' }) !== null).toBe(cleanUp)
   })
 })

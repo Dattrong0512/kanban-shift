@@ -1321,7 +1321,11 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
 
         if (untrackedResult.Ok && untrackedResult.Stdout.Length > 0)
         {
-            var untracked = untrackedResult.Stdout.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+            // A nested repository is listed as one untracked folder; it has its own history, so it is not a changed file.
+            var untracked = untrackedResult.Stdout
+                .Split('\0', StringSplitOptions.RemoveEmptyEntries)
+                .Where(path => !GitRefs.IsNestedRepository(repoPath, path))
+                .ToArray();
             filesChanged += untracked.Length;
 
             var scannedFiles = 0;

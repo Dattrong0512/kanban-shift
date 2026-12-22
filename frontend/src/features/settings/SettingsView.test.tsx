@@ -94,8 +94,8 @@ describe('SettingsView', () => {
 
     render(<Harness />)
 
-    expect(screen.getByRole('heading', { name: 'Appearance' })).toHaveClass('font-serif', 'text-[18px]', 'font-medium')
-    expect(screen.getByRole('heading', { name: 'Projects' })).toHaveClass('font-serif', 'text-[18px]', 'font-medium')
+    expect(screen.getByRole('heading', { name: 'Appearance' })).toHaveClass('font-serif', 'text-title', 'font-medium')
+    expect(screen.getByRole('heading', { name: 'Projects' })).toHaveClass('font-serif', 'text-title', 'font-medium')
 
     expect(screen.getByRole('radio', { name: /Light/ })).toHaveAttribute('aria-checked', 'true')
     fireEvent.click(screen.getByRole('radio', { name: /Dark/ }))
@@ -171,7 +171,7 @@ describe('SettingsView', () => {
     )
 
     const heading = screen.getByRole('heading', { name: 'No project selected' })
-    expect(heading).toHaveClass('font-serif', 'text-[24px]', 'font-medium')
+    expect(heading).toHaveClass('font-serif', 'text-heading', 'font-medium')
     fireEvent.click(screen.getByRole('button', { name: /Add project/ }))
     expect(onAddProject).toHaveBeenCalledOnce()
   })
@@ -203,7 +203,7 @@ describe('SettingsView', () => {
       />,
     )
 
-    expect(screen.getByRole('heading', { name: 'Memory' })).toHaveClass('font-serif', 'text-[18px]', 'font-medium')
+    expect(screen.getByRole('heading', { name: 'Memory' })).toHaveClass('font-serif', 'text-title', 'font-medium')
     expect(await screen.findByText(/Ollama or LM Studio/i)).toBeInTheDocument()
     expect(screen.getByText(/multilingual E5/i)).toBeInTheDocument()
   })
@@ -296,18 +296,18 @@ describe('SettingsView', () => {
 
     render(<Harness />)
 
-    expect(screen.getByRole('heading', { name: 'Atlassian connection' })).toHaveClass('font-serif', 'text-[18px]', 'font-medium')
+    expect(screen.getByRole('heading', { name: 'Atlassian connection' })).toHaveClass('font-serif', 'text-title', 'font-medium')
     // Settings -> Jira holds only the connection; the project's requirement rules live in the Jira view.
     expect(screen.queryByRole('region', { name: 'Project Jira settings' })).not.toBeInTheDocument()
 
     const nav = screen.getByRole('navigation', { name: 'Settings sections' })
     fireEvent.click(within(nav).getByRole('button', { name: 'Global defaults' }))
-    expect(screen.getByRole('heading', { name: 'Global defaults' })).toHaveClass('font-serif', 'text-[18px]', 'font-medium')
+    expect(screen.getByRole('heading', { name: 'Global defaults' })).toHaveClass('font-serif', 'text-title', 'font-medium')
     expect(await screen.findByText('No global skills configured yet.')).toBeInTheDocument()
     expect(screen.getByText('No global hooks configured yet.')).toBeInTheDocument()
 
     fireEvent.click(within(nav).getByRole('button', { name: 'AI agent' }))
-    expect(screen.getByRole('heading', { name: 'Overview' })).toHaveClass('font-serif', 'text-[18px]', 'font-medium')
+    expect(screen.getByRole('heading', { name: 'Overview' })).toHaveClass('font-serif', 'text-title', 'font-medium')
 
     const tablist = screen.getByRole('tablist', { name: 'AI agent sections' })
     for (const label of ['Overview', 'Skills', 'Hooks', 'Tools & permissions', 'Verification', 'Memory']) {
@@ -315,28 +315,28 @@ describe('SettingsView', () => {
     }
 
     fireEvent.click(within(tablist).getByRole('tab', { name: 'Verification' }))
-    expect(screen.getByRole('heading', { name: 'Verification' })).toHaveClass('font-serif', 'text-[18px]', 'font-medium')
+    expect(screen.getByRole('heading', { name: 'Verification' })).toHaveClass('font-serif', 'text-title', 'font-medium')
     expect(screen.queryByRole('textbox', { name: 'Verification JSON' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Edit JSON' }))
     expect(screen.getByRole('textbox', { name: 'Verification JSON' })).toBeInTheDocument()
     expect(await screen.findByText('Unit tests')).toBeInTheDocument()
 
     fireEvent.click(within(tablist).getByRole('tab', { name: 'Tools & permissions' }))
-    expect(screen.getByRole('heading', { name: 'Tools & permissions' })).toHaveClass('font-serif', 'text-[18px]', 'font-medium')
+    expect(screen.getByRole('heading', { name: 'Tools & permissions' })).toHaveClass('font-serif', 'text-title', 'font-medium')
     expect(screen.queryByRole('textbox', { name: 'Tools & permissions JSON' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Edit JSON' }))
     expect(screen.getByRole('textbox', { name: 'Tools & permissions JSON' })).toBeInTheDocument()
     expect(await screen.findByText('git push')).toBeInTheDocument()
 
     fireEvent.click(within(tablist).getByRole('tab', { name: 'Skills' }))
-    expect(screen.getByRole('heading', { name: 'Skills' })).toHaveClass('font-serif', 'text-[18px]', 'font-medium')
+    expect(screen.getByRole('heading', { name: 'Skills' })).toHaveClass('font-serif', 'text-title', 'font-medium')
     expect(screen.queryByRole('textbox', { name: 'Skills JSON' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Edit JSON' }))
     expect(screen.getByRole('textbox', { name: 'Skills JSON' })).toBeInTheDocument()
     expect(await screen.findByRole('button', { name: 'Save for review' })).toBeInTheDocument()
 
     fireEvent.click(within(tablist).getByRole('tab', { name: 'Hooks' }))
-    expect(screen.getByRole('heading', { name: 'Hooks' })).toHaveClass('font-serif', 'text-[18px]', 'font-medium')
+    expect(screen.getByRole('heading', { name: 'Hooks' })).toHaveClass('font-serif', 'text-title', 'font-medium')
     expect(screen.queryByRole('textbox', { name: 'Hooks JSON' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Edit JSON' }))
     expect(screen.getByRole('textbox', { name: 'Hooks JSON' })).toBeInTheDocument()

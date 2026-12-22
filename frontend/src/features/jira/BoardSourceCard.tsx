@@ -65,7 +65,7 @@ function BoardViewSegmentedControl({
             aria-pressed={pressed}
             disabled={disabled}
             onClick={() => onChange(option.id)}
-            className={`h-8 cursor-pointer rounded-pill px-3 text-[13px] font-medium transition-colors duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-50 ${
+            className={`h-8 cursor-pointer rounded-pill px-3 text-ui font-medium transition-colors duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-50 ${
               pressed ? 'bg-primary text-primary-foreground shadow-card' : 'text-muted-foreground hover:bg-muted hover:text-foreground'
             }`}
           >
@@ -661,17 +661,17 @@ export function BoardSourceCard({
           <h2
             ref={headingRef}
             tabIndex={-1}
-            className="flex items-center gap-2 font-serif text-[18px] font-medium leading-snug text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            className="flex items-center gap-2 font-serif text-title font-medium leading-snug text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           >
             <FolderKanban aria-hidden="true" className="size-4 shrink-0 text-primary" />
             <span>Board source</span>
           </h2>
-          <p className="text-[13px] text-muted-foreground">Uses the project and sprint, not the board&apos;s saved filter.</p>
+          <p className="text-ui text-muted-foreground">Uses the project and sprint, not the board&apos;s saved filter.</p>
         </div>
 
         {!showPicker && savedSource && (
           <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center rounded-pill border border-border bg-surface px-3 py-1 text-[13px] font-medium text-foreground">
+            <span className="inline-flex items-center rounded-pill border border-border bg-surface px-3 py-1 text-ui font-medium text-foreground">
               {`${savedSource.projectKey} · ${VIEW_LABEL[savedSource.view]}`}
             </span>
             <Button variant="secondary" disabled={busy !== null} onClick={() => void fetchPreview(null, 'preview')}>
@@ -688,7 +688,7 @@ export function BoardSourceCard({
 
       <div className="flex flex-col gap-4 p-4">
         {sourceLoading && (
-          <p role="status" className="flex items-center gap-2 text-[14px] text-muted-foreground">
+          <p role="status" className="flex items-center gap-2 text-ui text-muted-foreground">
             <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
             <span>Loading board source…</span>
           </p>
@@ -784,7 +784,7 @@ export function BoardSourceCard({
                   )}
                 </Field>
                 {linkNotice && (
-                  <p role="status" className="flex items-center gap-1.5 text-[13px] text-success">
+                  <p role="status" className="flex items-center gap-1.5 text-ui text-success">
                     <CheckCircle2 aria-hidden="true" className="size-4 shrink-0" />
                     <span>{linkNotice}</span>
                   </p>
@@ -821,7 +821,7 @@ export function BoardSourceCard({
         )}
 
         {failure && (
-          <p role="alert" className="flex items-center gap-1.5 text-[13px] text-danger">
+          <p role="alert" className="flex items-center gap-1.5 text-ui text-danger">
             <XCircle aria-hidden="true" className="size-4 shrink-0" />
             <span>{failure}</span>
           </p>
@@ -830,14 +830,14 @@ export function BoardSourceCard({
         {importResults && <ImportSummary results={importResults} onOpenTicket={onOpenTicket} />}
 
         {!showPicker && busy === 'preview' && previewIssues === null && (
-          <p role="status" className="flex items-center gap-2 text-[14px] text-muted-foreground">
+          <p role="status" className="flex items-center gap-2 text-ui text-muted-foreground">
             <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
             <span>Loading tickets…</span>
           </p>
         )}
 
         {previewIssues && previewIssues.length === 0 && (
-          <p className="text-[14px] text-muted-foreground">
+          <p className="text-ui text-muted-foreground">
             No matching tickets found in {VIEW_LABEL[savedSource?.view ?? view].toLowerCase()}.
           </p>
         )}
@@ -865,11 +865,11 @@ export function BoardSourceCard({
                         onChange={() => toggleIssue(issue.key)}
                       />
                       <span className="flex min-w-0 flex-1 flex-col gap-1">
-                        <span className="flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
-                          <span className="font-mono text-[12.5px] font-medium text-foreground">{issue.key}</span>
+                        <span className="flex flex-wrap items-center gap-2 text-ui text-muted-foreground">
+                          <span className="font-mono text-code font-medium text-foreground">{issue.key}</span>
                           {issue.issueType && <span>{issue.issueType}</span>}
                           {issue.status && (
-                            <span className="rounded-pill border border-border bg-card px-2 py-0.5 text-[12px] text-foreground">
+                            <span className="rounded-pill border border-border bg-card px-2 py-0.5 text-meta text-foreground">
                               {issue.status}
                             </span>
                           )}
@@ -880,7 +880,7 @@ export function BoardSourceCard({
                             </Chip>
                           )}
                         </span>
-                        <span className="break-words text-[14px] text-foreground">{issue.summary}</span>
+                        <span className="break-words text-ui text-foreground">{issue.summary}</span>
                       </span>
                     </label>
                   </li>
@@ -903,7 +903,7 @@ export function BoardSourceCard({
                   <span>Load more</span>
                 </Button>
               )}
-              <span className="ml-auto text-[13px] text-muted-foreground">{previewIssues.length} shown</span>
+              <span className="ml-auto text-ui text-muted-foreground">{previewIssues.length} shown</span>
             </div>
           </div>
         )}

@@ -13,24 +13,24 @@ function McpToolDetail({ tool }: { tool: AgentMcpToolDescriptor }) {
     <div
       role="region"
       aria-label={`Explanation for ${tool.name}`}
-      className="mt-2 flex flex-col gap-2 rounded-card border border-border bg-card p-3 text-[13px]"
+      className="mt-2 flex flex-col gap-2 rounded-card border border-border bg-card p-3 text-ui"
     >
       <div className="flex flex-col gap-0.5">
-        <span className="text-[12px] font-semibold text-muted-foreground">What it reads</span>
+        <span className="text-meta font-semibold text-muted-foreground">What it reads</span>
         <p className="text-foreground">{readsData}</p>
       </div>
 
       <div className="flex flex-col gap-1">
-        <span className="text-[12px] font-semibold text-muted-foreground">Parameters</span>
+        <span className="text-meta font-semibold text-muted-foreground">Parameters</span>
         {params.length === 0 ? (
           <p className="text-muted-foreground">No parameters — automatically scoped to the active session.</p>
         ) : (
           <ul className="flex flex-col gap-1">
             {params.map((param) => (
-              <li key={param.name} className="flex flex-wrap items-baseline gap-1.5 text-[12.5px]">
+              <li key={param.name} className="flex flex-wrap items-baseline gap-1.5 text-meta">
                 <code className="font-mono text-foreground">{param.name}</code>
-                <span className="font-mono text-[12px] text-muted-foreground">({param.type})</span>
-                <span className="text-[12px] text-muted-foreground">{param.required ? 'required' : 'optional'}</span>
+                <span className="font-mono text-code text-muted-foreground">({param.type})</span>
+                <span className="text-meta text-muted-foreground">{param.required ? 'required' : 'optional'}</span>
                 <span className="text-muted-foreground">— {param.description}</span>
               </li>
             ))}
@@ -39,17 +39,17 @@ function McpToolDetail({ tool }: { tool: AgentMcpToolDescriptor }) {
       </div>
 
       <div className="flex flex-col gap-0.5">
-        <span className="text-[12px] font-semibold text-muted-foreground">Scope</span>
+        <span className="text-meta font-semibold text-muted-foreground">Scope</span>
         <p className="text-muted-foreground">{scope}</p>
       </div>
 
       <div className="flex flex-col gap-0.5">
-        <span className="text-[12px] font-semibold text-muted-foreground">When agents use it</span>
+        <span className="text-meta font-semibold text-muted-foreground">When agents use it</span>
         <p className="text-muted-foreground">{whenUsed}</p>
       </div>
 
       {tool.availabilityNote && (
-        <p className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
+        <p className="flex items-center gap-1.5 text-meta text-muted-foreground">
           {tool.available === false ? (
             <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
           ) : (
@@ -81,14 +81,14 @@ export function McpToolGroup({
     <section aria-label={title} className="flex flex-col gap-2 rounded-card border border-border bg-surface p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <h4 className="text-[13px] font-semibold text-muted-foreground">{title}</h4>
-          <span className="font-mono text-[12.5px] text-muted-foreground">{tools.length}</span>
+          <h4 className="text-ui font-semibold text-muted-foreground">{title}</h4>
+          <span className="font-mono text-code text-muted-foreground">{tools.length}</span>
         </div>
         {statusChip}
       </div>
 
       {tools.length === 0 ? (
-        <p className="text-[13px] text-muted-foreground">{emptyText}</p>
+        <p className="text-ui text-muted-foreground">{emptyText}</p>
       ) : (
         <ul className="flex flex-col gap-1.5">
           {tools.map((tool) => {
@@ -108,9 +108,9 @@ export function McpToolGroup({
                   ) : (
                     <ChevronRight aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                   )}
-                  <span className="flex min-w-0 flex-1 flex-col gap-0.5 text-[13px]">
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5 text-ui">
                     <span className="flex flex-wrap items-center gap-2">
-                      <code className="font-mono text-[12.5px] font-medium text-foreground">{tool.name}</code>
+                      <code className="font-mono text-code font-medium text-foreground">{tool.name}</code>
                       {tool.available === false && !statusChip && (
                         <Chip tone="warning" icon={AlertTriangle}>
                           Unavailable

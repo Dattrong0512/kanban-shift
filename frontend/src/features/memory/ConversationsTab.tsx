@@ -394,7 +394,7 @@ export function ConversationsTab({
       </div>
 
       {result && !result.indexingEnabled && (
-        <div role="status" className="flex items-start gap-2 rounded-card border border-border bg-surface p-3 text-[13px] text-warning">
+        <div role="status" className="flex items-start gap-2 rounded-card border border-border bg-surface p-3 text-ui text-warning">
           <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
           <span>Conversation indexing is turned off for this project in Settings → AI agent → Memory.</span>
         </div>
@@ -405,13 +405,13 @@ export function ConversationsTab({
       <div className={`grid grid-cols-1 gap-5 ${selectedMatch ? 'xl:grid-cols-[minmax(0,1fr)_minmax(380px,1.1fr)]' : ''}`}>
         <div className="flex min-w-0 flex-col gap-4">
           {loading && !result ? (
-            <p className="text-[14px] text-muted-foreground">Searching conversations…</p>
+            <p className="text-ui text-muted-foreground">Searching conversations…</p>
           ) : groups.length === 0 ? (
             <div className="flex flex-col items-start gap-2.5 rounded-card border border-border bg-surface p-6">
-              <h3 className="font-serif text-[18px] font-medium text-foreground">
+              <h3 className="font-serif text-title font-medium text-foreground">
                 {hasFilters ? 'No matching conversations' : 'No indexed conversations yet'}
               </h3>
-              <p className="text-[14px] text-muted-foreground">
+              <p className="text-ui text-muted-foreground">
                 {hasFilters
                   ? 'No conversations match your current search or filters.'
                   : 'Redacted conversations appear here after an agent finishes a workflow step or terminal turn.'}
@@ -443,20 +443,20 @@ export function ConversationsTab({
                         group.ticketId && onOpenTicket ? (
                           <button
                             type="button"
-                            className="font-mono text-[13px] font-semibold text-link hover:underline"
+                            className="font-mono text-code font-semibold text-link hover:underline"
                             onClick={() => onOpenTicket(group.ticketId!)}
                           >
                             {group.ticketKey}
                           </button>
                         ) : (
-                          <span className="font-mono text-[13px] font-semibold text-foreground">{group.ticketKey}</span>
+                          <span className="font-mono text-code font-semibold text-foreground">{group.ticketKey}</span>
                         )
                       ) : (
-                        <span className="text-[13px] font-semibold text-muted-foreground">Project sessions</span>
+                        <span className="text-ui font-semibold text-muted-foreground">Project sessions</span>
                       )}
-                      {group.ticketTitle && <span className="text-[13px] text-foreground">{group.ticketTitle}</span>}
+                      {group.ticketTitle && <span className="text-ui text-foreground">{group.ticketTitle}</span>}
                     </div>
-                    <span className="text-[12px] text-muted-foreground">
+                    <span className="text-meta text-muted-foreground">
                       {group.matchCount === 1 ? '1 conversation' : `${group.matchCount} conversations`}
                     </span>
                   </header>
@@ -479,7 +479,7 @@ export function ConversationsTab({
                             isSelected ? 'border-primary shadow-card' : 'border-border'
                           }`}
                         >
-                          <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-muted-foreground">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-meta text-muted-foreground">
                             <span className="inline-flex items-center gap-1.5">
                               {conv.source === 'terminal' ? (
                                 <Terminal aria-hidden="true" className="size-3.5" />
@@ -501,7 +501,7 @@ export function ConversationsTab({
                             <span>{formatTimestamp(conv.updatedAt)}</span>
                           </div>
                           {conv.snippet && (
-                            <p className="line-clamp-3 break-words text-[13.5px] text-foreground">
+                            <p className="line-clamp-3 break-words text-ui text-foreground">
                               {renderHighlightedSnippet(conv.snippet, conv.highlights)}
                             </p>
                           )}
@@ -512,7 +512,7 @@ export function ConversationsTab({
                 </section>
               ))}
 
-              <nav aria-label="Conversations pagination" className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-[13px] text-muted-foreground">
+              <nav aria-label="Conversations pagination" className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-ui text-muted-foreground">
                 <span>
                   {totalConversations === 1 ? '1 conversation' : `${totalConversations} conversations`}
                 </span>
@@ -547,10 +547,10 @@ export function ConversationsTab({
             <div className="flex items-start justify-between gap-2 border-b border-border pb-3">
               <div className="flex flex-col gap-0.5">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="font-serif text-[18px] font-medium text-foreground">
+                  <h3 className="font-serif text-title font-medium text-foreground">
                     {detail?.ticketKey ?? selectedMatch.ticketKey ?? 'Conversation'}
                   </h3>
-                  <span className="text-[12.5px] text-muted-foreground">
+                  <span className="text-meta text-muted-foreground">
                     {formatProviderScope(detail?.provider ?? selectedMatch.provider)} ·{' '}
                     {(detail?.workflowStep ?? selectedMatch.workflowStep)
                       ? formatStepScope(detail?.workflowStep ?? selectedMatch.workflowStep)
@@ -560,7 +560,7 @@ export function ConversationsTab({
                   </span>
                 </div>
                 {(detail?.ticketTitle ?? selectedMatch.ticketTitle) && (
-                  <p className="text-[13px] text-muted-foreground">{detail?.ticketTitle ?? selectedMatch.ticketTitle}</p>
+                  <p className="text-ui text-muted-foreground">{detail?.ticketTitle ?? selectedMatch.ticketTitle}</p>
                 )}
               </div>
               <Button
@@ -607,7 +607,7 @@ export function ConversationsTab({
             </div>
 
             {detail?.transcriptMissing && (
-              <div role="status" className="flex items-start gap-2 rounded-card border border-border bg-card p-3 text-[13px] text-warning">
+              <div role="status" className="flex items-start gap-2 rounded-card border border-border bg-card p-3 text-ui text-warning">
                 <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
                 <span>
                   The CLI no longer has the original transcript file on disk. This redacted copy remains readable here, but cannot be resumed in a terminal.
@@ -618,8 +618,8 @@ export function ConversationsTab({
             {selectedText && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-primary bg-card p-3">
                 <div className="min-w-0 flex-1">
-                  <p className="text-[12px] font-semibold text-muted-foreground">Selected text</p>
-                  <p className="truncate text-[13px] text-foreground">{selectedText}</p>
+                  <p className="text-meta font-semibold text-muted-foreground">Selected text</p>
+                  <p className="truncate text-ui text-foreground">{selectedText}</p>
                 </div>
                 <Button variant="primary" disabled={readerBusy} onClick={() => void handleSaveSelectionToMemory()}>
                   <BookmarkPlus aria-hidden="true" className="size-4" />
@@ -629,7 +629,7 @@ export function ConversationsTab({
             )}
 
             {readerStatus && (
-              <p role="status" className="flex items-center gap-1.5 text-[13px] text-success">
+              <p role="status" className="flex items-center gap-1.5 text-ui text-success">
                 <CheckCircle2 aria-hidden="true" className="size-4 shrink-0" />
                 <span>{readerStatus}</span>
               </p>
@@ -638,7 +638,7 @@ export function ConversationsTab({
             {detailError && <CalmError message={detailError} />}
 
             {detailLoading ? (
-              <p className="text-[14px] text-muted-foreground">Loading turns…</p>
+              <p className="text-ui text-muted-foreground">Loading turns…</p>
             ) : detail ? (
               <div
                 ref={turnsContainerRef}
@@ -646,7 +646,7 @@ export function ConversationsTab({
                 onKeyUp={captureSelection}
                 className="flex max-h-[60vh] flex-col gap-2.5 overflow-y-auto pr-1"
               >
-                <p className="text-[12px] text-muted-foreground">
+                <p className="text-meta text-muted-foreground">
                   Highlight any passage below to save it as a pending Knowledge item.
                 </p>
                 {detail.turns.map((turn) => {
@@ -658,7 +658,7 @@ export function ConversationsTab({
                       key={turn.id}
                       data-turn-seq={turn.seq}
                       data-matched={isMatched ? 'true' : 'false'}
-                      className={`flex flex-col gap-1 rounded-card border p-3 text-[13.5px] ${
+                      className={`flex flex-col gap-1 rounded-card border p-3 text-ui ${
                         isMatched
                           ? 'border-primary bg-card shadow-card'
                           : turn.role === 'user'
@@ -666,7 +666,7 @@ export function ConversationsTab({
                             : 'border-border bg-card'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2 text-[12px] text-muted-foreground">
+                      <div className="flex items-center justify-between gap-2 text-meta text-muted-foreground">
                         <span className="inline-flex items-center gap-1 font-semibold">
                           {turn.role === 'tool' && <Wrench aria-hidden="true" className="size-3.5" />}
                           <span>{roleLabel}</span>

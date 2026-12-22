@@ -228,7 +228,7 @@ export function ModelEffortPopover({
         aria-expanded={open}
         aria-label={effortDisplay ? `Model ${modelDisplayName}, effort ${effortDisplay}` : `Model ${modelDisplayName}`}
         onClick={handleToggleOpen}
-        className={`inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[8px] px-2 text-[12.5px] transition-colors duration-150 hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50 ${
+        className={`inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[8px] px-2 text-meta transition-colors duration-150 hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50 ${
           open ? 'bg-muted text-foreground' : 'text-foreground'
         }`}
       >
@@ -246,14 +246,14 @@ export function ModelEffortPopover({
           <div className="flex items-start justify-between gap-3 px-4 py-3">
             <div className="flex min-w-0 flex-col gap-0.5">
               <div className="flex items-center gap-2">
-                <span className="truncate text-[14px] font-medium text-foreground">{modelDisplayName}</span>
+                <span className="truncate text-ui font-medium text-foreground">{modelDisplayName}</span>
                 {tierBadge && (
-                  <span className="inline-flex shrink-0 items-center rounded-[6px] bg-primary/12 px-1.5 py-0.5 text-[12px] font-medium text-primary">
+                  <span className="inline-flex shrink-0 items-center rounded-[6px] bg-primary/12 px-1.5 py-0.5 text-meta font-medium text-primary">
                     {tierBadge}
                   </span>
                 )}
               </div>
-              <p className="text-[12.5px] text-muted-foreground">
+              <p className="text-meta text-muted-foreground">
                 {describeModel(activeModelObj, provider)}
               </p>
             </div>
@@ -269,10 +269,10 @@ export function ModelEffortPopover({
                 type="button"
                 aria-expanded={section === 'effort'}
                 onClick={() => setSection((prev) => (prev === 'effort' ? 'none' : 'effort'))}
-                className="flex w-full cursor-pointer items-center justify-between rounded-[10px] px-2.5 py-2 text-left text-[13.5px] text-foreground transition-colors duration-150 hover:bg-muted"
+                className="flex w-full cursor-pointer items-center justify-between rounded-[10px] px-2.5 py-2 text-left text-ui text-foreground transition-colors duration-150 hover:bg-muted"
               >
                 <span className="font-medium">Effort</span>
-                <span className="inline-flex items-center gap-1 text-[13px] text-muted-foreground">
+                <span className="inline-flex items-center gap-1 text-ui text-muted-foreground">
                   <span>{effortDisplay ?? 'Default'}</span>
                   <ChevronRight
                     aria-hidden="true"
@@ -292,7 +292,7 @@ export function ModelEffortPopover({
                         role="radio"
                         aria-checked={selected}
                         onClick={() => handlePickEffort(item)}
-                        className={`flex w-full cursor-pointer items-center justify-between rounded-[8px] px-2.5 py-1.5 text-left text-[13px] transition-colors duration-150 hover:bg-muted ${
+                        className={`flex w-full cursor-pointer items-center justify-between rounded-[8px] px-2.5 py-1.5 text-left text-ui transition-colors duration-150 hover:bg-muted ${
                           selected ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'
                         }`}
                       >
@@ -312,7 +312,7 @@ export function ModelEffortPopover({
               type="button"
               aria-expanded={section === 'models'}
               onClick={() => setSection((prev) => (prev === 'models' ? 'none' : 'models'))}
-              className="flex w-full cursor-pointer items-center justify-between rounded-[10px] px-2.5 py-2 text-left text-[13.5px] text-foreground transition-colors duration-150 hover:bg-muted"
+              className="flex w-full cursor-pointer items-center justify-between rounded-[10px] px-2.5 py-2 text-left text-ui text-foreground transition-colors duration-150 hover:bg-muted"
             >
               <span className="font-medium">More models</span>
               <ChevronRight
@@ -337,7 +337,7 @@ export function ModelEffortPopover({
                       return (
                         <div key={prov.kind} className="flex flex-col gap-0.5">
                           {selectableProviders.length > 1 && (
-                            <p className="px-2 pt-1.5 pb-0.5 text-[12px] font-semibold text-muted-foreground">
+                            <p className="px-2 pt-1.5 pb-0.5 text-meta font-semibold text-muted-foreground">
                               {prov.displayName}
                             </p>
                           )}
@@ -352,7 +352,7 @@ export function ModelEffortPopover({
                             }
                             className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-[8px] px-2.5 py-1.5 text-left text-foreground transition-colors duration-150 hover:bg-muted"
                           >
-                            <span className="truncate text-[13px] font-medium">Default model</span>
+                            <span className="truncate text-ui font-medium">Default model</span>
                           </button>
                         </div>
                       )
@@ -361,7 +361,7 @@ export function ModelEffortPopover({
                     return (
                       <div key={prov.kind} className="flex flex-col gap-0.5">
                         {selectableProviders.length > 1 && (
-                          <p className="flex items-center justify-between gap-2 px-2 pt-1.5 pb-0.5 text-[12px] font-semibold text-muted-foreground">
+                          <p className="flex items-center justify-between gap-2 px-2 pt-1.5 pb-0.5 text-meta font-semibold text-muted-foreground">
                             <span>{prov.displayName}</span>
                             {provDisabled && <span className="font-normal">Not signed in</span>}
                           </p>
@@ -380,9 +380,9 @@ export function ModelEffortPopover({
                               }`}
                             >
                               <span className="flex min-w-0 flex-col">
-                                <span className="truncate text-[13px] font-medium">{shortName}</span>
+                                <span className="truncate text-ui font-medium">{shortName}</span>
                                 {item.description && (
-                                  <span className="truncate text-[12px] text-muted-foreground">{item.description}</span>
+                                  <span className="truncate text-meta text-muted-foreground">{item.description}</span>
                                 )}
                               </span>
                               {isCurrent && <Check aria-hidden="true" className="size-3.5 shrink-0 text-primary" />}
@@ -393,7 +393,7 @@ export function ModelEffortPopover({
                     )
                   })
                 ) : (
-                  <p className="px-2.5 py-2 text-[12.5px] text-muted-foreground">
+                  <p className="px-2.5 py-2 text-meta text-muted-foreground">
                     No additional models reported by {terminalProviderLabel(provider)}.
                   </p>
                 )}

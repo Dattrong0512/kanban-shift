@@ -45,18 +45,18 @@ export function JiraPermissions() {
 
   return (
     <Disclosure title={title} summary={`${permissions.scopes.length}`} defaultOpen>
-      <ul aria-label="Requested Atlassian permissions" className="flex flex-col gap-1 text-[13px]">
+      <ul aria-label="Requested Atlassian permissions" className="flex flex-col gap-1 text-ui">
         {permissions.scopes.map((scope) => (
           <li key={scope} className="flex items-start gap-1.5">
             <ShieldCheck aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-success" />
             <span>
-              {SCOPE_LABELS[scope] ?? scope} <span className="font-mono text-[12px] text-muted-foreground">{scope}</span>
+              {SCOPE_LABELS[scope] ?? scope} <span className="font-mono text-code text-muted-foreground">{scope}</span>
             </span>
           </li>
         ))}
       </ul>
       {permissions.readOnly && (
-        <p className="mt-2 text-[12px] text-muted-foreground">
+        <p className="mt-2 text-meta text-muted-foreground">
           No write permissions: KanbanShift never creates, edits, transitions or comments on Jira issues.
         </p>
       )}

@@ -25,7 +25,7 @@ const ICON_TONE: Record<ChipTone, string> = {
  */
 export function Chip({ tone = 'neutral', icon: Icon, spin = false, className, children, ...rest }: ChipProps) {
   const classes = [
-    'inline-flex items-center gap-1.5 rounded-pill border border-border/90 bg-muted/85 px-2.5 py-0.5 text-[12.5px] font-medium leading-snug text-foreground',
+    'inline-flex items-center gap-1.5 rounded-pill border border-border/90 bg-muted/85 px-2.5 py-0.5 text-meta font-medium leading-snug text-foreground',
     className,
   ]
     .filter(Boolean)

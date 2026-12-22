@@ -83,31 +83,31 @@ export function TerminalConflictDialog({
         <div className="flex items-start gap-2.5">
           <AlertTriangle aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-warning" />
           <div className="flex flex-col gap-1">
-            <h2 id="sessions-conflict-title" className="font-serif text-[18px] font-medium leading-snug text-foreground">
+            <h2 id="sessions-conflict-title" className="font-serif text-title font-medium leading-snug text-foreground">
               Another terminal is open
             </h2>
-            <p id="sessions-conflict-body" className="text-[13px] leading-relaxed text-muted-foreground">
+            <p id="sessions-conflict-body" className="text-ui leading-relaxed text-muted-foreground">
               This ticket already has a running terminal. Switch to it, or stop it and resume this session.
             </p>
           </div>
         </div>
 
         {error && (
-          <p role="alert" className="flex items-center gap-1.5 text-[12.5px] text-danger">
+          <p role="alert" className="flex items-center gap-1.5 text-meta text-danger">
             <XCircle aria-hidden="true" className="size-3.5 shrink-0" />
             <span>{error}</span>
           </p>
         )}
 
         <div className="flex flex-wrap justify-end gap-2 pt-1">
-          <Button ref={cancelRef} variant="ghost" disabled={busy} onClick={onCancel} className="h-8 px-3 text-[12.5px]">
+          <Button ref={cancelRef} variant="ghost" disabled={busy} onClick={onCancel} className="h-8 px-3 text-meta">
             Cancel
           </Button>
           <Button
             variant="secondary"
             disabled={busy}
             onClick={() => onGoToOpen(conflict.activeTerminalId)}
-            className="h-8 px-3 text-[12.5px]"
+            className="h-8 px-3 text-meta"
           >
             Go to open terminal
           </Button>
@@ -115,7 +115,7 @@ export function TerminalConflictDialog({
             variant="primary"
             disabled={busy}
             onClick={() => onStopAndResume(conflict)}
-            className="h-8 px-3 text-[12.5px]"
+            className="h-8 px-3 text-meta"
           >
             {busy && <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />}
             <span>Stop it and resume this one</span>

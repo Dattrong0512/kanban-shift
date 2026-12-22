@@ -258,7 +258,7 @@ export function UsageView({ realtime = null, onOpenTicket, initialDays }: UsageV
             >
               <Activity className="size-4" />
             </span>
-            <h1 className="m-0 font-serif text-[22px] font-medium leading-tight text-foreground">Usage</h1>
+            <h1 className="m-0 font-serif text-heading font-medium leading-tight text-foreground">Usage</h1>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -279,7 +279,7 @@ export function UsageView({ realtime = null, onOpenTicket, initialDays }: UsageV
                     aria-selected={selected}
                     aria-controls={`usage-panel-${tab.id}`}
                     onClick={() => setActiveTab(tab.id)}
-                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-pill px-3.5 py-1 text-[13px] transition-colors duration-150 ease-out ${
+                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-pill px-3.5 py-1 text-ui transition-colors duration-150 ease-out ${
                       selected
                         ? 'bg-card font-semibold text-foreground shadow-card'
                         : 'text-muted-foreground hover:text-foreground'
@@ -287,7 +287,7 @@ export function UsageView({ realtime = null, onOpenTicket, initialDays }: UsageV
                   >
                     <span>{tab.label}</span>
                     {tab.id === 'errors' && errorBadgeCount > 0 && (
-                      <span className="rounded-pill bg-danger/15 px-1.5 py-0 font-mono text-[12px] font-semibold tabular-nums text-danger">
+                      <span className="rounded-pill bg-danger/15 px-1.5 py-0 font-mono text-code font-semibold tabular-nums text-danger">
                         {errorBadgeCount}
                       </span>
                     )}
@@ -322,7 +322,7 @@ export function UsageView({ realtime = null, onOpenTicket, initialDays }: UsageV
               aria-label="Usage period"
               value={period}
               onChange={(event) => setPeriod(event.target.value as UsagePeriod)}
-              className="h-9 cursor-pointer rounded-pill border bg-card px-3.5 text-[13px] font-medium text-foreground shadow-card"
+              className="h-9 cursor-pointer rounded-pill border bg-card px-3.5 text-ui font-medium text-foreground shadow-card"
             >
               {PERIOD_OPTIONS.map((option) => (
                 <option key={option.id} value={option.id}>
@@ -335,7 +335,7 @@ export function UsageView({ realtime = null, onOpenTicket, initialDays }: UsageV
               aria-label="Filter by provider"
               value={provider}
               onChange={(event) => setProvider(event.target.value as ProviderKind | 'all')}
-              className="h-9 cursor-pointer rounded-pill border bg-card px-3.5 text-[13px] font-medium text-foreground shadow-card"
+              className="h-9 cursor-pointer rounded-pill border bg-card px-3.5 text-ui font-medium text-foreground shadow-card"
             >
               {PROVIDER_OPTIONS.map((option) => (
                 <option key={option.id} value={option.id}>
@@ -348,7 +348,7 @@ export function UsageView({ realtime = null, onOpenTicket, initialDays }: UsageV
               aria-label="Filter by project"
               value={projectId}
               onChange={(event) => setProjectId(event.target.value)}
-              className="h-9 cursor-pointer rounded-pill border bg-card px-3.5 text-[13px] font-medium text-foreground shadow-card"
+              className="h-9 cursor-pointer rounded-pill border bg-card px-3.5 text-ui font-medium text-foreground shadow-card"
             >
               <option value="all">All projects</option>
               {projectOptions.map((proj) => (
@@ -359,7 +359,7 @@ export function UsageView({ realtime = null, onOpenTicket, initialDays }: UsageV
             </select>
 
             {periodRangeText && (
-              <span className="ml-auto font-mono text-[12px] tabular-nums text-muted-foreground">
+              <span className="ml-auto font-mono text-code tabular-nums text-muted-foreground">
                 {periodRangeText}
               </span>
             )}
@@ -369,18 +369,18 @@ export function UsageView({ realtime = null, onOpenTicket, initialDays }: UsageV
         {error && (
           <div
             role="alert"
-            className="flex items-center gap-2 rounded-card border border-danger/40 bg-card px-4 py-3 text-[13px] text-danger"
+            className="flex items-center gap-2 rounded-card border border-danger/40 bg-card px-4 py-3 text-ui text-danger"
           >
             <AlertTriangle aria-hidden="true" className="size-4 shrink-0" />
             <span>{error}</span>
-            <Button variant="secondary" onClick={refresh} className="ml-auto h-8 px-3 text-[13px]">
+            <Button variant="secondary" onClick={refresh} className="ml-auto h-8 px-3 text-ui">
               Retry
             </Button>
           </div>
         )}
 
         {!data && loading && (
-          <div role="status" className="rounded-card border border-border bg-card p-6 text-[14px] text-muted-foreground">
+          <div role="status" className="rounded-card border border-border bg-card p-6 text-ui text-muted-foreground">
             Loading usage metrics…
           </div>
         )}

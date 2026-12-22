@@ -54,6 +54,19 @@ internal sealed partial class WorkflowEngine
 
         var state = row.State;
         await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        // The first run after a user's request carries the user's own text in its note.
+        var requests = (await c.QueryAsync<(string Id, string Cause)>(new CommandDefinition(
+                """
+                SELECT s.id, t.cause FROM step_runs s
+                JOIN workflow_transitions t ON t.ticket_id = s.ticket_id AND t.revision = s.revision AND t.to_col = s.step
+                WHERE s.ticket_id = @ticketId AND s.attempt = 1 AND s.note IS NOT NULL AND t.actor = 'user'
+                    AND t.cause IN ('changeCode', 'changeScope', 'drag')
+                """, new
+                {
+                    ticketId,
+                }, cancellationToken: ct)).ConfigureAwait(false))
+            .DistinctBy(r => r.Id)
+            .ToDictionary(r => r.Id, r => r.Cause);
         var steps = (await c.QueryAsync<StepListRow>(new CommandDefinition(
                 """
                 SELECT id, step, attempt, revision, ticket_version, plan_version, status, session_id, note, outcome_code, outcome_detail, started_at, ended_at,
@@ -68,6 +81,7 @@ internal sealed partial class WorkflowEngine
             {
                 OpenFindings = Threads(s.Open_Findings_Json),
                 FindingResponses = s.Finding_Responses_Json is null ? [] : Parse<List<FindingResponseDto>>(s.Finding_Responses_Json),
+                RequestedAs = requests.GetValueOrDefault(s.Id),
             })
             .ToList();
         var reviews = (await c.QueryAsync<ReviewRow>(new CommandDefinition(
@@ -109,6 +123,9 @@ internal sealed partial class WorkflowEngine
         var hasScope = hasConfirmedAc || AllowsZeroAc(currentTicket);
         var hasApprovedPlan = plan is { Status: "approved" }
                               && (currentTicket is null || plan.TicketVersion == currentTicket.Version);
+        var userApprovedAt = hasApprovedPlan ? await UserApprovedPlanAtAsync(c, null, ticketId, ct).ConfigureAwait(false) : null;
+        plan = plan is null ? null : plan with { UserApprovedAt = userApprovedAt };
+        var requirePlanApproval = (await GetWorkflowSettingsAsync(row.Project_Id, ct).ConfigureAwait(false)).RequirePlanApproval;
         var hasPassedExplain = state.Column == Column.Explain
             && await HasPassedExplainAsync(c, null, ticketId, currentTicket?.Version, state.Revision, ct).ConfigureAwait(false);
         var waiting = await c.QueryFirstOrDefaultAsync<(string? Waiting, string? Detail)>(new CommandDefinition(
@@ -123,7 +140,7 @@ internal sealed partial class WorkflowEngine
                 "localBranch" => WorkspaceMode.LocalBranch,
                 _ => null,
             }, row.Branch, KindOf(row.Code_Provider), KindOf(row.Review_Provider), steps, ac, plan, reviews,
-            WorkflowDecider.AllowedActions(state, hasScope, hasApprovedPlan, hasPassedExplain))
+            WorkflowDecider.AllowedActions(state, hasScope, hasApprovedPlan, hasPassedExplain, requirePlanApproval, userApprovedAt is not null))
         {
             Tests = tests,
             Explain = explain,
@@ -169,7 +186,8 @@ internal sealed partial class WorkflowEngine
 
     private sealed record CardRow(string Ticket_Id, string Col, string Substate, string? Reason, long Revision, string? Branch, string? Code_Provider,
         string? Code_Model, string? Code_Effort, string? Review_Provider, string? Review_Model, string? Review_Effort, string? Last_Test,
-        string? Last_Review, long Updated_At, string? Delivery, string? Waiting, string? Waiting_Detail, string? Detail);
+        string? Last_Review, long Updated_At, string? Delivery, string? Waiting, string? Waiting_Detail, string? Detail,
+        string? Workspace_Mode);
 
     public async Task<IReadOnlyList<WorkflowCardDto>> ListCardsAsync(string projectId, CancellationToken ct = default)
     {
@@ -181,7 +199,7 @@ internal sealed partial class WorkflowEngine
                 (SELECT t.status FROM test_results t WHERE t.ticket_id = w.ticket_id ORDER BY t.started_at DESC, t.rowid DESC LIMIT 1) AS last_test,
                 (SELECT r.effective FROM review_results r WHERE r.ticket_id = w.ticket_id AND r.kind = 'code'
                  ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS last_review,
-                w.updated_at, w.delivery, w.waiting, w.waiting_detail, w.detail
+                w.updated_at, w.delivery, w.waiting, w.waiting_detail, w.detail, w.workspace_mode
             FROM ticket_workflow w WHERE w.project_id = @projectId AND COALESCE(w.reason, '') <> 'ticketRemoved'
             """, new
             {
@@ -190,6 +208,7 @@ internal sealed partial class WorkflowEngine
         return [.. rows.Select(r => new WorkflowCardDto(r.Ticket_Id, ColumnOf(r.Col), SubstateOf(r.Substate), r.Reason, (int)r.Revision, r.Branch,
             KindOf(r.Code_Provider), r.Last_Test, r.Last_Review, r.Updated_At)
         {
+            WorkspaceMode = r.Workspace_Mode,
             Delivery = r.Delivery,
             SignInRestored = r.Reason == WorkflowReasons.AuthExpired && r.Detail == SignedInRetryDetail,
             Waiting = r.Waiting,

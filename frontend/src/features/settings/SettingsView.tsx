@@ -52,7 +52,7 @@ export function SettingsView({
   const splitLayoutActive = agentActive && currentProject !== null
 
   const navItemClass = (active: boolean) =>
-    `flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-pill px-3 text-left text-[14px] transition-colors duration-150 ease-out ${
+    `flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-pill px-3 text-left text-ui transition-colors duration-150 ease-out ${
       active ? 'bg-muted font-semibold text-foreground' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
     }`
 
@@ -61,8 +61,8 @@ export function SettingsView({
       {/* One fixed width for every section, so the section list never moves when the content changes. */}
       <div className="mx-auto flex w-full max-w-[1380px] flex-1 flex-col gap-6 p-6">
         <header className="flex flex-col gap-1">
-          <h1 className="font-serif text-[24px] font-medium leading-tight text-foreground">Settings</h1>
-          <p className="text-[14px] text-muted-foreground">
+          <h1 className="font-serif text-heading font-medium leading-tight text-foreground">Settings</h1>
+          <p className="text-ui text-muted-foreground">
             Configure workspace appearance, projects, AI providers, Jira, global defaults, AI agent settings, and runtime diagnostics.
           </p>
         </header>
@@ -167,7 +167,7 @@ export function SettingsView({
                 <CardHeader>
                   <div className="flex flex-col gap-0.5">
                     <CardTitle serif>Providers</CardTitle>
-                    <p className="text-[13px] text-muted-foreground">Use your locally installed agent CLIs with subscription sign-in or an API key.</p>
+                    <p className="text-ui text-muted-foreground">Use your locally installed agent CLIs with subscription sign-in or an API key.</p>
                   </div>
                 </CardHeader>
                 <div className="p-4">

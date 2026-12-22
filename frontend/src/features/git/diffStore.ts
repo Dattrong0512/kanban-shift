@@ -918,10 +918,13 @@ export function useWorkspaceDiffStats(ticketId: string | null): TicketDiffStats 
         }
       }
 
+      const nestedRepositories = state.changes.files.filter((f) => f.kind === 'nestedRepository').length
+
       return {
-        filesChanged: state.changes.totalFiles,
+        filesChanged: Math.max(0, state.changes.totalFiles - nestedRepositories),
         linesAdded: state.changes.totalAdditions,
         linesRemoved: state.changes.totalDeletions,
+        ...(nestedRepositories > 0 ? { nestedRepositories } : {}),
       }
     },
     shallowEqual,

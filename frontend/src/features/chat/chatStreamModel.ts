@@ -1,4 +1,6 @@
 import type { AgentMode, Session, SessionEvent, SessionMessage } from '../agents/sessionApi'
+import { terminalProviderLabel } from '../agents/terminalApi'
+import { columnLabel, type StepRun, type Workflow } from '../workflow/workflowApi'
 
 export type ToolRowStatus = 'running' | 'completed' | 'error'
 
@@ -29,6 +31,8 @@ export interface ChatUserEntry {
   seq: number
   text: string
   status: 'queued' | 'partial' | 'complete'
+  /** What the message asked the workflow to do. */
+  caption?: string
   at: number
 }
 
@@ -84,12 +88,37 @@ export interface ChatErrorEntry {
   at: number
 }
 
+/** A calm line between messages: the agent changed, or a conversation was restarted. */
+export interface ChatNoticeEntry {
+  kind: 'notice'
+  id: string
+  seq: number
+  text: string
+  at: number
+}
+
+/** A finished workflow step, so the chat tells what happened to the ticket. */
+export interface ChatStepEntry {
+  kind: 'step'
+  id: string
+  seq: number
+  title: string
+  outcome: 'success' | 'danger' | 'warning' | 'neutral'
+  label: string
+  summary: string | null
+  /** The workspace tab that holds the full result. */
+  tab: 'plan' | 'changes' | null
+  at: number
+}
+
 export type ChatTimelineEntry =
   | ChatUserEntry
   | ChatAssistantEntry
   | ChatToolEntry
   | ChatReasoningEntry
   | ChatErrorEntry
+  | ChatNoticeEntry
+  | ChatStepEntry
 
 export type ChatDisplayEntry =
   | ChatUserEntry
@@ -98,6 +127,8 @@ export type ChatDisplayEntry =
   | ChatToolGroupEntry
   | (ChatReasoningEntry & { isPreviousTurn: boolean })
   | ChatErrorEntry
+  | ChatNoticeEntry
+  | ChatStepEntry
 
 const KNOWN_ACTION_KINDS = new Set<NormalizedActionKind>([
   'fileRead',
@@ -848,6 +879,16 @@ export function buildChatTimeline(
       continue
     }
 
+    if (event.type === 'notice') {
+      const text = readString(data.message)
+
+      if (text) {
+        timeline.push({ kind: 'notice', id: scopeEntryId(`ev-notice-${event.seq}`, sessionId), seq: event.seq, text, at: event.at })
+      }
+
+      continue
+    }
+
     if (event.type === 'error') {
       const message = readString(data.message) ?? readString(data.detail) ?? readString(data.error) ?? 'The agent encountered an error.'
       timeline.push({
@@ -1041,6 +1082,33 @@ export function buildMultiSessionTimeline(
     .sort((a, b) => (a.session.createdAt - b.session.createdAt) || a.session.id.localeCompare(b.session.id))
 
   const combined: ChatTimelineEntry[] = []
+  let previous: Session | null = null
+
+  const append = (session: Session, entries: ChatTimelineEntry[]) => {
+    const unanswered = previous?.status === 'failed' ? unansweredPrompt(combined) : null
+    const firstUser = entries.find((entry) => entry.kind === 'user')
+    // A prompt that failed and was sent again is one message to the user, not two.
+    const visible =
+      unanswered !== null && firstUser && normalizeMessageText(firstUser.text) === normalizeMessageText(unanswered)
+        ? entries.filter((entry) => entry !== firstUser)
+        : entries
+
+    if (previous && previous.provider !== session.provider && entries.length > 0) {
+      combined.push({
+        kind: 'notice',
+        id: `switch-${session.id}`,
+        seq: 0,
+        text: `Switched from ${terminalProviderLabel(previous.provider)} to ${terminalProviderLabel(session.provider)}`,
+        at: session.createdAt,
+      })
+    }
+
+    for (const entry of visible) {
+      combined.push(entry)
+    }
+
+    previous = session
+  }
 
   for (const prior of orderedPrior) {
     const entries = buildChatTimeline(prior.messages, prior.events, false, {
@@ -1048,9 +1116,18 @@ export function buildMultiSessionTimeline(
       sessionMode: prior.session.mode,
     })
 
-    for (const entry of entries) {
-      combined.push(entry)
+    if (prior.session.status === 'failed' && prior.session.statusDetail && !entries.some((entry) => entry.kind === 'error')) {
+      entries.push({
+        kind: 'error',
+        id: `failed-${prior.session.id}`,
+        seq: Number.MAX_SAFE_INTEGER,
+        message: prior.session.statusDetail,
+        code: prior.session.statusCode,
+        at: prior.session.endedAt ?? prior.session.createdAt,
+      })
     }
+
+    append(prior.session, entries)
   }
 
   if (activeSession) {
@@ -1059,10 +1136,136 @@ export function buildMultiSessionTimeline(
       sessionMode: activeSession.session.mode,
     })
 
-    for (const entry of activeEntries) {
-      combined.push(entry)
-    }
+    append(activeSession.session, activeEntries)
   }
 
   return combined
+}
+
+/** The last user message when no agent answered it. */
+export function unansweredPrompt(entries: readonly ChatTimelineEntry[]): string | null {
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i]!
+
+    if (entry.kind === 'user') {
+      return entry.text
+    }
+
+    if (entry.kind === 'assistant' || entry.kind === 'tool') {
+      return null
+    }
+  }
+
+  return null
+}
+
+const REQUEST_CAPTION: Record<NonNullable<StepRun['requestedAs']>, string> = {
+  changeCode: 'Change code',
+  changeScope: 'Change scope',
+  drag: 'Answers for the plan',
+}
+
+const STEP_OUTCOME: Record<string, Pick<ChatStepEntry, 'outcome' | 'label'>> = {
+  succeeded: { outcome: 'success', label: 'Done' },
+  rejected: { outcome: 'danger', label: 'Changes requested' },
+  failed: { outcome: 'danger', label: 'Failed' },
+  blocked: { outcome: 'warning', label: 'Stopped' },
+  interrupted: { outcome: 'warning', label: 'Interrupted' },
+  cancelled: { outcome: 'neutral', label: 'Stopped' },
+  superseded: { outcome: 'neutral', label: 'Replaced' },
+}
+
+const REVIEW_OUTCOME: Record<string, Pick<ChatStepEntry, 'outcome' | 'label'>> = {
+  passed: { outcome: 'success', label: 'Passed' },
+  rejected: { outcome: 'danger', label: 'Changes requested' },
+  invalid: { outcome: 'warning', label: 'Invalid' },
+  stale: { outcome: 'neutral', label: 'Stale' },
+}
+
+const REVIEW_QUESTION: Pick<ChatStepEntry, 'outcome' | 'label'> = { outcome: 'warning', label: 'Question for you' }
+
+const TEST_OUTCOME: Record<string, Pick<ChatStepEntry, 'outcome' | 'label'>> = {
+  passed: { outcome: 'success', label: 'Passed' },
+  failed: { outcome: 'danger', label: 'Failed' },
+  blocked: { outcome: 'warning', label: 'Blocked' },
+  aborted: { outcome: 'neutral', label: 'Stopped' },
+  stale: { outcome: 'neutral', label: 'Stale' },
+}
+
+function workflowMilestones(workflow: Workflow): ChatTimelineEntry[] {
+  const entries: ChatTimelineEntry[] = []
+
+  // The API lists the newest run first; the chat reads the other way, also when two entries share a timestamp.
+  for (const step of [...workflow.steps].reverse()) {
+    if (step.requestedAs && step.note) {
+      entries.push({
+        kind: 'user',
+        id: `request-${step.id}`,
+        seq: 0,
+        text: step.note,
+        status: 'complete',
+        caption: REQUEST_CAPTION[step.requestedAs],
+        at: step.startedAt,
+      })
+    }
+
+    // Test runs have their own list below.
+    if (step.endedAt === null || step.step === 'testing') {
+      continue
+    }
+
+    const review = workflow.reviews.find((r) => r.stepRunId === step.id)
+    const asksUser = Boolean(review && review.questions.length > 0 && !review.answers)
+    const outcome = (asksUser ? REVIEW_QUESTION : review && REVIEW_OUTCOME[review.effective]) ?? STEP_OUTCOME[step.status] ?? { outcome: 'neutral', label: step.status }
+    entries.push({
+      kind: 'step',
+      id: `step-${step.id}`,
+      seq: 0,
+      title: columnLabel(step.step),
+      ...outcome,
+      summary: review?.summary ?? step.outcomeDetail,
+      tab: step.step === 'plan' || step.step === 'planReview' ? 'plan' : step.step === 'implement' || step.step === 'codeReview' ? 'changes' : null,
+      at: step.endedAt,
+    })
+  }
+
+  for (const test of [...workflow.tests].reverse()) {
+    if (test.endedAt !== null) {
+      entries.push({
+        kind: 'step',
+        id: `test-${test.id}`,
+        seq: 0,
+        title: columnLabel('testing'),
+        ...(TEST_OUTCOME[test.status] ?? { outcome: 'neutral', label: test.status }),
+        summary: test.detail,
+        tab: 'changes',
+        at: test.endedAt,
+      })
+    }
+  }
+
+  return entries.sort((a, b) => a.at - b.at)
+}
+
+/** Places finished steps and the user's requests to the workflow between the chat messages, by time. */
+export function withWorkflowMilestones(timeline: readonly ChatTimelineEntry[], workflow: Workflow | null): ChatTimelineEntry[] {
+  const milestones = workflow ? workflowMilestones(workflow) : []
+
+  if (milestones.length === 0) {
+    return [...timeline]
+  }
+
+  const merged: ChatTimelineEntry[] = []
+  let next = 0
+
+  for (const entry of timeline) {
+    while (next < milestones.length && milestones[next]!.at < entry.at) {
+      merged.push(milestones[next]!)
+      next += 1
+    }
+
+    merged.push(entry)
+  }
+
+  return [...merged, ...milestones.slice(next)]
 }

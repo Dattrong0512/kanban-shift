@@ -16,7 +16,7 @@ export interface UpdateButtonProps {
 }
 
 const PILL_BASE =
-  'inline-flex shrink-0 items-center rounded-pill border border-primary/35 bg-primary/10 px-2 text-[12px] font-medium text-primary'
+  'inline-flex shrink-0 items-center rounded-pill border border-primary/35 bg-primary/10 px-2 text-meta font-medium text-primary'
 
 function activeMeta(
   state: AppUpdateState,
@@ -165,7 +165,7 @@ export const UpdateButton = memo(function UpdateButton({ variant = 'topbar', rea
         <div
           role={feedback.kind === 'error' ? 'alert' : 'status'}
           data-testid="app-update-popover"
-          className="absolute top-full right-0 z-50 mt-1.5 w-64 rounded-lg border border-border bg-card p-2.5 text-left text-[12.5px] text-foreground shadow-card-drag"
+          className="absolute top-full right-0 z-50 mt-1.5 w-64 rounded-lg border border-border bg-card p-2.5 text-left text-meta text-foreground shadow-card-drag"
         >
           <div className="flex items-start gap-2">
             {feedback.kind === 'error' ? (
@@ -194,7 +194,7 @@ export const UpdateButton = memo(function UpdateButton({ variant = 'topbar', rea
               <button
                 type="button"
                 onClick={handleClick}
-                className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 text-[12px] font-medium text-foreground transition-colors duration-150 hover:bg-muted"
+                className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 text-meta font-medium text-foreground transition-colors duration-150 hover:bg-muted"
               >
                 <RefreshCw aria-hidden="true" className="size-3 shrink-0" />
                 <span>Retry</span>
@@ -208,7 +208,7 @@ export const UpdateButton = memo(function UpdateButton({ variant = 'topbar', rea
                 href={safeReleaseUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-[12px] font-medium text-link underline-offset-2 hover:underline"
+                className="text-meta font-medium text-link underline-offset-2 hover:underline"
               >
                 View release
               </a>

@@ -169,7 +169,7 @@ describe('Onboarding', () => {
     )
 
     const heading = screen.getByRole('heading', { name: 'Welcome to KanbanShift' })
-    expect(heading).toHaveClass('font-serif', 'text-[24px]', 'font-medium')
+    expect(heading).toHaveClass('font-serif', 'text-heading', 'font-medium')
     expect(screen.queryByRole('button', { name: /Launch/i })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Add project' })).toBeInTheDocument()
 
@@ -656,7 +656,7 @@ describe('Onboarding', () => {
     expect(notInstalledLabel).not.toHaveClass('text-warning')
 
     const geminiCommand = within(geminiRow).getByText('npm install -g @google/gemini-cli')
-    expect(geminiCommand).toHaveClass('font-mono', 'text-[12.5px]')
+    expect(geminiCommand).toHaveClass('font-mono', 'text-code')
 
     const copyButton = within(geminiRow).getByRole('button', { name: /Copy Gemini CLI command/i })
     fireEvent.click(copyButton)
@@ -690,7 +690,7 @@ describe('Onboarding', () => {
 
     const longPathsRow = screen.getByRole('listitem', { name: 'Long paths' })
     const fixCmd = within(longPathsRow).getByText(/LongPathsEnabled/)
-    expect(fixCmd).toHaveClass('font-mono', 'text-[12.5px]')
+    expect(fixCmd).toHaveClass('font-mono', 'text-code')
 
     fireEvent.click(within(longPathsRow).getByRole('button', { name: /Copy Long paths command/i }))
     await waitFor(() => {
