@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Dapper;
@@ -11,6 +12,9 @@ namespace KanbanShift.Modules.Sessions;
 
 internal sealed partial class SessionManager
 {
+    private const int TurnAssistantTextLimit = 1200;
+    private readonly ConditionalWeakTable<Live, string> _lastAssistantText = new();
+
     // ================================================================ events (caller holds the session gate)
 
     private async Task HandleEventAsync(Live live, AgentEvent e)
@@ -329,6 +333,11 @@ internal sealed partial class SessionManager
         live.FlushedLength = live.Partial.Length;
         if (complete)
         {
+            if (!string.IsNullOrWhiteSpace(content))
+            {
+                _lastAssistantText.AddOrUpdate(live, content);
+            }
+
             live.PartialId = null;
             live.Partial.Clear();
             live.StreamRedactor.Reset();
@@ -636,6 +645,10 @@ internal sealed partial class SessionManager
 
     private async Task PublishTurnCompletedAsync(Live live, AgentEvent e, string? redactedErrorMessage, JsonNode? redactedStructured, TurnTelemetry? telemetry)
     {
+        var isOk = string.Equals(telemetry?.OutcomeStatus, "ok", StringComparison.Ordinal) && e.IsError != true;
+        var assistantText = ExtractTurnAssistantText(live, e, isOk);
+        var workflowStep = isOk ? live.WorkflowStep : null;
+
         // Persisted (outbox) so the workflow engine gets the step result even if it is busy or the app restarts.
         await db.WriteAsync((c, tx) => EventStore.AppendAsync(c, tx, EventEnvelope.Create(SessionEventTypes.TurnCompleted, new
         {
@@ -645,6 +658,8 @@ internal sealed partial class SessionManager
             code = e.Code,
             message = redactedErrorMessage,
             structured = redactedStructured,
+            assistantText,
+            workflowStep,
             startedAtMs = telemetry?.StartedAtMs,
             firstTokenAtMs = telemetry?.FirstTokenAtMs,
             endedAtMs = telemetry?.EndedAtMs,
@@ -657,6 +672,34 @@ internal sealed partial class SessionManager
             model = telemetry?.Model,
         }, live.ProjectId, live.TicketId, live.Id, at: time.GetUtcNow()))).ConfigureAwait(false);
         outbox.Notify();
+    }
+
+    private string? ExtractTurnAssistantText(Live live, AgentEvent e, bool isOk)
+    {
+        var hasCaptured = _lastAssistantText.TryGetValue(live, out var captured);
+        _lastAssistantText.Remove(live);
+        if (!isOk)
+        {
+            return null;
+        }
+
+        var raw = hasCaptured && !string.IsNullOrWhiteSpace(captured)
+            ? captured
+            : !string.IsNullOrWhiteSpace(e.Text) ? e.Text : null;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        var redacted = redactor.Redact(raw).Trim();
+        if (redacted.Length == 0)
+        {
+            return null;
+        }
+
+        return redacted.Length <= TurnAssistantTextLimit
+            ? redacted
+            : redacted[..TurnAssistantTextLimit].TrimEnd();
     }
 
     internal static string StopDetailFor(ProviderKind kind, string code)
@@ -759,6 +802,7 @@ internal sealed partial class SessionManager
         live.IdleTimer?.Dispose();
         live.TurnActive = true;
         live.ResetTurnTelemetry(Now());
+        _lastAssistantText.Remove(live);
         await SetLiveStatusAsync(live, SessionStatus.Running, null, null, ct).ConfigureAwait(false);
         try
         {
