@@ -2166,6 +2166,8 @@ public sealed partial class TerminalsTests
         {
             WorkingDirectory = env.Repo.Path,
             UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             StandardOutputEncoding = Encoding.UTF8,
@@ -2173,6 +2175,7 @@ public sealed partial class TerminalsTests
         };
         psi.ArgumentList.Add("-NoLogo");
         psi.ArgumentList.Add("-NoProfile");
+        psi.ArgumentList.Add("-NonInteractive");
         psi.ArgumentList.Add("-InputFormat");
         psi.ArgumentList.Add("None");
         psi.ArgumentList.Add("-Command");
@@ -2185,9 +2188,18 @@ public sealed partial class TerminalsTests
 
         using var ps51Proc = System.Diagnostics.Process.Start(psi)
             ?? throw new InvalidOperationException("Failed to start Windows PowerShell 5.1.");
+        ps51Proc.StandardInput.Close();
         var stdoutTask = ps51Proc.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
         var stderrTask = ps51Proc.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
-        await ps51Proc.WaitForExitAsync(TestContext.Current.CancellationToken).WaitAsync(WaitLimit);
+        try
+        {
+            await ps51Proc.WaitForExitAsync(TestContext.Current.CancellationToken).WaitAsync(WaitLimit);
+        }
+        catch (TimeoutException)
+        {
+            ps51Proc.Kill(entireProcessTree: true);
+            throw;
+        }
         var ps51Output = await stdoutTask;
         var ps51Error = await stderrTask;
 

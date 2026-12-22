@@ -233,12 +233,12 @@ try {
   await page.keyboard.type('PING')
   await page.keyboard.press('Enter')
   await waitForTerminal((snap) => snap.scrollback.includes('PONG'), 'PONG output')
-  const readBackendSize = async () => {
-    const snap = await waitForTerminal(() => true, 'backend terminal size')
-    return { cols: snap.terminal.cols, rows: snap.terminal.rows }
-  }
-  const initialBackendSize = await readBackendSize()
   const initialTermSize = await readTerminalSize()
+  const initialSnapshot = await waitForTerminal(
+    (snap) => snap.terminal.cols === initialTermSize.cols && snap.terminal.rows === initialTermSize.rows,
+    'initial backend terminal size matching PTY',
+  )
+  const initialBackendSize = { cols: initialSnapshot.terminal.cols, rows: initialSnapshot.terminal.rows }
   const resizesBeforeCompact = resizes.length
   await setWindowSize(compactSize)
   const compactSnapshot = await waitForTerminal(
