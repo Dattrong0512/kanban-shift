@@ -284,6 +284,8 @@ export function ChatComposer({
   const menuTriggerRef = useRef<HTMLButtonElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const activeTicketIdRef = useRef(ticketId)
+  const composingRef = useRef(false)
+  const submittingRef = useRef(false)
 
   useEffect(() => {
     activeTicketIdRef.current = ticketId
@@ -342,7 +344,7 @@ export function ChatComposer({
   const submit = () => {
     const trimmed = text.trim()
 
-    if (!trimmed || disabled || busy) {
+    if (!trimmed || disabled || busy || submittingRef.current) {
       return
     }
 
@@ -350,11 +352,16 @@ export function ChatComposer({
     const result = onSend(trimmed)
 
     if (result instanceof Promise) {
-      void result.then((accepted) => {
-        if (accepted !== false && activeTicketIdRef.current === submittedTicketId) {
-          setText('')
-        }
-      })
+      submittingRef.current = true
+      void result
+        .then((accepted) => {
+          if (accepted !== false && activeTicketIdRef.current === submittedTicketId) {
+            setText('')
+          }
+        })
+        .finally(() => {
+          submittingRef.current = false
+        })
       return
     }
 
@@ -364,7 +371,13 @@ export function ChatComposer({
   }
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+    const isImeComposing =
+      composingRef.current ||
+      event.nativeEvent.isComposing ||
+      event.key === 'Process' ||
+      event.keyCode === 229
+
+    if (event.key === 'Enter' && !event.shiftKey && !isImeComposing) {
       event.preventDefault()
       submit()
     }
@@ -489,6 +502,12 @@ export function ChatComposer({
               rows={1}
               value={text}
               disabled={disabled}
+              onCompositionStart={() => {
+                composingRef.current = true
+              }}
+              onCompositionEnd={() => {
+                composingRef.current = false
+              }}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder={placeholder}
