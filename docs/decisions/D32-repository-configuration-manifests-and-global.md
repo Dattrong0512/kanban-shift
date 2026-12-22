@@ -1,0 +1,5 @@
+# D32. Repository configuration manifests and global-default trust rules
+
+[Back to the decision index](../decisions.md)
+
+Repository manifests under `.kanbanshift/` (`skills/<name>.md`, `hooks.json`, `verification.json`, `permissions.json`, and `mcp.json`) are read strictly from the project repository root — never from ticket worktrees — with strict UTF-8, 64 KiB file size, 32-entry, secret-redaction, and no-reparse-point limits, validated against `docs/schema/kanbanshift.schema.json`. SQLite remains the source of truth: every repository suggestion requires explicit human review and trust bound to its SHA-256 source hash, and any subsequent file edit or removal automatically revokes trust until reviewed again. Exporting configuration writes only trusted project entries atomically to the project repository root after a dry-run diff preview and explicit overwrite confirmation without auto-committing (D26) or touching ticket worktrees (D24), while copying or promoting skills and hooks across scopes always creates disabled, untrusted entries until reviewed and trusted.
