@@ -2175,17 +2175,35 @@ public sealed partial class TerminalsTests
         await proc.WriteInputAsync(
             $"Write-Output ('PS51_OK:' + '{VietnameseSamples.TerminalVietnamesePart1}' + '{VietnameseSamples.TerminalVietnamesePart2}'); Write-Output ('PS51_CP=' + [Console]::OutputEncoding.CodePage)",
             TestContext.Current.CancellationToken);
-        await Task.Delay(200, TestContext.Current.CancellationToken);
-        await proc.WriteInputAsync("\r", TestContext.Current.CancellationToken);
 
-        await WaitConditionAsync(() =>
+        // Wait until PSReadLine finishes echoing the full line before pressing Enter; resend Enter if a busy CI VM eats the first CR.
+        await WaitConditionAsync(
+            () => ring.ReadSince(0).Text.Contains("CodePage)", StringComparison.Ordinal),
+            () => $"Windows PowerShell 5.1 command echo in ConPTY. Last output: {ring.ReadSince(0).Text}");
+
+        var ps51Deadline = DateTime.UtcNow + WaitLimit;
+        var nextSubmitAt = DateTime.UtcNow;
+        while (DateTime.UtcNow < ps51Deadline)
         {
+            if (DateTime.UtcNow >= nextSubmitAt)
+            {
+                await proc.WriteInputAsync("\r", TestContext.Current.CancellationToken);
+                nextSubmitAt = DateTime.UtcNow + TimeSpan.FromSeconds(2);
+            }
+
             var output = ring.ReadSince(0).Text;
-            return output.Contains($"PS51_OK:{VietnameseSamples.TerminalVietnameseFull}", StringComparison.Ordinal)
-                   && output.Contains("PS51_CP=65001", StringComparison.Ordinal);
-        }, () => $"Windows PowerShell 5.1 UTF-8 Vietnamese output in ConPTY. Last output: {ring.ReadSince(0).Text}");
+            if (output.Contains($"PS51_OK:{VietnameseSamples.TerminalVietnameseFull}", StringComparison.Ordinal)
+                && output.Contains("PS51_CP=65001", StringComparison.Ordinal))
+            {
+                break;
+            }
+
+            await Task.Delay(100, TestContext.Current.CancellationToken);
+        }
 
         var ps51Output = ring.ReadSince(0).Text;
+        Assert.Contains($"PS51_OK:{VietnameseSamples.TerminalVietnameseFull}", ps51Output, StringComparison.Ordinal);
+        Assert.Contains("PS51_CP=65001", ps51Output, StringComparison.Ordinal);
         Assert.DoesNotContain('\uFFFD', ps51Output);
         await proc.KillAsync();
     }

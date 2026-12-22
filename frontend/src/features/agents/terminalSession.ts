@@ -669,7 +669,7 @@ export class TerminalSession {
     let addon: WebglAddon | null = null
 
     try {
-      addon = new WebglAddon()
+      addon = new WebglAddon(true)
       this.term.loadAddon(addon)
       this.webglAddon = addon
 
@@ -785,23 +785,28 @@ export class TerminalSession {
 
     this.term.options.fontFamily = readTerminalFontFamily()
 
+    const addonWithAtlas = this.webglAddon as (WebglAddon & { clearTextureAtlas?: () => void }) | null
     const termWithAtlas = this.term as Terminal & { clearTextureAtlas?: () => void }
 
-    if (typeof termWithAtlas.clearTextureAtlas === 'function') {
+    if (addonWithAtlas && typeof addonWithAtlas.clearTextureAtlas === 'function') {
+      try {
+        addonWithAtlas.clearTextureAtlas()
+      } catch {
+        // Ignore if WebGL context is not active.
+      }
+    } else if (typeof termWithAtlas.clearTextureAtlas === 'function') {
       try {
         termWithAtlas.clearTextureAtlas()
       } catch {
         // Ignore if active renderer does not support clearing the texture atlas.
       }
-    } else if (this.webglAddon) {
-      const addonWithAtlas = this.webglAddon as WebglAddon & { clearTextureAtlas?: () => void }
+    }
 
-      if (typeof addonWithAtlas.clearTextureAtlas === 'function') {
-        try {
-          addonWithAtlas.clearTextureAtlas()
-        } catch {
-          // Ignore if WebGL context is not active.
-        }
+    if (typeof this.term.refresh === 'function' && this.term.rows > 0) {
+      try {
+        this.term.refresh(0, this.term.rows - 1)
+      } catch {
+        // Ignore refresh failures on mocked or closing terminals.
       }
     }
 

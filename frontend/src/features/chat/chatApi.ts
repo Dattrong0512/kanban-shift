@@ -14,7 +14,7 @@ import type { ProviderKind } from '../providers/providerApi'
 
 export type ChatIntent = 'ask' | 'changeCode' | 'changeScope'
 
-export type MessageDelivery = 'queue' | 'inject'
+export type MessageDelivery = 'queue' | 'steer' | 'interrupt'
 
 export interface StartChatSessionRequest {
   provider: ProviderKind
