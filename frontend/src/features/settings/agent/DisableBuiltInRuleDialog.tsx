@@ -115,13 +115,13 @@ export function DisableBuiltInRuleDialog({
         <div className="flex items-start gap-2.5">
           <AlertTriangle aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-danger" />
           <div className="flex flex-col gap-2">
-            <h2 id="disable-builtin-rule-title" className="font-serif text-[18px] font-medium leading-snug text-foreground">
+            <h2 id="disable-builtin-rule-title" className="font-serif text-title font-medium leading-snug text-foreground">
               Disable built-in denial rule?
             </h2>
-            <div id="disable-builtin-rule-body" className="flex flex-col gap-2 text-[13px] leading-relaxed text-muted-foreground">
+            <div id="disable-builtin-rule-body" className="flex flex-col gap-2 text-ui leading-relaxed text-muted-foreground">
               <p className="font-semibold text-foreground">{rule.title}</p>
               <p>{rule.riskWarning ?? 'Disabling this built-in denial weakens safety guardrails for structured agent runs.'}</p>
-              <p className="rounded-card border border-border bg-surface px-3 py-2 font-mono text-[12px] text-foreground">
+              <p className="rounded-card border border-border bg-surface px-3 py-2 font-mono text-code text-foreground">
                 Covers: {rule.description}
               </p>
               <p>

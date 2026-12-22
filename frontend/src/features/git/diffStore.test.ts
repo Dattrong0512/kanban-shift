@@ -490,4 +490,42 @@ describe('diffStore & ticket-scoped GitChanged incremental refresh', () => {
     })
     expect(result.current.changes.files.find((f) => f.path === 'src/b.ts')?.newContent).toBe('b2\n')
   })
+
+  it('does not count a nested repository as a changed file', () => {
+    const file = (path: string, kind: 'file' | 'nestedRepository', additions: number) => ({
+      path,
+      oldPath: null,
+      status: 'added' as const,
+      kind,
+      untracked: true,
+      staged: false,
+      unstaged: true,
+      binary: false,
+      tooLarge: false,
+      contentOmitted: false,
+      additions,
+      deletions: 0,
+      oldContent: null,
+      newContent: null,
+      patch: null,
+    })
+    const files = [file('gstack/', 'nestedRepository', 0), file('notes.txt', 'file', 2)]
+
+    setTicketChangesSnapshot('t-nested', {
+      mode: 'current',
+      baseRef: 'HEAD',
+      mergeBaseSha: null,
+      headSha: 'abc1234',
+      generation: 1,
+      totalFiles: files.length,
+      totalAdditions: 2,
+      totalDeletions: 0,
+      contentBudgetBytes: 1024,
+      contentUsedBytes: 0,
+      files,
+    }, { immediate: true })
+
+    const { result } = renderHook(() => useWorkspaceDiffStats('t-nested'))
+    expect(result.current).toEqual({ filesChanged: 1, linesAdded: 2, linesRemoved: 0, nestedRepositories: 1 })
+  })
 })

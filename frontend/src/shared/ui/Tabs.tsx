@@ -101,12 +101,12 @@ export function Tabs<T extends string>({ label, items, value, onChange, idPrefix
             disabled={item.disabled}
             onClick={() => onChange(item.id)}
             onKeyDown={(event) => onKeyDown(event, index)}
-            className={`-mb-px inline-flex h-10 cursor-pointer items-center gap-1.5 border-b-2 px-1 text-[14px] transition-colors duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-50 ${
+            className={`-mb-px inline-flex h-10 cursor-pointer items-center gap-1.5 border-b-2 px-1 text-ui transition-colors duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-50 ${
               selected ? 'border-primary font-semibold text-foreground' : 'border-transparent font-medium text-muted-foreground hover:text-foreground'
             }`}
           >
             <span>{item.label}</span>
-            {item.badge !== undefined && <span className="font-mono text-[12.5px] text-muted-foreground">{item.badge}</span>}
+            {item.badge !== undefined && <span className="font-mono text-code text-muted-foreground">{item.badge}</span>}
           </button>
         )
       })}

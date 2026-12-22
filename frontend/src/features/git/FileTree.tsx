@@ -163,7 +163,7 @@ export const FileTree = memo(function FileTree({
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Filter files..."
             aria-label="Filter files"
-            className="h-7 w-full rounded-[6px] border border-border bg-background pl-7 pr-6 font-sans text-[12.5px] text-foreground placeholder:text-muted-foreground"
+            className="h-7 w-full rounded-[6px] border border-border bg-background pl-7 pr-6 font-sans text-meta text-foreground placeholder:text-muted-foreground"
           />
           {query.length > 0 && (
             <button
@@ -202,14 +202,14 @@ export const FileTree = memo(function FileTree({
         className="min-h-0 flex-1 overflow-y-auto px-1.5 py-1.5"
       >
         {files.length === 0 ? (
-          <p className="px-2 py-4 text-center text-[13px] text-muted-foreground">No changes yet</p>
+          <p className="px-2 py-4 text-center text-ui text-muted-foreground">No changes yet</p>
         ) : visibleTree.length === 0 ? (
-          <div className="flex flex-col items-center gap-1.5 px-2 py-4 text-center text-[12.5px] text-muted-foreground">
+          <div className="flex flex-col items-center gap-1.5 px-2 py-4 text-center text-meta text-muted-foreground">
             <p>No files match &ldquo;{query.trim()}&rdquo;</p>
             <button
               type="button"
               onClick={() => setQuery('')}
-              className="cursor-pointer rounded-[6px] border border-border bg-card px-2 py-0.5 text-[12px] text-foreground hover:bg-muted"
+              className="cursor-pointer rounded-[6px] border border-border bg-card px-2 py-0.5 text-meta text-foreground hover:bg-muted"
             >
               Clear filter
             </button>
@@ -264,7 +264,7 @@ function FileTreeBranch({
                 aria-expanded={isExpanded}
                 onClick={() => onToggleFolder(node.path)}
                 title={`${node.path}/ (${node.fileCount} ${node.fileCount === 1 ? 'file' : 'files'})`}
-                className={`flex h-[26px] w-full cursor-pointer items-center gap-1.5 rounded-[5px] pr-2 text-left text-[12.5px] text-muted-foreground transition-colors duration-150 ease-out hover:bg-muted/70 hover:text-foreground ${depthPaddingClass(node.depth)}`}
+                className={`flex h-[26px] w-full cursor-pointer items-center gap-1.5 rounded-[5px] pr-2 text-left text-meta text-muted-foreground transition-colors duration-150 ease-out hover:bg-muted/70 hover:text-foreground ${depthPaddingClass(node.depth)}`}
               >
                 {isExpanded ? (
                   <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
@@ -276,10 +276,10 @@ function FileTreeBranch({
                 ) : (
                   <Folder aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
                 )}
-                <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-foreground">
+                <span className="min-w-0 flex-1 truncate font-mono text-code text-foreground">
                   {node.name}
                 </span>
-                <span className="shrink-0 font-mono text-[12px] tabular-nums text-muted-foreground">
+                <span className="shrink-0 font-mono text-code tabular-nums text-muted-foreground">
                   {node.fileCount}
                 </span>
               </button>
@@ -318,13 +318,13 @@ function FileTreeBranch({
               }`}
             >
               <FileTypeIcon path={file.path} />
-              <span className={`min-w-0 flex-1 truncate font-mono text-[12.5px] ${fileNameToneClass(file)}`}>
+              <span className={`min-w-0 flex-1 truncate font-mono text-code ${fileNameToneClass(file)}`}>
                 {node.name}
               </span>
               {file.binary ? (
-                <span className="shrink-0 font-mono text-[12px] text-muted-foreground">bin</span>
+                <span className="shrink-0 font-mono text-code text-muted-foreground">bin</span>
               ) : (
-                <span className="flex shrink-0 items-center gap-1 font-mono text-[12px] tabular-nums">
+                <span className="flex shrink-0 items-center gap-1 font-mono text-code tabular-nums">
                   {file.additions > 0 && <span className="text-success">+{file.additions}</span>}
                   {file.deletions > 0 && <span className="text-danger">-{file.deletions}</span>}
                   {file.additions === 0 && file.deletions === 0 && (

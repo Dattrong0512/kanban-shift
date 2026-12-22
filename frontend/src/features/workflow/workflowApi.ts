@@ -335,6 +335,7 @@ export interface WorkflowCard {
   signInRestored?: boolean
   revision: number
   branch: string | null
+  workspaceMode?: WorkspaceMode | null
   codeProvider: ProviderKind | null
   codeModel?: string | null
   codeEffort?: string | null

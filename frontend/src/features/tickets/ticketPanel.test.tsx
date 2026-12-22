@@ -186,7 +186,7 @@ describe('TicketPanel', () => {
     render(<TicketPanel ticketId="t1" projectId="p1" realtime={null} />)
 
     const title = await screen.findByRole('heading', { name: 'Sign in with email' })
-    expect(title).toHaveClass('font-serif', 'text-[18px]')
+    expect(title).toHaveClass('font-serif', 'text-title')
     expect(screen.getByText('PROJ-1')).toHaveClass('font-mono')
     expect(screen.queryAllByRole('tab')).toHaveLength(0)
     expect(screen.getByRole('navigation', { name: 'Workflow progress' })).toBeInTheDocument()
@@ -199,10 +199,10 @@ describe('TicketPanel', () => {
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     fireEvent.click(await screen.findByRole('button', { name: 'Start' }))
-    const dialog = await screen.findByRole('dialog', { name: /Set up PROJ-1/ })
+    const dialog = await screen.findByRole('dialog', { name: /Start PROJ-1/ })
     expect(dialog).toHaveAttribute('aria-modal', 'true')
     const form = within(dialog).getByRole('form', { name: 'Start ticket' })
-    expect(within(form).getByRole('button', { name: 'Start' })).toBeInTheDocument()
+    expect(within(form).getByRole('button', { name: 'Start Explain' })).toBeInTheDocument()
 
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -214,7 +214,7 @@ describe('TicketPanel', () => {
     await screen.findByRole('heading', { name: 'Sign in with email' })
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     rerender(<TicketPanel ticketId="t1" projectId="p1" realtime={null} startRequestKey={1} />)
-    const dialog = await screen.findByRole('dialog', { name: /Set up PROJ-1/ })
+    const dialog = await screen.findByRole('dialog', { name: /Start PROJ-1/ })
     expect(within(dialog).getByRole('form', { name: 'Start ticket' })).toBeInTheDocument()
   })
 

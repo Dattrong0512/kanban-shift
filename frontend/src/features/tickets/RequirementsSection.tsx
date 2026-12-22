@@ -34,7 +34,7 @@ export function isJiraConnectedEvent(event: EventEnvelope): boolean {
 
 export function TicketAlert({ alert, className = '' }: { alert: PanelAlert; className?: string }) {
   const classes = [
-    'flex items-center gap-1.5 text-[12px]',
+    'flex items-center gap-1.5 text-meta',
     alert.reauthRequired ? 'text-warning' : 'text-danger',
     className,
   ]
@@ -97,8 +97,8 @@ export function RequirementsSection({ ticket, workflowAc, realtime }: Props) {
   return (
     <Card as="section" padding="md" aria-label="Requirements" className="flex flex-col gap-2.5">
       <div className="flex items-center gap-2">
-        <h3 className="text-[13px] font-semibold text-muted-foreground">Requirements</h3>
-        <span className="text-[12px] text-muted-foreground">
+        <h3 className="text-ui font-semibold text-muted-foreground">Requirements</h3>
+        <span className="text-meta text-muted-foreground">
           {totalAc > 0 ? `${totalAc} AC` : 'No AC'}
           {ticket.commentCount > 0 ? ` · ${ticket.commentCount} ${ticket.commentCount === 1 ? 'comment' : 'comments'}` : ''}
         </span>
@@ -106,16 +106,16 @@ export function RequirementsSection({ ticket, workflowAc, realtime }: Props) {
           type="button"
           aria-expanded={expanded}
           onClick={() => setExpanded((prev) => !prev)}
-          className="ml-auto cursor-pointer rounded-pill px-2 py-0.5 text-[13px] font-medium text-link transition-colors duration-150 ease-out hover:bg-muted"
+          className="ml-auto cursor-pointer rounded-pill px-2 py-0.5 text-ui font-medium text-link transition-colors duration-150 ease-out hover:bg-muted"
         >
           {expanded ? 'Show less' : 'Show more'}
         </button>
       </div>
 
       {!expanded ? (
-        <div className="line-clamp-4 text-[13px] text-foreground">
+        <div className="line-clamp-4 text-ui text-foreground">
           {hasDescription ? (
-            <Markdown text={ticket.description} className="text-[13px]" />
+            <Markdown text={ticket.description} className="text-body" />
           ) : ticket.acceptanceCriteria.length > 0 ? (
             <ul className="flex flex-col gap-1">
               {ticket.acceptanceCriteria
@@ -123,7 +123,7 @@ export function RequirementsSection({ ticket, workflowAc, realtime }: Props) {
                 .slice(0, 4)
                 .map((a) => (
                   <li key={a.key} className="flex gap-2">
-                    <span className="w-11 shrink-0 font-mono text-[12.5px] text-muted-foreground">{a.key}</span>
+                    <span className="w-11 shrink-0 font-mono text-code text-muted-foreground">{a.key}</span>
                     <span className="min-w-0 flex-1 truncate">{a.text}</span>
                   </li>
                 ))}
@@ -132,7 +132,7 @@ export function RequirementsSection({ ticket, workflowAc, realtime }: Props) {
             <ul className="flex flex-col gap-1">
               {confirmedWorkflowAc.items.slice(0, 4).map((a) => (
                 <li key={a.key} className="flex gap-2">
-                  <span className="w-11 shrink-0 font-mono text-[12.5px] text-muted-foreground">{a.key}</span>
+                  <span className="w-11 shrink-0 font-mono text-code text-muted-foreground">{a.key}</span>
                   <span className="min-w-0 flex-1 truncate">{a.text}</span>
                 </li>
               ))}
@@ -144,7 +144,7 @@ export function RequirementsSection({ ticket, workflowAc, realtime }: Props) {
       ) : (
         <div className="flex flex-col gap-3">
           {(ticket.type || ticket.priority || ticket.jiraStatus || ticket.labels.length > 0) && (
-            <div className="flex flex-wrap items-center gap-2 text-[12px] text-muted-foreground">
+            <div className="flex flex-wrap items-center gap-2 text-meta text-muted-foreground">
               {ticket.type && <span>{ticket.type}</span>}
               {ticket.priority && <span>· {ticket.priority}</span>}
               {ticket.jiraStatus && <span className="rounded-pill border border-border px-2 py-0.5">{ticket.jiraStatus}</span>}
@@ -157,7 +157,7 @@ export function RequirementsSection({ ticket, workflowAc, realtime }: Props) {
           )}
 
           <section aria-label="Acceptance criteria" className="flex flex-col gap-1.5 border-t border-border pt-2.5">
-            <h4 className="text-[13px] font-semibold text-muted-foreground">
+            <h4 className="text-ui font-semibold text-muted-foreground">
               {ticket.acceptanceCriteria.length > 0
                 ? `Acceptance criteria (${activeJiraAc})`
                 : confirmedWorkflowAc
@@ -169,11 +169,11 @@ export function RequirementsSection({ ticket, workflowAc, realtime }: Props) {
                 {ticket.acceptanceCriteria.map((a) => {
                   const s = AC_STATE[a.state]
                   return (
-                    <li key={a.key} className={`flex gap-2 text-[13px] ${a.state === 'removed' ? 'text-muted-foreground' : ''}`}>
-                      <span className="w-12 shrink-0 font-mono text-[12.5px] text-muted-foreground">{a.key}</span>
+                    <li key={a.key} className={`flex gap-2 text-ui ${a.state === 'removed' ? 'text-muted-foreground' : ''}`}>
+                      <span className="w-12 shrink-0 font-mono text-code text-muted-foreground">{a.key}</span>
                       <span className={`min-w-0 flex-1 ${a.state === 'removed' ? 'line-through' : ''}`}>{a.text}</span>
                       {a.state !== 'active' && (
-                        <span className={`inline-flex shrink-0 items-start gap-1 text-[12px] font-medium ${s.tone}`}>
+                        <span className={`inline-flex shrink-0 items-start gap-1 text-meta font-medium ${s.tone}`}>
                           <s.icon aria-hidden="true" className="mt-0.5 size-3.5" /> {s.label}
                         </span>
                       )}
@@ -182,32 +182,32 @@ export function RequirementsSection({ ticket, workflowAc, realtime }: Props) {
                 })}
               </ul>
             ) : confirmedWorkflowAc ? (
-              <ul className="flex flex-col gap-1.5 text-[13px]">
+              <ul className="flex flex-col gap-1.5 text-ui">
                 {confirmedWorkflowAc.items.map((a) => (
                   <li key={a.key} className="flex gap-2">
-                    <span className="w-12 shrink-0 font-mono text-[12.5px] text-muted-foreground">{a.key}</span>
+                    <span className="w-12 shrink-0 font-mono text-code text-muted-foreground">{a.key}</span>
                     <span className="min-w-0 flex-1">{a.text}</span>
                   </li>
                 ))}
               </ul>
             ) : (
-              <p className="text-[13px] text-muted-foreground">No acceptance criteria in Jira. Workflow uses the description and linked context.</p>
+              <p className="text-ui text-muted-foreground">No acceptance criteria in Jira. Workflow uses the description and linked context.</p>
             )}
           </section>
 
           <section aria-label="Description" className="flex flex-col gap-1.5 border-t border-border pt-2.5">
-            <h4 className="text-[13px] font-semibold text-muted-foreground">Description</h4>
+            <h4 className="text-ui font-semibold text-muted-foreground">Description</h4>
             {hasDescription ? (
-              <Markdown text={ticket.description} className="text-[13px]" />
+              <Markdown text={ticket.description} className="text-body" />
             ) : (
-              <p className="text-[13px] text-muted-foreground">No description.</p>
+              <p className="text-ui text-muted-foreground">No description.</p>
             )}
           </section>
 
           {ticket.links.length > 0 && (
             <section aria-label="Related issues" className="flex flex-col gap-1.5 border-t border-border pt-2.5">
-              <h4 className="text-[13px] font-semibold text-muted-foreground">Related issues ({ticket.links.length})</h4>
-              <ul className="flex flex-col gap-2 text-[13px]">
+              <h4 className="text-ui font-semibold text-muted-foreground">Related issues ({ticket.links.length})</h4>
+              <ul className="flex flex-col gap-2 text-ui">
                 {ticket.links.map((l) => {
                   const href =
                     safeExternalUrl(l.url) ??
@@ -215,27 +215,27 @@ export function RequirementsSection({ ticket, workflowAc, realtime }: Props) {
                   return (
                     <li key={`${l.relation}:${l.key}`} className="flex flex-col gap-0.5">
                       <div className="flex flex-wrap items-baseline gap-2">
-                        <span className="shrink-0 text-[12px] text-muted-foreground">{l.relation}</span>
+                        <span className="shrink-0 text-meta text-muted-foreground">{l.relation}</span>
                         {href ? (
                           <a
                             href={href}
                             target="_blank"
                             rel="noreferrer noopener"
-                            className="shrink-0 font-mono text-[12.5px] text-link underline"
+                            className="shrink-0 font-mono text-code text-link underline"
                           >
                             {l.key}
                           </a>
                         ) : (
-                          <span className="shrink-0 font-mono text-[12.5px]">{l.key}</span>
+                          <span className="shrink-0 font-mono text-code">{l.key}</span>
                         )}
                         {l.summary && <span className="min-w-0 flex-1 break-words text-foreground">{l.summary}</span>}
-                        {l.status && <span className="shrink-0 text-[12px] text-muted-foreground">{l.status}</span>}
+                        {l.status && <span className="shrink-0 text-meta text-muted-foreground">{l.status}</span>}
                         {(l.accessStatus === 'inaccessible' || l.accessStatus === 'omitted') && (
-                          <span className="shrink-0 text-[12px] text-muted-foreground">({l.accessStatus})</span>
+                          <span className="shrink-0 text-meta text-muted-foreground">({l.accessStatus})</span>
                         )}
                       </div>
                       {l.description && (
-                        <p className="line-clamp-3 break-words text-[12px] text-muted-foreground">{l.description}</p>
+                        <p className="line-clamp-3 break-words text-meta text-muted-foreground">{l.description}</p>
                       )}
                     </li>
                   )
@@ -309,10 +309,10 @@ function Comments({
 
   return (
     <section aria-label="Comments" className="flex flex-col gap-2 border-t border-border pt-2.5">
-      <h4 className="text-[13px] font-semibold text-muted-foreground">Comments ({count})</h4>
+      <h4 className="text-ui font-semibold text-muted-foreground">Comments ({count})</h4>
       {comments === null ? (
         <div>
-          <Button variant="secondary" onClick={() => void load()} disabled={busy} className="h-8 px-3 text-[12px]">
+          <Button variant="secondary" onClick={() => void load()} disabled={busy} className="h-8 px-3 text-meta">
             {busy && <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />}
             Load comments
           </Button>
@@ -321,7 +321,7 @@ function Comments({
         <ol className="flex flex-col gap-2">
           {comments.map((c) => (
             <li key={c.id} className="min-w-0 rounded-card border border-border bg-surface p-3 [overflow-wrap:anywhere]">
-              <p className="mb-1.5 flex flex-wrap items-baseline gap-x-1.5 text-[12px] text-muted-foreground">
+              <p className="mb-1.5 flex flex-wrap items-baseline gap-x-1.5 text-meta text-muted-foreground">
                 <span className="font-semibold text-foreground">{c.author ?? 'Unknown'}</span>
                 {c.created && (
                   <time dateTime={c.created} title={c.created}>

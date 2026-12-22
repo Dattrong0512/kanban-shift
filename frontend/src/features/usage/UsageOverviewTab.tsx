@@ -177,7 +177,7 @@ function MetricToggle({
             type="button"
             aria-pressed={selected}
             onClick={() => onChange(option.id)}
-            className={`cursor-pointer rounded-pill px-2.5 py-1 text-[12px] transition-colors duration-150 ease-out ${
+            className={`cursor-pointer rounded-pill px-2.5 py-1 text-meta transition-colors duration-150 ease-out ${
               selected ? 'bg-card font-semibold text-foreground shadow-card' : 'text-muted-foreground hover:text-foreground'
             }`}
           >
@@ -355,8 +355,8 @@ export function UsageOverviewTab({
         <Card className="flex flex-col justify-between gap-3 p-4">
           <div className="flex items-start justify-between gap-2">
             <div>
-              <div className="text-[13px] font-medium text-muted-foreground">Request count</div>
-              <div className="mt-1 font-mono text-[26px] font-semibold leading-tight tracking-tight tabular-nums text-foreground">
+              <div className="text-ui font-medium text-muted-foreground">Request count</div>
+              <div className="mt-1 font-mono text-heading font-semibold leading-tight tracking-tight tabular-nums text-foreground">
                 {overview.requestCount.toLocaleString()}
               </div>
             </div>
@@ -368,7 +368,7 @@ export function UsageOverviewTab({
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 text-[12.5px] tabular-nums">
+          <div className="flex flex-wrap items-center gap-3 text-meta tabular-nums">
             <span className="inline-flex items-center gap-1 text-success">
               <CheckCircle2 aria-hidden="true" className="size-3.5 shrink-0" />
               <span className="font-medium">{overview.successCount.toLocaleString()} Success</span>
@@ -385,8 +385,8 @@ export function UsageOverviewTab({
         <Card className="flex flex-col justify-between gap-3 p-4">
           <div className="flex items-start justify-between gap-2">
             <div>
-              <div className="text-[13px] font-medium text-muted-foreground">Total tokens</div>
-              <div className="mt-1 font-mono text-[26px] font-semibold leading-tight tracking-tight tabular-nums text-foreground">
+              <div className="text-ui font-medium text-muted-foreground">Total tokens</div>
+              <div className="mt-1 font-mono text-heading font-semibold leading-tight tracking-tight tabular-nums text-foreground">
                 {formatCompactTokens(overview.totalTokens)}
               </div>
             </div>
@@ -398,7 +398,7 @@ export function UsageOverviewTab({
             </span>
           </div>
 
-          <div className="flex flex-col gap-0.5 text-[12.5px] tabular-nums text-muted-foreground">
+          <div className="flex flex-col gap-0.5 text-meta tabular-nums text-muted-foreground">
             <div>
               {formatCompactTokens(overview.inputTokens)} Input / {formatCompactTokens(overview.outputTokens)} Output
             </div>
@@ -421,8 +421,8 @@ export function UsageOverviewTab({
         <Card className="flex flex-col justify-between gap-3 p-4">
           <div className="flex items-start justify-between gap-2">
             <div>
-              <div className="text-[13px] font-medium text-muted-foreground">Cost</div>
-              <div className="mt-1 font-mono text-[26px] font-semibold leading-tight tracking-tight tabular-nums text-foreground">
+              <div className="text-ui font-medium text-muted-foreground">Cost</div>
+              <div className="mt-1 font-mono text-heading font-semibold leading-tight tracking-tight tabular-nums text-foreground">
                 {formatUsd(overview.totalCostUsd)}
               </div>
             </div>
@@ -434,7 +434,7 @@ export function UsageOverviewTab({
             </span>
           </div>
 
-          <div className="text-[12.5px] tabular-nums text-muted-foreground">
+          <div className="text-meta tabular-nums text-muted-foreground">
             Priced {overview.pricedRequests.toLocaleString()} / {overview.totalRequests.toLocaleString()} requests
           </div>
 
@@ -446,9 +446,9 @@ export function UsageOverviewTab({
       <Card as="section" aria-label="Usage heatmap" className="flex flex-col gap-3 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-3">
-            <h2 className="m-0 text-[14px] font-semibold text-foreground">Usage heatmap</h2>
+            <h2 className="m-0 text-ui font-semibold text-foreground">Usage heatmap</h2>
             {inspectedBucket && (
-              <span className="rounded-pill border border-border bg-surface px-2.5 py-0.5 font-mono text-[12px] tabular-nums text-muted-foreground">
+              <span className="rounded-pill border border-border bg-surface px-2.5 py-0.5 font-mono text-code tabular-nums text-muted-foreground">
                 {inspectedBucket.label}: {formatMetricValue(metricValue(inspectedBucket, heatmapMetric), heatmapMetric)}
               </span>
             )}
@@ -461,7 +461,7 @@ export function UsageOverviewTab({
         </div>
 
         {heatmap.length === 0 ? (
-          <div className="flex h-[112px] items-center justify-center text-[13px] text-muted-foreground">
+          <div className="flex h-[112px] items-center justify-center text-ui text-muted-foreground">
             No activity recorded in the selected period.
           </div>
         ) : (
@@ -501,7 +501,7 @@ export function UsageOverviewTab({
               {axisLabels.length > 0 && (
                 <div
                   aria-hidden="true"
-                  className="flex items-center justify-between gap-3 font-mono text-[12px] tabular-nums text-muted-foreground"
+                  className="flex items-center justify-between gap-3 font-mono text-code tabular-nums text-muted-foreground"
                 >
                   {axisLabels.map((item) => (
                     <span key={item.key} className="whitespace-nowrap">
@@ -518,8 +518,8 @@ export function UsageOverviewTab({
       {/* Model health timeline */}
       <Card as="section" aria-label="Model health timeline" className="flex flex-col gap-3 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="m-0 text-[14px] font-semibold text-foreground">Model health timeline</h2>
-          <span className="inline-flex items-center gap-1.5 font-mono text-[12.5px] font-medium tabular-nums text-muted-foreground">
+          <h2 className="m-0 text-ui font-semibold text-foreground">Model health timeline</h2>
+          <span className="inline-flex items-center gap-1.5 font-mono text-code font-medium tabular-nums text-muted-foreground">
             {overallSuccessRate !== null && overallSuccessRate < 95 ? (
               <AlertTriangle aria-hidden="true" className="size-3.5 text-warning" />
             ) : (
@@ -530,7 +530,7 @@ export function UsageOverviewTab({
         </div>
 
         {modelHealth.length === 0 ? (
-          <p className="m-0 text-[13px] text-muted-foreground">
+          <p className="m-0 text-ui text-muted-foreground">
             No model activity recorded in the selected period.
           </p>
         ) : (
@@ -543,7 +543,7 @@ export function UsageOverviewTab({
                   <div key={rowKey} className="flex items-center gap-3">
                     <span
                       title={`${formatProviderName(row.provider)} · ${row.model}`}
-                      className="w-[150px] shrink-0 truncate font-mono text-[12.5px] text-foreground sm:w-[190px]"
+                      className="w-[150px] shrink-0 truncate font-mono text-code text-foreground sm:w-[190px]"
                     >
                       {row.model}
                     </span>
@@ -567,7 +567,7 @@ export function UsageOverviewTab({
                         )
                       })}
                     </div>
-                    <span className="w-[46px] shrink-0 text-right font-mono text-[12.5px] font-medium tabular-nums text-foreground">
+                    <span className="w-[46px] shrink-0 text-right font-mono text-code font-medium tabular-nums text-foreground">
                       {row.successRate !== null ? `${Math.round(row.successRate)}%` : '—'}
                     </span>
                   </div>
@@ -575,7 +575,7 @@ export function UsageOverviewTab({
               })}
             </div>
 
-            <div className="flex flex-wrap items-center gap-4 border-t border-border pt-2.5 text-[12px] text-muted-foreground">
+            <div className="flex flex-wrap items-center gap-4 border-t border-border pt-2.5 text-meta text-muted-foreground">
               <span className="inline-flex items-center gap-1.5">
                 <CheckCircle2 aria-hidden="true" className="size-3.5 text-success" />
                 <span>Healthy</span>
@@ -600,7 +600,7 @@ export function UsageOverviewTab({
       {/* Token & Cost distribution donuts */}
       <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
         <Card as="section" aria-label="Token distribution" className="flex flex-col gap-4 p-4">
-          <h2 className="m-0 text-[14px] font-semibold text-foreground">Token distribution</h2>
+          <h2 className="m-0 text-ui font-semibold text-foreground">Token distribution</h2>
           <DistributionDonut
             slices={tokenDonutSlices}
             centerPrimary={overview.totalTokens > 0 ? formatCompactTokens(overview.totalTokens) : '0'}
@@ -611,7 +611,7 @@ export function UsageOverviewTab({
         </Card>
 
         <Card as="section" aria-label="Cost distribution" className="flex flex-col gap-4 p-4">
-          <h2 className="m-0 text-[14px] font-semibold text-foreground">Cost distribution</h2>
+          <h2 className="m-0 text-ui font-semibold text-foreground">Cost distribution</h2>
           <DistributionDonut
             slices={costDonutSlices}
             centerPrimary={formatUsd(overview.totalCostUsd)}
@@ -625,7 +625,7 @@ export function UsageOverviewTab({
       {/* Project usage & By ticket breakdown */}
       <Card as="section" aria-label="Project and ticket usage" className="flex flex-col gap-4 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="m-0 text-[14px] font-semibold text-foreground">Project usage &amp; by ticket</h2>
+          <h2 className="m-0 text-ui font-semibold text-foreground">Project usage &amp; by ticket</h2>
           <MetricToggle
             value={breakdownMetric}
             onChange={setBreakdownMetric}
@@ -635,7 +635,7 @@ export function UsageOverviewTab({
 
         {sortedProjects.length > 0 && (
           <div aria-label="Project usage" className="flex flex-col gap-2.5 border-b border-border pb-4">
-            <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-muted-foreground">
+            <div className="flex items-center gap-1.5 text-meta font-semibold text-muted-foreground">
               <FolderKanban aria-hidden="true" className="size-3.5" />
               <span>Project usage</span>
             </div>
@@ -657,7 +657,7 @@ export function UsageOverviewTab({
 
                 return (
                   <div key={project.projectId} className="flex flex-col gap-1">
-                    <div className="flex items-center justify-between gap-2 text-[13px]">
+                    <div className="flex items-center justify-between gap-2 text-ui">
                       <div className="flex min-w-0 items-center gap-2">
                         {onSelectProject ? (
                           <button
@@ -670,11 +670,11 @@ export function UsageOverviewTab({
                         ) : (
                           <span className="truncate font-medium text-foreground">{project.projectName}</span>
                         )}
-                        <span className="shrink-0 text-[12px] text-muted-foreground">
+                        <span className="shrink-0 text-meta text-muted-foreground">
                           {project.ticketCount} {project.ticketCount === 1 ? 'ticket' : 'tickets'}
                         </span>
                       </div>
-                      <span className="shrink-0 font-mono text-[12.5px] font-medium tabular-nums text-foreground">
+                      <span className="shrink-0 font-mono text-code font-medium tabular-nums text-foreground">
                         {displayValue}
                       </span>
                     </div>
@@ -692,38 +692,38 @@ export function UsageOverviewTab({
         )}
 
         <div aria-label="Usage by ticket" className="flex flex-col gap-2.5">
-          <h3 className="m-0 text-[12.5px] font-semibold text-muted-foreground">
+          <h3 className="m-0 text-meta font-semibold text-muted-foreground">
             By ticket ({days === 1 ? '1 day' : `${days} days`})
           </h3>
 
           {sortedTickets.length === 0 ? (
-            <p className="m-0 text-[13px] text-muted-foreground">
+            <p className="m-0 text-ui text-muted-foreground">
               No ticket usage recorded in the last {days} days.
             </p>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-[13px]">
+              <table className="w-full border-collapse text-ui">
                 <thead>
                   <tr>
-                    <th className="border-b border-border px-2 py-1.5 text-left text-[12px] font-semibold text-muted-foreground">
+                    <th className="border-b border-border px-2 py-1.5 text-left text-meta font-semibold text-muted-foreground">
                       Ticket
                     </th>
-                    <th className="border-b border-border px-2 py-1.5 text-left text-[12px] font-semibold text-muted-foreground">
+                    <th className="border-b border-border px-2 py-1.5 text-left text-meta font-semibold text-muted-foreground">
                       Agent
                     </th>
-                    <th className="border-b border-border px-2 py-1.5 text-right font-mono text-[12px] font-semibold text-muted-foreground">
+                    <th className="border-b border-border px-2 py-1.5 text-right font-mono text-code font-semibold text-muted-foreground">
                       Requests
                     </th>
-                    <th className="border-b border-border px-2 py-1.5 text-right font-mono text-[12px] font-semibold text-muted-foreground">
+                    <th className="border-b border-border px-2 py-1.5 text-right font-mono text-code font-semibold text-muted-foreground">
                       Input
                     </th>
-                    <th className="border-b border-border px-2 py-1.5 text-right font-mono text-[12px] font-semibold text-muted-foreground">
+                    <th className="border-b border-border px-2 py-1.5 text-right font-mono text-code font-semibold text-muted-foreground">
                       Output
                     </th>
-                    <th className="border-b border-border px-2 py-1.5 text-right font-mono text-[12px] font-semibold text-muted-foreground">
+                    <th className="border-b border-border px-2 py-1.5 text-right font-mono text-code font-semibold text-muted-foreground">
                       Total
                     </th>
-                    <th className="border-b border-border px-2 py-1.5 text-right font-mono text-[12px] font-semibold text-muted-foreground">
+                    <th className="border-b border-border px-2 py-1.5 text-right font-mono text-code font-semibold text-muted-foreground">
                       Cost
                     </th>
                   </tr>
@@ -734,7 +734,7 @@ export function UsageOverviewTab({
 
                     return (
                       <tr key={rowKey} className="hover:bg-surface/70">
-                        <td className="border-b border-border px-2 py-2 font-mono text-[12.5px] text-foreground">
+                        <td className="border-b border-border px-2 py-2 font-mono text-code text-foreground">
                           {onOpenTicket ? (
                             <button
                               type="button"

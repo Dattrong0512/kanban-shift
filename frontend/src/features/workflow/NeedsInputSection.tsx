@@ -106,7 +106,7 @@ export function NeedsInputSection({
       {showReconnect && (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-card border border-warning/40 bg-warning/8 px-3.5 py-2.5 text-[13px] text-warning"
+          className="flex items-start gap-2 rounded-card border border-warning/40 bg-warning/8 px-3.5 py-2.5 text-ui text-warning"
         >
           <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
           <span>{reconnectBanner.message}</span>
@@ -143,7 +143,7 @@ export function NeedsInputSection({
           className={workflow.substate === 'blocked' ? 'border-danger/40' : 'border-warning/45'}
         >
           <div className="flex flex-col gap-2.5">
-            <h3 className="flex items-center gap-1.5 text-[13px] font-semibold text-foreground">
+            <h3 className="flex items-center gap-1.5 text-ui font-semibold text-foreground">
               {workflow.substate === 'blocked' ? (
                 <AlertTriangle aria-hidden="true" className="size-4 shrink-0 text-danger" />
               ) : (
@@ -152,14 +152,14 @@ export function NeedsInputSection({
               <span>Needs your input</span>
             </h3>
 
-            {reason && <p className="text-[13px] text-muted-foreground">{reason}</p>}
+            {reason && <p className="text-ui text-muted-foreground">{reason}</p>}
             {workflow.reason === 'authExpired' && !workflow.signInRestored && provider && (
               <ProviderSignIn key={provider} kind={provider} />
             )}
 
             {workflow.detail && workflow.detail !== reason && (
               <Disclosure title="Details">
-                <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-[12.5px] text-foreground">
+                <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-code text-foreground">
                   {workflow.detail}
                 </pre>
               </Disclosure>
@@ -189,7 +189,7 @@ export function NeedsInputSection({
 
             {showManualChanges && onOpenTerminal && (
               <div className="flex flex-wrap gap-2 pt-0.5">
-                <Button variant="secondary" onClick={onOpenTerminal} className="h-8 px-3 text-[13px]">
+                <Button variant="secondary" onClick={onOpenTerminal} className="h-8 px-3 text-ui">
                   <Terminal aria-hidden="true" className="size-3.5" /> Open terminal
                 </Button>
               </div>

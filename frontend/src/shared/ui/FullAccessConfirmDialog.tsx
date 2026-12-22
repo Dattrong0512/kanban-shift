@@ -35,19 +35,19 @@ export function FullAccessConfirmDialog({ open, projectName = null, busy = false
         <div className="flex items-start gap-2.5">
           <AlertTriangle aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-warning" />
           <div className="flex flex-col gap-1">
-            <h2 id="full-access-dialog-title" className="font-serif text-[18px] font-medium leading-snug text-foreground">
+            <h2 id="full-access-dialog-title" className="font-serif text-title font-medium leading-snug text-foreground">
               Enable Full access{projectName ? ` for ${projectName}` : ' for this project'}?
             </h2>
-            <div id="full-access-dialog-body" className="flex flex-col gap-2 text-[13px] leading-relaxed text-muted-foreground">
+            <div id="full-access-dialog-body" className="flex flex-col gap-2 text-ui leading-relaxed text-muted-foreground">
               <p>
                 In Full access, the agent can edit files and run shell commands inside the ticket workspace without prompting for approval on each step.
               </p>
               <p>
                 Direct CLI deny rules and workspace sandbox boundaries still block{' '}
-                <span className="font-mono text-[12px] text-foreground">git commit</span>,{' '}
-                <span className="font-mono text-[12px] text-foreground">git push</span>,{' '}
-                <span className="font-mono text-[12px] text-foreground">git merge</span>,{' '}
-                <span className="font-mono text-[12px] text-foreground">git reset --hard</span>, branch changes, credential stores, and writes outside the
+                <span className="font-mono text-code text-foreground">git commit</span>,{' '}
+                <span className="font-mono text-code text-foreground">git push</span>,{' '}
+                <span className="font-mono text-code text-foreground">git merge</span>,{' '}
+                <span className="font-mono text-code text-foreground">git reset --hard</span>, branch changes, credential stores, and writes outside the
                 ticket workspace. Use Ask every time or Auto-approve edits for host-level approval checks on wrapped shell commands.
               </p>
             </div>

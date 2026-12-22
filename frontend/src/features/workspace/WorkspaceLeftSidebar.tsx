@@ -94,8 +94,8 @@ export const WorkspaceLeftSidebar = memo(function WorkspaceLeftSidebar({
       {/* Header: Workspaces + count + close icon */}
       <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
         <div className="flex items-center gap-1.5">
-          <span className="text-[13px] font-semibold text-foreground">Workspaces</span>
-          <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[12px] font-medium text-muted-foreground">
+          <span className="text-ui font-semibold text-foreground">Workspaces</span>
+          <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-code font-medium text-muted-foreground">
             {tickets.length}
           </span>
         </div>
@@ -124,17 +124,17 @@ export const WorkspaceLeftSidebar = memo(function WorkspaceLeftSidebar({
             onChange={(e) => setQuery(e.target.value)}
             aria-label="Search workspaces"
             placeholder="Search..."
-            className="h-7 w-full rounded-md border border-input bg-card pr-2 pl-8 text-[12.5px] text-foreground placeholder:text-muted-foreground"
+            className="h-7 w-full rounded-md border border-input bg-card pr-2 pl-8 text-meta text-foreground placeholder:text-muted-foreground"
           />
         </div>
       </div>
 
       {/* Active ticket list */}
       <div className="min-h-0 flex-1 overflow-y-auto py-1.5">
-        <p className="px-3 py-1 text-[12px] font-semibold text-muted-foreground">Active</p>
+        <p className="px-3 py-1 text-meta font-semibold text-muted-foreground">Active</p>
 
         {filtered.length === 0 ? (
-          <p className="px-3 py-4 text-[12.5px] text-muted-foreground">No matching workspaces.</p>
+          <p className="px-3 py-4 text-meta text-muted-foreground">No matching workspaces.</p>
         ) : (
           <ul role="list" className="flex flex-col">
             {filtered.map((ticket) => {
@@ -170,11 +170,11 @@ export const WorkspaceLeftSidebar = memo(function WorkspaceLeftSidebar({
                       />
                     )}
 
-                    <span className="block w-full overflow-hidden whitespace-nowrap text-[13px] font-medium [mask-image:linear-gradient(to_right,black_82%,transparent_100%)]">
+                    <span className="block w-full overflow-hidden whitespace-nowrap text-ui font-medium [mask-image:linear-gradient(to_right,black_82%,transparent_100%)]">
                       {ticket.title}
                     </span>
 
-                    <span className="flex items-center justify-between gap-2 text-[12px] text-muted-foreground">
+                    <span className="flex items-center justify-between gap-2 text-meta text-muted-foreground">
                       <span className="flex min-w-0 items-center gap-1.5">
                         <StatusIcon
                           aria-hidden="true"
@@ -182,12 +182,12 @@ export const WorkspaceLeftSidebar = memo(function WorkspaceLeftSidebar({
                             status.spin ? 'animate-spin motion-reduce:animate-none' : ''
                           }`}
                         />
-                        <span className="font-mono text-[12px]">{ticket.issueKey}</span>
+                        <span className="font-mono text-code">{ticket.issueKey}</span>
                         {relTime && <span className="truncate">{relTime}</span>}
                       </span>
 
                       {showDiffStats && stats && (
-                        <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[12px] tabular-nums">
+                        <span className="inline-flex shrink-0 items-center gap-1 font-mono text-code tabular-nums">
                           <span className="text-success">+{stats.linesAdded ?? 0}</span>
                           <span className="text-danger">-{stats.linesRemoved ?? 0}</span>
                         </span>

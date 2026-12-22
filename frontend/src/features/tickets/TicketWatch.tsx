@@ -64,7 +64,7 @@ export function TicketWatch({ ticketId, realtime = null, onReconnectChange }: Pr
   const value = draft ?? settings
   if (!value) {
     return error ? (
-      <p role="alert" className="flex items-center gap-1.5 text-[12px] text-danger">
+      <p role="alert" className="flex items-center gap-1.5 text-meta text-danger">
         <XCircle aria-hidden="true" className="size-3.5 shrink-0" />
         <span>{error}</span>
       </p>
@@ -91,7 +91,7 @@ export function TicketWatch({ ticketId, realtime = null, onReconnectChange }: Pr
   const needsReconnect = settings?.outcome === 'Reconnect required'
 
   return (
-    <details className="rounded-card border border-border bg-card p-3 text-[12px]">
+    <details className="rounded-card border border-border bg-card p-3 text-meta">
       <summary className="cursor-pointer font-medium text-foreground">
         <span className="inline-flex flex-wrap items-center gap-1.5 align-middle">
           <Bell aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
@@ -109,7 +109,7 @@ export function TicketWatch({ ticketId, realtime = null, onReconnectChange }: Pr
       <fieldset disabled={busy} className="mt-2.5 flex flex-col gap-2">
         <select
           aria-label="Watch mode"
-          className="h-9 rounded-input border border-input bg-card px-2.5 text-[13px] text-foreground"
+          className="h-9 rounded-input border border-input bg-card px-2.5 text-ui text-foreground"
           value={value.mode}
           onChange={(e) => setDraft({ ...value, mode: e.target.value as TicketWatchSettings['mode'] })}
         >
@@ -118,13 +118,13 @@ export function TicketWatch({ ticketId, realtime = null, onReconnectChange }: Pr
           <option value="auto">Auto update through Plan Review</option>
         </select>
         {value.mode !== 'disabled' && (
-          <label className="flex items-center gap-2 text-[13px]">
+          <label className="flex items-center gap-2 text-ui">
             <span>Check every</span>
             <input
               type="number"
               min={1}
               max={1440}
-              className="h-8 w-20 rounded-input border border-input bg-card px-2 text-[13px]"
+              className="h-8 w-20 rounded-input border border-input bg-card px-2 text-ui"
               value={value.minutes}
               onChange={(e) => setDraft({ ...value, minutes: Number(e.target.value) })}
             />
@@ -133,21 +133,21 @@ export function TicketWatch({ ticketId, realtime = null, onReconnectChange }: Pr
         )}
         {value.mode === 'auto' && (
           <>
-            <p className="text-[12px] text-warning">Uses agent quota after 15 minutes without changes; code changes still need your approval.</p>
-            <label className="flex items-center gap-2 text-[13px]">
+            <p className="text-meta text-warning">Uses agent quota after 15 minutes without changes; code changes still need your approval.</p>
+            <label className="flex items-center gap-2 text-ui">
               <span>Maximum plans per UTC day</span>
               <input
                 type="number"
                 min={1}
                 max={20}
-                className="h-8 w-16 rounded-input border border-input bg-card px-2 text-[13px]"
+                className="h-8 w-16 rounded-input border border-input bg-card px-2 text-ui"
                 value={value.dailyLimit}
                 onChange={(e) => setDraft({ ...value, dailyLimit: Number(e.target.value) })}
               />
             </label>
           </>
         )}
-        <Button variant="secondary" className="h-8 self-start px-3 text-[12px]" disabled={!draft} onClick={() => void save()}>
+        <Button variant="secondary" className="h-8 self-start px-3 text-meta" disabled={!draft} onClick={() => void save()}>
           Save watcher
         </Button>
         {needsReconnect ? (

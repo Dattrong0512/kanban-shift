@@ -236,7 +236,7 @@ export function SkillsTab({ projectId, externalRefreshKey = 0 }: { projectId: st
           <CardHeader>
             <div className="flex flex-col gap-0.5">
               <CardTitle serif>Skills</CardTitle>
-              <p className="text-[13px] text-muted-foreground">
+              <p className="text-ui text-muted-foreground">
                 Manage reusable SKILL.md instructions for this project. Shared skills across all projects live in Settings → Global defaults.
               </p>
             </div>
@@ -303,13 +303,13 @@ export function SkillsTab({ projectId, externalRefreshKey = 0 }: { projectId: st
               </div>
 
               <div className="flex flex-wrap items-center gap-4">
-                <label className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
+                <label className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-2 text-ui text-muted-foreground">
                   <span>Import SKILL.md</span>
                   <input
                     type="file"
                     accept=".md"
                     disabled={busy}
-                    className="max-w-full text-[13px]"
+                    className="max-w-full text-ui"
                     onChange={async (e) => {
                       const file = e.target.files?.[0]
 
@@ -328,7 +328,7 @@ export function SkillsTab({ projectId, externalRefreshKey = 0 }: { projectId: st
                   placeholder="# Skill instructions"
                   value={draft.body}
                   onChange={(e) => updateDraft({ body: e.target.value })}
-                  className="w-full rounded-input border border-input bg-card p-3 font-mono text-[12.5px] text-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                  className="w-full rounded-input border border-input bg-card p-3 font-mono text-code text-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
                 />
               </Field>
 
@@ -348,7 +348,7 @@ export function SkillsTab({ projectId, externalRefreshKey = 0 }: { projectId: st
 
             <FormFeedback error={listError} status={listStatus} />
 
-            {data && skills.length === 0 && <p className="text-[14px] text-muted-foreground">No skills configured yet.</p>}
+            {data && skills.length === 0 && <p className="text-ui text-muted-foreground">No skills configured yet.</p>}
 
             {skills.length > 0 && (
               <div aria-label="Configured skills" className="flex flex-col gap-2.5">

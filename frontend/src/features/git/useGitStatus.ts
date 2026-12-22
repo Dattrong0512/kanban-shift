@@ -452,7 +452,7 @@ export function useTicketDiffStats(
       return 0
     }
 
-    return new Set(git.status.files.map((f) => f.path)).size
+    return new Set(git.status.files.filter((f) => !f.isNestedRepository).map((f) => f.path)).size
   }, [git.status])
 
   if (liveStats && liveStats.key === currentKey) {

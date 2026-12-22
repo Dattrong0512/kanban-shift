@@ -19,7 +19,8 @@ export interface StartTicketModalProps {
   jiraConnected?: boolean
   targetColumn?: Column
   defaultOpenTerminal?: boolean
-  compact?: boolean
+  /** Why the ticket needs its workspace set up again. */
+  reason?: string | null
   onClose: () => void
   onTicketRefreshed?: () => void
   onStarted?: (workflow: Workflow, startedWith: StartTicketBody) => void
@@ -38,13 +39,13 @@ export function StartTicketModal({
   jiraConnected = false,
   targetColumn,
   defaultOpenTerminal = false,
-  compact = false,
+  reason = null,
   onClose,
   onTicketRefreshed,
   onStarted,
 }: StartTicketModalProps) {
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(reason)
   const [healedTitle, setHealedTitle] = useState<{ ticketId: string; title: string } | null>(null)
   const [previewRefreshKey, setPreviewRefreshKey] = useState(0)
   const titleId = useId()
@@ -208,19 +209,17 @@ export function StartTicketModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className={`flex max-h-[90vh] w-full flex-col overflow-y-auto rounded-dialog border border-border bg-card p-5 shadow-card-drag focus:outline-none ${
-          compact ? 'max-w-md gap-3.5' : 'max-w-xl gap-4'
-        }`}
+        className="flex max-h-[90vh] w-full flex-col overflow-y-auto rounded-dialog border border-border bg-card p-5 shadow-card-drag focus:outline-none max-w-lg gap-3.5"
       >
         <div className="flex items-start gap-2.5">
           <Rocket aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-primary" />
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <h2 id={titleId} className="font-serif text-[18px] font-medium leading-snug text-foreground">
-              {compact ? 'Start' : 'Set up'} <span className="font-mono text-[16px]">{ticketKey}</span>
+            <h2 id={titleId} className="font-serif text-title font-medium leading-snug text-foreground">
+              Start <span className="font-mono text-body">{ticketKey}</span>
             </h2>
             {displayTitle && (
               <p
-                className={`${compact ? 'line-clamp-1' : 'line-clamp-2'} text-[13px] text-muted-foreground`}
+                className="line-clamp-2 text-ui text-muted-foreground"
                 title={displayTitle}
               >
                 {displayTitle}
@@ -241,10 +240,8 @@ export function StartTicketModal({
         <StartTicketForm
           projectId={projectId}
           ticketId={ticketId}
-          ticketKey={ticketKey}
           busy={busy}
           embedded
-          compact={compact}
           previewRefreshKey={previewRefreshKey}
           startError={error}
           defaultOpenTerminal={defaultOpenTerminal}

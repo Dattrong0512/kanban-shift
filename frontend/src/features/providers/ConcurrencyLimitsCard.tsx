@@ -108,11 +108,11 @@ export function ConcurrencyLimitsCard({ realtime = null }: ConcurrencyLimitsCard
     <section aria-label="Parallel agents" className="min-w-0 rounded-card border border-border bg-surface">
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
         <SlidersHorizontal aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-        <h2 className="text-[14px] font-semibold text-foreground">Parallel agents</h2>
+        <h2 className="text-ui font-semibold text-foreground">Parallel agents</h2>
       </div>
 
       <form onSubmit={(e) => void handleSubmit(e)} noValidate aria-label="Parallel agent limits" className="flex flex-col gap-4 p-4">
-        <p className="text-[13px] text-muted-foreground">
+        <p className="text-ui text-muted-foreground">
           Control how many structured agent sessions and interactive terminals run at the same time. Increasing a limit starts waiting agents immediately.
         </p>
 
@@ -171,14 +171,14 @@ export function ConcurrencyLimitsCard({ realtime = null }: ConcurrencyLimitsCard
           </Button>
 
           {savedNote && (
-            <p role="status" className="inline-flex items-center gap-1.5 text-[13px] text-success">
+            <p role="status" className="inline-flex items-center gap-1.5 text-ui text-success">
               <CheckCircle2 aria-hidden="true" className="size-4 shrink-0" />
               <span>{savedNote}</span>
             </p>
           )}
 
           {apiError && (
-            <p role="alert" className="inline-flex items-center gap-1.5 text-[13px] text-danger">
+            <p role="alert" className="inline-flex items-center gap-1.5 text-ui text-danger">
               <AlertTriangle aria-hidden="true" className="size-4 shrink-0" />
               <InlineCodeText text={apiError} />
             </p>

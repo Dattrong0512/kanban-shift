@@ -50,8 +50,8 @@ function SummaryRow({ title, regionLabel, status, open, onToggle, children }: Su
           aria-hidden="true"
           className={`size-4 shrink-0 text-muted-foreground transition-transform duration-150 ease-out ${open ? 'rotate-90' : ''}`}
         />
-        <span className="text-[14px] font-medium text-foreground">{title}</span>
-        <span className="ml-auto inline-flex items-center gap-1.5 text-[13px] font-medium text-foreground">
+        <span className="text-ui font-medium text-foreground">{title}</span>
+        <span className="ml-auto inline-flex items-center gap-1.5 text-ui font-medium text-foreground">
           <StatusIcon
             aria-hidden="true"
             className={`size-3.5 shrink-0 ${status.tone} ${status.spin ? 'animate-spin motion-reduce:animate-none' : ''}`}
@@ -205,14 +205,14 @@ export function SummaryRows({
           open={explainOpen}
           onToggle={() => setExplainToggle({ id: explain.id, open: !explainOpen })}
         >
-          <div className="flex flex-col gap-3 text-[13px]">
+          <div className="flex flex-col gap-3 text-ui">
             <section aria-label="Summary" className="flex flex-col gap-1">
-              <h4 className="text-[12px] font-semibold text-muted-foreground">Summary</h4>
-              <Markdown text={explain.summary} className="text-[13px]" />
+              <h4 className="text-meta font-semibold text-muted-foreground">Summary</h4>
+              <Markdown text={explain.summary} className="text-body" />
             </section>
             {explain.questions.length > 0 && (
               <section aria-label="Open questions" className="flex flex-col gap-1 border-t border-border pt-2.5">
-                <h4 className="text-[12px] font-semibold text-muted-foreground">Questions</h4>
+                <h4 className="text-meta font-semibold text-muted-foreground">Questions</h4>
                 <ul className="list-disc space-y-1 pl-4 text-foreground">
                   {explain.questions.map((q) => (
                     <li key={q}>{q}</li>
@@ -222,7 +222,7 @@ export function SummaryRows({
             )}
             {explain.notes.length > 0 && (!workflow?.acceptanceCriteria || workflow.acceptanceCriteria.items.length === 0) && (
               <section aria-label="Notes" className="flex flex-col gap-1 border-t border-border pt-2.5">
-                <h4 className="text-[12px] font-semibold text-muted-foreground">Notes (not approved acceptance criteria)</h4>
+                <h4 className="text-meta font-semibold text-muted-foreground">Notes (not approved acceptance criteria)</h4>
                 <ul className="list-disc space-y-1 pl-4 text-muted-foreground">
                   {explain.notes.map((n) => (
                     <li key={n}>{n}</li>
@@ -256,12 +256,12 @@ export function SummaryRows({
               onSave={onSavePlan}
             />
           ) : planReviews.length === 0 ? (
-            <p className="text-[13px] text-muted-foreground">No plan generated yet.</p>
+            <p className="text-ui text-muted-foreground">No plan generated yet.</p>
           ) : null}
 
           {planReviews.length > 0 && workflow && (
             <div className="flex flex-col gap-1.5">
-              <h4 className="text-[13px] font-semibold text-muted-foreground">Plan reviews</h4>
+              <h4 className="text-ui font-semibold text-muted-foreground">Plan reviews</h4>
               <ReviewRunList
                 ticketId={ticketId}
                 reviews={planReviews}

@@ -27,6 +27,7 @@ import {
   Wrench,
   XCircle,
 } from 'lucide-react'
+import { plainMarkdown } from '../../lib/plainMarkdown'
 import type { Realtime } from '../../lib/realtime'
 import { Button } from '../../shared/ui/Button'
 import { Card } from '../../shared/ui/Card'
@@ -160,11 +161,11 @@ function ToolCallRow({ entry, onToggleAccordion }: { entry: ChatToolEntry; onTog
           onToggleAccordion?.()
           setExpanded((prev) => !prev)
         }}
-        className="group flex w-full cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-left text-[12.5px] text-muted-foreground transition-colors duration-150 hover:bg-muted/60 hover:text-foreground"
+        className="group flex w-full cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-left text-meta text-muted-foreground transition-colors duration-150 hover:bg-muted/60 hover:text-foreground"
       >
         <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${dotClass}`} />
         <ToolIcon name={entry.name} actionKind={entry.actionType.kind} className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1 truncate font-mono text-[12.5px]" title={entry.summary}>
+        <span className="min-w-0 flex-1 truncate font-mono text-code" title={entry.summary}>
           {entry.summary}
         </span>
         <span className="sr-only">{statusLabel}</span>
@@ -179,11 +180,11 @@ function ToolCallRow({ entry, onToggleAccordion }: { entry: ChatToolEntry; onTog
       </button>
 
       {expanded && hasDetails && (
-        <div className="mt-1 ml-5 flex flex-col gap-2 rounded-md border border-border bg-surface p-2.5 text-[12px]">
+        <div className="mt-1 ml-5 flex flex-col gap-2 rounded-md border border-border bg-surface p-2.5 text-meta">
           {inputText && (
             <div className="flex flex-col gap-1">
               <span className="font-semibold text-muted-foreground">Input</span>
-              <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] text-foreground">
+              <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-code text-foreground">
                 {inputText}
               </pre>
             </div>
@@ -191,7 +192,7 @@ function ToolCallRow({ entry, onToggleAccordion }: { entry: ChatToolEntry; onTog
           {outputText && (
             <div className="flex flex-col gap-1">
               <span className="font-semibold text-muted-foreground">Output</span>
-              <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] text-foreground">
+              <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words font-mono text-code text-foreground">
                 {outputText}
               </pre>
             </div>
@@ -228,7 +229,7 @@ function ToolGroupRow({
           onToggleAccordion?.()
           setExpanded((prev) => !prev)
         }}
-        className="group flex w-full cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-left text-[12.5px] text-muted-foreground transition-colors duration-150 hover:bg-muted/60 hover:text-foreground"
+        className="group flex w-full cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-left text-meta text-muted-foreground transition-colors duration-150 hover:bg-muted/60 hover:text-foreground"
       >
         <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${dotClass}`} />
         <GroupActionIcon actionKind={entry.actionKind} className="size-3.5 shrink-0 text-muted-foreground" />
@@ -273,7 +274,7 @@ function ReasoningRow({
           onToggleAccordion?.()
           setExpanded((prev) => !prev)
         }}
-        className="group flex w-full cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-left text-[12.5px] text-muted-foreground transition-colors duration-150 hover:bg-muted/60 hover:text-foreground"
+        className="group flex w-full cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-left text-meta text-muted-foreground transition-colors duration-150 hover:bg-muted/60 hover:text-foreground"
       >
         <span
           aria-hidden="true"
@@ -283,7 +284,7 @@ function ReasoningRow({
         />
         <Brain aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="shrink-0 font-medium">{entry.streaming ? 'Thinking…' : 'Thought'}</span>
-        {preview && <span className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground">{preview}</span>}
+        {preview && <span className="min-w-0 flex-1 truncate text-meta text-muted-foreground">{preview}</span>}
         <ChevronRight
           aria-hidden="true"
           className={`size-3.5 shrink-0 opacity-60 transition-transform duration-150 group-hover:opacity-100 ${
@@ -293,8 +294,8 @@ function ReasoningRow({
       </button>
 
       {expanded && (
-        <div className="mt-1 ml-5 rounded-md border border-border bg-surface p-2.5 text-[12.5px] text-muted-foreground">
-          <Markdown text={entry.text} className="text-[12.5px]" />
+        <div className="mt-1 ml-5 rounded-md border border-border bg-surface p-2.5 text-meta text-muted-foreground">
+          <Markdown text={entry.text} className="text-meta" />
         </div>
       )}
     </div>
@@ -349,8 +350,8 @@ function AssistantMessageBlock({
   return (
     <article className="flex flex-col gap-2">
       {/* Pure clean borderless Claude-style prose directly on --background */}
-      <div className="text-[14.5px] leading-[1.65] text-foreground">
-        <Markdown text={text} className="text-[14.5px] leading-[1.65]" />
+      <div className="text-body text-foreground">
+        <Markdown text={text} className="text-body" />
         {streaming && (
           <span
             aria-label="Streaming response"
@@ -393,7 +394,7 @@ function AssistantMessageBlock({
               onClick={onOpenInTerminal}
               aria-label="Open in terminal"
               title="Open in terminal"
-              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-[12px] transition-colors duration-150 hover:bg-muted hover:text-foreground"
+              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-meta transition-colors duration-150 hover:bg-muted hover:text-foreground"
             >
               <Terminal aria-hidden="true" className="size-3.5" />
               <span>Open in terminal</span>
@@ -404,7 +405,7 @@ function AssistantMessageBlock({
             <button
               type="button"
               onClick={() => onPromoteAskToCode(text)}
-              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-[12px] font-medium text-primary transition-colors duration-150 hover:bg-primary/10"
+              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-meta font-medium text-primary transition-colors duration-150 hover:bg-primary/10"
             >
               <Code2 aria-hidden="true" className="size-3.5" />
               <span>Apply as code change</span>
@@ -664,8 +665,8 @@ export function ChatStream({
     if (entry.kind === 'user') {
       return (
         <div key={entry.id} className="flex flex-col items-end gap-1">
-          {entry.caption && <p className="text-[13px] text-muted-foreground">{entry.caption}</p>}
-          <div className="max-w-[85%] rounded-2xl bg-muted px-4 py-2.5 text-[14px] leading-relaxed whitespace-pre-wrap text-foreground">
+          {entry.caption && <p className="text-ui text-muted-foreground">{entry.caption}</p>}
+          <div className="max-w-[85%] rounded-2xl bg-muted px-4 py-2.5 text-ui leading-relaxed whitespace-pre-wrap text-foreground">
             {entry.text}
           </div>
         </div>
@@ -706,7 +707,7 @@ export function ChatStream({
 
     if (entry.kind === 'notice') {
       return (
-        <div key={entry.id} role="note" className="flex items-center gap-3 text-[13px] text-muted-foreground">
+        <div key={entry.id} role="note" className="flex items-center gap-3 text-ui text-muted-foreground">
           <span aria-hidden="true" className="h-px flex-1 bg-border" />
           <ArrowRightLeft aria-hidden="true" className="size-3.5 shrink-0" />
           <span>{entry.text}</span>
@@ -719,7 +720,7 @@ export function ChatStream({
       <div
         key={entry.id}
         role="alert"
-        className="flex items-start gap-2 rounded-lg border border-danger/35 bg-danger/5 px-3.5 py-2.5 text-[13px] text-danger"
+        className="flex items-start gap-2 rounded-lg border border-danger/35 bg-danger/5 px-3.5 py-2.5 text-ui text-danger"
       >
         <XCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
         <span>{entry.message}</span>
@@ -742,14 +743,14 @@ export function ChatStream({
               data-testid="chat-ticket-brief-header"
               className="flex flex-col gap-1.5 border-b border-border/70 pb-3.5"
             >
-              <div className="flex items-center gap-2 text-[12px] text-muted-foreground">
+              <div className="flex items-center gap-2 text-meta text-muted-foreground">
                 <span className="font-mono font-medium text-foreground">{ticket.issueKey}</span>
                 {ticket.jiraStatus && <span>· {ticket.jiraStatus}</span>}
               </div>
-              <h3 className="text-[17px] font-semibold tracking-[-0.015em] text-foreground">{ticket.title}</h3>
+              <h3 className="text-title font-semibold tracking-[-0.015em] text-foreground">{ticket.title}</h3>
               {ticket.description?.trim() && (
-                <p className="line-clamp-2 text-[13px] leading-relaxed text-muted-foreground">
-                  {ticket.description.trim()}
+                <p className="line-clamp-3 text-body text-muted-foreground">
+                  {plainMarkdown(ticket.description)}
                 </p>
               )}
             </header>
@@ -760,10 +761,10 @@ export function ChatStream({
             <Card as="section" padding="md" aria-label="Start ticket" className="flex flex-col gap-2.5 bg-surface">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex flex-col gap-1">
-                  <h3 className="text-[14px] font-semibold text-foreground">
+                  <h3 className="text-ui font-semibold text-foreground">
                     {ticket ? `${ticket.issueKey} — ${ticket.title}` : 'Unconfigured ticket'}
                   </h3>
-                  <p className="text-[13px] text-muted-foreground">
+                  <p className="text-ui text-muted-foreground">
                     Start this ticket to create its workspace worktree, branch, and run Explain.
                   </p>
                 </div>
@@ -814,7 +815,7 @@ export function ChatStream({
             (workflow.column === 'testing' ? (
               <div
                 role="status"
-                className="flex items-center gap-2 rounded-lg border border-running/35 bg-surface px-3.5 py-2.5 text-[13px] text-foreground"
+                className="flex items-center gap-2 rounded-lg border border-running/35 bg-surface px-3.5 py-2.5 text-ui text-foreground"
               >
                 <Loader2
                   aria-hidden="true"
@@ -822,7 +823,7 @@ export function ChatStream({
                 />
                 <span className="font-medium">Testing running</span>
                 {workflow.waitingDetail && (
-                  <span className="text-[12.5px] text-muted-foreground">· {workflow.waitingDetail}</span>
+                  <span className="text-meta text-muted-foreground">· {workflow.waitingDetail}</span>
                 )}
               </div>
             ) : (
@@ -832,11 +833,11 @@ export function ChatStream({
           {/* Calm empty-stream conversation starters */}
           {isEmpty && !isBacklogUnconfigured && (
             <div className="flex flex-col items-start gap-3 py-4">
-              <div className="flex items-center gap-2 text-[13px] text-muted-foreground">
+              <div className="flex items-center gap-2 text-ui text-muted-foreground">
                 <Sparkles aria-hidden="true" className="size-4 text-primary" />
                 <span>Ready to work on {ticket?.issueKey ?? 'this ticket'}</span>
               </div>
-              <p className="max-w-lg text-[13.5px] leading-relaxed text-muted-foreground">
+              <p className="max-w-lg text-ui leading-relaxed text-muted-foreground">
                 Send a message below to steer the agent in structured chat, or inspect workspace changes on the right.
               </p>
               {onQuickPrompt && (
@@ -850,7 +851,7 @@ export function ChatStream({
                       key={suggestion}
                       type="button"
                       onClick={() => onQuickPrompt(suggestion)}
-                      className="inline-flex cursor-pointer items-center rounded-md border border-border bg-surface px-3 py-1.5 text-[12.5px] text-foreground transition-colors duration-150 hover:bg-muted"
+                      className="inline-flex cursor-pointer items-center rounded-md border border-border bg-surface px-3 py-1.5 text-meta text-foreground transition-colors duration-150 hover:bg-muted"
                     >
                       {suggestion}
                     </button>
@@ -868,7 +869,7 @@ export function ChatStream({
             type="button"
             onClick={handleJumpToBottom}
             aria-label="Jump to bottom"
-            className="pointer-events-auto inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-pill border border-border bg-card px-3 text-[12.5px] font-medium text-foreground shadow-card-drag transition-colors duration-150 hover:bg-muted"
+            className="pointer-events-auto inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-pill border border-border bg-card px-3 text-meta font-medium text-foreground shadow-card-drag transition-colors duration-150 hover:bg-muted"
           >
             <ArrowDown aria-hidden="true" className="size-3.5" />
             <span>Jump to bottom</span>

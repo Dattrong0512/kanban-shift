@@ -160,6 +160,8 @@ export interface TicketDiffStats {
   filesChanged: number
   linesAdded: number | null
   linesRemoved: number | null
+  /** Git repositories inside the workspace. They have their own history, so they are not counted as changed files. */
+  nestedRepositories?: number
 }
 
 export type WorkspaceFileChangeStatus =

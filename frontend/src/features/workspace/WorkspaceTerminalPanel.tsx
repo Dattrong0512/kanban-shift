@@ -179,7 +179,7 @@ export const WorkspaceTerminalPanel = memo(function WorkspaceTerminalPanel({
         <div className="flex h-8 shrink-0 items-center justify-between gap-1 border-b border-border bg-surface px-2">
           <div role="tablist" aria-label="Ticket terminals" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
             {terminals.length === 0 ? (
-              <span className="inline-flex items-center gap-1.5 px-1 text-[12px] font-medium text-muted-foreground">
+              <span className="inline-flex items-center gap-1.5 px-1 text-meta font-medium text-muted-foreground">
                 <Terminal aria-hidden="true" className="size-3.5 shrink-0" />
                 <span>Terminal</span>
               </span>
@@ -191,7 +191,7 @@ export const WorkspaceTerminalPanel = memo(function WorkspaceTerminalPanel({
                 return (
                   <div
                     key={term.terminalId}
-                    className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[12px] transition-colors duration-150 ${
+                    className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-meta transition-colors duration-150 ${
                       selected
                         ? 'bg-card font-medium text-foreground ring-1 ring-inset ring-border'
                         : 'text-muted-foreground hover:bg-muted hover:text-foreground'
@@ -244,7 +244,7 @@ export const WorkspaceTerminalPanel = memo(function WorkspaceTerminalPanel({
                 onClick={onOpenAgentCli}
                 aria-label="Open in CLI"
                 title="Open interactive agent CLI"
-                className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[12px] text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
+                className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-meta text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
               >
                 <Bot aria-hidden="true" className="size-3.5" />
                 <span className="hidden sm:inline">CLI</span>
@@ -254,7 +254,7 @@ export const WorkspaceTerminalPanel = memo(function WorkspaceTerminalPanel({
         </div>
 
       {launchError && (
-        <p role="alert" className="border-b border-border bg-danger/5 px-3 py-1.5 text-[12px] text-danger">
+        <p role="alert" className="border-b border-border bg-danger/5 px-3 py-1.5 text-meta text-danger">
           {launchError}
         </p>
       )}
@@ -263,7 +263,7 @@ export const WorkspaceTerminalPanel = memo(function WorkspaceTerminalPanel({
         <div className="flex min-h-0 min-w-0 w-full flex-1 flex-col">
           <Suspense
             fallback={
-              <p role="status" className="m-auto text-[12.5px] text-muted-foreground">
+              <p role="status" className="m-auto text-meta text-muted-foreground">
                 Loading terminal…
               </p>
             }
@@ -289,7 +289,7 @@ export const WorkspaceTerminalPanel = memo(function WorkspaceTerminalPanel({
       ) : (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-4 text-center">
           <Terminal aria-hidden="true" className="size-5 text-muted-foreground" />
-          <p className="text-[12.5px] text-muted-foreground">
+          <p className="text-meta text-muted-foreground">
             {launchingShell
               ? 'Starting workspace shell…'
               : canLaunchShell
@@ -301,7 +301,7 @@ export const WorkspaceTerminalPanel = memo(function WorkspaceTerminalPanel({
               <button
                 type="button"
                 onClick={onLaunchShell}
-                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-border bg-card px-2.5 text-[12px] font-medium text-foreground transition-colors duration-150 hover:bg-muted"
+                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-border bg-card px-2.5 text-meta font-medium text-foreground transition-colors duration-150 hover:bg-muted"
               >
                 <Plus aria-hidden="true" className="size-3" />
                 <span>New shell</span>
@@ -309,7 +309,7 @@ export const WorkspaceTerminalPanel = memo(function WorkspaceTerminalPanel({
               <button
                 type="button"
                 onClick={onOpenAgentCli}
-                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-border bg-card px-2.5 text-[12px] font-medium text-foreground transition-colors duration-150 hover:bg-muted"
+                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-border bg-card px-2.5 text-meta font-medium text-foreground transition-colors duration-150 hover:bg-muted"
               >
                 <Bot aria-hidden="true" className="size-3" />
                 <span>Open in CLI</span>

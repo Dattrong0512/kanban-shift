@@ -34,7 +34,7 @@ interface Props {
 }
 
 const ITEM_CLASS =
-  'flex w-full cursor-pointer items-center gap-2 rounded-input px-2.5 py-1.5 text-left text-[13px] text-foreground transition-colors duration-150 ease-out hover:bg-muted focus-visible:bg-muted disabled:cursor-not-allowed disabled:opacity-50'
+  'flex w-full cursor-pointer items-center gap-2 rounded-input px-2.5 py-1.5 text-left text-ui text-foreground transition-colors duration-150 ease-out hover:bg-muted focus-visible:bg-muted disabled:cursor-not-allowed disabled:opacity-50'
 
 /** Keyboard-accessible ⋯ overflow menu for secondary ticket & workflow actions in the sticky header. */
 export function TicketOverflowMenu({
@@ -201,7 +201,7 @@ export function TicketOverflowMenu({
 
           {moveBackTargets.length > 0 && onMoveBack && (
             <div role="group" aria-label="Move back to" className="mt-1 border-t border-border pt-1">
-              <p className="px-2.5 py-1 text-[12px] font-semibold text-muted-foreground">Move back to…</p>
+              <p className="px-2.5 py-1 text-meta font-semibold text-muted-foreground">Move back to…</p>
               {moveBackTargets.map((target) => (
                 <button
                   key={target}

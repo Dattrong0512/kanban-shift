@@ -19,7 +19,7 @@ export interface FieldProps {
 
 /** Shared input styling for Warm Paper controls (10px radius, 3:1 `--input` border). */
 export const FIELD_INPUT_CLASS =
-  'h-9 w-full rounded-input border border-input bg-card px-3 text-[14px] text-foreground placeholder:text-muted-foreground transition-colors duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-50'
+  'h-9 w-full rounded-input border border-input bg-card px-3 text-ui text-foreground placeholder:text-muted-foreground transition-colors duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-50'
 
 type ControlElementProps = {
   id?: string
@@ -77,7 +77,7 @@ export function Field({ id, label, hint, error, required = false, className, chi
 
   return (
     <div className={containerClass}>
-      <label htmlFor={resolvedHtmlFor} className="text-[13px] font-semibold text-muted-foreground">
+      <label htmlFor={resolvedHtmlFor} className="text-ui font-semibold text-muted-foreground">
         {label}
         {required && (
           <span aria-hidden="true" className="ml-0.5 text-danger">
@@ -87,12 +87,12 @@ export function Field({ id, label, hint, error, required = false, className, chi
       </label>
       {content}
       {hint && (
-        <p id={hintId} className="text-[13px] text-muted-foreground">
+        <p id={hintId} className="text-ui text-muted-foreground">
           {hint}
         </p>
       )}
       {error && (
-        <p id={errorId} role="alert" className="text-[13px] text-danger">
+        <p id={errorId} role="alert" className="text-ui text-danger">
           <InlineCodeText text={error} />
         </p>
       )}

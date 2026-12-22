@@ -2142,8 +2142,8 @@ describe('TicketChatPane integration', () => {
   })
 })
 
-describe('StartTicketModal compact worktree/branch quick-start', () => {
-  it('renders max-w-md quick-start with project defaults pre-loaded, Worktree/Local branch toggle, Base/Existing branch controls, collapsed Agent & options, and submits Start Explain', async () => {
+describe('StartTicketModal', () => {
+  it('renders the start dialog with project defaults pre-loaded, Worktree/Local branch toggle, Base/Existing branch controls, collapsed Agent & options, and submits Start Explain', async () => {
     const startRequests: unknown[] = []
     const claudeProvider = makeProvider({ kind: 'claudeCode', displayName: 'Claude Code' })
     const codexProvider = makeProvider({
@@ -2219,7 +2219,6 @@ describe('StartTicketModal compact worktree/branch quick-start', () => {
     render(
       <StartTicketModal
         open
-        compact
         projectId="p1"
         ticketId="t-quick"
         ticketKey="PROJ-42"
@@ -2231,7 +2230,7 @@ describe('StartTicketModal compact worktree/branch quick-start', () => {
     )
 
     const dialog = await screen.findByRole('dialog')
-    expect(dialog.className).toContain('max-w-md')
+    expect(dialog.className).toContain('max-w-lg')
 
     // Pre-loaded project defaults appear in collapsed 1-line "Agent & options" disclosure!
     const agentDisclosure = await within(dialog).findByRole('button', { name: /Agent & options/ })
@@ -2330,7 +2329,6 @@ describe('StartTicketModal compact worktree/branch quick-start', () => {
     render(
       <StartTicketModal
         open
-        compact
         projectId="p-first"
         ticketId="t-first"
         ticketKey="PROJ-99"
@@ -2343,5 +2341,23 @@ describe('StartTicketModal compact worktree/branch quick-start', () => {
     const agentDisclosure = within(dialog).getByRole('button', { name: /Agent & options/ })
     await waitFor(() => expect(agentDisclosure).toHaveAttribute('aria-expanded', 'true'))
     expect(within(dialog).getByLabelText('Code agent')).toBeInTheDocument()
+  })
+
+  it('names the ticket and says why its workspace must be set up again', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(Response.json([]))))
+
+    render(
+      <StartTicketModal
+        open
+        projectId="p-lost"
+        ticketId="t-lost"
+        ticketKey="PROJ-7"
+        reason="The ticket workspace folder is missing. Set up the ticket again to recover it."
+        onClose={vi.fn()}
+      />,
+    )
+
+    const dialog = await screen.findByRole('dialog', { name: /Start PROJ-7/ })
+    expect(within(dialog).getByText(/workspace folder is missing/)).toBeInTheDocument()
   })
 })

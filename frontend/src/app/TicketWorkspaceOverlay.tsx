@@ -664,7 +664,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
       (hasWorkspace ? (
         <Suspense
           fallback={
-            <div className="flex min-h-0 flex-1 items-center justify-center bg-surface p-6 text-[13px] text-muted-foreground">
+            <div className="flex min-h-0 flex-1 items-center justify-center bg-surface p-6 text-ui text-muted-foreground">
               Loading changes…
             </div>
           }
@@ -687,8 +687,8 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
           className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground"
         >
           <GitCompare aria-hidden="true" className="size-6 opacity-50" />
-          <p className="text-[13.5px] font-medium text-foreground">No changes yet</p>
-          <p className="max-w-xs text-[12.5px]">Workspace diffs will appear here as files change.</p>
+          <p className="text-ui font-medium text-foreground">No changes yet</p>
+          <p className="max-w-xs text-meta">Workspace diffs will appear here as files change.</p>
         </div>
       ))
 
@@ -736,7 +736,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
       {autoLaunchNotice && (
         <div
           role="status"
-          className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-muted/60 px-3 py-1.5 text-[12.5px] text-foreground"
+          className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-muted/60 px-3 py-1.5 text-meta text-foreground"
         >
           <Info aria-hidden="true" className="size-3.5 shrink-0 text-running" />
           <span className="min-w-0 flex-1">{autoLaunchNotice}</span>

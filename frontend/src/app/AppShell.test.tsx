@@ -910,10 +910,10 @@ describe('AppShell', () => {
     // Pressing Enter on a Backlog card opens the Setup Gate Modal (not TerminalLaunchDialog).
     const cardBtn = await screen.findByRole('button', { name: /^PROJ-42 Add audit trail/ })
     fireEvent.keyDown(cardBtn, { key: 'Enter' })
-    const setupFromEnter = await screen.findByRole('dialog', { name: /Set up PROJ-42/ })
+    const setupFromEnter = await screen.findByRole('dialog', { name: /Start PROJ-42/ })
     expect(setupFromEnter).toHaveAttribute('aria-modal', 'true')
     fireEvent.keyDown(document, { key: 'Escape' })
-    expect(screen.queryByRole('dialog', { name: /Set up PROJ-42/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: /Start PROJ-42/ })).not.toBeInTheDocument()
 
     // Move to… on Backlog opens the compact Worktree / Local branch quick-start modal and never calls /drag.
     fireEvent.click(screen.getByRole('button', { name: 'Move PROJ-42 to…' }))
@@ -1004,14 +1004,14 @@ describe('AppShell', () => {
     fireEvent.click(cardBtn)
     const overlay = await screen.findByRole('dialog')
     expect(within(overlay).getByRole('button', { name: 'Back to board' })).toBeInTheDocument()
-    expect(screen.queryByRole('dialog', { name: /Set up PROJ-42/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: /Start PROJ-42/ })).not.toBeInTheDocument()
     fireEvent.click(within(overlay).getByRole('button', { name: 'Back to board' }))
 
     // Move menu shows Explain and calls /drag directly without opening setup.
     fireEvent.click(screen.getByRole('button', { name: 'Move PROJ-42 to…' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Explain' }))
     await waitFor(() => expect(calls).toContain('POST /api/tickets/t1/workflow/drag'))
-    expect(screen.queryByRole('dialog', { name: /Set up PROJ-42/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: /Start PROJ-42/ })).not.toBeInTheDocument()
   })
 
   it('focuses the ticket terminal inside the workspace overlay when clicking the floating running-terminals pill or card, without auto-opening Board sidebar', async () => {

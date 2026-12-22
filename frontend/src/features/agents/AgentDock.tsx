@@ -566,10 +566,10 @@ export function AgentDock({
           id="dock-panel-activity"
           role="tabpanel"
           aria-labelledby="dock-tab-activity"
-          className={effectiveTab === ACTIVITY_TAB_ID ? 'flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-2.5 text-[13px]' : 'hidden'}
+          className={effectiveTab === ACTIVITY_TAB_ID ? 'flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-2.5 text-ui' : 'hidden'}
         >
           {activities.length === 0 ? (
-            <p className="text-[13px] text-muted-foreground">No recent activity yet.</p>
+            <p className="text-ui text-muted-foreground">No recent activity yet.</p>
           ) : (
             <ol aria-label="Project activity" className="flex flex-col gap-0.5">
               {activities.map((entry) => {
@@ -582,7 +582,7 @@ export function AgentDock({
                       interactive ? 'cursor-pointer transition-colors duration-150 hover:bg-muted/60' : ''
                     }`}
                   >
-                    <span className="w-[62px] shrink-0 font-mono text-[12px] text-muted-foreground">
+                    <span className="w-[62px] shrink-0 font-mono text-code text-muted-foreground">
                       {formatActivityTime(entry.at)}
                     </span>
                     {interactive ? (
@@ -592,12 +592,12 @@ export function AgentDock({
                           e.stopPropagation()
                           handleActivityTicketClick(entry.ticketId!)
                         }}
-                        className="w-[92px] shrink-0 cursor-pointer truncate text-left font-mono text-[12.5px] font-medium text-foreground hover:text-primary"
+                        className="w-[92px] shrink-0 cursor-pointer truncate text-left font-mono text-code font-medium text-foreground hover:text-primary"
                       >
                         {entry.ticketKey}
                       </button>
                     ) : (
-                      <span className="w-[92px] shrink-0 truncate font-mono text-[12.5px] text-foreground">{entry.ticketKey}</span>
+                      <span className="w-[92px] shrink-0 truncate font-mono text-code text-foreground">{entry.ticketKey}</span>
                     )}
                     <span className="min-w-0 flex-1 text-foreground">{entry.message}</span>
                   </li>
@@ -615,7 +615,7 @@ export function AgentDock({
         >
           {effectiveTab === LOGS_TAB_ID &&
             (selectedTicketId ? (
-              <Suspense fallback={<p className="px-4 py-3 text-[13px] text-muted-foreground">Loading logs…</p>}>
+              <Suspense fallback={<p className="px-4 py-3 text-ui text-muted-foreground">Loading logs…</p>}>
                 <LazyTicketLogs
                   key={selectedTicketId}
                   ticketId={selectedTicketId}
@@ -630,7 +630,7 @@ export function AgentDock({
                 />
               </Suspense>
             ) : (
-              <p className="px-4 py-3 text-[13px] text-muted-foreground">Select a ticket on the board to view its logs.</p>
+              <p className="px-4 py-3 text-ui text-muted-foreground">Select a ticket on the board to view its logs.</p>
             ))}
         </div>
 
@@ -647,7 +647,7 @@ export function AgentDock({
               className={visible ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}
             >
               {visible && (
-                <Suspense fallback={<p role="status" className="m-auto text-[13px] text-muted-foreground">Loading terminal…</p>}>
+                <Suspense fallback={<p role="status" className="m-auto text-ui text-muted-foreground">Loading terminal…</p>}>
                   <LazyTerminalTabPanel
                     projectId={projectId}
                     terminal={t}
@@ -748,31 +748,31 @@ function ActiveTabCloseDialog({
         <div className="flex items-start gap-2.5">
           <AlertTriangle aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-warning" />
           <div className="flex flex-col gap-1">
-            <h2 id="close-terminal-dialog-title" className="font-serif text-[18px] font-medium leading-snug text-foreground">
+            <h2 id="close-terminal-dialog-title" className="font-serif text-title font-medium leading-snug text-foreground">
               Close {label}?
             </h2>
-            <p id="close-terminal-dialog-body" className="text-[13px] leading-relaxed text-muted-foreground">
+            <p id="close-terminal-dialog-body" className="text-ui leading-relaxed text-muted-foreground">
               This terminal is still running. Keep it running in the background or stop the agent now.
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap justify-end gap-2 pt-1">
-          <Button variant="ghost" onClick={onCancel} className="h-8 px-3 text-[12.5px]">
+          <Button variant="ghost" onClick={onCancel} className="h-8 px-3 text-meta">
             Cancel
           </Button>
           <Button
             ref={keepRef}
             variant="secondary"
             onClick={() => onKeepRunning(terminal.terminalId)}
-            className="h-8 px-3 text-[12.5px]"
+            className="h-8 px-3 text-meta"
           >
             Keep running
           </Button>
           <Button
             variant="primary"
             onClick={() => onStopAgent(terminal.terminalId)}
-            className="h-8 px-3 text-[12.5px]"
+            className="h-8 px-3 text-meta"
           >
             Stop agent
           </Button>

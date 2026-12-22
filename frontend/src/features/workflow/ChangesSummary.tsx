@@ -62,7 +62,7 @@ export function ChangesSummary({ projectId, ticketId, realtime, requestingChange
         type="button"
         aria-expanded={open}
         onClick={() => setToggled({ key, open: !open })}
-        className="flex min-h-10 w-full shrink-0 cursor-pointer flex-wrap items-center gap-x-5 gap-y-1 px-4 py-2 text-left text-[14px] transition-colors duration-150 hover:bg-muted/60"
+        className="flex min-h-10 w-full shrink-0 cursor-pointer flex-wrap items-center gap-x-5 gap-y-1 px-4 py-2 text-left text-ui transition-colors duration-150 hover:bg-muted/60"
       >
         <ChevronRight
           aria-hidden="true"
@@ -83,7 +83,7 @@ export function ChangesSummary({ projectId, ticketId, realtime, requestingChange
       {open && (
         <div className="flex min-h-0 flex-col gap-4 overflow-y-auto border-t border-border px-4 py-4">
           {error && (
-            <p role="alert" className="flex items-center gap-2 text-[14px] text-danger">
+            <p role="alert" className="flex items-center gap-2 text-ui text-danger">
               <XCircle aria-hidden="true" className="size-4 shrink-0" />
               <span>{error}</span>
             </p>

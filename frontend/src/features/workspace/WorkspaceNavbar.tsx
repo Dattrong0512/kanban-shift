@@ -74,7 +74,7 @@ export interface WorkspaceNavbarProps {
 }
 
 const MENU_ITEM_CLASS =
-  'flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] text-foreground transition-colors duration-150 hover:bg-muted focus-visible:bg-muted disabled:cursor-not-allowed disabled:opacity-50'
+  'flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-ui text-foreground transition-colors duration-150 hover:bg-muted focus-visible:bg-muted disabled:cursor-not-allowed disabled:opacity-50'
 
 function terminalStatusChip(terminal: TerminalDescriptor | null, waitingDetail?: string | null) {
   if (!terminal || !isTerminalActive(terminal.status) || terminal.kind === 'shell' || terminal.role === 'shell') {
@@ -247,7 +247,7 @@ function WorkspaceOverflowMenu({
 
           {moveBackTargets.length > 0 && onMoveBack && (
             <div role="group" aria-label="Move back to" className="mt-1 border-t border-border pt-1">
-              <p className="px-2.5 py-1 text-[12px] font-semibold text-muted-foreground">Move back to…</p>
+              <p className="px-2.5 py-1 text-meta font-semibold text-muted-foreground">Move back to…</p>
               {moveBackTargets.map((target) => (
                 <button
                   key={target}
@@ -436,7 +436,7 @@ export const WorkspaceNavbar = memo(function WorkspaceNavbar({
           type="button"
           onClick={onClose}
           aria-label="Back to board"
-          className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 text-[12.5px] font-medium text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
+          className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 text-meta font-medium text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
         >
           <ArrowLeft aria-hidden="true" className="size-3.5 shrink-0" />
           <span>Board</span>
@@ -445,13 +445,13 @@ export const WorkspaceNavbar = memo(function WorkspaceNavbar({
         <span aria-hidden="true" className="h-3.5 w-px shrink-0 bg-border" />
 
         {ticket?.issueKey && (
-          <span className="shrink-0 font-mono text-[12.5px] font-medium text-foreground">{ticket.issueKey}</span>
+          <span className="shrink-0 font-mono text-code font-medium text-foreground">{ticket.issueKey}</span>
         )}
 
         <h2
           id={titleId}
           title={ticket?.title}
-          className="max-xl:sr-only max-w-[220px] truncate text-[12.5px] font-medium text-muted-foreground xl:block xl:whitespace-nowrap"
+          className="max-xl:sr-only max-w-[220px] truncate text-meta font-medium text-muted-foreground xl:block xl:whitespace-nowrap"
         >
           {ticket?.title ?? 'Ticket workspace'}
         </h2>
@@ -461,14 +461,14 @@ export const WorkspaceNavbar = memo(function WorkspaceNavbar({
             tone={workflowStatus.tone}
             icon={workflowStatus.icon}
             spin={workflowStatus.spin}
-            className="hidden h-6 shrink-0 px-2 text-[12px] sm:inline-flex"
+            className="hidden h-6 shrink-0 px-2 text-meta sm:inline-flex"
           >
             {workflowStatus.label}
           </Chip>
         )}
 
         {termChip && (
-          <Chip tone={termChip.tone} icon={termChip.icon} className="hidden h-6 shrink-0 px-2 text-[12px] 2xl:inline-flex">
+          <Chip tone={termChip.tone} icon={termChip.icon} className="hidden h-6 shrink-0 px-2 text-meta 2xl:inline-flex">
             {termChip.label}
           </Chip>
         )}
@@ -483,7 +483,7 @@ export const WorkspaceNavbar = memo(function WorkspaceNavbar({
             onClick={handleCopyBranch}
             title={`Copy branch: ${branch}`}
             aria-label={copiedBranch ? `Copied branch ${branch}` : `Copy branch ${branch}`}
-            className="inline-flex h-7 max-w-[340px] cursor-pointer items-center gap-1.5 rounded-md px-2 font-mono text-[12px] text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
+            className="inline-flex h-7 max-w-[340px] cursor-pointer items-center gap-1.5 rounded-md px-2 font-mono text-code text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
           >
             <GitBranch aria-hidden="true" className="size-3 shrink-0" />
             <span className="truncate">{branch}</span>
@@ -494,7 +494,7 @@ export const WorkspaceNavbar = memo(function WorkspaceNavbar({
             )}
           </button>
         ) : ticket?.title ? (
-          <span className="max-w-[300px] truncate text-[12.5px] text-muted-foreground xl:hidden">{ticket.title}</span>
+          <span className="max-w-[300px] truncate text-meta text-muted-foreground xl:hidden">{ticket.title}</span>
         ) : null}
       </div>
 
@@ -642,7 +642,7 @@ export const WorkspaceNavbar = memo(function WorkspaceNavbar({
         <div
           role="alert"
           data-testid="workspace-navbar-error"
-          className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-danger/10 px-3 py-1.5 text-[12.5px] text-danger"
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-danger/10 px-3 py-1.5 text-meta text-danger"
         >
           <span className="flex min-w-0 items-center gap-1.5">
             <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />

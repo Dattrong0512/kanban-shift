@@ -50,8 +50,8 @@ function DockRow({ label, icon, title, detail, children }: { label: string; icon
       <div className="flex min-w-0 flex-1 basis-56 items-start gap-2.5">
         <span className="mt-0.5 shrink-0">{icon}</span>
         <div className="flex min-w-0 flex-col gap-0.5">
-          <p className="text-[14px] font-medium text-foreground">{title}</p>
-          {detail && <div className="break-words text-[14px] leading-relaxed text-muted-foreground">{detail}</div>}
+          <p className="text-ui font-medium text-foreground">{title}</p>
+          {detail && <div className="break-words text-ui leading-relaxed text-muted-foreground">{detail}</div>}
         </div>
       </div>
       {children && <div className="flex shrink-0 flex-wrap items-center gap-2">{children}</div>}
@@ -136,7 +136,7 @@ function ExplainReadyRow({ explain, busy, onMoveToPlan }: { explain: ExplainResu
             const id = `explain-answer-${explain.id}-${index}`
             return (
               <li key={question} className="flex flex-col gap-1.5">
-                <label htmlFor={id} className="text-[14px] text-foreground">
+                <label htmlFor={id} className="text-ui text-foreground">
                   {question}
                 </label>
                 <textarea
@@ -146,7 +146,7 @@ function ExplainReadyRow({ explain, busy, onMoveToPlan }: { explain: ExplainResu
                   disabled={busy}
                   onChange={(e) => setAnswers((prev) => ({ ...prev, [index]: e.target.value }))}
                   placeholder="Your answer (optional)"
-                  className="w-full resize-y rounded-input border border-input bg-card px-3 py-1.5 text-[14px] text-foreground placeholder:text-muted-foreground"
+                  className="w-full resize-y rounded-input border border-input bg-card px-3 py-1.5 text-ui text-foreground placeholder:text-muted-foreground"
                 />
               </li>
             )
@@ -312,13 +312,13 @@ export function ChatDock(props: ChatDockProps) {
     >
       <div className="mx-auto flex w-full max-w-[768px] flex-col divide-y divide-border px-5 empty:p-0">
         {error && (
-          <p role="alert" className="flex items-start gap-2.5 py-2.5 text-[14px] text-danger">
+          <p role="alert" className="flex items-start gap-2.5 py-2.5 text-ui text-danger">
             <XCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
             <span>{error}</span>
           </p>
         )}
         {notice && (
-          <div role="status" data-testid="chat-auto-switch-notice" className="flex items-start gap-2.5 py-2.5 text-[14px] text-foreground">
+          <div role="status" data-testid="chat-auto-switch-notice" className="flex items-start gap-2.5 py-2.5 text-ui text-foreground">
             <ArrowRightLeft aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" />
             <span className="min-w-0 flex-1">{notice}</span>
             <Button variant="icon" aria-label="Dismiss notice" onClick={props.onDismissNotice} className="size-6">

@@ -48,10 +48,10 @@ export function SwitchAgentDialog({ pending, workflowProvider, busy, onCancel, o
         <div className="flex items-start gap-3">
           <ArrowRightLeft aria-hidden="true" className="mt-1 size-5 shrink-0 text-primary" />
           <div className="flex min-w-0 flex-col gap-2">
-            <h2 id="switch-agent-title" className="font-serif text-[18px] font-medium leading-snug text-foreground">
+            <h2 id="switch-agent-title" className="font-serif text-title font-medium leading-snug text-foreground">
               {pending.returning ? `Return to your ${to} conversation?` : `Switch to ${to}?`}
             </h2>
-            <div id="switch-agent-body" className="flex flex-col gap-1.5 text-[14px] leading-relaxed text-muted-foreground">
+            <div id="switch-agent-body" className="flex flex-col gap-1.5 text-ui leading-relaxed text-muted-foreground">
               <p>
                 {pending.running ? `${from} is still working and will be stopped.` : `The ${from} session will end.`}{' '}
                 {pending.returning ? `${to} continues its earlier conversation.` : `${to} starts a new conversation.`} You can switch back later.
@@ -63,7 +63,7 @@ export function SwitchAgentDialog({ pending, workflowProvider, busy, onCancel, o
             </div>
           </div>
         </div>
-        <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border bg-surface p-3 text-[14px]">
+        <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border bg-surface p-3 text-ui">
           <input
             type="checkbox"
             checked={includeSummary}

@@ -6,6 +6,26 @@ namespace KanbanShift.Tests;
 public class GitDiffTests
 {
     [Fact]
+    public async Task Live_stats_do_not_count_a_nested_repository_as_a_changed_file()
+    {
+        using var repo = await GitTestRepo.CreateAsync(withRemote: false);
+        var nested = Path.Combine(repo.Path, "gstack");
+        Directory.CreateDirectory(nested);
+        await GitTestRepo.RunAsync(nested, "init", "-q", "-b", "main");
+        await GitTestRepo.ConfigureIdentityAsync(nested);
+        File.WriteAllText(Path.Combine(nested, "README.md"), "nested\n");
+        await GitTestRepo.RunAsync(nested, "add", "README.md");
+        await GitTestRepo.RunAsync(nested, "commit", "-q", "-m", "nested init");
+
+        var onlyNested = await GitDiffService.ComputeLightweightDiffStatsAsync(repo.Path, TestContext.Current.CancellationToken);
+        Assert.Equal(new GitDiffService.LightweightDiffStats(0, 0, 0), onlyNested);
+
+        repo.Write("notes.txt", "one\ntwo\n");
+        var withFile = await GitDiffService.ComputeLightweightDiffStatsAsync(repo.Path, TestContext.Current.CancellationToken);
+        Assert.Equal(new GitDiffService.LightweightDiffStats(1, 2, 0), withFile);
+    }
+
+    [Fact]
     public async Task Current_mode_shows_working_changes_renames_and_untracked()
     {
         using var repo = await GitTestRepo.CreateAsync(withRemote: false);

@@ -190,19 +190,19 @@ export function SafeJsonBlock({ label, raw, defaultOpen = false }: SafeJsonBlock
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen((prev) => !prev)}
-        className="flex w-full cursor-pointer items-center gap-1.5 px-2.5 py-1.5 text-left text-[12px] font-semibold text-foreground transition-colors duration-150 hover:bg-muted/60"
+        className="flex w-full cursor-pointer items-center gap-1.5 px-2.5 py-1.5 text-left text-meta font-semibold text-foreground transition-colors duration-150 hover:bg-muted/60"
       >
         <ChevronRight
           aria-hidden="true"
           className={`size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 ${open ? 'rotate-90' : ''}`}
         />
         <span>{label}</span>
-        <span className="ml-auto font-mono text-[12px] font-normal text-muted-foreground">{formatted.summary}</span>
+        <span className="ml-auto font-mono text-code font-normal text-muted-foreground">{formatted.summary}</span>
       </button>
       {open && (
         <pre
           id={panelId}
-          className="max-h-72 overflow-x-auto overflow-y-auto border-t border-border bg-muted/60 p-2.5 font-mono text-[12px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]"
+          className="max-h-72 overflow-x-auto overflow-y-auto border-t border-border bg-muted/60 p-2.5 font-mono text-code leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]"
         >
           {formatted.valid ? (
             <code>

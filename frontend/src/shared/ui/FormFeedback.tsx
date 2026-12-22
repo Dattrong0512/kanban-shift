@@ -40,7 +40,7 @@ export function FormFeedback({ error = null, status = null, focusOnError = true 
   return (
     <div className="flex flex-col gap-1.5">
       {status && (
-        <p role="status" className="flex flex-wrap items-center gap-1.5 text-[13px] text-foreground">
+        <p role="status" className="flex flex-wrap items-center gap-1.5 text-ui text-foreground">
           <CheckCircle2 aria-hidden="true" className="size-4 shrink-0 text-success" />
           <span>
             <InlineCodeText text={status} />
@@ -52,7 +52,7 @@ export function FormFeedback({ error = null, status = null, focusOnError = true 
           ref={alertRef}
           tabIndex={-1}
           role="alert"
-          className="flex flex-wrap items-center gap-1.5 rounded-input text-[13px] text-danger"
+          className="flex flex-wrap items-center gap-1.5 rounded-input text-ui text-danger"
         >
           <XCircle aria-hidden="true" className="size-4 shrink-0" />
           <span>

@@ -244,16 +244,16 @@ export function RepositorySuggestionsSection({
   return (
     <section
       aria-label="From repository"
-      className="flex flex-col gap-3 rounded-card border border-border bg-surface p-3.5 text-[13px]"
+      className="flex flex-col gap-3 rounded-card border border-border bg-surface p-3.5 text-ui"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-col gap-0.5">
-          <h3 className="flex items-center gap-2 text-[14px] font-semibold text-foreground">
+          <h3 className="flex items-center gap-2 text-ui font-semibold text-foreground">
             <GitBranch aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
             <span>From repository</span>
           </h3>
-          <p className="text-[13px] text-muted-foreground">
-            Suggestions from <code className="font-mono text-[12.5px] text-foreground">{manifestRoot}/</code> never run until you review and trust them.
+          <p className="text-ui text-muted-foreground">
+            Suggestions from <code className="font-mono text-code text-foreground">{manifestRoot}/</code> never run until you review and trust them.
           </p>
         </div>
 
@@ -269,14 +269,14 @@ export function RepositorySuggestionsSection({
       </div>
 
       {(state.error || alertMessage) && (
-        <p role="alert" className="flex items-start gap-1.5 text-[13px] text-danger">
+        <p role="alert" className="flex items-start gap-1.5 text-ui text-danger">
           <XCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
           <span>{alertMessage ?? state.error}</span>
         </p>
       )}
 
       {statusMessage && (
-        <p role="status" className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
+        <p role="status" className="flex items-center gap-1.5 text-ui text-muted-foreground">
           <CheckCircle2 aria-hidden="true" className="size-4 shrink-0 text-success" />
           <span>{statusMessage}</span>
         </p>
@@ -304,7 +304,7 @@ export function RepositorySuggestionsSection({
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <span className="text-[14px] font-semibold text-foreground">{item.name}</span>
+                    <span className="text-ui font-semibold text-foreground">{item.name}</span>
                     {categoryBadge && (
                       <Chip tone="neutral" icon={categoryBadge.icon}>
                         {categoryBadge.label}
@@ -313,7 +313,7 @@ export function RepositorySuggestionsSection({
                     <Chip tone={badge.tone} icon={badge.icon}>
                       {badge.label}
                     </Chip>
-                    <span className="truncate font-mono text-[12.5px] text-muted-foreground" title={item.sourcePath}>
+                    <span className="truncate font-mono text-code text-muted-foreground" title={item.sourcePath}>
                       {item.sourcePath}
                     </span>
                   </div>
@@ -333,10 +333,10 @@ export function RepositorySuggestionsSection({
                   </Button>
                 </div>
 
-                {scopeSummary && <p className="text-[13px] text-muted-foreground">{scopeSummary}</p>}
+                {scopeSummary && <p className="text-ui text-muted-foreground">{scopeSummary}</p>}
 
                 {item.validationError && (
-                  <p role="alert" className="flex items-start gap-1.5 text-[13px] text-danger">
+                  <p role="alert" className="flex items-start gap-1.5 text-ui text-danger">
                     <XCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
                     <span>{item.validationError}</span>
                   </p>
@@ -345,31 +345,31 @@ export function RepositorySuggestionsSection({
                 {isExpanded && (
                   <div id={panelId} className="flex flex-col gap-3 border-t border-border pt-3">
                     {item.sourceHash && (
-                      <p className="break-all font-mono text-[12px] text-muted-foreground">Repository SHA-256 {item.sourceHash}</p>
+                      <p className="break-all font-mono text-code text-muted-foreground">Repository SHA-256 {item.sourceHash}</p>
                     )}
 
                     {currentText !== null && proposedText !== null && item.status === 'changed' && (
                       <div className="flex flex-col gap-1.5">
-                        <p className="text-[13px] font-semibold text-muted-foreground">Diff against current configuration</p>
+                        <p className="text-ui font-semibold text-muted-foreground">Diff against current configuration</p>
                         <ManifestDiffView currentText={currentText} proposedText={proposedText} label={`Diff for ${item.name}`} />
                       </div>
                     )}
 
                     {isMatching && (
-                      <p className="text-[13px] text-muted-foreground">Matches your currently trusted configuration.</p>
+                      <p className="text-ui text-muted-foreground">Matches your currently trusted configuration.</p>
                     )}
 
                     <div className="flex flex-col gap-1.5">
-                      <p className="text-[13px] font-semibold text-muted-foreground">Proposed manifest</p>
+                      <p className="text-ui font-semibold text-muted-foreground">Proposed manifest</p>
                       {proposedText !== null ? (
                         <pre
                           aria-label={`Proposed manifest for ${item.name}`}
-                          className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-input border border-border bg-surface p-3 font-mono text-[12.5px] text-foreground"
+                          className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-input border border-border bg-surface p-3 font-mono text-code text-foreground"
                         >
                           {proposedText}
                         </pre>
                       ) : (
-                        <p className="text-[13px] text-muted-foreground">
+                        <p className="text-ui text-muted-foreground">
                           Manifest content could not be parsed. Fix the validation error in the repository file and refresh.
                         </p>
                       )}

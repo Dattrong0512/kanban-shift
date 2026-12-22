@@ -184,7 +184,7 @@ function DefaultCompactStatsPill({
         aria-expanded={open}
         aria-label={`Session statistics: ${summaryParts.join(' · ')}`}
         onClick={() => setOpen((prev) => !prev)}
-        className="inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-md px-1.5 font-mono text-[12px] tabular-nums text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
+        className="inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-md px-1.5 font-mono text-code tabular-nums text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
       >
         <BarChart3 aria-hidden="true" className="size-3 shrink-0" />
         <span>{summaryParts.join(' · ')}</span>
@@ -194,9 +194,9 @@ function DefaultCompactStatsPill({
         <div
           role="dialog"
           aria-label="Session statistics"
-          className="absolute right-0 bottom-full z-40 mb-2 w-[264px] rounded-lg border border-border bg-card p-3.5 text-[12.5px] shadow-card-drag"
+          className="absolute right-0 bottom-full z-40 mb-2 w-[264px] rounded-lg border border-border bg-card p-3.5 text-meta shadow-card-drag"
         >
-          <p className="mb-2 text-[13px] font-semibold text-foreground">Session statistics</p>
+          <p className="mb-2 text-ui font-semibold text-foreground">Session statistics</p>
           <dl className="m-0 flex flex-col gap-1.5">
             <div className="flex items-center justify-between gap-3">
               <dt className="text-muted-foreground">Total tokens</dt>
@@ -393,6 +393,8 @@ export function ChatComposer({
           : 'Continue working on this task...'
 
   const fileCountLabel = `${diffStats.filesChanged} ${diffStats.filesChanged === 1 ? 'file' : 'files'} changed`
+  const nestedRepositories = diffStats.nestedRepositories ?? 0
+  const nestedLabel = `${nestedRepositories} nested ${nestedRepositories === 1 ? 'repository' : 'repositories'} not included`
   const hasLineCounts = diffStats.linesAdded !== null || diffStats.linesRemoved !== null
   const activeProviderStatus = providers.find((item) => item.kind === provider) ?? null
   const supportedApprovalModes = supportedApprovalModesFor(
@@ -412,7 +414,7 @@ export function ChatComposer({
         {queuedMessages.length > 0 && (
           <div
             data-testid="queued-followup-banner"
-            className="flex flex-col gap-1 rounded-md border border-border bg-surface px-3 py-1.5 text-[12px]"
+            className="flex flex-col gap-1 rounded-md border border-border bg-surface px-3 py-1.5 text-meta"
           >
             {queuedMessages.map((item) => (
               <div key={item.id} className="flex items-center justify-between gap-2">
@@ -426,7 +428,7 @@ export function ChatComposer({
                     type="button"
                     aria-label="Cancel queued message"
                     onClick={() => onCancelQueuedMessage(item.id)}
-                    className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 text-[12px] font-medium text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
+                    className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 text-meta font-medium text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
                   >
                     <X aria-hidden="true" className="size-3" />
                     <span>Cancel</span>
@@ -452,7 +454,7 @@ export function ChatComposer({
                   ? `View ${diffStats.filesChanged} ${diffStats.filesChanged === 1 ? 'file' : 'files'} changed`
                   : 'View workspace changes'
               }
-              className="inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-md px-1 text-[12px] text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
+              className="inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-md px-1 text-meta text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
             >
               <FileDiff aria-hidden="true" className="size-3.5 shrink-0" />
               <span className={diffStats.filesChanged > 0 ? 'font-medium text-foreground' : ''}>
@@ -464,6 +466,7 @@ export function ChatComposer({
                   <span className="text-danger">-{diffStats.linesRemoved ?? 0}</span>
                 </span>
               )}
+              {nestedRepositories > 0 && <span className="truncate">· {nestedLabel}</span>}
             </button>
 
             <div className="flex items-center gap-1">
@@ -511,7 +514,7 @@ export function ChatComposer({
               onChange={(e) => setText(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder={placeholder}
-              className="max-h-[180px] min-h-[28px] w-full resize-none border-0 bg-transparent py-0.5 text-[14px] leading-snug text-foreground placeholder:text-muted-foreground focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+              className="max-h-[180px] min-h-[28px] w-full resize-none border-0 bg-transparent py-0.5 text-ui leading-snug text-foreground placeholder:text-muted-foreground focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60"
             />
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
@@ -545,7 +548,7 @@ export function ChatComposer({
                             onInsertTicketBrief()
                             textareaRef.current?.focus()
                           }}
-                          className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13px] font-medium text-foreground transition-colors duration-150 hover:bg-muted"
+                          className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-left text-ui font-medium text-foreground transition-colors duration-150 hover:bg-muted"
                         >
                           <FileText aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
                           <span>Insert ticket brief</span>
@@ -560,7 +563,7 @@ export function ChatComposer({
                             setMenuOpen(false)
                             onContinueFromTerminal()
                           }}
-                          className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13px] font-medium text-foreground transition-colors duration-150 hover:bg-muted"
+                          className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-left text-ui font-medium text-foreground transition-colors duration-150 hover:bg-muted"
                         >
                           <ArrowRightLeft aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
                           <span>Continue terminal in chat</span>
@@ -568,7 +571,7 @@ export function ChatComposer({
                       )}
 
                       <div className="my-1 border-t border-border" />
-                      <p className="px-2.5 py-1 text-[12px] font-semibold text-muted-foreground">Intent mode</p>
+                      <p className="px-2.5 py-1 text-meta font-semibold text-muted-foreground">Intent mode</p>
                       {INTENT_OPTIONS.map((opt) => {
                         const Icon = opt.icon
                         const selected = intent === opt.id
@@ -590,8 +593,8 @@ export function ChatComposer({
                             <span className="flex items-start gap-2">
                               <Icon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
                               <span className="flex flex-col">
-                                <span className="text-[13px] font-medium text-foreground">{opt.label}</span>
-                                <span className="text-[12px] leading-snug text-muted-foreground">{opt.description}</span>
+                                <span className="text-ui font-medium text-foreground">{opt.label}</span>
+                                <span className="text-meta leading-snug text-muted-foreground">{opt.description}</span>
                               </span>
                             </span>
                             {selected && <Check aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-primary" />}
@@ -607,7 +610,7 @@ export function ChatComposer({
                     type="button"
                     onClick={() => onIntentChange('changeCode')}
                     title="Click to reset intent to Change code"
-                    className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md bg-muted px-2 text-[12px] font-medium text-foreground transition-colors duration-150 hover:bg-border/60"
+                    className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md bg-muted px-2 text-meta font-medium text-foreground transition-colors duration-150 hover:bg-border/60"
                   >
                     <span>{intent === 'ask' ? 'Ask · Read-only' : 'Change scope'}</span>
                     <X aria-hidden="true" className="size-3 text-muted-foreground" />
@@ -644,7 +647,7 @@ export function ChatComposer({
                     onClick={onStop}
                     aria-label="Stop response"
                     title="Stop response"
-                    className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-[12.5px] font-medium text-danger transition-colors duration-150 hover:bg-danger/10"
+                    className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-meta font-medium text-danger transition-colors duration-150 hover:bg-danger/10"
                   >
                     <Square aria-hidden="true" className="size-3 fill-current" />
                     <span>Stop</span>
@@ -658,7 +661,7 @@ export function ChatComposer({
                     onClick={submit}
                     aria-label={streaming ? 'Queue follow-up message' : 'Send message'}
                     title={streaming ? 'Queue follow-up (Enter)' : 'Send message (Enter)'}
-                    className="inline-flex h-7 cursor-pointer items-center justify-center rounded-md bg-primary px-3 text-[12.5px] font-medium text-primary-foreground transition-opacity duration-150 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="inline-flex h-7 cursor-pointer items-center justify-center rounded-md bg-primary px-3 text-meta font-medium text-primary-foreground transition-opacity duration-150 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <span>{streaming ? 'Queue' : 'Send'}</span>
                   </button>

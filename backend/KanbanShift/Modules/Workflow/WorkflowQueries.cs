@@ -186,7 +186,8 @@ internal sealed partial class WorkflowEngine
 
     private sealed record CardRow(string Ticket_Id, string Col, string Substate, string? Reason, long Revision, string? Branch, string? Code_Provider,
         string? Code_Model, string? Code_Effort, string? Review_Provider, string? Review_Model, string? Review_Effort, string? Last_Test,
-        string? Last_Review, long Updated_At, string? Delivery, string? Waiting, string? Waiting_Detail, string? Detail);
+        string? Last_Review, long Updated_At, string? Delivery, string? Waiting, string? Waiting_Detail, string? Detail,
+        string? Workspace_Mode);
 
     public async Task<IReadOnlyList<WorkflowCardDto>> ListCardsAsync(string projectId, CancellationToken ct = default)
     {
@@ -198,7 +199,7 @@ internal sealed partial class WorkflowEngine
                 (SELECT t.status FROM test_results t WHERE t.ticket_id = w.ticket_id ORDER BY t.started_at DESC, t.rowid DESC LIMIT 1) AS last_test,
                 (SELECT r.effective FROM review_results r WHERE r.ticket_id = w.ticket_id AND r.kind = 'code'
                  ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS last_review,
-                w.updated_at, w.delivery, w.waiting, w.waiting_detail, w.detail
+                w.updated_at, w.delivery, w.waiting, w.waiting_detail, w.detail, w.workspace_mode
             FROM ticket_workflow w WHERE w.project_id = @projectId AND COALESCE(w.reason, '') <> 'ticketRemoved'
             """, new
             {
@@ -207,6 +208,7 @@ internal sealed partial class WorkflowEngine
         return [.. rows.Select(r => new WorkflowCardDto(r.Ticket_Id, ColumnOf(r.Col), SubstateOf(r.Substate), r.Reason, (int)r.Revision, r.Branch,
             KindOf(r.Code_Provider), r.Last_Test, r.Last_Review, r.Updated_At)
         {
+            WorkspaceMode = r.Workspace_Mode,
             Delivery = r.Delivery,
             SignInRestored = r.Reason == WorkflowReasons.AuthExpired && r.Detail == SignedInRetryDetail,
             Waiting = r.Waiting,

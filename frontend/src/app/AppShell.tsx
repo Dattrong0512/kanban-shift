@@ -77,7 +77,7 @@ const LazyTicketWorkspaceOverlay = lazy(() => import('./TicketWorkspaceOverlay')
 
 const DialogLoadingFallback = (
   <div className="fixed inset-0 z-50 grid place-items-center bg-foreground/25">
-    <p role="status" className="rounded-card bg-card px-4 py-3 text-[13px] text-muted-foreground">Loading dialog…</p>
+    <p role="status" className="rounded-card bg-card px-4 py-3 text-ui text-muted-foreground">Loading dialog…</p>
   </div>
 )
 
@@ -104,7 +104,7 @@ function savePanelOpen(open: boolean): void {
 }
 
 const ViewLoadingFallback = (
-  <div className="flex h-full items-center justify-center text-[13px] text-muted-foreground">Loading…</div>
+  <div className="flex h-full items-center justify-center text-ui text-muted-foreground">Loading…</div>
 )
 
 /** Isolated live-region leaf so workflow announcements never re-render AppShell or Board. */
@@ -305,7 +305,7 @@ const StartModalHost = memo(function StartModalHost({
   onStarted,
 }: {
   projectId: string
-  request: { ticketId: string; targetColumn?: Column; defaultOpenTerminal: boolean; compact?: boolean }
+  request: { ticketId: string; targetColumn?: Column; defaultOpenTerminal: boolean; reason?: string }
   jiraConnected: boolean
   onClose: () => void
   onTicketRefreshed: () => void
@@ -328,7 +328,7 @@ const StartModalHost = memo(function StartModalHost({
         jiraConnected={jiraConnected}
         targetColumn={request.targetColumn}
         defaultOpenTerminal={request.defaultOpenTerminal}
-        compact={request.compact}
+        reason={request.reason}
         onClose={onClose}
         onTicketRefreshed={onTicketRefreshed}
         onStarted={(wf, body) => onStarted(ticket.id, wf, body)}
@@ -403,7 +403,7 @@ const WorkspaceChatHost = memo(function WorkspaceChatHost({
   return (
     <Suspense
       fallback={
-        <div className="flex min-h-0 flex-1 items-center justify-center bg-background text-[13px] text-muted-foreground">
+        <div className="flex min-h-0 flex-1 items-center justify-center bg-background text-ui text-muted-foreground">
           Loading chat…
         </div>
       }
@@ -467,7 +467,7 @@ export function AppShell({
     ticketId: string
     targetColumn?: Column
     defaultOpenTerminal: boolean
-    compact?: boolean
+    reason?: string
   } | null>(null)
   const [workflowRefreshKey, setWorkflowRefreshKey] = useState(0)
   const [launchDialog, setLaunchDialog] = useState<{ ticketId: string; previous?: TerminalDescriptor } | null>(null)
@@ -663,7 +663,7 @@ export function AppShell({
   )
 
   const openSetupModal = useCallback(
-    (ticketId: string, opts?: { targetColumn?: Column; defaultOpenTerminal?: boolean; compact?: boolean }) => {
+    (ticketId: string, opts?: { targetColumn?: Column; defaultOpenTerminal?: boolean; reason?: string }) => {
       if (!projectId) {
         return
       }
@@ -674,7 +674,7 @@ export function AppShell({
         ticketId,
         targetColumn: opts?.targetColumn,
         defaultOpenTerminal: opts?.defaultOpenTerminal ?? true,
-        compact: opts?.compact,
+        reason: opts?.reason,
       })
     },
     [projectId],
@@ -704,8 +704,7 @@ export function AppShell({
           const code = e instanceof ApiError ? e.code : null
 
           if (code === 'workspace_missing' || code === 'workspace_invalid' || code === 'branch_changed' || code === 'not_started') {
-            setBoardError(message)
-            openSetupModal(ticketId, { targetColumn: 'explain', defaultOpenTerminal: false })
+            openSetupModal(ticketId, { targetColumn: 'explain', defaultOpenTerminal: false, reason: message })
             return
           }
 
@@ -1096,12 +1095,12 @@ export function AppShell({
       }
 
       setBoardError(null)
-      openSetupModal(ticketId, { targetColumn: 'explain', defaultOpenTerminal: false, compact: true })
+      openSetupModal(ticketId, { targetColumn: 'explain', defaultOpenTerminal: false })
     },
     [isConfiguredTicket, reenterExplain, openSetupModal],
   )
 
-  // Drag-and-drop and "Move to…" both go through the workflow engine; unconfigured Backlog opens the compact Worktree/Branch quick-start modal.
+  // Drag-and-drop and "Move to…" both go through the workflow engine; unconfigured Backlog opens the start dialog.
   const moveTicket = useCallback(
     (ticketId: string, target: Column) => {
       if (isBacklogTicket(ticketId)) {
@@ -1116,7 +1115,7 @@ export function AppShell({
         }
 
         setBoardError(null)
-        openSetupModal(ticketId, { targetColumn: 'explain', defaultOpenTerminal: false, compact: true })
+        openSetupModal(ticketId, { targetColumn: 'explain', defaultOpenTerminal: false })
         return
       }
 

@@ -534,12 +534,12 @@ export function TicketPanel({
 
   if (!ticket) {
     return loadError ? (
-      <p role="alert" className="flex items-center gap-1.5 p-4 text-[13px] text-danger">
+      <p role="alert" className="flex items-center gap-1.5 p-4 text-ui text-danger">
         <XCircle aria-hidden="true" className="size-4 shrink-0" />
         <span>{loadError}</span>
       </p>
     ) : (
-      <p className="flex items-center gap-2 p-4 text-[13px] text-muted-foreground">
+      <p className="flex items-center gap-2 p-4 text-ui text-muted-foreground">
         <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" /> Loading ticket…
       </p>
     )
@@ -696,7 +696,7 @@ export function TicketPanel({
         <div className="flex flex-wrap items-center gap-2">
           {!embedded && (
             <>
-              <span className="font-mono text-[12.5px] text-muted-foreground">{ticket.issueKey}</span>
+              <span className="font-mono text-code text-muted-foreground">{ticket.issueKey}</span>
               <Chip tone={status.tone} icon={status.icon} spin={status.spin}>
                 {status.label}
               </Chip>
@@ -706,17 +706,17 @@ export function TicketPanel({
             {hasEditingLease && onHandBackTerminal ? (
               <>
                 {canOpenTerminal && (
-                  <Button variant="secondary" disabled={busy} onClick={onOpenTerminal} className="h-8 px-3 text-[13px]">
+                  <Button variant="secondary" disabled={busy} onClick={onOpenTerminal} className="h-8 px-3 text-ui">
                     <Terminal aria-hidden="true" className="size-3.5" />
                     Open terminal
                   </Button>
                 )}
-                <Button variant={pausesWorkflow ? 'primary' : 'secondary'} disabled={busy} onClick={() => void handleHandBack()} className="h-8 px-3 text-[13px]">
+                <Button variant={pausesWorkflow ? 'primary' : 'secondary'} disabled={busy} onClick={() => void handleHandBack()} className="h-8 px-3 text-ui">
                   <RotateCcw aria-hidden="true" className="size-3.5" />
                   Hand back to workflow
                 </Button>
                 {column === 'explain' && (primaryAction?.id === 'runStep' || primaryAction?.id === 'startPlan') && (
-                  <Button variant="primary" disabled={busy} onClick={() => runPrimary(primaryAction.id)} className="h-8 px-3 text-[13px]">
+                  <Button variant="primary" disabled={busy} onClick={() => runPrimary(primaryAction.id)} className="h-8 px-3 text-ui">
                     <primaryAction.icon aria-hidden="true" className="size-3.5" />
                     {primaryAction.label}
                   </Button>
@@ -725,7 +725,7 @@ export function TicketPanel({
             ) : primaryAction ? (
               <>
                 {canOpenTerminal && (
-                  <Button variant="secondary" disabled={busy} onClick={onOpenTerminal} className="h-8 px-3 text-[13px]">
+                  <Button variant="secondary" disabled={busy} onClick={onOpenTerminal} className="h-8 px-3 text-ui">
                     <Terminal aria-hidden="true" className="size-3.5" />
                     Open terminal
                   </Button>
@@ -769,25 +769,25 @@ export function TicketPanel({
         </div>
 
         {hasEditingLease && activeTerminal.status === 'running' && (
-          <Button variant="ghost" disabled={busy} className="h-7 self-start px-2 text-[13px]" onClick={() => void insertTicketBrief()}>
+          <Button variant="ghost" disabled={busy} className="h-7 self-start px-2 text-ui" onClick={() => void insertTicketBrief()}>
             Insert ticket brief
           </Button>
         )}
 
         {!pausesWorkflow && primaryAction?.disabledReason && (
-          <p id="run-step-requirement" className="text-[13px] text-muted-foreground">
+          <p id="run-step-requirement" className="text-ui text-muted-foreground">
             {primaryAction.disabledReason}
           </p>
         )}
 
         {!embedded && (
-          <h2 className="line-clamp-2 font-serif text-[18px] font-medium leading-snug text-foreground" title={ticket.title}>
+          <h2 className="line-clamp-2 font-serif text-title font-medium leading-snug text-foreground" title={ticket.title}>
             {ticket.title}
           </h2>
         )}
 
         {notice && (
-          <p role="status" className="flex items-center gap-1.5 text-[12px] text-success">
+          <p role="status" className="flex items-center gap-1.5 text-meta text-success">
             <CheckCircle2 aria-hidden="true" className="size-3.5 shrink-0" />
             <span>{notice}</span>
           </p>
@@ -802,7 +802,7 @@ export function TicketPanel({
         <div className="flex flex-col gap-1.5">
           <StepProgressBar column={column} substate={substate} waiting={!!workflow?.waiting} />
           {substate === 'running' && workflow?.waitingDetail && (
-            <p className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
+            <p className="flex items-center gap-1.5 text-meta text-muted-foreground">
               <Hourglass aria-hidden="true" className="size-3.5 shrink-0" />
               <span>{workflow.waitingDetail}</span>
             </p>
@@ -813,11 +813,11 @@ export function TicketPanel({
         {pausesWorkflow && (
           <Card as="section" padding="md" aria-label="Workspace paused by terminal" className="border-warning/45">
             <div className="flex flex-col gap-2">
-              <p className="flex items-center gap-1.5 text-[13px] font-semibold text-foreground">
+              <p className="flex items-center gap-1.5 text-ui font-semibold text-foreground">
                 <AlertTriangle aria-hidden="true" className="size-4 shrink-0 text-warning" />
                 <span>Terminal open · workflow paused</span>
               </p>
-              <p className="text-[12.5px] text-muted-foreground">
+              <p className="text-meta text-muted-foreground">
                 This editing terminal holds the workspace writer lease. Workflow steps wait until you close it or hand back.
               </p>
             </div>
@@ -877,23 +877,23 @@ export function TicketPanel({
               />
             )}
 
-            <section aria-label="Workspace details" className="flex flex-col gap-1.5 text-[12px]">
-              <h4 className="text-[13px] font-semibold text-muted-foreground">Technical details</h4>
+            <section aria-label="Workspace details" className="flex flex-col gap-1.5 text-meta">
+              <h4 className="text-ui font-semibold text-muted-foreground">Technical details</h4>
               <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
                 <dt className="text-muted-foreground">Ticket ID</dt>
-                <dd className="break-all font-mono text-[12.5px]">{ticket.id}</dd>
+                <dd className="break-all font-mono text-code">{ticket.id}</dd>
                 <dt className="text-muted-foreground">Ticket version</dt>
-                <dd className="font-mono text-[12.5px]">v{ticket.version}</dd>
+                <dd className="font-mono text-code">v{ticket.version}</dd>
                 {workflow && (
                   <>
                     <dt className="text-muted-foreground">Revision</dt>
-                    <dd className="font-mono text-[12.5px]">rev {workflow.revision}</dd>
+                    <dd className="font-mono text-code">rev {workflow.revision}</dd>
                   </>
                 )}
                 {workflow?.branch && (
                   <>
                     <dt className="text-muted-foreground">Branch</dt>
-                    <dd className="break-all font-mono text-[12.5px]">
+                    <dd className="break-all font-mono text-code">
                       {workflow.branch} · {workflow.workspaceMode === 'localBranch' ? 'local branch' : 'worktree'}
                     </dd>
                   </>
@@ -901,13 +901,13 @@ export function TicketPanel({
                 {workflow?.workspacePath && (
                   <>
                     <dt className="text-muted-foreground">Workspace</dt>
-                    <dd className="break-all font-mono text-[12.5px]">{workflow.workspacePath}</dd>
+                    <dd className="break-all font-mono text-code">{workflow.workspacePath}</dd>
                   </>
                 )}
                 {workflow && workflow.column !== 'backlog' && (
                   <>
                     <dt className="text-muted-foreground">Retry budget</dt>
-                    <dd className="font-mono text-[12.5px]">
+                    <dd className="font-mono text-code">
                       Plan {workflow.budget.planReviewUsed}/{workflow.budget.limits.planReview} · Tests {workflow.budget.testingUsed}/
                       {workflow.budget.limits.testing} · Review {workflow.budget.codeReviewUsed}/{workflow.budget.limits.codeReview} · Rework{' '}
                       {workflow.budget.implementationUsed}/{workflow.budget.limits.implementation}
@@ -919,19 +919,19 @@ export function TicketPanel({
 
             <TicketWatch ticketId={ticket.id} realtime={realtime} onReconnectChange={setWatchNeedsReconnect} />
 
-            <section aria-label="Agent permissions" className="flex flex-col gap-1.5 rounded-card border border-border bg-card p-3 text-[12.5px]">
-              <h4 className="flex items-center gap-1.5 text-[13px] font-semibold text-muted-foreground">
+            <section aria-label="Agent permissions" className="flex flex-col gap-1.5 rounded-card border border-border bg-card p-3 text-meta">
+              <h4 className="flex items-center gap-1.5 text-ui font-semibold text-muted-foreground">
                 <ShieldCheck aria-hidden="true" className="size-3.5 shrink-0" />
                 <span>Tools &amp; permissions</span>
               </h4>
-              <p className="text-[12px] text-muted-foreground">
+              <p className="text-meta text-muted-foreground">
                 Built-in guardrails and allow/deny rules are managed per project in Settings → AI agent → Tools &amp; permissions.
               </p>
               {onOpenPermissionsSettings && (
                 <Button
                   variant="secondary"
                   onClick={onOpenPermissionsSettings}
-                  className="mt-0.5 h-7 self-start px-2.5 text-[12px]"
+                  className="mt-0.5 h-7 self-start px-2.5 text-meta"
                 >
                   Open permissions settings
                 </Button>
@@ -940,12 +940,12 @@ export function TicketPanel({
 
             {ticket.versions.length > 0 && (
               <section aria-label="Versions" className="flex flex-col gap-2">
-                <h4 className="text-[13px] font-semibold text-muted-foreground">Versions</h4>
+                <h4 className="text-ui font-semibold text-muted-foreground">Versions</h4>
                 {ticket.versions.length > 1 && <CompareVersions key={ticket.version} ticket={ticket} />}
-                <ol className="flex flex-col gap-1 text-[12px]">
+                <ol className="flex flex-col gap-1 text-meta">
                   {ticket.versions.map((v) => (
                     <li key={v.number} className="flex gap-2">
-                      <span className="w-8 shrink-0 font-mono text-[12.5px]">v{v.number}</span>
+                      <span className="w-8 shrink-0 font-mono text-code">v{v.number}</span>
                       <span className="min-w-0 flex-1">{v.changeSummary}</span>
                       <time className="shrink-0 text-muted-foreground" dateTime={new Date(v.createdAt).toISOString()}>
                         {new Date(v.createdAt).toLocaleString()}
@@ -958,7 +958,7 @@ export function TicketPanel({
 
             {workflow && workflow.steps.length > 0 && (
               <section aria-label="Step history" className="flex flex-col gap-2">
-                <h4 className="text-[13px] font-semibold text-muted-foreground">Step history</h4>
+                <h4 className="text-ui font-semibold text-muted-foreground">Step history</h4>
                 <StepHistoryList
                   steps={workflow.steps}
                   onOpenStepInTerminal={onResumeSessionInTerminal ? handleOpenStepInTerminal : undefined}

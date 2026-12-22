@@ -119,7 +119,7 @@ export function BranchMenu({ projectId, git, compact = false }: Props) {
         aria-expanded={open}
         onClick={() => setOpen(!open)}
         title="Switch branch"
-        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-input bg-card font-mono text-[12.5px] text-foreground shadow-card transition-colors duration-150 ease-out hover:bg-muted ${
+        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-input bg-card font-mono text-code text-foreground shadow-card transition-colors duration-150 ease-out hover:bg-muted ${
           compact ? 'h-8 max-w-[200px] px-2.5' : 'h-9 px-3.5'
         }`}
       >
@@ -149,7 +149,7 @@ export function BranchMenu({ projectId, git, compact = false }: Props) {
           className="absolute left-0 top-11 z-20 w-[360px] rounded-card border border-border bg-surface p-3 shadow-card-drag"
         >
           <div className="flex items-center gap-2 pb-2">
-            <span className="text-[12px] text-muted-foreground">
+            <span className="text-meta text-muted-foreground">
               {status.upstream ? (
                 <>
                   Tracking <code className="font-mono">{status.upstream}</code> · fetched {ago(status.lastFetchedAt)}
@@ -162,7 +162,7 @@ export function BranchMenu({ projectId, git, compact = false }: Props) {
               type="button"
               onClick={() => void refresh()}
               disabled={busy !== null}
-              className="ml-auto inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-3 text-[12px] font-medium text-foreground transition-colors duration-150 ease-out hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+              className="ml-auto inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-3 text-meta font-medium text-foreground transition-colors duration-150 ease-out hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
             >
               <RefreshCw aria-hidden="true" className={`size-3.5 ${busy === 'fetch' ? 'animate-spin motion-reduce:animate-none' : ''}`} />
               Fetch
@@ -170,14 +170,14 @@ export function BranchMenu({ projectId, git, compact = false }: Props) {
           </div>
 
           {status.hasTrackedChanges && !error && (
-            <p className="flex items-start gap-1.5 pb-2 text-[12px] text-warning">
+            <p className="flex items-start gap-1.5 pb-2 text-meta text-warning">
               <CircleDot aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
               <span>Tracked files have uncommitted changes. Commit or discard them before switching branches.</span>
             </p>
           )}
 
           {error && (
-            <p role="alert" className="flex items-start gap-1.5 pb-2 text-[12px] text-danger">
+            <p role="alert" className="flex items-start gap-1.5 pb-2 text-meta text-danger">
               <XCircle aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
               <span>
                 <InlineCodeText text={error} />
@@ -186,7 +186,7 @@ export function BranchMenu({ projectId, git, compact = false }: Props) {
           )}
 
           {!branches && (
-            <p className="flex items-center gap-2 p-2 text-[13px] text-muted-foreground">
+            <p className="flex items-center gap-2 p-2 text-ui text-muted-foreground">
               <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
               <span>Loading branches…</span>
             </p>
@@ -194,7 +194,7 @@ export function BranchMenu({ projectId, git, compact = false }: Props) {
 
           {branches && (
             <div className="max-h-[320px] overflow-y-auto">
-              <h3 className="px-1.5 py-1 text-[13px] font-semibold text-muted-foreground">Local</h3>
+              <h3 className="px-1.5 py-1 text-ui font-semibold text-muted-foreground">Local</h3>
               <ul>
                 {branches.local.map((b) => (
                   <li key={b.name}>
@@ -206,14 +206,14 @@ export function BranchMenu({ projectId, git, compact = false }: Props) {
                       className="flex w-full cursor-pointer items-center gap-2 rounded-input px-2 py-1.5 text-left transition-colors duration-150 ease-out hover:bg-muted disabled:cursor-default disabled:hover:bg-transparent"
                     >
                       <GitBranch aria-hidden="true" className={`size-3.5 shrink-0 ${b.isCurrent ? 'text-primary' : 'text-muted-foreground'}`} />
-                      <span className={`min-w-0 flex-1 truncate font-mono text-[12.5px] ${b.isCurrent ? 'font-semibold text-foreground' : 'text-foreground'}`}>
+                      <span className={`min-w-0 flex-1 truncate font-mono text-code ${b.isCurrent ? 'font-semibold text-foreground' : 'text-foreground'}`}>
                         {b.name}
                       </span>
                       {busy === b.name && <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />}
-                      {b.upstreamGone && <span className="text-[12px] text-warning">gone</span>}
-                      {b.ahead > 0 && <span className="font-mono text-[12px] text-muted-foreground">↑{b.ahead}</span>}
-                      {b.behind > 0 && <span className="font-mono text-[12px] text-muted-foreground">↓{b.behind}</span>}
-                      {b.isCurrent && <span className="text-[12px] text-muted-foreground">current</span>}
+                      {b.upstreamGone && <span className="text-meta text-warning">gone</span>}
+                      {b.ahead > 0 && <span className="font-mono text-code text-muted-foreground">↑{b.ahead}</span>}
+                      {b.behind > 0 && <span className="font-mono text-code text-muted-foreground">↓{b.behind}</span>}
+                      {b.isCurrent && <span className="text-meta text-muted-foreground">current</span>}
                     </button>
                   </li>
                 ))}
@@ -221,7 +221,7 @@ export function BranchMenu({ projectId, git, compact = false }: Props) {
 
               {remoteOnly.length > 0 && (
                 <>
-                  <h3 className="mt-2 px-1.5 py-1 text-[13px] font-semibold text-muted-foreground">Remote only</h3>
+                  <h3 className="mt-2 px-1.5 py-1 text-ui font-semibold text-muted-foreground">Remote only</h3>
                   <ul>
                     {remoteOnly.map((r) => (
                       <li key={r.name}>
@@ -233,7 +233,7 @@ export function BranchMenu({ projectId, git, compact = false }: Props) {
                           className="flex w-full cursor-pointer items-center gap-2 rounded-input px-2 py-1.5 text-left transition-colors duration-150 ease-out hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           <Cloud aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-                          <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-foreground">{r.name}</span>
+                          <span className="min-w-0 flex-1 truncate font-mono text-code text-foreground">{r.name}</span>
                           {busy === r.shortName && <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />}
                         </button>
                       </li>

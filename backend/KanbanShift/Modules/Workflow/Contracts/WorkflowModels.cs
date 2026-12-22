@@ -283,6 +283,9 @@ public sealed record WorkflowCardDto(
 {
     public bool SignInRestored { get; init; }
 
+    /// <summary>worktree, localBranch, or null before the ticket starts.</summary>
+    public string? WorkspaceMode { get; init; }
+
     /// <summary>D26 Git delivery status: uncommitted, committed, pushed, or null (not checked / nothing to deliver).</summary>
     public string? Delivery { get; init; }
 

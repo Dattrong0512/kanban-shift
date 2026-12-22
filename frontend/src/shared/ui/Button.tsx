@@ -30,7 +30,7 @@ const VARIANT_CLASSES: Record<ButtonVariant, string> = {
 export function Button({ variant = 'secondary', type = 'button', className, title, 'aria-label': ariaLabel, ...rest }: ButtonProps) {
   const resolvedTitle = variant === 'icon' ? (title ?? ariaLabel) : title
   const classes = [
-    'inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-pill text-[14px] transition-[background-color,border-color,color,opacity] duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-50',
+    'inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-pill text-ui transition-[background-color,border-color,color,opacity] duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-50',
     VARIANT_CLASSES[variant],
     className,
   ]

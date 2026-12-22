@@ -69,7 +69,7 @@ export const WorkspaceRightSidebar = memo(function WorkspaceRightSidebar({
   }, [])
 
   const headerButtonClass =
-    'flex h-9 w-full cursor-pointer items-center justify-between gap-2 px-3 text-left text-[13px] font-semibold text-foreground transition-colors duration-150 hover:bg-muted/60'
+    'flex h-9 w-full cursor-pointer items-center justify-between gap-2 px-3 text-left text-ui font-semibold text-foreground transition-colors duration-150 hover:bg-muted/60'
 
   return (
     <>
@@ -104,7 +104,7 @@ export const WorkspaceRightSidebar = memo(function WorkspaceRightSidebar({
             <Files aria-hidden="true" className="size-3.5 text-muted-foreground" />
             <span>Files</span>
             {diffStats.filesChanged > 0 && (
-              <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[12px] font-medium text-muted-foreground">
+              <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-code font-medium text-muted-foreground">
                 {diffStats.filesChanged}
               </span>
             )}

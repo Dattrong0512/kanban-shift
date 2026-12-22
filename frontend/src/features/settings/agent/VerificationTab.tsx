@@ -302,7 +302,7 @@ export function VerificationTab({ projectId, externalRefreshKey = 0 }: { project
         <CardHeader>
           <div className="flex flex-col gap-0.5">
             <CardTitle serif>Verification</CardTitle>
-            <p className="text-[13px] text-muted-foreground">Approve commands KanbanShift runs in ticket workspaces before code review.</p>
+            <p className="text-ui text-muted-foreground">Approve commands KanbanShift runs in ticket workspaces before code review.</p>
           </div>
           <Button
             variant="secondary"
@@ -326,11 +326,11 @@ export function VerificationTab({ projectId, externalRefreshKey = 0 }: { project
 
           <FormFeedback error={listError} />
 
-          {commands && commands.length === 0 && <p className="text-[14px] text-muted-foreground">No commands yet. Detect from the repository or add one below.</p>}
+          {commands && commands.length === 0 && <p className="text-ui text-muted-foreground">No commands yet. Detect from the repository or add one below.</p>}
           {commands && commands.length > 0 && (
             <ul aria-label="Verification commands" className="flex flex-col gap-2">
               {commands.map((c) => (
-                <li key={c.id} className="flex flex-wrap items-center gap-2 rounded-card border border-border bg-surface px-3 py-2 text-[13px]">
+                <li key={c.id} className="flex flex-wrap items-center gap-2 rounded-card border border-border bg-surface px-3 py-2 text-ui">
                   {c.status === 'approved' ? (
                     <Chip tone="success" icon={CheckCircle2}>
                       Approved
@@ -341,11 +341,11 @@ export function VerificationTab({ projectId, externalRefreshKey = 0 }: { project
                     </Chip>
                   )}
                   <span className="font-semibold text-foreground">{c.name}</span>
-                  <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-muted-foreground" title={c.command}>
+                  <span className="min-w-0 flex-1 truncate font-mono text-code text-muted-foreground" title={c.command}>
                     {c.cwd ? `${c.cwd}> ` : ''}
                     {c.command}
                   </span>
-                  {!c.required && <span className="text-[12px] text-muted-foreground">optional</span>}
+                  {!c.required && <span className="text-meta text-muted-foreground">optional</span>}
                   {c.status === 'proposed' && (
                     <Button variant="secondary" disabled={busy} onClick={() => void actList(() => approveVerification(c.id))}>
                       <Check aria-hidden="true" className="size-4" />
@@ -372,10 +372,10 @@ export function VerificationTab({ projectId, externalRefreshKey = 0 }: { project
               <input value={name} onChange={(e) => setName(e.target.value)} className={FIELD_INPUT_CLASS} />
             </Field>
             <Field id="settings-verify-command" label="Command" className="min-w-0">
-              <input value={command} onChange={(e) => setCommand(e.target.value)} placeholder="npm test" className={`${FIELD_INPUT_CLASS} font-mono text-[12.5px]`} />
+              <input value={command} onChange={(e) => setCommand(e.target.value)} placeholder="npm test" className={`${FIELD_INPUT_CLASS} font-mono text-code`} />
             </Field>
             <Field id="settings-verify-cwd" label="Folder" className="min-w-0">
-              <input value={cwd} onChange={(e) => setCwd(e.target.value)} placeholder="workspace root" className={`${FIELD_INPUT_CLASS} font-mono text-[12.5px]`} />
+              <input value={cwd} onChange={(e) => setCwd(e.target.value)} placeholder="workspace root" className={`${FIELD_INPUT_CLASS} font-mono text-code`} />
             </Field>
             <Field id="settings-verify-timeout" label="Timeout (s)" className="min-w-0">
               <input
@@ -387,7 +387,7 @@ export function VerificationTab({ projectId, externalRefreshKey = 0 }: { project
                 className={FIELD_INPUT_CLASS}
               />
             </Field>
-            <label className="flex items-center gap-2 text-[13px] text-foreground @[480px]:col-span-2">
+            <label className="flex items-center gap-2 text-ui text-foreground @[480px]:col-span-2">
               <input type="checkbox" checked={required} onChange={(e) => setRequired(e.target.checked)} />
               <span>Required (a failure sends the ticket back to Implement)</span>
             </label>

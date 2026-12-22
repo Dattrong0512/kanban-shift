@@ -43,7 +43,7 @@ export function ProviderSignIn({ kind, label, onSignedIn }: Props) {
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
+    <div className="flex flex-wrap items-center gap-2 text-ui text-muted-foreground">
       {label && <span>{label} · Not signed in</span>}
       <Button variant="secondary" disabled={busy} onClick={() => void login()} aria-label={label ? `Sign in to ${label}` : 'Sign in'}>
         <LogIn aria-hidden="true" className="size-4" /> Sign in

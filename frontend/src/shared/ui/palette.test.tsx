@@ -30,7 +30,7 @@ describe('CommandPalette', () => {
     expect(board).not.toHaveBeenCalled()
   })
 
-  it('resets query and active index when closed and reopened, and renders Esc at 12px', () => {
+  it('resets query and active index when closed and reopened, and renders Esc at the code size', () => {
     const commands = [
       { id: 'a', label: 'Go to Board', run: vi.fn() },
       { id: 'b', label: 'PROJ-7 Sign in', hint: 'Ticket', run: vi.fn() },
@@ -40,7 +40,7 @@ describe('CommandPalette', () => {
 
     const esc = screen.getByText('Esc')
     expect(esc.tagName).toBe('KBD')
-    expect(esc).toHaveClass('text-[12px]')
+    expect(esc).toHaveClass('text-code')
     expect(esc).not.toHaveClass('text-[11px]')
 
     const input = screen.getByRole('combobox', { name: /command or ticket key/ })

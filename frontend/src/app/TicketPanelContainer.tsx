@@ -96,7 +96,7 @@ export const TicketPanelContainer = memo(function TicketPanelContainer({
 
   const panelBody =
     projectId && selectedTicketId ? (
-      <Suspense fallback={<div className="flex flex-1 items-center justify-center text-[13px] text-muted-foreground">Loading ticket…</div>}>
+      <Suspense fallback={<div className="flex flex-1 items-center justify-center text-ui text-muted-foreground">Loading ticket…</div>}>
         <LazyTicketPanel
           key={selectedTicketId}
           ticketId={selectedTicketId}
@@ -120,7 +120,7 @@ export const TicketPanelContainer = memo(function TicketPanelContainer({
       </Suspense>
     ) : (
       <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
-        <p className="max-w-xs text-[14px]">Select a ticket to see its overview.</p>
+        <p className="max-w-xs text-ui">Select a ticket to see its overview.</p>
       </div>
     )
 

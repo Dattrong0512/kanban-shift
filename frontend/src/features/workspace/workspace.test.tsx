@@ -958,4 +958,72 @@ describe('4-Zone Workspace modules', () => {
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Cleaned up (worktree removed, deleted DSDR-2475-git)'))
     expect(cleanupBodies).toEqual([{ deleteBranch: true }])
   })
+
+  it.each([
+    { name: 'the base branch itself', branch: 'main', workspaceMode: 'localBranch', merge: false, cleanUp: false },
+    { name: 'another local branch', branch: 'feature/login', workspaceMode: 'localBranch', merge: true, cleanUp: false },
+    { name: 'a worktree', branch: 'PROJ-7-Login', workspaceMode: 'worktree', merge: true, cleanUp: true },
+  ])('offers only the Git actions that can work on $name', async ({ branch, workspaceMode, merge, cleanUp }) => {
+    const projectId = `p-actions-${branch}`
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+
+        if (url.includes('/workflows')) {
+          return Promise.resolve(
+            json([
+              {
+                ticketId: 't-actions',
+                column: 'done',
+                substate: 'idle',
+                reason: null,
+                revision: 1,
+                branch,
+                workspaceMode,
+                codeProvider: 'claudeCode',
+                lastTest: null,
+                lastCodeReview: null,
+                updatedAt: 1000,
+              },
+            ]),
+          )
+        }
+
+        if (url.includes('/git/branches')) {
+          return Promise.resolve(json({ current: 'main', defaultBase: 'main', local: [{ name: 'main', isCurrent: true }], remote: [] }))
+        }
+
+        if (url.includes('/git/status')) {
+          return Promise.resolve(
+            json({
+              branch,
+              detached: false,
+              headSha: 'a1b2c3d4',
+              upstream: null,
+              ahead: 0,
+              behind: 0,
+              hasCommits: true,
+              hasRemote: true,
+              files: [],
+              lastFetchedAt: null,
+              hasTrackedChanges: false,
+              isClean: true,
+            }),
+          )
+        }
+
+        return Promise.resolve(json({}))
+      }),
+    )
+
+    refreshWorkflowCards(projectId)
+    render(<RightSidebarGitCard projectId={projectId} projectName="shop" ticketId="t-actions" realtime={null} />)
+
+    expect(await screen.findByRole('button', { name: 'Revert' })).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Merge' }) !== null).toBe(merge))
+    expect(screen.queryByRole('button', { name: 'Sync' }) !== null).toBe(merge)
+    expect(screen.queryByRole('button', { name: 'Clean up' }) !== null).toBe(cleanUp)
+  })
 })

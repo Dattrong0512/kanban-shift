@@ -58,10 +58,10 @@ export function PlanWorkspace({ projectId, ticketId, realtime, requestingChanges
         ) : (
           <FileText aria-hidden="true" className="size-6 opacity-60" />
         )}
-        <p className="text-[16px] font-medium text-foreground">
+        <p className="text-body font-medium text-foreground">
           {loadError ?? (working ? 'Writing the plan…' : 'No plan yet')}
         </p>
-        {!loadError && !working && <p className="max-w-sm text-[14px]">The plan appears here after Explain. You approve it before any code changes.</p>}
+        {!loadError && !working && <p className="max-w-sm text-ui">The plan appears here after Explain. You approve it before any code changes.</p>}
       </div>
     )
   }
@@ -86,12 +86,12 @@ export function PlanWorkspace({ projectId, ticketId, realtime, requestingChanges
             title={
                 <header className="flex min-w-0 flex-col gap-1.5">
                   <div className="flex flex-wrap items-center gap-3">
-                    <h3 className="text-[22px] font-semibold leading-snug text-foreground">Implementation plan</h3>
+                    <h3 className="text-heading font-semibold leading-snug text-foreground">Implementation plan</h3>
                     <Chip icon={status.icon} spin={status.spin} tone={CHIP_TONE[status.tone] ?? 'neutral'}>
                       {status.label}
                     </Chip>
                   </div>
-                  <p className="text-[14px] text-muted-foreground">
+                  <p className="text-ui text-muted-foreground">
                     Version {plan.version} ·{' '}
                     {plan.createdBy === 'user' ? 'Edited by you' : workflow?.codeProvider ? terminalProviderLabel(workflow.codeProvider) : 'Agent'}
                   </p>
@@ -104,7 +104,7 @@ export function PlanWorkspace({ projectId, ticketId, realtime, requestingChanges
 
           {reviews.length > 0 && (
             <section aria-label="Plan reviews" className="flex flex-col gap-3 border-t border-border pt-5">
-              <h4 className="text-[18px] font-semibold text-foreground">Plan reviews</h4>
+              <h4 className="text-title font-semibold text-foreground">Plan reviews</h4>
               <ReviewRunList
                 ticketId={ticketId}
                 reviews={reviews}
@@ -122,14 +122,14 @@ export function PlanWorkspace({ projectId, ticketId, realtime, requestingChanges
         <footer aria-label="Plan decision" role="group" className="shrink-0 border-t border-border bg-surface">
           <div className="mx-auto flex w-full max-w-[760px] flex-col gap-3 px-6 py-3">
             {error && (
-              <p role="alert" className="flex items-center gap-2 text-[14px] text-danger">
+              <p role="alert" className="flex items-center gap-2 text-ui text-danger">
                 <XCircle aria-hidden="true" className="size-4 shrink-0" />
                 <span>{error}</span>
               </p>
             )}
 
             {working && workflow ? (
-              <p role="status" className="flex items-center gap-2 text-[14px] text-muted-foreground">
+              <p role="status" className="flex items-center gap-2 text-ui text-muted-foreground">
                 <Loader2 aria-hidden="true" className="size-4 shrink-0 animate-spin text-running motion-reduce:animate-none" />
                 {columnLabel(workflow.column)} is running.
               </p>
@@ -151,7 +151,7 @@ export function PlanWorkspace({ projectId, ticketId, realtime, requestingChanges
               />
             ) : (
               <div className="flex items-center justify-end gap-2">
-                {canApprove && <p className="min-w-0 flex-1 text-[14px] text-muted-foreground">Code changes start after you approve.</p>}
+                {canApprove && <p className="min-w-0 flex-1 text-ui text-muted-foreground">Code changes start after you approve.</p>}
                 {canRequest && (
                   <Button variant="secondary" disabled={busy} onClick={() => onRequestingChangesChange(true)} className="shrink-0">
                     Request changes

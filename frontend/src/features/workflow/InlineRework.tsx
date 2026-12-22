@@ -29,7 +29,7 @@ export function InlineRework({ busy, scopeOnly = false, autoFocus = false, onSen
 
   return (
     <section aria-label="Request a change" className="flex flex-col gap-2">
-      <label htmlFor="rework-text" className="text-[14px] font-medium text-foreground">
+      <label htmlFor="rework-text" className="text-ui font-medium text-foreground">
         What should change?
       </label>
       <textarea
@@ -39,7 +39,7 @@ export function InlineRework({ busy, scopeOnly = false, autoFocus = false, onSen
         onChange={(e) => setText(e.target.value)}
         rows={3}
         placeholder="Describe what should change…"
-        className="w-full resize-y rounded-input border border-input bg-card px-3 py-2 text-[14px] text-foreground placeholder:text-muted-foreground"
+        className="w-full resize-y rounded-input border border-input bg-card px-3 py-2 text-ui text-foreground placeholder:text-muted-foreground"
       />
       <div className="flex flex-wrap justify-end gap-2">
         {onCancel && (

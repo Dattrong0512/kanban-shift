@@ -92,7 +92,7 @@ export function OverviewTab({ projectId, projectName, onSelectTab, repositoryRul
         <CardHeader className="flex-wrap">
           <div className="flex flex-col gap-0.5">
             <CardTitle serif>Overview</CardTitle>
-            <p className="text-[13px] text-muted-foreground">
+            <p className="text-ui text-muted-foreground">
               Effective configuration preview{projectName ? ` for ${projectName}` : ' for this project'}. Inspect what an agent receives for any step and provider.
             </p>
           </div>
@@ -132,7 +132,7 @@ export function OverviewTab({ projectId, projectName, onSelectTab, repositoryRul
           </Field>
 
           {loading && preview !== null && (
-            <div role="status" className="inline-flex h-9 items-center gap-2 text-[13px] text-muted-foreground">
+            <div role="status" className="inline-flex h-9 items-center gap-2 text-ui text-muted-foreground">
               <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none text-running" />
               <span>Updating preview...</span>
             </div>
@@ -142,7 +142,7 @@ export function OverviewTab({ projectId, projectName, onSelectTab, repositoryRul
 
       {loading && preview === null && (
         <Card padding="md">
-          <div role="status" className="flex items-center gap-2 text-[14px] text-muted-foreground">
+          <div role="status" className="flex items-center gap-2 text-ui text-muted-foreground">
             <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none text-running" />
             <span>Loading preview...</span>
           </div>
@@ -152,7 +152,7 @@ export function OverviewTab({ projectId, projectName, onSelectTab, repositoryRul
       {error && (
         <Card padding="md">
           <div role="alert" className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2 text-[14px] text-danger">
+            <div className="flex items-center gap-2 text-ui text-danger">
               <XCircle aria-hidden="true" className="size-4 shrink-0" />
               <span>{error}</span>
             </div>

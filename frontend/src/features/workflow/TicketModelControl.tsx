@@ -176,7 +176,7 @@ export function TicketModelControl({ projectId, ticketId, workflow }: TicketMode
         aria-label={label.text}
         title={label.isCustom ? 'Custom model settings for this ticket' : 'Using default provider model'}
         onClick={openPopover}
-        className={`h-8 max-w-52 px-3 text-[13px] ${label.isCustom ? 'border-primary/70 text-foreground' : 'text-muted-foreground'}`}
+        className={`h-8 max-w-52 px-3 text-ui ${label.isCustom ? 'border-primary/70 text-foreground' : 'text-muted-foreground'}`}
       >
         <SlidersHorizontal aria-hidden="true" className="size-3.5 shrink-0" />
         <span className="truncate">{label.text}</span>
@@ -192,23 +192,23 @@ export function TicketModelControl({ projectId, ticketId, workflow }: TicketMode
               closePopover()
             }
           }}
-          className="absolute left-0 z-30 mt-1.5 flex w-[min(92vw,420px)] flex-col gap-3 rounded-card border border-border bg-card p-3.5 text-[13px] shadow-card-drag"
+          className="absolute left-0 z-30 mt-1.5 flex w-[min(92vw,420px)] flex-col gap-3 rounded-card border border-border bg-card p-3.5 text-ui shadow-card-drag"
         >
           {!codeProvider ? (
-            <p className="text-[12.5px] text-muted-foreground">
+            <p className="text-meta text-muted-foreground">
               Set up this ticket first to pick its provider and customize models.
             </p>
           ) : (
             <>
               <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[13px] font-semibold text-foreground">Code agent</span>
-                  <span className="text-[12px] text-muted-foreground">
+                  <span className="text-ui font-semibold text-foreground">Code agent</span>
+                  <span className="text-meta text-muted-foreground">
                     {codeEntry?.displayName ?? PROVIDER_NAME[codeProvider]}
                   </span>
                 </div>
                 {loadingProviders && providerMap.size === 0 ? (
-                  <p className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
+                  <p className="flex items-center gap-1.5 text-meta text-muted-foreground">
                     <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
                     <span>Loading models…</span>
                   </p>
@@ -229,8 +229,8 @@ export function TicketModelControl({ projectId, ticketId, workflow }: TicketMode
               {reviewProvider && (
                 <div className="flex flex-col gap-2 border-t border-border pt-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[13px] font-semibold text-foreground">Review agent</span>
-                    <span className="text-[12px] text-muted-foreground">
+                    <span className="text-ui font-semibold text-foreground">Review agent</span>
+                    <span className="text-meta text-muted-foreground">
                       {reviewEntry?.displayName ?? PROVIDER_NAME[reviewProvider]}
                       {workflow?.reviewProvider ? '' : ' (same as code)'}
                     </span>
@@ -248,12 +248,12 @@ export function TicketModelControl({ projectId, ticketId, workflow }: TicketMode
                 </div>
               )}
 
-              <p className="text-[12px] text-muted-foreground">
+              <p className="text-meta text-muted-foreground">
                 Applies to the next structured step only. Does not restart open terminals or change approvals.
               </p>
 
               {error && (
-                <p role="alert" className="flex items-center gap-1.5 text-[12px] text-danger">
+                <p role="alert" className="flex items-center gap-1.5 text-meta text-danger">
                   <XCircle aria-hidden="true" className="size-3.5 shrink-0" />
                   <span>{error}</span>
                 </p>
@@ -271,11 +271,11 @@ export function TicketModelControl({ projectId, ticketId, workflow }: TicketMode
                       reviewEffort: null,
                     })
                   }
-                  className="mr-auto h-8 px-2.5 text-[12.5px]"
+                  className="mr-auto h-8 px-2.5 text-meta"
                 >
                   Reset to default
                 </Button>
-                <Button variant="ghost" disabled={saving} onClick={closePopover} className="h-8 px-3 text-[12.5px]">
+                <Button variant="ghost" disabled={saving} onClick={closePopover} className="h-8 px-3 text-meta">
                   Cancel
                 </Button>
                 <Button
@@ -289,7 +289,7 @@ export function TicketModelControl({ projectId, ticketId, workflow }: TicketMode
                       reviewEffort: reviewChoice.effort.trim() || null,
                     })
                   }
-                  className="h-8 px-3 text-[12.5px]"
+                  className="h-8 px-3 text-meta"
                 >
                   {saving && <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />}
                   Save

@@ -28,7 +28,7 @@ export function StepRow({ entry, onOpenTab, onToggleAccordion }: Props) {
 
   return (
     <section aria-label={`${entry.title}: ${entry.label}`} className="flex flex-col gap-1.5 border-l-2 border-border pl-3.5">
-      <div className="flex flex-wrap items-center gap-2 text-[14px]">
+      <div className="flex flex-wrap items-center gap-2 text-ui">
         <Icon aria-hidden="true" className={`size-4 shrink-0 ${tone}`} />
         <span className="font-medium text-foreground">{entry.title}</span>
         <span className="text-muted-foreground">{entry.label}</span>
@@ -44,7 +44,7 @@ export function StepRow({ entry, onOpenTab, onToggleAccordion }: Props) {
       </div>
       {summary && (
         <div className={long && !expanded ? 'line-clamp-3' : undefined}>
-          <Markdown text={summary} className="text-[14px]" />
+          <Markdown text={summary} className="text-ui" />
         </div>
       )}
       {long && (
@@ -55,7 +55,7 @@ export function StepRow({ entry, onOpenTab, onToggleAccordion }: Props) {
             onToggleAccordion?.()
             setExpanded((prev) => !prev)
           }}
-          className="cursor-pointer self-start text-[14px] text-muted-foreground hover:text-foreground"
+          className="cursor-pointer self-start text-ui text-muted-foreground hover:text-foreground"
         >
           {expanded ? 'Show less' : 'Show more'}
         </button>

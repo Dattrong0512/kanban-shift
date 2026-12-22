@@ -49,8 +49,8 @@ export function Disclosure({ title, summary, defaultOpen = false, open, onOpenCh
           aria-hidden="true"
           className={`size-4 shrink-0 text-muted-foreground transition-transform duration-150 ease-out ${isOpen ? 'rotate-90' : ''}`}
         />
-        <span className="text-[13px] font-semibold text-muted-foreground">{title}</span>
-        {summary && <span className="ml-auto text-[13px] text-muted-foreground">{summary}</span>}
+        <span className="text-ui font-semibold text-muted-foreground">{title}</span>
+        {summary && <span className="ml-auto text-ui text-muted-foreground">{summary}</span>}
       </button>
       {isOpen && (
         <div id={panelId} role="region" aria-labelledby={buttonId} className="border-t border-border px-4 py-3">
