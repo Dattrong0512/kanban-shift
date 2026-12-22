@@ -478,6 +478,7 @@ internal sealed partial class WorkflowEngine(
             {
                 CancelVerification(ticketId);
                 ReleaseWorkspaceWatch(ticketId);
+                ResetAllModelFallbacksForTicket(ticketId);
                 var now = Now();
                 await db.WriteAsync(async (c, tx) =>
                 {
@@ -779,6 +780,7 @@ internal sealed partial class WorkflowEngine(
                         .ConfigureAwait(false);
                 }
 
+                ResetAllModelFallbacksForTicket(ticketId);
                 outbox.Notify();
             }
         }
@@ -1087,6 +1089,12 @@ internal sealed partial class WorkflowEngine(
 
         if (decision.Changed || decision.Effects.Count > 0)
         {
+            if ((loadedState is not null && decision.State.Revision != loadedState.Revision)
+                || command is RetryCommand or RunStepCommand)
+            {
+                ResetAllModelFallbacksForTicket(ticketId);
+            }
+
             afterCommit?.Invoke();
             outbox.Notify();
         }

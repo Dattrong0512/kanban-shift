@@ -1802,10 +1802,19 @@ public sealed partial class TerminalsTests
         var fakePowerShell = Path.Combine(psDir, "powershell.exe");
         File.WriteAllText(fakePowerShell, string.Empty);
 
+        var expectedArgs = new[]
+        {
+            "-NoLogo",
+            "-NoExit",
+            "-Command",
+            TerminalCommandBuilder.ShellUtf8InitCommand,
+        };
+
         var preferred = TerminalCommandBuilder.BuildShell(pathVariable: pwshDir, systemRoot: fakeWinRoot);
         Assert.Equal(fakePwsh, preferred.ExecutablePath);
-        Assert.Equal(["-NoLogo"], preferred.Arguments);
-        Assert.Empty(preferred.Environment);
+        Assert.Equal(expectedArgs, preferred.Arguments);
+        Assert.Single(preferred.Environment);
+        Assert.Equal("1", preferred.Environment["PYTHONUTF8"]);
         Assert.Null(preferred.CliSessionId);
         Assert.Null(preferred.McpConfigPath);
 
@@ -1813,8 +1822,9 @@ public sealed partial class TerminalsTests
         Directory.CreateDirectory(emptyPathDir);
         var fallback = TerminalCommandBuilder.BuildShell(pathVariable: emptyPathDir, systemRoot: fakeWinRoot);
         Assert.Equal(fakePowerShell, fallback.ExecutablePath);
-        Assert.Equal(["-NoLogo"], fallback.Arguments);
-        Assert.Empty(fallback.Environment);
+        Assert.Equal(expectedArgs, fallback.Arguments);
+        Assert.Single(fallback.Environment);
+        Assert.Equal("1", fallback.Environment["PYTHONUTF8"]);
         Assert.Null(fallback.CliSessionId);
         Assert.Null(fallback.McpConfigPath);
 
@@ -2106,6 +2116,65 @@ public sealed partial class TerminalsTests
         Assert.Null(persisted.CliSessionId);
 
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{terminalId}/stop");
+    }
+
+    [Fact]
+    public async Task Workspace_shell_preserves_vietnamese_utf8_output_and_sets_pythonutf8_in_conpty()
+    {
+        await using var env = await SessionsTests.SetupAsync();
+
+        var started = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/terminals", new
+        {
+            kind = "shell",
+            cols = 120,
+            rows = 30,
+        });
+        var terminalId = started.GetProperty("terminalId").GetString()!;
+
+        // Split the Vietnamese literal so ConPTY input echo cannot satisfy the assertion before PowerShell executes it.
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{terminalId}/input", new
+        {
+            data = "Write-Output ('VIET_OK:' + 'Tiếng ' + 'Việt ổn định'); Write-Output ('PYUTF8' + '=' + $env:PYTHONUTF8 + '|CP=' + [Console]::OutputEncoding.CodePage)\r",
+        }, HttpStatusCode.NoContent);
+
+        var snap = await WaitScrollbackContainsAsync(env, terminalId, "VIET_OK:Tiếng Việt ổn định");
+        await WaitScrollbackContainsAsync(env, terminalId, "PYUTF8=1|CP=65001");
+        var text = snap.GetProperty("scrollback").GetString()!;
+        Assert.DoesNotContain('\uFFFD', text);
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{terminalId}/stop");
+
+        // Explicitly verify Windows PowerShell 5.1 (powershell.exe) under ConPTY even when pwsh.exe is on PATH.
+        var winPsPlan = TerminalCommandBuilder.BuildShell(pathVariable: string.Empty);
+        Assert.EndsWith("powershell.exe", winPsPlan.ExecutablePath, StringComparison.OrdinalIgnoreCase);
+
+        var launcher = env.Ctx.F.App.Services.GetRequiredService<ConPtyLauncher>();
+        var ring = new ScrollbackRingBuffer(64 * 1024);
+        await using var proc = await launcher.StartAsync(
+            new ConPtySpec(
+                winPsPlan.ExecutablePath,
+                winPsPlan.Arguments,
+                env.Repo.Path,
+                "shell-test",
+                Cols: 120,
+                Rows: 30,
+                InjectEnvironment: winPsPlan.Environment),
+            bytes => ring.Append(bytes.Span),
+            ct: TestContext.Current.CancellationToken);
+
+        await proc.WriteInputAsync(
+            "Write-Output ('PS51_OK:' + 'Tiếng ' + 'Việt ổn định'); Write-Output ('PS51_CP=' + [Console]::OutputEncoding.CodePage)\r",
+            TestContext.Current.CancellationToken);
+
+        await WaitConditionAsync(() =>
+        {
+            var output = ring.ReadSince(0).Text;
+            return output.Contains("PS51_OK:Tiếng Việt ổn định", StringComparison.Ordinal)
+                   && output.Contains("PS51_CP=65001", StringComparison.Ordinal);
+        }, "Windows PowerShell 5.1 UTF-8 Vietnamese output in ConPTY");
+
+        var ps51Output = ring.ReadSince(0).Text;
+        Assert.DoesNotContain('\uFFFD', ps51Output);
+        await proc.KillAsync();
     }
 
     private static async Task<JsonElement> WaitScrollbackContainsAsync(SessionsTests.Env env, string terminalId, string expected)

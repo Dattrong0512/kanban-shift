@@ -33,6 +33,9 @@ internal static class TerminalCommandBuilder
 {
     internal const string CodexMcpTokenEnvVar = "KANBANSHIFT_MCP_TOKEN";
 
+    internal const string ShellUtf8InitCommand =
+        "[Console]::InputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [Console]::OutputEncoding; chcp 65001 > $null";
+
     public static void ValidateOptions(
         ProviderKind provider,
         string? model,
@@ -91,7 +94,8 @@ internal static class TerminalCommandBuilder
 
     /// <summary>
     /// Builds a clean workspace shell launch plan (<c>pwsh.exe</c> on PATH preferred, falling back to Windows PowerShell
-    /// with <c>-NoLogo</c>). Passes no MCP proxy tokens or KanbanShift secrets into the environment.
+    /// with <c>-NoLogo</c> and UTF-8 console initialization so Vietnamese/Unicode output renders cleanly under ConPTY).
+    /// Passes no MCP proxy tokens or KanbanShift secrets into the environment.
     /// </summary>
     public static TerminalCommandPlan BuildShell(string? pathVariable = null, string? systemRoot = null)
     {
@@ -99,8 +103,14 @@ internal static class TerminalCommandBuilder
         var args = new List<string>
         {
             "-NoLogo",
+            "-NoExit",
+            "-Command",
+            ShellUtf8InitCommand,
         };
-        var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["PYTHONUTF8"] = "1",
+        };
         return new TerminalCommandPlan(executable, args, env, CliSessionId: null, McpConfigPath: null);
     }
 
