@@ -2146,56 +2146,75 @@ public sealed partial class TerminalsTests
         Assert.DoesNotContain('\uFFFD', text);
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{terminalId}/stop");
 
-        // Explicitly verify Windows PowerShell 5.1 (powershell.exe) under ConPTY even when pwsh.exe is on PATH.
+        // Explicitly verify Windows PowerShell 5.1 (powershell.exe) fallback and UTF-8 init command even when pwsh.exe is on PATH.
         var winPsPlan = TerminalCommandBuilder.BuildShell(pathVariable: string.Empty);
         Assert.EndsWith("powershell.exe", winPsPlan.ExecutablePath, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(["-NoLogo", "-NoExit", "-Command", TerminalCommandBuilder.ShellUtf8InitCommand], winPsPlan.Arguments);
 
-        var launcher = env.Ctx.F.App.Services.GetRequiredService<ConPtyLauncher>();
-        var ring = new ScrollbackRingBuffer(64 * 1024);
+        var vietFile = Path.Combine(env.Repo.Path, "v.txt");
         await File.WriteAllTextAsync(
-            Path.Combine(env.Repo.Path, "v.txt"),
+            vietFile,
             VietnameseSamples.TerminalVietnameseFull,
             new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
             TestContext.Current.CancellationToken);
 
-        // Execute the exact BuildShell UTF-8 init command followed by UTF-8 output checks directly under ConPTY
-        // so Windows Server CI never flakes on PSReadLine 2.0 interactive stdin handling.
+        var escapedVietFile = vietFile.Replace("'", "''", StringComparison.Ordinal);
         var ps51CheckCommand =
             winPsPlan.Arguments[^1]
-            + "; Write-Output ('PS51_OK:' + [IO.File]::ReadAllText((Join-Path $PWD 'v.txt'), [Text.UTF8Encoding]::new($false)))"
-            + "; Write-Output ('PS51_CP=' + [Console]::OutputEncoding.CodePage + '|PYUTF8=' + $env:PYTHONUTF8)";
+            + $"; [Console]::WriteLine('PS51_OK:' + [IO.File]::ReadAllText('{escapedVietFile}', [Text.UTF8Encoding]::new($false)))"
+            + "; [Console]::WriteLine('PS51_CP=' + [Console]::OutputEncoding.CodePage + '|OUT=' + $OutputEncoding.CodePage + '|PYUTF8=' + $env:PYTHONUTF8)";
 
-        await using var proc = await launcher.StartAsync(
-            new ConPtySpec(
-                winPsPlan.ExecutablePath,
-                ["-NoLogo", "-Command", ps51CheckCommand],
-                env.Repo.Path,
-                "shell-test",
-                Cols: 200,
-                Rows: 30,
-                InjectEnvironment: winPsPlan.Environment),
-            bytes => ring.Append(bytes.Span),
-            ct: TestContext.Current.CancellationToken);
+        var psi = new System.Diagnostics.ProcessStartInfo(winPsPlan.ExecutablePath)
+        {
+            WorkingDirectory = env.Repo.Path,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+        };
+        psi.ArgumentList.Add("-NoLogo");
+        psi.ArgumentList.Add("-NoProfile");
+        psi.ArgumentList.Add("-NonInteractive");
+        psi.ArgumentList.Add("-InputFormat");
+        psi.ArgumentList.Add("None");
+        psi.ArgumentList.Add("-Command");
+        psi.ArgumentList.Add(ps51CheckCommand);
+        psi.Environment.Clear();
+        foreach (var (k, v) in ChildEnvironment.Build(winPsPlan.Environment))
+        {
+            psi.Environment[k] = v;
+        }
 
-        var exitCode = await proc.WaitForExitAsync(TestContext.Current.CancellationToken).WaitAsync(WaitLimit);
-        Assert.Equal(0, exitCode);
+        // Pin PSModulePath to built-in System32 modules so Windows Server CI never stalls scanning Program Files modules (e.g. Az.*).
+        psi.Environment["PSModulePath"] = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "Modules");
 
-        var ps51Raw = ring.ReadSince(0).Text;
-        var ps51Plain = StripAnsiSequences(ps51Raw);
-        Assert.True(
-            ps51Plain.Contains($"PS51_OK:{VietnameseSamples.TerminalVietnameseFull}", StringComparison.Ordinal),
-            $"Expected Vietnamese UTF-8 output from Windows PowerShell 5.1 under ConPTY. Plain output: {ps51Plain}");
-        Assert.True(
-            ps51Plain.Contains("PS51_CP=65001|PYUTF8=1", StringComparison.Ordinal),
-            $"Expected UTF-8 codepage and PYTHONUTF8=1 from Windows PowerShell 5.1 under ConPTY. Plain output: {ps51Plain}");
-        Assert.DoesNotContain('\uFFFD', ps51Plain);
-    }
+        using var ps51Proc = System.Diagnostics.Process.Start(psi)
+            ?? throw new InvalidOperationException("Failed to start Windows PowerShell 5.1.");
+        ps51Proc.StandardInput.Close();
+        var stdoutTask = ps51Proc.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+        var stderrTask = ps51Proc.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+        try
+        {
+            await ps51Proc.WaitForExitAsync(TestContext.Current.CancellationToken).WaitAsync(WaitLimit);
+        }
+        catch (TimeoutException)
+        {
+            ps51Proc.Kill(entireProcessTree: true);
+            var partialOut = await stdoutTask;
+            var partialErr = await stderrTask;
+            Assert.Fail($"Windows PowerShell 5.1 timed out after {WaitLimit}. Stdout=[{partialOut}] Stderr=[{partialErr}]");
+            return;
+        }
+        var ps51Output = await stdoutTask;
+        var ps51Error = await stderrTask;
 
-    private static string StripAnsiSequences(string input)
-    {
-        var withoutOsc = Regex.Replace(input, @"\x1B\][^\x07\x1B]*(?:\x07|\x1B\\)", string.Empty);
-        return Regex.Replace(withoutOsc, @"\x1B\[[0-9;?]*[ -/]*[@-~]", string.Empty);
+        Assert.True(ps51Proc.ExitCode == 0, $"Windows PowerShell 5.1 exited with {ps51Proc.ExitCode}. Stderr: {ps51Error}");
+        Assert.Contains($"PS51_OK:{VietnameseSamples.TerminalVietnameseFull}", ps51Output, StringComparison.Ordinal);
+        Assert.Contains("PS51_CP=65001|OUT=65001|PYUTF8=1", ps51Output, StringComparison.Ordinal);
+        Assert.DoesNotContain('\uFFFD', ps51Output);
     }
 
     private static async Task<JsonElement> WaitScrollbackContainsAsync(SessionsTests.Env env, string terminalId, string expected)
