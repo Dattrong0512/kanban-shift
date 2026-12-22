@@ -26,7 +26,6 @@ export function MemoryView({
   initialTab = 'knowledge',
   onOpenTicket,
   onResumeInTerminal,
-  onPendingCountChange,
   onAddProject,
 }: MemoryViewProps) {
   const [activeTab, setActiveTab] = useState<MemorySubTab>(initialTab)
@@ -57,9 +56,8 @@ export function MemoryView({
   const handleCountsChange = useCallback(
     (counts: { pending: number; verified: number; archived: number }) => {
       setKnowledgeTotal(counts.pending + counts.verified)
-      onPendingCountChange?.(counts.pending)
     },
-    [onPendingCountChange],
+    [],
   )
 
   if (!project) {
