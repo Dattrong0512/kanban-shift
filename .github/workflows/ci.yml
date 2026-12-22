@@ -69,7 +69,7 @@ jobs:
           }
 
           # Shared build inputs and this workflow affect every area.
-          if has '^(\.github/workflows/ci\.yml|global\.json|Directory\.(Build|Packages)\.props|kanban-shift\.slnx|\.editorconfig)$'; then
+          if has '^(\.github/(workflows/ci\.yml|actions/.*)|global\.json|Directory\.(Build|Packages)\.props|kanban-shift\.slnx|\.editorconfig)$'; then
             all=true
           fi
 
@@ -100,28 +100,22 @@ jobs:
         working-directory: frontend
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - name: Install, lint, test
+      - uses: ./.github/actions/frontend
+      - name: Lint, typecheck, test
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          npm ci --no-audit --no-fund
           npm run lint
           npm run typecheck
           npm run test -- --run --maxWorkers=4
       - name: License check (npm production deps)
         run: npx --yes license-checker-rseidelsohn@5.0.1 --production --onlyAllow "MIT;ISC;BSD-2-Clause;BSD-3-Clause;Apache-2.0;0BSD;BlueOak-1.0.0;OFL-1.1;CC0-1.0;MIT OR Apache-2.0;Unlicense" --excludePrivatePackages
 
-  # .NET build always needs the web bundle (embedded wwwroot) and frontend/node_modules (pinned sqlite-vec).
-  # Code and web changes run the complete suite across the test shards.
-  # Docs-only changes check documentation and launcher-only changes verify the packaged exe.
-  dotnet:
+  # Builds the test binaries once; the test shards and the docs check download them instead of each compiling.
+  # Analyzers and style rules are skipped here because the dotnet job already gates them.
+  build:
     needs: changes
-    if: needs.changes.outputs.dotnet == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.npm == 'true' || needs.changes.outputs.docs == 'true'
+    if: needs.changes.outputs.dotnet == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.docs == 'true'
     runs-on: windows-latest
     defaults:
       run:
@@ -130,9 +124,6 @@ jobs:
       CI: "true"
       DOTNET_NOLOGO: "true"
       DOTNET_CLI_TELEMETRY_OPTOUT: "true"
-      FULL_TESTS: ${{ needs.changes.outputs.dotnet == 'true' || needs.changes.outputs.web == 'true' }}
-      DOCS_TESTS: ${{ needs.changes.outputs.docs == 'true' }}
-      LAUNCHER: ${{ needs.changes.outputs.dotnet == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.npm == 'true' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
@@ -145,21 +136,57 @@ jobs:
             tests/FakeAgents/Claude/packages.lock.json
             tests/FakeAgents/Codex/packages.lock.json
             tests/FakeAgents/Gemini/packages.lock.json
-      - uses: actions/setup-node@v7
+      - uses: ./.github/actions/frontend
         with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - name: Format check
-        if: needs.changes.outputs.dotnet == 'true'
-        run: dotnet format whitespace kanban-shift.slnx --verify-no-changes
-      - name: Web bundle for the exe
-        working-directory: frontend
+          bundle: 'true'
+      - name: Restore & build
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          npm ci --no-audit --no-fund
-          npm run build
+          dotnet restore kanban-shift.slnx --locked-mode
+          dotnet build kanban-shift.slnx -c Release --no-restore -p:AnalysisLevel=none -p:EnforceCodeStyleInBuild=false
+      # Paths are stored relative to tests/ (their common parent), so consumers download into tests/.
+      - name: Upload test binaries
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-build
+          path: |
+            tests/KanbanShift.Tests/bin/Release/
+            tests/FakeAgents/*/bin/Release/
+          if-no-files-found: error
+          retention-days: 1
+
+  # Lint gate (analyzers + style as errors), license check, performance benchmark and the packaged exe smoke test.
+  dotnet:
+    needs: changes
+    if: needs.changes.outputs.dotnet == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.npm == 'true'
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CI: "true"
+      DOTNET_NOLOGO: "true"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+      FULL_TESTS: ${{ needs.changes.outputs.dotnet == 'true' || needs.changes.outputs.web == 'true' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: |
+            backend/KanbanShift/packages.lock.json
+            tests/KanbanShift.Tests/packages.lock.json
+            tests/FakeAgents/Claude/packages.lock.json
+            tests/FakeAgents/Codex/packages.lock.json
+            tests/FakeAgents/Gemini/packages.lock.json
+      - name: Format check
+        if: needs.changes.outputs.dotnet == 'true'
+        run: dotnet format whitespace kanban-shift.slnx --verify-no-changes
+      - uses: ./.github/actions/frontend
+        with:
+          bundle: 'true'
       - name: Playwright browser for the performance benchmark
         if: env.FULL_TESTS == 'true'
         working-directory: frontend
@@ -174,17 +201,12 @@ jobs:
         if: env.FULL_TESTS == 'true'
         working-directory: frontend
         run: node e2e/perf.mjs
-      - name: Test (docs only)
-        if: env.FULL_TESTS != 'true' && env.DOCS_TESTS == 'true'
-        run: dotnet test --solution kanban-shift.slnx -c Release --no-build -- --filter-class "*ReadmeLinksTest" --filter-class "*EnglishOnlyCodeTest"
       - name: License check (NuGet packages in the exe)
         if: needs.changes.outputs.dotnet == 'true'
         run: ./tools/release/check-nuget-licenses.ps1
       - name: Publish single-file exe (smoke)
-        if: env.LAUNCHER == 'true'
         run: dotnet publish backend/KanbanShift/KanbanShift.csproj -c Release -o .artifacts/publish -p:SkipWeb=true
       - name: npm launcher tests & pack check
-        if: env.LAUNCHER == 'true'
         working-directory: packaging/npm
         env:
           KANBANSHIFT_E2E_EXE: ${{ github.workspace }}\.artifacts\publish\kanban-shift.exe
@@ -194,12 +216,12 @@ jobs:
           npm test
           npm pack --dry-run
 
-  # The full suite is CPU-bound on one 4-core runner, so it is split by test class over parallel runners.
-  # Shards 1-3 take the heavy classes listed below; the "rest" shard runs every other class, so a new class is never missed.
-  # Test methods run in parallel too (--parallel all), so a shard takes about its summed test time / 4.
-  # Rebalance with the test-timing artifacts when one shard becomes much slower than the others.
+  # The full suite is split by test class over parallel runners that share the build job's binaries.
+  # Shards 1-3 run the classes listed in tools/ci/test-shards.json; the "rest" shard runs every other class
+  # (so a new class is never missed) plus the browser workflow.
+  # Rebalance from the test-timing artifacts with tools/ci/balance-test-shards.ps1 when one shard gets much slower.
   dotnet-tests:
-    needs: changes
+    needs: [changes, build]
     if: needs.changes.outputs.dotnet == 'true' || needs.changes.outputs.web == 'true'
     runs-on: windows-latest
     strategy:
@@ -215,68 +237,58 @@ jobs:
       DOTNET_NOLOGO: "true"
       DOTNET_CLI_TELEMETRY_OPTOUT: "true"
       SHARD: ${{ matrix.shard }}
-      SHARD_1: SessionsTests CodexReviewSessionSecurityTests RepositoryManifestsTests ReviewFindingsV020BackendTests WorktreeTests
-      SHARD_2: CodexReview2WorkflowTests CodexReviewWorkflowTests GlobalAgentConfigTests CodexReview2SessionSecurityTests GitServiceTests
-      SHARD_3: VerificationTests WorkflowTests AgentConfigPreviewTests CodexReview2JiraGitTests ApprovalModesTest
+      TEST_MODULE: tests/KanbanShift.Tests/bin/Release/net11.0-windows/win-x64/KanbanShift.Tests.dll
     steps:
       - uses: actions/checkout@v7
+      # Only the SDK is needed to run tests; nothing is restored, so the NuGet cache is skipped.
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
-          cache: true
-          cache-dependency-path: |
-            backend/KanbanShift/packages.lock.json
-            tests/KanbanShift.Tests/packages.lock.json
-            tests/FakeAgents/Claude/packages.lock.json
-            tests/FakeAgents/Codex/packages.lock.json
-            tests/FakeAgents/Gemini/packages.lock.json
-      - uses: actions/setup-node@v7
+      - uses: actions/download-artifact@v8
         with:
-          node-version: 22
-      # node_modules itself is cached (not just the npm download cache), so a hit skips npm ci entirely.
-      - uses: actions/cache@v6
-        id: node-modules
-        with:
-          path: frontend/node_modules
-          key: frontend-node-modules-${{ runner.os }}-node22-${{ hashFiles('frontend/package-lock.json') }}
-      - name: Install web dependencies
-        if: steps.node-modules.outputs.cache-hit != 'true'
-        working-directory: frontend
-        run: npm ci --no-audit --no-fund
-      # Type checking runs in the dotnet and web jobs; the shards only need the bundle.
-      - name: Web bundle for the exe
-        working-directory: frontend
-        run: npx --no-install vite build
+          name: test-build
+          path: tests
+      # Only the browser workflow needs Node (Playwright); the web bundle is already embedded in the binaries.
+      - uses: ./.github/actions/frontend
+        if: matrix.shard == 'rest'
       - name: Playwright browser for the E2E test
         if: matrix.shard == 'rest'
         working-directory: frontend
         run: npx playwright install --only-shell chromium
-      - name: Restore & build
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $PSNativeCommandUseErrorActionPreference = $true
-          dotnet restore kanban-shift.slnx --locked-mode
-          # Analyzers and style rules already gate the dotnet job; skipping them here roughly halves the compile.
-          dotnet build kanban-shift.slnx -c Release --no-restore -p:AnalysisLevel=none -p:EnforceCodeStyleInBuild=false
       - name: Test (shard ${{ matrix.shard }})
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          $lists = @{ '1' = $env:SHARD_1; '2' = $env:SHARD_2; '3' = $env:SHARD_3 }
-          $rest = $env:SHARD -eq 'rest'
-          $names = if ($rest) { ($lists.Values -join ' ') + ' BrowserWorkflowTest' } else { $lists[$env:SHARD] }
-          $option = if ($rest) { '--filter-not-class' } else { '--filter-class' }
+          $config = Get-Content -LiteralPath tools/ci/test-shards.json -Raw | ConvertFrom-Json
+          if ($env:SHARD -eq 'rest')
+          {
+            $names = @($config.shards.PSObject.Properties | ForEach-Object { $_.Value }) + 'BrowserWorkflowTest'
+            $option = '--filter-not-class'
+          }
+          else
+          {
+            $names = @($config.shards.($env:SHARD))
+            $option = '--filter-class'
+          }
+
+          if ($names.Count -eq 0)
+          {
+            throw "Shard '$env:SHARD' has no classes in tools/ci/test-shards.json."
+          }
+
           $filter = @()
-          foreach ($name in $names.Split(' ', [StringSplitOptions]::RemoveEmptyEntries)) {
+          foreach ($name in $names)
+          {
             $filter += $option
             $filter += "KanbanShift.Tests.$name"
           }
-          dotnet test --solution kanban-shift.slnx -c Release --no-build --show-slowest-tests 15 -- @filter --parallel all --report-xunit-xml --report-xunit-xml-filename test-timing.xml
+
+          dotnet test --test-modules $env:TEST_MODULE --results-directory .artifacts/test-results --show-slowest-tests 15 -- @filter --parallel all --report-xunit-xml --report-xunit-xml-filename test-timing.xml
       - name: Test (browser workflow)
         if: matrix.shard == 'rest'
         env:
           KANBANSHIFT_E2E: "1"
-        run: dotnet test --solution kanban-shift.slnx -c Release --no-build -- --filter-class "KanbanShift.Tests.BrowserWorkflowTest"
+        run: dotnet test --test-modules $env:TEST_MODULE --results-directory .artifacts/test-results -- --filter-class "KanbanShift.Tests.BrowserWorkflowTest"
       - name: Upload test timing
         if: always()
         uses: actions/upload-artifact@v7
@@ -285,3 +297,27 @@ jobs:
           path: .artifacts/test-results/test-timing.xml
           if-no-files-found: ignore
           retention-days: 7
+
+  # Docs-only changes: check documentation links and English-only text against the shared binaries.
+  docs:
+    needs: [changes, build]
+    if: needs.changes.outputs.docs == 'true' && needs.changes.outputs.dotnet != 'true' && needs.changes.outputs.web != 'true'
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CI: "true"
+      DOTNET_NOLOGO: "true"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - uses: actions/download-artifact@v8
+        with:
+          name: test-build
+          path: tests
+      - name: Test (docs)
+        run: dotnet test --test-modules tests/KanbanShift.Tests/bin/Release/net11.0-windows/win-x64/KanbanShift.Tests.dll --results-directory .artifacts/test-results -- --filter-class "KanbanShift.Tests.ReadmeLinksTest" --filter-class "KanbanShift.Tests.EnglishOnlyCodeTest"

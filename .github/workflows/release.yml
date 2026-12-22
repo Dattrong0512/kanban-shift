@@ -1,7 +1,9 @@
 name: release
 # Push a tag like v0.1.0-rc.1 or v1.0.0 to publish:
-#   0. Gates: gitleaks over full history, formatting, web lint/tests/build, .NET tests (opt-in live/model tests skipped),
-#      npm + NuGet license checks, performance budget, and npm launcher E2E against the packaged single-file exe
+#   0. Gates: gitleaks over full history; the tagged commit must be on main and have a green ci run.
+#      When that run covered the full suite (web + every .NET test shard), the tests are not run again here;
+#      otherwise (for example a docs-only ci run) this workflow runs formatting, web lint/tests and the .NET suite itself.
+#      Always: npm + NuGet license checks, performance budget, and npm launcher E2E against the packaged single-file exe
 #   1. Optional Authenticode code signing via signtool (DISABLED BY DEFAULT; runs only when signing secrets are set)
 #   2. GitHub Release with kanban-shift-<version>-win-x64.exe, .zip, SHA256SUMS.txt and perf.json
 #   3. npm package `kanban-shift` with checksum baked in (needs NPM_TOKEN secret; skipped otherwise; no git push)
@@ -10,6 +12,7 @@ on:
     tags: ['v*.*.*']
 permissions:
   contents: write
+  actions: read # read the ci run of the tagged commit
   id-token: write # npm provenance
 jobs:
   secret-scan:
@@ -22,24 +25,104 @@ jobs:
         uses: gitleaks/gitleaks-action@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  # Waits for the ci run of the tagged commit (up to 45 minutes) and refuses to release unless it passed.
+  ci-gate:
+    runs-on: ubuntu-latest
+    outputs:
+      tested: ${{ steps.gate.outputs.tested }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: gate
+        name: Require a green ci run for this commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$SHA" origin/main; then
+            echo "::error::$SHA is not on main. Tag the verified merge commit on main."
+            exit 1
+          fi
+
+          started=$(date +%s)
+          deadline=$(( started + 45 * 60 ))
+          while true; do
+            runs="$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$SHA&per_page=50" --jq '.workflow_runs')"
+            green="$(jq -r '[.[] | select(.conclusion == "success") | .id] | join(" ")' <<<"$runs")"
+            pending="$(jq '[.[] | select(.status != "completed")] | length' <<<"$runs")"
+            total="$(jq 'length' <<<"$runs")"
+            # A tag pushed right after the merge can arrive before its ci run is registered.
+            if [ "$total" -eq 0 ] && [ "$(date +%s)" -lt $(( started + 5 * 60 )) ]; then
+              pending=1
+            fi
+
+            if [ -n "$green" ]; then
+              break
+            fi
+
+            if [ "$pending" -eq 0 ]; then
+              echo "::error::No successful ci run for $SHA. Fix or re-run ci, then re-run this release."
+              exit 1
+            fi
+
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "::error::Timed out waiting for ci on $SHA."
+              exit 1
+            fi
+
+            echo "Waiting for $pending ci run(s) on $SHA..."
+            sleep 30
+          done
+
+          # A green run may have skipped jobs (for example a docs-only change); count it as tested only
+          # when the web job and all four .NET test shards succeeded.
+          tested=false
+          for id in $green; do
+            jobs="$(gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" --jq '.jobs')"
+            shards="$(jq '[.[] | select((.name | startswith("dotnet-tests (")) and .conclusion == "success")] | length' <<<"$jobs")"
+            web="$(jq '[.[] | select(.name == "web" and .conclusion == "success")] | length' <<<"$jobs")"
+            if [ "$shards" -ge 4 ] && [ "$web" -ge 1 ]; then
+              tested=true
+              echo "ci run $id passed the full suite."
+              break
+            fi
+          done
+
+          echo "tested=$tested" >> "$GITHUB_OUTPUT"
+          echo "tested=$tested"
   release:
-    needs: secret-scan
+    needs: [secret-scan, ci-gate]
     runs-on: windows-latest
     env:
       CI: "true"
       DOTNET_NOLOGO: "true"
       HAS_SIGNING_CERT: ${{ secrets.WINDOWS_SIGNING_CERT_BASE64 != '' && secrets.WINDOWS_SIGNING_CERT_PASSWORD != '' }}
       HAS_NPM_TOKEN: ${{ secrets.NPM_TOKEN != '' }}
+      TESTED: ${{ needs.ci-gate.outputs.tested }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
+          cache: true
+          cache-dependency-path: |
+            backend/KanbanShift/packages.lock.json
+            tests/KanbanShift.Tests/packages.lock.json
+            tests/FakeAgents/Claude/packages.lock.json
+            tests/FakeAgents/Codex/packages.lock.json
+            tests/FakeAgents/Gemini/packages.lock.json
+      - uses: ./.github/actions/frontend
+        with:
+          bundle: 'true'
+      # Re-runs setup-node only to write the npm registry auth config for npm publish.
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
           registry-url: https://registry.npmjs.org
       - name: Version from tag
         id: v
@@ -55,19 +138,19 @@ jobs:
           $version = $Matches[1]
           "version=$version" >> $env:GITHUB_OUTPUT
           "prerelease=$($version.Contains('-').ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
-      - name: Web — install, lint, test, build
+      - name: Web — lint, typecheck, test (when ci did not)
+        if: env.TESTED != 'true'
         shell: pwsh
         working-directory: frontend
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          npm ci
-          npx tsc --noEmit -p .
           npm run lint
-          npm run test -- --run
-          npm run build
+          npm run typecheck
+          npm run test -- --run --maxWorkers=4
           npx playwright install --only-shell chromium
-      - name: .NET — format, build & test (opt-in live tests skipped)
+      - name: .NET — format, build & test (when ci did not; opt-in live tests skipped)
+        if: env.TESTED != 'true'
         shell: pwsh
         env:
           # Run the browser workflow separately from the backend suite.
@@ -84,10 +167,16 @@ jobs:
           dotnet restore kanban-shift.slnx --locked-mode
           dotnet build kanban-shift.slnx -c Release --no-restore
           dotnet test --solution kanban-shift.slnx -c Release --no-build
-      - name: Browser workflow
+      - name: Browser workflow (when ci did not)
+        if: env.TESTED != 'true'
+        shell: pwsh
         env:
           KANBANSHIFT_E2E: "1"
         run: dotnet test --solution kanban-shift.slnx -c Release --no-build -- --filter-class "KanbanShift.Tests.BrowserWorkflowTest"
+      - name: Restore (for the NuGet license check)
+        if: env.TESTED == 'true'
+        shell: pwsh
+        run: dotnet restore backend/KanbanShift/KanbanShift.csproj --locked-mode
       - name: License check (npm production deps)
         shell: pwsh
         working-directory: frontend
