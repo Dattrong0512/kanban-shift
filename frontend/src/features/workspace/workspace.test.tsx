@@ -813,4 +813,213 @@ describe('4-Zone Workspace modules', () => {
       }
     }
   })
+
+  it('supports Sync (merge/rebase), Recent Commits + Revert 1-step confirm, and Working Branch Clean up confirm in RightSidebarGitCard', async () => {
+    const syncBodies: unknown[] = []
+    const revertBodies: unknown[] = []
+    const cleanupBodies: unknown[] = []
+    let failNextSync = false
+    let commits = [
+      {
+        sha: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2',
+        shortSha: 'a1b2c3d',
+        subject: 'feat: wire sync and revert UI',
+        author: 'Dev',
+        committedAt: 1_765_700_000_000,
+        isMerge: false,
+      },
+      {
+        sha: 'f0e1d2c3b4a5f0e1d2c3b4a5f0e1d2c3b4a5f0e1',
+        shortSha: 'f0e1d2c',
+        subject: 'Merge branch main into feature',
+        author: 'Dev',
+        committedAt: 1_765_699_000_000,
+        isMerge: true,
+      },
+    ]
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        const method = (init?.method ?? 'GET').toUpperCase()
+
+        if (url.includes('/workflows')) {
+          return Promise.resolve(
+            json([
+              {
+                ticketId: 't-git-life',
+                column: 'implement',
+                substate: 'idle',
+                reason: null,
+                revision: 1,
+                branch: 'DSDR-2475-git',
+                codeProvider: 'claudeCode',
+                lastTest: null,
+                lastCodeReview: null,
+                updatedAt: 1000,
+              },
+            ]),
+          )
+        }
+
+        if (url.includes('/git/branches')) {
+          return Promise.resolve(
+            json({
+              current: 'main',
+              defaultBase: 'main',
+              local: [{ name: 'main', isCurrent: true }],
+              remote: [],
+            }),
+          )
+        }
+
+        if (url.includes('/git/status')) {
+          return Promise.resolve(
+            json({
+              branch: 'DSDR-2475-git',
+              detached: false,
+              headSha: 'a1b2c3d4',
+              upstream: null,
+              ahead: 1,
+              behind: 1,
+              hasCommits: true,
+              hasRemote: true,
+              files: [],
+              lastFetchedAt: null,
+              hasTrackedChanges: false,
+              isClean: true,
+            }),
+          )
+        }
+
+        if (method === 'POST' && url === '/api/tickets/t-git-life/workflow/git/sync') {
+          const body = JSON.parse(String(init?.body ?? '{}')) as { baseBranch?: string; strategy?: string }
+          syncBodies.push(body)
+
+          if (failNextSync) {
+            return Promise.resolve(json({ error: 'Sync conflicted and was aborted cleanly.', code: 'sync_conflict' }, 409))
+          }
+
+          return Promise.resolve(
+            json({
+              branch: 'DSDR-2475-git',
+              baseBranch: body.baseBranch ?? 'main',
+              strategy: body.strategy ?? 'merge',
+              headSha: 'beef1234',
+              alreadyUpToDate: false,
+              output: 'Fast-forward',
+            }),
+          )
+        }
+
+        if (method === 'GET' && url === '/api/tickets/t-git-life/workflow/git/commits?limit=8') {
+          return Promise.resolve(json(commits))
+        }
+
+        if (method === 'POST' && url === '/api/tickets/t-git-life/workflow/git/revert') {
+          const body = JSON.parse(String(init?.body ?? '{}')) as { sha: string }
+          revertBodies.push(body)
+          commits = [
+            {
+              sha: '9988776655443322110099887766554433221100',
+              shortSha: '9988776',
+              subject: 'Revert "feat: wire sync and revert UI"',
+              author: 'Dev',
+              committedAt: 1_765_700_500_000,
+              isMerge: false,
+            },
+            ...commits,
+          ]
+          return Promise.resolve(
+            json({
+              revertedSha: body.sha,
+              newHeadSha: '9988776655443322110099887766554433221100',
+              summary: 'Revert "feat: wire sync and revert UI"',
+              output: '',
+            }),
+          )
+        }
+
+        if (method === 'POST' && url === '/api/tickets/t-git-life/workflow/git/cleanup') {
+          cleanupBodies.push(JSON.parse(String(init?.body ?? '{}')))
+          return Promise.resolve(
+            json({
+              removedWorktreePath: 'C:/wt/DSDR-2475',
+              deletedBranch: 'DSDR-2475-git',
+              worktreeRemoved: true,
+              branchDeleted: true,
+            }),
+          )
+        }
+
+        return Promise.resolve(json({}))
+      }),
+    )
+
+    refreshWorkflowCards('p-git-life')
+
+    render(
+      <RightSidebarGitCard
+        projectId="p-git-life"
+        projectName="kanban-shift"
+        ticketId="t-git-life"
+        realtime={null}
+      />,
+    )
+
+    // 1. Sync (Rebase) flow
+    const syncBtn = await screen.findByRole('button', { name: 'Sync' })
+    await waitFor(() => expect(syncBtn).toBeEnabled())
+    fireEvent.click(syncBtn)
+
+    const syncPanel = screen.getByTestId('right-sidebar-sync-panel')
+    expect(syncPanel).toHaveTextContent('Sync from main')
+    const rebaseRadio = within(syncPanel).getByRole('radio', { name: 'Rebase' })
+    fireEvent.click(rebaseRadio)
+    expect(rebaseRadio).toHaveAttribute('aria-checked', 'true')
+
+    fireEvent.click(within(syncPanel).getByRole('button', { name: 'Confirm sync' }))
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Synced with main (rebase)'))
+    expect(syncBodies).toEqual([{ baseBranch: 'main', strategy: 'rebase', fetch: true }])
+
+    // Sync conflict error displays clearly
+    failNextSync = true
+    fireEvent.click(screen.getByRole('button', { name: 'Sync' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm sync' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Sync conflicted and was aborted cleanly.')
+    fireEvent.click(within(screen.getByTestId('right-sidebar-sync-panel')).getByRole('button', { name: 'Cancel' }))
+
+    // 2. Recent Commits + Revert 1-step confirmation flow
+    fireEvent.click(screen.getByRole('button', { name: 'Revert' }))
+    const commitsPanel = await screen.findByTestId('right-sidebar-commits-panel')
+    expect(await within(commitsPanel).findByText('a1b2c3d')).toBeInTheDocument()
+    expect(within(commitsPanel).getByText('feat: wire sync and revert UI')).toBeInTheDocument()
+
+    // Merge commit cannot be reverted automatically
+    const mergeRevertBtn = within(commitsPanel).getByRole('button', { name: 'Revert f0e1d2c' })
+    expect(mergeRevertBtn).toBeDisabled()
+    expect(mergeRevertBtn).toHaveAttribute('title', expect.stringMatching(/Merge commits/i))
+
+    // Normal commit requires 1-step inline confirm before calling /revert
+    fireEvent.click(within(commitsPanel).getByRole('button', { name: 'Revert a1b2c3d' }))
+    expect(within(commitsPanel).getByText('Revert a1b2c3d?')).toBeInTheDocument()
+    expect(revertBodies).toHaveLength(0)
+
+    fireEvent.click(within(commitsPanel).getByRole('button', { name: 'Confirm' }))
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Reverted a1b2c3d (9988776)'))
+    expect(revertBodies).toEqual([{ sha: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2' }])
+    expect(await within(commitsPanel).findByText('9988776')).toBeInTheDocument()
+
+    // 3. Working Branch Clean up 1-step confirmation flow
+    const branchCard = screen.getByTestId('right-sidebar-working-branch-card')
+    fireEvent.click(within(branchCard).getByRole('button', { name: 'Clean up' }))
+    const cleanupBox = within(branchCard).getByTestId('right-sidebar-cleanup-confirm')
+    expect(cleanupBox).toHaveTextContent('Remove worktree & delete merged branch?')
+    expect(cleanupBodies).toHaveLength(0)
+
+    fireEvent.click(within(cleanupBox).getByRole('button', { name: 'Confirm' }))
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Cleaned up (worktree removed, deleted DSDR-2475-git)'))
+    expect(cleanupBodies).toEqual([{ deleteBranch: true }])
+  })
 })

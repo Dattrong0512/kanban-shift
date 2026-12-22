@@ -102,11 +102,57 @@ export interface CommitMessageSuggestion {
   fromStaged: boolean
 }
 
+export interface MergePreview {
+  sourceBranch: string
+  targetBranch: string
+  canMerge: boolean
+  hasConflicts: boolean
+  alreadyUpToDate: boolean
+  targetDirty: boolean
+  aheadCommits: number
+  behindCommits: number
+  conflictingFiles: string[]
+  detail?: string | null
+}
+
+export interface CleanupResult {
+  removedWorktreePath: string | null
+  deletedBranch: string | null
+  worktreeRemoved: boolean
+  branchDeleted: boolean
+}
+
 export interface MergeResult {
   sourceBranch: string
   targetBranch: string
   headSha: string
   alreadyUpToDate: boolean
+  output: string
+  cleanup?: CleanupResult | null
+}
+
+export interface SyncResult {
+  branch: string
+  baseBranch: string
+  strategy: string
+  headSha: string
+  alreadyUpToDate: boolean
+  output: string
+}
+
+export interface CommitInfo {
+  sha: string
+  shortSha: string
+  subject: string
+  author: string
+  committedAt: number
+  isMerge: boolean
+}
+
+export interface RevertResult {
+  revertedSha: string
+  newHeadSha: string
+  summary: string
   output: string
 }
 
@@ -213,10 +259,56 @@ export const gitCommitStaged = (projectId: string, message: string) =>
     body: { message, paths: null, stagedOnly: true },
   })
 
-export const gitMerge = (projectId: string, sourceBranch: string, ticketId?: string) =>
+export const gitMergePreview = (projectId: string, sourceBranch: string, ticketId?: string, signal?: AbortSignal) => {
+  const url = ticketId
+    ? `${base(projectId, ticketId)}/merge/preview`
+    : `${base(projectId)}/merge/preview?source=${encodeURIComponent(sourceBranch)}`
+  return api<MergePreview>(url, { signal })
+}
+
+export const gitMerge = (
+  projectId: string,
+  sourceBranch: string,
+  ticketId?: string,
+  options?: { cleanupAfterMerge?: boolean; deleteBranch?: boolean },
+) =>
   api<MergeResult>(`${base(projectId, ticketId)}/merge`, {
     method: 'POST',
-    body: ticketId ? {} : { sourceBranch },
+    body: ticketId
+      ? options?.cleanupAfterMerge
+        ? { cleanupAfterMerge: true, deleteBranch: options.deleteBranch ?? true }
+        : {}
+      : { sourceBranch },
+  })
+
+export const gitCleanupWorkspace = (projectId: string, ticketId: string, deleteBranch = true) =>
+  api<CleanupResult>(`${base(projectId, ticketId)}/cleanup`, {
+    method: 'POST',
+    body: { deleteBranch },
+  })
+
+export const gitSyncBranch = (
+  projectId: string,
+  options: { ticketId?: string; baseBranch?: string | null; strategy?: 'merge' | 'rebase'; fetch?: boolean } = {},
+) =>
+  api<SyncResult>(`${base(projectId, options.ticketId)}/sync`, {
+    method: 'POST',
+    body: {
+      baseBranch: options.baseBranch ?? null,
+      strategy: options.strategy ?? 'merge',
+      fetch: options.fetch ?? true,
+    },
+  })
+
+export const gitListCommits = (projectId: string, ticketId?: string, limit = 10, signal?: AbortSignal) => {
+  const q = new URLSearchParams({ limit: String(limit) })
+  return api<CommitInfo[]>(`${base(projectId, ticketId)}/commits?${q.toString()}`, { signal })
+}
+
+export const gitRevertCommit = (projectId: string, sha: string, ticketId?: string) =>
+  api<RevertResult>(`${base(projectId, ticketId)}/revert`, {
+    method: 'POST',
+    body: { sha },
   })
 
 export const gitDiff = (projectId: string, mode: DiffMode, baseRef?: string, ticketId?: string, signal?: AbortSignal) => {
