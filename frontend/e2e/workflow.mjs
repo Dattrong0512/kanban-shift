@@ -35,17 +35,20 @@ try {
   await button('Import 1 to Backlog').click()
   await page.getByLabel('Import results').getByRole('button', { name: 'Open' }).click()
   await workspace.waitFor()
-  // Start opens the centered Setup Gate Modal on the first ticket in a project.
+  // Start opens the compact Worktree / Branch quick-start modal.
   await workspace.getByRole('button', { name: 'Start ticket', exact: true }).click()
-  const setupDialog = page.getByRole('dialog', { name: /Set up PROJ-2/ })
+  const setupDialog = page.getByRole('dialog', { name: /Start PROJ-2/ })
   const startForm = setupDialog.getByRole('form', { name: 'Start ticket' })
-  await startForm.getByRole('combobox', { name: 'Code agent' }).selectOption('claudeCode')
-  await startForm.getByRole('button', { name: /Workspace options/ }).click()
   await startForm.getByRole('combobox', { name: 'Base branch' }).click()
   await startForm.getByRole('option', { name: /origin\/main/ }).first().click()
+  const agentToggle = startForm.getByRole('button', { name: /Agent & options/ })
+  if ((await agentToggle.getAttribute('aria-expanded')) !== 'true') {
+    await agentToggle.click()
+  }
+  await startForm.getByRole('combobox', { name: 'Code agent' }).selectOption('claudeCode')
   const liveTerminalToggle = startForm.getByRole('checkbox', { name: /Open live interactive terminal/ })
   await liveTerminalToggle.check()
-  await startForm.getByRole('button', { name: 'Start', exact: true }).click()
+  await startForm.getByRole('button', { name: 'Start Explain', exact: true }).click()
   await setupDialog.waitFor({ state: 'detached' })
   await workspace.waitFor()
   const promotedTerminal = workspace.getByTestId('promoted-workspace-terminal')

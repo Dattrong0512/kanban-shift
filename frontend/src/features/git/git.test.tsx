@@ -2,6 +2,7 @@ import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@te
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BASE_REF_DEBOUNCE_MS, ChangesPanel } from './ChangesPanel'
 import { DiffView, parsePatch } from './DiffView'
+import { MergeBranchDialog } from './MergeBranchDialog'
 import { buildUntrackedTree } from './untrackedTree'
 import { statusSignature, useGitStatus, type GitStatusState } from './useGitStatus'
 import { changedPaths, expandCommitPaths, type WorkingTreeStatus } from './gitApi'
@@ -593,6 +594,20 @@ describe('ChangesPanel', () => {
         })
       }
 
+      if (url === '/api/projects/p1/git/merge/preview?source=feature%2Flogin') {
+        return json({
+          sourceBranch: 'feature/login',
+          targetBranch: 'main',
+          canMerge: true,
+          hasConflicts: false,
+          alreadyUpToDate: false,
+          targetDirty: false,
+          aheadCommits: 1,
+          behindCommits: 0,
+          conflictingFiles: [],
+        })
+      }
+
       if (url === '/api/projects/p1/git/merge') {
         return json({
           sourceBranch: 'feature/login',
@@ -621,14 +636,18 @@ describe('ChangesPanel', () => {
     expect(dialog).toHaveTextContent('Merge into main?')
     const branchSelect = await within(dialog).findByLabelText('Branch to merge')
     expect(branchSelect).toHaveValue('feature/login')
+    expect(await within(dialog).findByTestId('merge-preview-ready')).toHaveTextContent(
+      'Ready to merge (1 commit ahead, no conflicts)',
+    )
 
-    // No merge call yet before confirmation.
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+    // No POST /git/merge call yet before confirmation.
+    expect(fetchMock.mock.calls.filter(([u]) => String(u) === '/api/projects/p1/git/merge')).toHaveLength(0)
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Merge branch' }))
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Merged feature/login into main (cafebab).'))
-    expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/projects/p1/git/merge')
-    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({ sourceBranch: 'feature/login' })
+    const mergeCall = fetchMock.mock.calls.find(([u]) => String(u) === '/api/projects/p1/git/merge')
+    expect(mergeCall).toBeDefined()
+    expect(JSON.parse(String(mergeCall?.[1]?.body))).toEqual({ sourceBranch: 'feature/login' })
     expect(state.refresh).toHaveBeenCalled()
   })
 
@@ -910,5 +929,186 @@ describe('useGitStatus', () => {
       await Promise.resolve()
     })
     await waitFor(() => expect(result.current.version).toBe(initialVersion + 1))
+  })
+})
+
+describe('MergeBranchDialog', () => {
+  it('blocks Merge and lists conflictingFiles when pre-merge preview detects conflicts', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      const url = String(input)
+
+      if (url === '/api/tickets/t1/workflow/git/branches') {
+        return json({
+          current: 'main',
+          local: [
+            { name: 'main', isCurrent: true, upstream: 'origin/main', ahead: 0, behind: 0, upstreamGone: false, subject: 'init', worktreePath: null },
+            { name: 'SHOP-1056-git', isCurrent: false, upstream: null, ahead: 2, behind: 1, upstreamGone: false, subject: 'work', worktreePath: 'C:/wt/SHOP-1056' },
+          ],
+          remote: [],
+        })
+      }
+
+      if (url === '/api/tickets/t1/workflow/git/merge/preview') {
+        return json({
+          sourceBranch: 'SHOP-1056-git',
+          targetBranch: 'main',
+          canMerge: false,
+          hasConflicts: true,
+          alreadyUpToDate: false,
+          targetDirty: false,
+          aheadCommits: 2,
+          behindCommits: 1,
+          conflictingFiles: ['src/auth.ts', 'src/routes.ts'],
+          detail: 'CONFLICT (content): Merge conflict in src/auth.ts',
+        })
+      }
+
+      return json({})
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(
+      <MergeBranchDialog
+        open
+        projectId="p1"
+        ticketId="t1"
+        currentBranch="SHOP-1056-git"
+        hasUncommittedChanges={false}
+        onCancel={vi.fn()}
+        onMerged={vi.fn()}
+      />,
+    )
+
+    const conflictBox = await screen.findByTestId('merge-preview-conflicts')
+    expect(conflictBox).toHaveTextContent('Conflicts detected')
+    expect(conflictBox).toHaveTextContent('src/auth.ts')
+    expect(conflictBox).toHaveTextContent('src/routes.ts')
+    expect(screen.getByRole('button', { name: 'Merge branch' })).toBeDisabled()
+  })
+
+  it('blocks Merge when target checkout has uncommitted tracked changes', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      const url = String(input)
+
+      if (url === '/api/tickets/t1/workflow/git/branches') {
+        return json({
+          current: 'main',
+          local: [{ name: 'main', isCurrent: true, upstream: null, ahead: 0, behind: 0, upstreamGone: false, subject: 'init', worktreePath: null }],
+          remote: [],
+        })
+      }
+
+      if (url === '/api/tickets/t1/workflow/git/merge/preview') {
+        return json({
+          sourceBranch: 'SHOP-1056-git',
+          targetBranch: 'main',
+          canMerge: false,
+          hasConflicts: false,
+          alreadyUpToDate: false,
+          targetDirty: true,
+          aheadCommits: 1,
+          behindCommits: 0,
+          conflictingFiles: [],
+        })
+      }
+
+      return json({})
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(
+      <MergeBranchDialog
+        open
+        projectId="p1"
+        ticketId="t1"
+        currentBranch="SHOP-1056-git"
+        hasUncommittedChanges={false}
+        onCancel={vi.fn()}
+        onMerged={vi.fn()}
+      />,
+    )
+
+    const dirtyBox = await screen.findByTestId('merge-preview-dirty')
+    expect(dirtyBox).toHaveTextContent('uncommitted tracked changes')
+    expect(screen.getByRole('button', { name: 'Merge branch' })).toBeDisabled()
+  })
+
+  it('keeps post-merge cleanup opt-in unchecked by default and passes cleanupAfterMerge when checked', async () => {
+    const onMerged = vi.fn()
+    const mergeBodies: unknown[] = []
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (input, init) => {
+      const url = String(input)
+
+      if (url === '/api/tickets/t1/workflow/git/branches') {
+        return json({
+          current: 'main',
+          local: [{ name: 'main', isCurrent: true, upstream: null, ahead: 0, behind: 0, upstreamGone: false, subject: 'init', worktreePath: null }],
+          remote: [],
+        })
+      }
+
+      if (url === '/api/tickets/t1/workflow/git/merge/preview') {
+        return json({
+          sourceBranch: 'SHOP-1056-git',
+          targetBranch: 'main',
+          canMerge: true,
+          hasConflicts: false,
+          alreadyUpToDate: false,
+          targetDirty: false,
+          aheadCommits: 3,
+          behindCommits: 0,
+          conflictingFiles: [],
+        })
+      }
+
+      if (url === '/api/tickets/t1/workflow/git/merge') {
+        mergeBodies.push(JSON.parse(String(init?.body ?? '{}')))
+        return json({
+          sourceBranch: 'SHOP-1056-git',
+          targetBranch: 'main',
+          headSha: 'abcdef1234',
+          alreadyUpToDate: false,
+          output: 'Merge made.',
+          cleanup: {
+            removedWorktreePath: 'C:/wt/SHOP-1056',
+            deletedBranch: 'SHOP-1056-git',
+            worktreeRemoved: true,
+            branchDeleted: true,
+          },
+        })
+      }
+
+      return json({})
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(
+      <MergeBranchDialog
+        open
+        projectId="p1"
+        ticketId="t1"
+        currentBranch="SHOP-1056-git"
+        hasUncommittedChanges={false}
+        onCancel={vi.fn()}
+        onMerged={onMerged}
+      />,
+    )
+
+    expect(await screen.findByTestId('merge-preview-ready')).toHaveTextContent('Ready to merge (3 commits ahead, no conflicts)')
+    const cleanupCheckbox = screen.getByRole('checkbox', { name: /Remove worktree & merged branch after merge/ })
+    expect(cleanupCheckbox).not.toBeChecked()
+
+    fireEvent.click(cleanupCheckbox)
+    expect(cleanupCheckbox).toBeChecked()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Merge branch' }))
+    await waitFor(() => expect(onMerged).toHaveBeenCalledTimes(1))
+    expect(mergeBodies).toEqual([{ cleanupAfterMerge: true, deleteBranch: true }])
+    expect(onMerged.mock.calls[0]?.[0]?.cleanup).toEqual({
+      removedWorktreePath: 'C:/wt/SHOP-1056',
+      deletedBranch: 'SHOP-1056-git',
+      worktreeRemoved: true,
+      branchDeleted: true,
+    })
   })
 })

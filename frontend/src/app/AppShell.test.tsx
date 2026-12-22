@@ -216,6 +216,7 @@ describe('AppShell', () => {
       import('../features/usage/UsageView'),
       import('../features/workflow/StartTicketModal'),
       import('./ChangesWorkspace'),
+      import('./TicketWorkspaceOverlay'),
     ])
   }, 15000)
 
@@ -281,7 +282,7 @@ describe('AppShell', () => {
     const dialog = await screen.findByRole('alertdialog', { name: 'Another terminal is open' })
     expect(screen.getByRole('tab', { name: 'Conversations' })).toHaveAttribute('aria-selected', 'true')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Go to open terminal' }))
-    expect(await screen.findByRole('tab', { name: /PROJ-42 · Claude Code/ })).toHaveAttribute('aria-selected', 'true')
+    expect(await screen.findByRole('tab', { name: /PROJ-42 · Claude Code/ }, { timeout: 5000 })).toHaveAttribute('aria-selected', 'true')
     expect(requests.filter((url) => url === '/api/tickets/t1/terminals')).toHaveLength(1)
     expect(requests).toContain('/api/terminals/keep-me/show')
   })
@@ -913,22 +914,25 @@ describe('AppShell', () => {
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(screen.queryByRole('dialog', { name: /Set up PROJ-42/ })).not.toBeInTheDocument()
 
-    // Move to… on Backlog also opens Setup Gate Modal and never calls /drag.
+    // Move to… on Backlog opens the compact Worktree / Local branch quick-start modal and never calls /drag.
     fireEvent.click(screen.getByRole('button', { name: 'Move PROJ-42 to…' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Start…' }))
-    const setupDialog = await screen.findByRole('dialog', { name: /Set up PROJ-42/ })
+    const setupDialog = await screen.findByRole('dialog', { name: /Start PROJ-42/ })
     expect(calls.some((c) => c.includes('/drag'))).toBe(false)
+    expect(within(setupDialog).getByRole('button', { name: /Worktree/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(setupDialog).getByRole('button', { name: /Local branch/ })).toHaveAttribute('aria-pressed', 'false')
 
-    // Live editable Branch name renders inside the modal, and submitting Start unlocks the ticket and opens the workspace overlay.
+    // Live editable Branch name renders inside the compact modal, and submitting Start Explain unlocks the ticket and opens the workspace overlay.
     const branchInput = within(setupDialog).getByLabelText('Branch name') as HTMLInputElement
     await waitFor(() => expect(branchInput.value).toBe('PROJ-42-Add-audit-trail'))
-    const startBtn = within(setupDialog).getByRole('button', { name: 'Start' })
+    const startBtn = within(setupDialog).getByRole('button', { name: 'Start Explain' })
     await waitFor(() => expect(startBtn).not.toBeDisabled())
     fireEvent.click(startBtn)
 
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: /Set up PROJ-42/ })).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /Start PROJ-42/ })).not.toBeInTheDocument())
     expect(calls).toContain('POST /api/tickets/t1/workflow/start')
     expect(bodies['POST /api/tickets/t1/workflow/start']).toMatchObject({
+      workspaceMode: 'worktree',
       codeProvider: 'claudeCode',
     })
     expect((bodies['POST /api/tickets/t1/workflow/start'] as { openTerminal?: boolean }).openTerminal).not.toBe(true)
@@ -1084,10 +1088,10 @@ describe('AppShell', () => {
     expect(screen.getByTestId('running-terminals-pill')).toHaveTextContent('1 terminal running')
   })
 
-  it('starts an unconfigured Backlog ticket directly with saved project defaults and falls back to setup on provider error', async () => {
+  it('opens the compact Worktree / Local branch quick-start modal on Backlog move even when project defaults exist, and starts cleanly on confirm', async () => {
     const calls: string[] = []
     const startBodies: unknown[] = []
-    let failDefaultStart = false
+    let started = false
 
     vi.stubGlobal(
       'fetch',
@@ -1108,11 +1112,9 @@ describe('AppShell', () => {
         }
 
         if (method === 'POST' && url.endsWith('/tickets/t1/workflow/start')) {
-          startBodies.push(JSON.parse(String(init?.body ?? '{}')))
-
-          if (failDefaultStart) {
-            return Promise.resolve(Response.json({ code: 'provider_blocked', error: 'Saved provider unavailable.' }, { status: 409 }))
-          }
+          const parsed = JSON.parse(String(init?.body ?? '{}')) as { workspaceMode?: string }
+          startBodies.push(parsed)
+          started = true
 
           return Promise.resolve(
             Response.json({
@@ -1124,8 +1126,8 @@ describe('AppShell', () => {
               detail: null,
               revision: 1,
               budget: { planReviewUsed: 0, testingUsed: 0, codeReviewUsed: 0, implementationUsed: 0, limits: { planReview: 3, testing: 3, codeReview: 3, implementation: 5 } },
-              workspacePath: 'C:\\src\\shop-api.worktrees\\PROJ-42',
-              workspaceMode: 'worktree',
+              workspacePath: parsed.workspaceMode === 'localBranch' ? 'C:\\src\\shop-api' : 'C:\\src\\shop-api.worktrees\\PROJ-42',
+              workspaceMode: parsed.workspaceMode ?? 'worktree',
               branch: 'PROJ-42-Add-audit-trail',
               codeProvider: 'claudeCode',
               reviewProvider: 'codex',
@@ -1174,24 +1176,90 @@ describe('AppShell', () => {
         }
 
         if (url.includes('/git/branches')) {
-          return Promise.resolve(Response.json({ local: [{ name: 'main' }], remote: [{ name: 'origin/main' }] }))
+          return Promise.resolve(Response.json({ current: 'main', local: [{ name: 'main', isCurrent: true }], remote: [{ name: 'origin/main' }] }))
         }
 
         if (url === '/api/providers') {
-          return Promise.resolve(Response.json([]))
+          return Promise.resolve(
+            Response.json([
+              {
+                kind: 'claudeCode',
+                displayName: 'Claude Code',
+                installed: true,
+                executablePath: 'claude.exe',
+                pathOverridden: false,
+                version: '2.1.346',
+                verifiedVersion: '2.1.346',
+                versionVerified: true,
+                auth: { state: 'loggedIn', method: 'subscription', plan: 'pro', account: 'dev@example.com', detail: null, checkedAt: 1 },
+                models: [{ id: 'sonnet', displayName: 'Sonnet', isDefault: true, efforts: ['medium', 'high'], defaultEffort: 'medium' }],
+                profiles: [{ id: 'prof-code', provider: 'claudeCode', name: 'Subscription', authMode: 'subscription', hasKey: false, defaultModel: null, isDefault: true }],
+                loginCommand: 'claude auth login',
+                installHint: 'npm install -g @anthropic-ai/claude-code',
+                sandboxStatus: null,
+                detectedAt: 1,
+              },
+              {
+                kind: 'codex',
+                displayName: 'Codex',
+                installed: true,
+                executablePath: 'codex.exe',
+                pathOverridden: false,
+                version: '0.1.0',
+                verifiedVersion: '0.1.0',
+                versionVerified: true,
+                auth: { state: 'loggedIn', method: 'subscription', plan: 'plus', account: 'dev@example.com', detail: null, checkedAt: 1 },
+                models: [{ id: 'gpt-5', displayName: 'GPT-5', isDefault: true, efforts: ['medium', 'high'], defaultEffort: 'medium' }],
+                profiles: [{ id: 'prof-review', provider: 'codex', name: 'Subscription', authMode: 'subscription', hasKey: false, defaultModel: null, isDefault: true }],
+                loginCommand: 'codex login',
+                installHint: 'npm install -g @openai/codex',
+                sandboxStatus: null,
+                detectedAt: 1,
+              },
+            ]),
+          )
         }
 
         if (url.endsWith('/workflow/start/preview')) {
+          const parsed = JSON.parse(String(init?.body ?? '{}')) as { workspaceMode?: string }
           return Promise.resolve(
             Response.json({
               branch: 'PROJ-42-Add-audit-trail',
-              path: 'C:\\src\\shop-api.worktrees\\PROJ-42',
+              path: parsed.workspaceMode === 'localBranch' ? 'C:\\src\\shop-api' : 'C:\\src\\shop-api.worktrees\\PROJ-42',
+              mode: parsed.workspaceMode ?? 'worktree',
               baseBranch: 'origin/main',
               branchExists: false,
+              pathExists: false,
+              branchCheckedOutAt: null,
               canReuse: false,
+              mainTreeDirty: false,
               commands: ['git worktree add ...'],
               problems: [],
             }),
+          )
+        }
+
+        if (url.includes('/workflows')) {
+          return Promise.resolve(
+            Response.json(
+              started
+                ? [
+                    {
+                      ticketId: 't1',
+                      column: 'explain',
+                      substate: 'running',
+                      reason: null,
+                      revision: 1,
+                      branch: 'PROJ-42-Add-audit-trail',
+                      codeProvider: 'claudeCode',
+                      reviewProvider: 'codex',
+                      lastTest: null,
+                      lastCodeReview: null,
+                      updatedAt: 2,
+                    },
+                  ]
+                : [],
+            ),
           )
         }
 
@@ -1200,23 +1268,23 @@ describe('AppShell', () => {
             Response.json({
               ticketId: 't1',
               projectId: 'p1',
-              column: 'backlog',
-              substate: 'idle',
+              column: started ? 'explain' : 'backlog',
+              substate: started ? 'running' : 'idle',
               reason: null,
               detail: null,
               revision: 1,
               budget: { planReviewUsed: 0, testingUsed: 0, codeReviewUsed: 0, implementationUsed: 0, limits: { planReview: 3, testing: 3, codeReview: 3, implementation: 5 } },
-              workspacePath: null,
-              workspaceMode: null,
-              branch: null,
-              codeProvider: null,
-              reviewProvider: null,
+              workspacePath: started ? 'C:\\src\\shop-api' : null,
+              workspaceMode: started ? 'localBranch' : null,
+              branch: started ? 'PROJ-42-Add-audit-trail' : null,
+              codeProvider: started ? 'claudeCode' : null,
+              reviewProvider: started ? 'codex' : null,
               steps: [],
               acceptanceCriteria: null,
               plan: null,
               reviews: [],
               tests: [],
-              allowedActions: ['start'],
+              allowedActions: started ? ['cancel'] : ['start'],
             }),
           )
         }
@@ -1233,8 +1301,8 @@ describe('AppShell', () => {
               labels: [],
               jiraStatus: 'To Do',
               jiraUrl: null,
-              column: 'backlog',
-              substate: null,
+              column: started ? 'explain' : 'backlog',
+              substate: started ? 'running' : null,
               version: 1,
               description: 'Track user changes.',
               acFound: true,
@@ -1259,8 +1327,8 @@ describe('AppShell', () => {
                 priority: 'Medium',
                 labels: [],
                 jiraStatus: 'To Do',
-                column: 'backlog',
-                substate: null,
+                column: started ? 'explain' : 'backlog',
+                substate: started ? 'running' : null,
                 version: 1,
                 acCount: 1,
                 acFound: true,
@@ -1280,23 +1348,35 @@ describe('AppShell', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Move PROJ-42 to…' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Start…' }))
 
+    // Opens the compact Worktree / Local branch quick-start modal instead of silently starting.
+    const compactDialog = await screen.findByRole('dialog', { name: /Start PROJ-42/ })
+    expect(startBodies).toHaveLength(0)
+
+    const worktreeBtn = within(compactDialog).getByRole('button', { name: /Worktree/ })
+    const localBranchBtn = within(compactDialog).getByRole('button', { name: /Local branch/ })
+    expect(worktreeBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(localBranchBtn).toHaveAttribute('aria-pressed', 'false')
+
+    // User picks Local branch and confirms Start Explain.
+    fireEvent.click(localBranchBtn)
+    expect(localBranchBtn).toHaveAttribute('aria-pressed', 'true')
+
+    const startBtn = within(compactDialog).getByRole('button', { name: 'Start Explain' })
+    await waitFor(() => expect(startBtn).not.toBeDisabled())
+    fireEvent.click(startBtn)
+
     await waitFor(() => expect(startBodies).toHaveLength(1))
-    expect(screen.queryByRole('dialog', { name: /Set up PROJ-42/ })).not.toBeInTheDocument()
-    expect(startBodies[0]).toEqual({
-      workspaceMode: 'worktree',
+    expect(screen.queryByRole('dialog', { name: /Start PROJ-42/ })).not.toBeInTheDocument()
+    expect(startBodies[0]).toMatchObject({
+      workspaceMode: 'localBranch',
       reuseExisting: false,
       codeProvider: 'claudeCode',
       codeProfileId: 'prof-code',
       reviewProvider: 'codex',
       reviewProfileId: 'prof-review',
     })
+    expect((startBodies[0] as { openTerminal?: boolean }).openTerminal).not.toBe(true)
     expect(calls.some((c) => c.endsWith('/tickets/t1/terminals'))).toBe(false)
-
-    // Genuine recovery: unavailable saved provider reopens Setup Modal.
-    failDefaultStart = true
-    fireEvent.click(screen.getByRole('button', { name: 'Move PROJ-42 to…' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Start…' }))
-    expect(await screen.findByRole('dialog', { name: /Set up PROJ-42/ })).toBeInTheDocument()
   })
 
   it('opens the ticket workspace overlay from a card click, preserves active terminal on Escape/Back to board, and reuses one dock', async () => {
@@ -1381,9 +1461,10 @@ describe('AppShell', () => {
     expect(screen.queryByRole('dialog', { name: /Open terminal for PROJ-42/ })).not.toBeInTheDocument()
     expect(screen.getByRole('dialog')).toBe(overlay)
 
-    // Closing overlay via Back to board returns to clean Board and preserves active terminal without stop/delete calls.
+    // Closing overlay via Back to board returns to clean Board, restores focus to the card trigger, and preserves active terminal without stop/delete calls.
     fireEvent.click(within(overlay).getByRole('button', { name: 'Back to board' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(cardBtn).toHaveFocus()
     expect(screen.queryByRole('complementary', { name: 'Ticket panel' })).not.toBeInTheDocument()
     expect(screen.getByTestId('running-terminals-pill')).toHaveTextContent('1 terminal running')
     expect(screen.getAllByRole('region', { name: 'Agent terminals' })).toHaveLength(1)
