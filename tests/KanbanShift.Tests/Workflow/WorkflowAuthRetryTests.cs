@@ -15,10 +15,24 @@ public sealed class WorkflowAuthRetryTests
 {
     private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(45);
 
+    /// <summary>
+    /// <see cref="SessionsTests.SetupAsync"/> signs in both Claude and Codex by default; single-provider
+    /// D5 auth-retry and crash tests sign Codex out so no cross-provider fallback masks the tested block path.
+    /// </summary>
+    private static async Task SignOutCodexAsync(SessionsTests.Env env)
+    {
+        env.Codex.SetState(new
+        {
+            loggedIn = false,
+        });
+        await env.Ctx.JsonAsync(HttpMethod.Post, "/api/providers/codex/refresh");
+    }
+
     [Fact]
     public async Task False_auth_expired_auto_retries_at_most_once_when_cli_still_reports_signed_in()
     {
         await using var env = await SessionsTests.SetupAsync(description: WorkflowTests.WithAc);
+        await SignOutCodexAsync(env);
         var authError = JsonElement.Parse(
             await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "claude-code-2.1.346-auth-error.json")));
         WorkflowTests.Script(env.Claude, new
@@ -90,6 +104,7 @@ public sealed class WorkflowAuthRetryTests
         Assert.False(WorkflowEngine.IsUnrefreshableAuthError("authentication_error"));
 
         await using var env = await SessionsTests.SetupAsync(description: WorkflowTests.WithAc);
+        await SignOutCodexAsync(env);
 
         // Claude reports an explicit unrefreshable OAuth expiry even though cached `claude auth status` still reports loggedIn: true.
         WorkflowTests.Script(env.Claude, new
@@ -340,6 +355,7 @@ public sealed class WorkflowAuthRetryTests
     public async Task Confirmed_logged_out_auth_expired_stops_immediately_without_retrying()
     {
         await using var env = await SessionsTests.SetupAsync(description: WorkflowTests.WithAc);
+        await SignOutCodexAsync(env);
         var authError = JsonElement.Parse(
             await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "claude-code-2.1.346-auth-error.json")));
         WorkflowTests.Script(env.Claude, new
@@ -399,6 +415,7 @@ public sealed class WorkflowAuthRetryTests
                     ClaudeProjectsRoot = claudeRoot.Path,
                 });
             });
+        await SignOutCodexAsync(env);
 
         var authError = JsonElement.Parse(
             await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "claude-code-2.1.346-auth-error.json")));
@@ -499,6 +516,7 @@ public sealed class WorkflowAuthRetryTests
                     ClaudeProjectsRoot = claudeRoot.Path,
                 });
             });
+        await SignOutCodexAsync(env);
 
         var authError = JsonElement.Parse(
             await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "claude-code-2.1.346-auth-error.json")));
@@ -543,6 +561,7 @@ public sealed class WorkflowAuthRetryTests
     public async Task Crash_with_stderr_propagates_redacted_detail_through_session_changed_to_blocked_banner()
     {
         await using var env = await SessionsTests.SetupAsync(description: WorkflowTests.WithAc);
+        await SignOutCodexAsync(env);
         WorkflowTests.Script(env.Claude, new
         {
             match = "Current step: Explain.",
