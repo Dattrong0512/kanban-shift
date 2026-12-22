@@ -147,12 +147,16 @@ try {
   await promotedTerminal.getByRole('button', { name: 'Collapse terminal to sidebar' }).click()
   await workspace.getByRole('region', { name: 'Workspace changes' }).waitFor()
   await workspace.getByTestId('sidebar-workspace-terminal').waitFor()
-  await waitForTerminal(
+  const sidebarSnapshot = await waitForTerminal(
     (snap) => snap.terminal.cols !== fullTerminalSize.terminal.cols || snap.terminal.rows !== fullTerminalSize.terminal.rows,
     'terminal resize when demoted to right sidebar',
   )
   await rightSidebar.getByRole('button', { name: 'Expand terminal to main pane' }).click()
   await promotedTerminal.waitFor()
+  await waitForTerminal(
+    (snap) => snap.terminal.cols > sidebarSnapshot.terminal.cols || snap.terminal.rows > sidebarSnapshot.terminal.rows,
+    'terminal resize back to promoted main pane',
+  )
 
   const originalViewport = page.viewportSize()
   const cdp = originalViewport ? null : await context.newCDPSession(page)

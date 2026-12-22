@@ -2151,16 +2151,18 @@ public sealed partial class TerminalsTests
         Assert.EndsWith("powershell.exe", winPsPlan.ExecutablePath, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(["-NoLogo", "-NoExit", "-Command", TerminalCommandBuilder.ShellUtf8InitCommand], winPsPlan.Arguments);
 
+        var vietFile = Path.Combine(env.Repo.Path, "v.txt");
         await File.WriteAllTextAsync(
-            Path.Combine(env.Repo.Path, "v.txt"),
+            vietFile,
             VietnameseSamples.TerminalVietnameseFull,
             new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
             TestContext.Current.CancellationToken);
 
+        var escapedVietFile = vietFile.Replace("'", "''", StringComparison.Ordinal);
         var ps51CheckCommand =
             winPsPlan.Arguments[^1]
-            + "; Write-Output ('PS51_OK:' + [IO.File]::ReadAllText((Join-Path $PWD 'v.txt'), [Text.UTF8Encoding]::new($false)))"
-            + "; Write-Output ('PS51_CP=' + [Console]::OutputEncoding.CodePage + '|OUT=' + $OutputEncoding.CodePage + '|PYUTF8=' + $env:PYTHONUTF8)";
+            + $"; [Console]::WriteLine('PS51_OK:' + [IO.File]::ReadAllText('{escapedVietFile}', [Text.UTF8Encoding]::new($false)))"
+            + "; [Console]::WriteLine('PS51_CP=' + [Console]::OutputEncoding.CodePage + '|OUT=' + $OutputEncoding.CodePage + '|PYUTF8=' + $env:PYTHONUTF8)";
 
         var psi = new System.Diagnostics.ProcessStartInfo(winPsPlan.ExecutablePath)
         {
@@ -2186,6 +2188,9 @@ public sealed partial class TerminalsTests
             psi.Environment[k] = v;
         }
 
+        // Pin PSModulePath to built-in System32 modules so Windows Server CI never stalls scanning Program Files modules (e.g. Az.*).
+        psi.Environment["PSModulePath"] = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "Modules");
+
         using var ps51Proc = System.Diagnostics.Process.Start(psi)
             ?? throw new InvalidOperationException("Failed to start Windows PowerShell 5.1.");
         ps51Proc.StandardInput.Close();
@@ -2198,7 +2203,10 @@ public sealed partial class TerminalsTests
         catch (TimeoutException)
         {
             ps51Proc.Kill(entireProcessTree: true);
-            throw;
+            var partialOut = await stdoutTask;
+            var partialErr = await stderrTask;
+            Assert.Fail($"Windows PowerShell 5.1 timed out after {WaitLimit}. Stdout=[{partialOut}] Stderr=[{partialErr}]");
+            return;
         }
         var ps51Output = await stdoutTask;
         var ps51Error = await stderrTask;
