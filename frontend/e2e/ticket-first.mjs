@@ -68,6 +68,8 @@ try {
     throw new Error(`Workspace dialog did not open for ${issueKey}: ${lastError?.message ?? 'timeout'}`)
   }
 
+  const workspaceTab = (name) => workspace.getByRole('tablist', { name: 'Ticket workspace' }).getByRole('tab', { name })
+
   await page.goto(origin)
 
   // Default theme is pure-white light (no .dark class) and never stamps theme.v2 on boot.
@@ -97,12 +99,12 @@ try {
   await page.getByLabel('Import results').getByRole('button', { name: 'Open' }).click()
   await workspace.waitFor()
 
-  // 2. Verify slim 36px WorkspaceNavbar, Light/Dark toggle inside workspace, default Changes pane, and Ticket accordion.
+  // 2. Verify slim 36px WorkspaceNavbar, Light/Dark toggle inside workspace, and the Ticket tab a Backlog ticket opens on.
   const navbar = workspace.locator('header[aria-label="Workspace navigation"]')
   const navbarBox = await navbar.boundingBox()
   assert.ok(navbarBox && navbarBox.height <= 40, `Expected slim 36px WorkspaceNavbar, got height=${navbarBox?.height}`)
 
-  await workspace.getByRole('region', { name: 'Workspace changes' }).waitFor()
+  assert.equal(await workspaceTab('Ticket').getAttribute('aria-selected'), 'true')
   assert.equal(await workspace.getByRole('tab', { name: 'Activity' }).count(), 0, 'Workspace must not show Activity tab')
   assert.equal(await workspace.getByRole('tab', { name: 'Logs' }).count(), 0, 'Workspace must not show Logs tab')
 
@@ -113,9 +115,7 @@ try {
   assert.equal(await page.locator('html.dark').count(), 0)
   assert.equal(await page.evaluate(() => localStorage.getItem('kanbanshift.theme.v2')), 'light')
 
-  const rightSidebar = workspace.getByTestId('workspace-right-sidebar')
-  await rightSidebar.getByRole('button', { name: /^Ticket/ }).click()
-  const panel = rightSidebar.getByRole('complementary', { name: 'Ticket panel' })
+  const panel = workspace.getByRole('complementary', { name: 'Ticket panel' })
   await panel.getByRole('button', { name: 'Show more' }).click()
   await panel.getByRole('region', { name: 'Related issues' }).waitFor()
   const relatedText = await panel.getByRole('region', { name: 'Related issues' }).innerText()
@@ -191,13 +191,13 @@ try {
   await card.waitFor()
   const dragInfo = await dragCardToColumn(card, explainColumn, 'Explain')
 
-  // Compact quick-start modal opens with Worktree / Local branch picker, collapsed Agent & options,
+  // The start dialog opens with Worktree / Local branch picker, collapsed Agent & options,
   // Open live interactive terminal UNCHECKED, and no Workspace preview / Git commands blocks.
   const setupDialog = page.getByRole('dialog', { name: /Start PROJ-30/ })
   try {
     await setupDialog.waitFor()
   } catch (err) {
-    throw new Error(`Compact quick-start dialog did not open after drag (${JSON.stringify(dragInfo)}): ${err.message}`)
+    throw new Error(`Start dialog did not open after drag (${JSON.stringify(dragInfo)}): ${err.message}`)
   }
   const startForm = setupDialog.getByRole('form', { name: 'Start ticket' })
   await startForm.getByRole('button', { name: /Worktree/ }).waitFor()
@@ -227,9 +227,8 @@ try {
   // Explain stays readable on its column with an explicit Move to Plan CTA until the user moves the ticket.
   const explainReady = workspace.getByRole('region', { name: 'Explain ready' })
   await explainReady.waitFor()
-  const explainText = await explainReady.innerText()
-  assert.ok(explainText.includes('Linked OIDC auth service'), `Expected completed Explain summary, got: ${explainText}`)
-  assert.ok(explainText.includes('Should PKCE state persist across tabs?'), `Expected completed Explain question, got: ${explainText}`)
+  assert.ok((await workspace.getByTestId('chat-stream-scroll').innerText()).includes('Linked OIDC auth service'), 'Expected the Explain summary in the chat')
+  await workspace.getByLabel('Should PKCE state persist across tabs?').waitFor()
   assert.equal(await workspace.getByRole('button', { name: 'Confirm AC' }).count(), 0, 'No-AC ticket must not pause on Confirm AC')
   assert.equal(await workspace.getByText('Needs your input').count(), 0, 'No-AC ticket must not show Needs your input')
 
@@ -254,52 +253,40 @@ try {
   await explainedCard.waitFor({ state: 'detached' })
   await page.locator('[data-column]:not([data-column="explain"]) [data-card]').filter({ hasText: 'PROJ-30' }).first().waitFor({ state: 'visible' })
 
-  // 6. Clicking a configured board card opens the 4-zone workspace defaulting Center-Right to Changes (NOT Terminal!),
-  // with strictly ticket-scoped Right Sidebar Terminal (launching lock-free shell by default, expandable via ⤢, opt-in Open in CLI).
+  // 6. A ticket in Plan opens on the Plan tab; New shell in the Terminal tab launches a lock-free shell for this ticket only.
   await openCardWorkspace('PROJ-30', { cardSelector: '[data-column]:not([data-column="explain"]) [data-card]' })
   assert.equal(await page.getByRole('dialog', { name: /Open terminal/i }).count(), 0, 'Opening workspace must not open TerminalLaunchDialog')
-  await workspace.getByRole('region', { name: 'Workspace changes' }).waitFor()
+  assert.equal(await workspaceTab('Plan').getAttribute('aria-selected'), 'true')
+  await workspace.getByRole('region', { name: 'Running step' }).getByRole('button', { name: 'Stop' }).waitFor()
   assert.equal(await workspace.getByRole('tab', { name: 'Activity' }).count(), 0, 'No Activity tab inside ticket workspace')
   assert.equal(await workspace.getByRole('tab', { name: 'Logs' }).count(), 0, 'No Logs tab inside ticket workspace')
   assert.equal(await workspace.getByRole('region', { name: 'Agent terminals' }).count(), 0, 'No global AgentDock inside ticket workspace')
 
-  // Clicking Right Sidebar Terminal promotes the full-size PowerShell workspace shell directly into Center-Right.
-  const sidebar = workspace.getByTestId('workspace-right-sidebar')
-  const terminalAccordion = sidebar.getByRole('button', { name: /^Terminal/ })
-  assert.equal(await terminalAccordion.getAttribute('aria-expanded'), 'false', 'Terminal accordion starts collapsed by default')
-  await terminalAccordion.click()
-  const promotedTerminal = workspace.getByTestId('promoted-workspace-terminal')
-  await promotedTerminal.waitFor()
-  const shellTab = promotedTerminal.locator('[data-terminal-tab]').first()
+  await workspaceTab(/^Terminal/).click()
+  const ticketTerminal = workspace.getByTestId('workspace-terminal')
+  await ticketTerminal.waitFor()
+  await ticketTerminal.getByRole('button', { name: 'New shell' }).click()
+  const shellTab = ticketTerminal.locator('[data-terminal-tab]').first()
   await shellTab.waitFor()
   const shellTerminalId = await shellTab.getAttribute('data-terminal-tab')
   assert.ok(shellTerminalId, 'Expected workspace shell terminal id')
   assert.match(await shellTab.innerText(), /Shell/)
-  const promotedBox = await promotedTerminal.boundingBox()
+  const terminalBox = await ticketTerminal.boundingBox()
   assert.ok(
-    promotedBox && promotedBox.width >= 350 && promotedBox.height >= 250,
-    `Expected full-size promoted workspace terminal (>=350x250), got ${JSON.stringify(promotedBox)}`,
+    terminalBox && terminalBox.width >= 350 && terminalBox.height >= 250,
+    `Expected a full-size workspace terminal (>=350x250), got ${JSON.stringify(terminalBox)}`,
   )
 
-  // Clicking ⤡ collapses the shell into the sidebar accordion, and ⤢ promotes it back to Center-Right cleanly.
-  await promotedTerminal.getByRole('button', { name: 'Collapse terminal to sidebar' }).click()
+  // Reading another tab keeps the same shell.
+  await workspaceTab(/^Changes/).click()
   await workspace.getByRole('region', { name: 'Workspace changes' }).waitFor()
-  const sidebarTerminal = workspace.getByTestId('sidebar-workspace-terminal')
-  await sidebarTerminal.waitFor()
-  await sidebarTerminal.locator(`[data-terminal-tab="${shellTerminalId}"]`).waitFor()
-  await sidebar.getByRole('button', { name: 'Expand terminal to main pane' }).click()
-  await promotedTerminal.waitFor()
-  await promotedTerminal.locator(`[data-terminal-tab="${shellTerminalId}"]`).waitFor()
-  await promotedTerminal.getByRole('button', { name: 'Collapse terminal to sidebar' }).click()
-  await workspace.getByRole('region', { name: 'Workspace changes' }).waitFor()
+  await workspaceTab(/^Terminal/).click()
+  await ticketTerminal.locator(`[data-terminal-tab="${shellTerminalId}"]`).waitFor()
 
   // Opt-in Open in CLI launches an interactive agent CLI (kind: "agent") without TerminalLaunchDialog.
-  await sidebar.getByRole('button', { name: 'Open in CLI' }).click()
+  await ticketTerminal.getByRole('button', { name: 'Open in CLI' }).click()
   assert.equal(await page.getByRole('dialog', { name: /Open terminal/i }).count(), 0, 'Open in CLI must not open TerminalLaunchDialog')
-  await promotedTerminal.waitFor()
-  await promotedTerminal.getByRole('tab', { name: /PROJ-30 · (Claude Code|Codex)/ }).first().waitFor()
-  await promotedTerminal.getByRole('button', { name: 'Collapse terminal to sidebar' }).click()
-  await workspace.getByRole('region', { name: 'Workspace changes' }).waitFor()
+  await ticketTerminal.getByRole('tab', { name: /PROJ-30 · (Claude Code|Codex)/ }).first().waitFor()
 
   // 7. Model & effort selection lives in the workspace composer ModelEffortPopover and persists across reloads.
   const modelTrigger = workspace.getByRole('button', { name: /^Model / })
@@ -327,7 +314,7 @@ try {
     throw new Error(`Expected forward-drag guard alert after drag (${JSON.stringify(guardDrag)}), alerts=${JSON.stringify(alerts)}: ${err.message}`)
   }
 
-  // 9. Second backlog ticket opens compact Worktree / Local branch picker pre-filled with saved project defaults.
+  // 9. A second Backlog ticket opens the same dialog pre-filled with saved project defaults.
   await openCardWorkspace('PROJ-1')
   await workspace.getByRole('button', { name: 'Start ticket', exact: true }).click()
   const proj1StartDialog = page.getByRole('dialog', { name: /Start PROJ-1/ })
@@ -339,7 +326,7 @@ try {
   await workspace.getByRole('button', { name: 'Back to board' }).click()
   await workspace.waitFor({ state: 'detached' })
   await page.locator('[data-column="explain"] [data-card]').filter({ hasText: 'PROJ-1' }).waitFor()
-  assert.equal(await page.getByRole('dialog', { name: /Set up PROJ-1/ }).count(), 0)
+  assert.equal(await page.getByRole('dialog', { name: /Start PROJ-1/ }).count(), 0)
 
   assert.deepEqual(errors, [], `Unexpected page errors: ${errors.join('; ')}`)
 } finally {

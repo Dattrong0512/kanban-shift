@@ -57,19 +57,21 @@ export function FindingsList({ ticketId, review, busy, onMark }: Props) {
       })
   }
 
-  const resolvedCount = review.findings.filter((f) => review.resolved.includes(f.id)).length
+  // An open question has its own answer form; listing it here too would show it twice.
+  const findings = review.answers ? review.findings : review.findings.filter((f) => f.severity !== 'question')
+  const resolvedCount = findings.filter((f) => review.resolved.includes(f.id)).length
 
-  if (review.findings.length === 0) {
+  if (findings.length === 0) {
     return null
   }
 
   return (
     <div className="mt-2">
       <p className="text-meta text-muted-foreground">
-        {review.findings.length} {review.findings.length === 1 ? 'finding' : 'findings'} · {resolvedCount} marked resolved (tracking only)
+        {findings.length} {findings.length === 1 ? 'finding' : 'findings'} · {resolvedCount} marked resolved (tracking only)
       </p>
       <ul className="mt-1.5 flex flex-col gap-2">
-        {review.findings.map((f) => {
+        {findings.map((f) => {
           const s = SEVERITY[f.severity] ?? SEVERITY.nit
           const resolved = review.resolved.includes(f.id)
           return (

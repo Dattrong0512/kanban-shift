@@ -464,6 +464,7 @@ export function ChatStream({
   const contentRef = useRef<HTMLDivElement>(null)
   const stuckToBottomRef = useRef(true)
   const lastScrollTopRef = useRef(0)
+  const lastSizeRef = useRef({ scrollHeight: 0, clientHeight: 0 })
   const accordionAnchorUntilRef = useRef(0)
   const prevComposerHeightRef = useRef<number | null>(null)
   const [jumpState, setJumpState] = useState<{ ticketId: string; visible: boolean }>({
@@ -541,6 +542,15 @@ export function ChatStream({
     const deltaUp = lastScrollTopRef.current - currentScrollTop
     lastScrollTopRef.current = currentScrollTop
     const distanceFromBottom = el.scrollHeight - currentScrollTop - el.clientHeight
+    const lastSize = lastSizeRef.current
+    lastSizeRef.current = { scrollHeight: el.scrollHeight, clientHeight: el.clientHeight }
+
+    // Shorter content or a taller pane moves the scroll position up on its own; only the user releases the lock.
+    if (stuckToBottomRef.current && (el.scrollHeight < lastSize.scrollHeight || el.clientHeight > lastSize.clientHeight)) {
+      el.scrollTop = el.scrollHeight
+      lastScrollTopRef.current = el.scrollTop
+      return
+    }
 
     if (deltaUp > UPWARD_SCROLL_RELEASE_PX || (deltaUp > 0 && distanceFromBottom > BOTTOM_LOCK_THRESHOLD_PX)) {
       stuckToBottomRef.current = false
@@ -781,7 +791,7 @@ export function ChatStream({
           {/* Virtualized older timeline rows */}
           {virtualizedEntries.length > 0 && (
             <div
-              className="relative w-full"
+              className="relative -mb-4 w-full"
               style={{ height: `${virtualizer.getTotalSize()}px` }}
             >
               {virtualizer.getVirtualItems().map((virtualRow) => {

@@ -272,6 +272,80 @@ public sealed class LiveProviderTest(ITestOutputHelper output)
         Assert.True(policyDenied.Count > 0 || cliDenied, "Expected either KanbanShift policyDenied or direct CLI tool denial.");
     }
 
+    /// <summary>D8 with the real CLIs: the summary reaches Codex, and Claude resumes its own conversation with what it missed.</summary>
+    [Fact]
+    public async Task Live_chat_switches_from_claude_to_codex_and_back()
+    {
+        if (!IsEnabled("switch"))
+        {
+            Assert.Skip("Opt in with KANBANSHIFT_LIVE=switch or all outside CI.");
+        }
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(6));
+        using var repo = await GitTestRepo.CreateAsync(withRemote: false);
+        var fake = await FakeAtlassianMcp.StartAsync();
+        var f = await HostFixture.StartAsync(s =>
+        {
+            s.AddSingleton(new KanbanShift.Modules.IssueTracking.JiraOptions
+            {
+                Endpoint = fake.Endpoint,
+                CallTimeout = TimeSpan.FromSeconds(20),
+            });
+            s.AddSingleton(new ProviderOptions { CodexHomeOverride = RequireCodexHome() });
+        });
+        var (cookie, csrf) = await f.LoginAsync();
+        await using var ctx = new Ctx(f, fake, cookie, csrf);
+        var project = await ctx.JsonAsync(HttpMethod.Post, "/api/projects", new { path = repo.Path }, HttpStatusCode.Created);
+        await ctx.ConnectAsync();
+        ctx.Fake.AddIssue("LIVE-1", "Pick a banner color", "Only talk about it. Do not change files.");
+        var imported = await ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{project.GetProperty("id").GetString()}/tickets/import", new
+        {
+            issueKeys = new[] { "LIVE-1" },
+        });
+        var ticketId = imported[0].GetProperty("ticketId").GetString()!;
+        await ctx.JsonAsync(HttpMethod.Post, "/api/providers/claudeCode/refresh");
+        await ctx.JsonAsync(HttpMethod.Post, "/api/providers/codex/refresh");
+
+        var claude = await AskAsync("claudeCode", "The banner color is teal. Reply with OK only.");
+        var codex = await AskAsync("codex", "Which banner color did I choose earlier? Reply with the color only.");
+        Assert.Contains("teal", codex.Reply, StringComparison.OrdinalIgnoreCase);
+        await AskAsync("codex", "The font is Georgia. Reply with OK only.");
+        var back = await AskAsync("claudeCode", "Which banner color and which font did I choose? Reply with both only.");
+        Assert.Contains("teal", back.Reply, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Georgia", back.Reply, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(claude.CliSession, back.CliSession);
+
+        async Task<(string Reply, string CliSession)> AskAsync(string provider, string text)
+        {
+            var started = await ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{ticketId}/sessions", new
+            {
+                provider,
+                mode = "ask",
+                text,
+                continueConversation = true,
+                includeSummary = true,
+            });
+            var url = $"/api/sessions/{started.GetProperty("id").GetString()}";
+            while (true)
+            {
+                var detail = await ctx.JsonAsync(HttpMethod.Get, url);
+                var session = detail.GetProperty("session");
+                var status = session.GetProperty("status").GetString();
+                Assert.False(status is "failed" or "interrupted", $"[{provider}] {session.GetRawText()}");
+                var reply = detail.GetProperty("messages").EnumerateArray()
+                    .LastOrDefault(m => m.GetProperty("role").GetString() == "assistant");
+                if (status == "idle" && reply.ValueKind == JsonValueKind.Object)
+                {
+                    var answer = reply.GetProperty("content").GetString()!;
+                    output.WriteLine($"[{provider}] {text} -> {answer}");
+                    return (answer, session.GetProperty("cliSessionId").GetString()!);
+                }
+
+                await Task.Delay(500, timeout.Token);
+            }
+        }
+    }
+
     [Theory]
     [InlineData("claudeCode")]
     [InlineData("codex")]
@@ -380,6 +454,12 @@ public sealed class LiveProviderTest(ITestOutputHelper output)
                 {
                     column = "plan",
                 });
+            }
+
+            if (WorkflowTests.NeedsPlanApproval(workflow))
+            {
+                await ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{ticketId}/workflow/approveImplementation");
+                continue;
             }
 
             if (substate is "blocked" or "failed" or "interrupted" or "awaitingUser")

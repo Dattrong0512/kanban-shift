@@ -1182,6 +1182,8 @@ const REVIEW_OUTCOME: Record<string, Pick<ChatStepEntry, 'outcome' | 'label'>> =
   stale: { outcome: 'neutral', label: 'Stale' },
 }
 
+const REVIEW_QUESTION: Pick<ChatStepEntry, 'outcome' | 'label'> = { outcome: 'warning', label: 'Question for you' }
+
 const TEST_OUTCOME: Record<string, Pick<ChatStepEntry, 'outcome' | 'label'>> = {
   passed: { outcome: 'success', label: 'Passed' },
   failed: { outcome: 'danger', label: 'Failed' },
@@ -1213,7 +1215,8 @@ function workflowMilestones(workflow: Workflow): ChatTimelineEntry[] {
     }
 
     const review = workflow.reviews.find((r) => r.stepRunId === step.id)
-    const outcome = (review && REVIEW_OUTCOME[review.effective]) ?? STEP_OUTCOME[step.status] ?? { outcome: 'neutral', label: step.status }
+    const asksUser = Boolean(review && review.questions.length > 0 && !review.answers)
+    const outcome = (asksUser ? REVIEW_QUESTION : review && REVIEW_OUTCOME[review.effective]) ?? STEP_OUTCOME[step.status] ?? { outcome: 'neutral', label: step.status }
     entries.push({
       kind: 'step',
       id: `step-${step.id}`,

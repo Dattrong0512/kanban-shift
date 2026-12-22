@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { ReviewResult, StepRun, Workflow } from '../workflow/workflowApi'
 import { ChatDock, type ChatDockProps } from './ChatDock'
+import { ChatStream } from './ChatStream'
 import { withWorkflowMilestones, type ChatTimelineEntry } from './chatStreamModel'
 
 const step = (over: Partial<StepRun> = {}): StepRun => ({
@@ -145,7 +146,7 @@ describe('withWorkflowMilestones', () => {
   ]
 
   it('keeps the change request and each step result in the chat, in order of time', () => {
-    const review = { id: 'rv', stepRunId: 's2', effective: 'rejected', summary: 'Missing lockout.' } as ReviewResult
+    const review = { id: 'rv', stepRunId: 's2', effective: 'rejected', summary: 'Missing lockout.', questions: [], answers: null } as unknown as ReviewResult
     const merged = withWorkflowMilestones(
       chat,
       workflow({
@@ -162,6 +163,12 @@ describe('withWorkflowMilestones', () => {
     expect(merged[4]).toMatchObject({ title: 'Plan Review', label: 'Changes requested', summary: 'Missing lockout.', tab: 'plan' })
   })
 
+  it('calls an unanswered review question a question, not a rejection', () => {
+    const review = { id: 'rv', stepRunId: 's1', effective: 'rejected', summary: '', questions: [{ id: 'F-1' }], answers: null } as unknown as ReviewResult
+    const [entry] = withWorkflowMilestones([], workflow({ reviews: [review], steps: [step({ step: 'planReview', status: 'blocked' })] }))
+    expect(entry).toMatchObject({ outcome: 'warning', label: 'Question for you' })
+  })
+
   it('reads oldest first even when runs share a timestamp', () => {
     const merged = withWorkflowMilestones(
       [],
@@ -172,5 +179,45 @@ describe('withWorkflowMilestones', () => {
 
   it('leaves the chat alone without a workflow', () => {
     expect(withWorkflowMilestones(chat, null)).toEqual(chat)
+  })
+})
+
+describe('ChatStream bottom lock', () => {
+  it('stays on the newest line when content shrinks, and lets go only when the user scrolls up', () => {
+    render(
+      <ChatStream
+        ticketId="t1"
+        ticket={null}
+        workflow={workflow()}
+        realtime={null}
+        session={null}
+        timeline={[{ kind: 'user', id: 'u1', seq: 1, text: 'Hello', status: 'complete', at: 50 }]}
+        workflowBusy={false}
+      />,
+    )
+    const scroll = screen.getByTestId('chat-stream-scroll')
+    const size = { scrollHeight: 2000, clientHeight: 500 }
+    let top = 1500
+    Object.defineProperty(scroll, 'scrollHeight', { get: () => size.scrollHeight })
+    Object.defineProperty(scroll, 'clientHeight', { get: () => size.clientHeight })
+    Object.defineProperty(scroll, 'scrollTop', {
+      get: () => top,
+      set: (value: number) => {
+        top = Math.min(value, size.scrollHeight - size.clientHeight)
+      },
+    })
+    fireEvent.scroll(scroll)
+
+    // The live step disappears: the browser moves the position up by itself.
+    size.scrollHeight = 1800
+    top = 1200
+    fireEvent.scroll(scroll)
+    expect(top).toBe(1300)
+    expect(screen.queryByRole('button', { name: /Jump to bottom/ })).not.toBeInTheDocument()
+
+    top = 1100
+    fireEvent.scroll(scroll)
+    expect(top).toBe(1100)
+    expect(screen.getByRole('button', { name: /Jump to bottom/ })).toBeInTheDocument()
   })
 })
