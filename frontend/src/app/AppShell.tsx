@@ -1,6 +1,7 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity,
+  ArrowUpCircle,
   Blocks,
   BookOpen,
   Bot,
@@ -44,6 +45,7 @@ import { useJiraConnection } from '../features/jira/useJiraConnection'
 import type { ResumeConversationRequest } from '../features/memory/ConversationsTab'
 import { SetupNotice } from '../features/onboarding/SetupNotice'
 import type { SettingsSection } from '../features/settings/SettingsView'
+import { triggerUpdateAndRestart, useSyncAppUpdate } from '../features/system/useAppUpdate'
 import {
   getTicketsSnapshot,
   refreshTickets,
@@ -215,6 +217,16 @@ const ShellCommandPalette = memo(function ShellCommandPalette({
       label: 'Show changes',
       icon: GitCompare,
       run: onShowChanges,
+    })
+
+    list.push({
+      id: 'system-update',
+      label: 'Check for updates & restart',
+      hint: 'System',
+      icon: ArrowUpCircle,
+      run: () => {
+        void triggerUpdateAndRestart()
+      },
     })
 
     if (selectedTicketId) {
@@ -474,6 +486,7 @@ export function AppShell({
   useSyncWorkflowCards(projectId, realtime, workflowRefreshKey)
   useSyncAgentSummaries(projectId, realtime)
   useSyncProjectTerminals(projectId, realtime)
+  useSyncAppUpdate(realtime)
 
   const jira = useJiraConnection(realtime)
   const jiraConnected = jira.connection?.status === 'connected' && Boolean(jira.connection.cloudId)
