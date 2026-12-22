@@ -2131,6 +2131,9 @@ public sealed partial class TerminalsTests
         });
         var terminalId = started.GetProperty("terminalId").GetString()!;
 
+        // Wait for the PowerShell startup command (UTF-8 encoding + chcp 65001) to finish and print the prompt before typing.
+        await WaitScrollbackContainsAsync(env, terminalId, "PS ");
+
         // Split the Vietnamese literal so ConPTY input echo cannot satisfy the assertion before PowerShell executes it.
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{terminalId}/input", new
         {
@@ -2161,6 +2164,14 @@ public sealed partial class TerminalsTests
             bytes => ring.Append(bytes.Span),
             ct: TestContext.Current.CancellationToken);
 
+        // Wait until Windows PowerShell 5.1 has finished executing its UTF-8 startup command and printed its prompt,
+        // so stdin bytes are never consumed under the pre-UTF-8 OEM input codepage on busy CI runners.
+        await WaitConditionAsync(() =>
+        {
+            var banner = ring.ReadSince(0).Text;
+            return banner.Contains("PS ", StringComparison.Ordinal) && banner.Contains('>', StringComparison.Ordinal);
+        }, "Windows PowerShell 5.1 prompt ready in ConPTY");
+
         await proc.WriteInputAsync(
             $"Write-Output ('PS51_OK:' + '{VietnameseSamples.TerminalVietnamesePart1}' + '{VietnameseSamples.TerminalVietnamesePart2}'); Write-Output ('PS51_CP=' + [Console]::OutputEncoding.CodePage)\r",
             TestContext.Current.CancellationToken);
@@ -2170,7 +2181,7 @@ public sealed partial class TerminalsTests
             var output = ring.ReadSince(0).Text;
             return output.Contains($"PS51_OK:{VietnameseSamples.TerminalVietnameseFull}", StringComparison.Ordinal)
                    && output.Contains("PS51_CP=65001", StringComparison.Ordinal);
-        }, "Windows PowerShell 5.1 UTF-8 Vietnamese output in ConPTY");
+        }, () => $"Windows PowerShell 5.1 UTF-8 Vietnamese output in ConPTY. Last output: {ring.ReadSince(0).Text}");
 
         var ps51Output = ring.ReadSince(0).Text;
         Assert.DoesNotContain('\uFFFD', ps51Output);
@@ -2195,7 +2206,10 @@ public sealed partial class TerminalsTests
         throw new TimeoutException($"Terminal {terminalId} scrollback never contained '{expected}'. Last: {last.GetRawText()}");
     }
 
-    private static async Task WaitConditionAsync(Func<bool> predicate, string what)
+    private static Task WaitConditionAsync(Func<bool> predicate, string what) =>
+        WaitConditionAsync(predicate, () => what);
+
+    private static async Task WaitConditionAsync(Func<bool> predicate, Func<string> describe)
     {
         var deadline = DateTime.UtcNow + WaitLimit;
         while (DateTime.UtcNow < deadline)
@@ -2208,7 +2222,7 @@ public sealed partial class TerminalsTests
             await Task.Delay(50);
         }
 
-        throw new TimeoutException($"Timed out waiting for: {what}.");
+        throw new TimeoutException($"Timed out waiting for: {describe()}.");
     }
 
     private static async Task WaitConditionAsync(Func<Task<bool>> predicate, string what)
