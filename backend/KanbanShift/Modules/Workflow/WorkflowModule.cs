@@ -134,8 +134,37 @@ public sealed class WorkflowModule : IAppModule
             Run(() => engine.UnstageDeliveryAsync(ticketId, body.Paths ?? [], ct)));
         g.MapPost("/git/commit-message", (string ticketId, WorkflowEngine engine, CancellationToken ct) =>
             Run(() => engine.GenerateDeliveryCommitMessageAsync(ticketId, ct)));
-        g.MapPost("/git/merge", (string ticketId, WorkflowEngine engine, CancellationToken ct) =>
-            Run(() => engine.MergeDeliveryAsync(ticketId, ct)));
+        g.MapGet("/git/merge/preview", (string ticketId, WorkflowEngine engine, CancellationToken ct) =>
+            Run(() => engine.PreviewMergeDeliveryAsync(ticketId, ct)));
+        g.MapPost("/git/merge", async (string ticketId, HttpRequest request, WorkflowEngine engine, CancellationToken ct) =>
+        {
+            var body = await ReadOptionalJsonAsync<MergeTicketRequest>(request, ct).ConfigureAwait(false);
+            return await Run(() => engine.MergeDeliveryAsync(
+                ticketId,
+                body?.CleanupAfterMerge ?? false,
+                body?.DeleteBranch ?? true,
+                ct)).ConfigureAwait(false);
+        });
+        g.MapPost("/git/cleanup", async (string ticketId, HttpRequest request, WorkflowEngine engine, CancellationToken ct) =>
+        {
+            var body = await ReadOptionalJsonAsync<CleanupTicketWorkspaceRequest>(request, ct).ConfigureAwait(false);
+            return await Run(() => engine.CleanupTicketWorkspaceAsync(ticketId, body?.DeleteBranch ?? true, ct)).ConfigureAwait(false);
+        });
+        g.MapPost("/git/sync", async (string ticketId, HttpRequest request, WorkflowEngine engine, CancellationToken ct) =>
+        {
+            var body = await ReadOptionalJsonAsync<DeliverySyncRequest>(request, ct).ConfigureAwait(false);
+            var fetchFirst = (body?.FetchFirst ?? false) || (body?.Fetch ?? false);
+            return await Run(() => engine.SyncDeliveryAsync(
+                ticketId,
+                body?.BaseBranch,
+                body?.Strategy,
+                fetchFirst,
+                ct)).ConfigureAwait(false);
+        });
+        g.MapGet("/git/commits", (string ticketId, int? limit, string? @base, WorkflowEngine engine, CancellationToken ct) =>
+            Run(() => engine.ListDeliveryCommitsAsync(ticketId, limit ?? 15, @base, ct)));
+        g.MapPost("/git/revert", (string ticketId, DeliveryRevertRequest body, WorkflowEngine engine, CancellationToken ct) =>
+            Run(() => engine.RevertDeliveryAsync(ticketId, body.Sha ?? "", ct)));
         g.MapGet("/git/publish/preview", (string ticketId, WorkflowEngine engine, CancellationToken ct) =>
             Run(() => engine.WorkspacePublishAsync(ticketId, ct)));
         g.MapGet("/git/changes", (string ticketId, string? mode, string? @base, bool? includeContent, bool? force, HttpRequest request,
@@ -160,6 +189,17 @@ public sealed class WorkflowModule : IAppModule
             var body = request.HasJsonContentType() ? await request.ReadFromJsonAsync<WorkflowActionRequest>(ct).ConfigureAwait(false) : null;
             return await Run(() => engine.CommandAsync(ticketId, action, body?.Text, body?.Column, ct)).ConfigureAwait(false);
         });
+    }
+
+    private static async Task<T?> ReadOptionalJsonAsync<T>(HttpRequest request, CancellationToken ct)
+        where T : class
+    {
+        if (!request.HasJsonContentType() || request.ContentLength == 0)
+        {
+            return null;
+        }
+
+        return await request.ReadFromJsonAsync<T>(ct).ConfigureAwait(false);
     }
 
     private static List<string>? ReadQueryPaths(HttpRequest request)
@@ -198,10 +238,10 @@ public sealed class WorkflowModule : IAppModule
     {
         var status = ex.Code switch
         {
-            "not_found" => StatusCodes.Status404NotFound,
+            "not_found" or "unknown_ref" => StatusCodes.Status404NotFound,
             "invalid" or "invalid_ac" or "invalid_message" or "invalid_answer" or "unknown_action" or "message_required" or "message_too_long"
                 or "nothing_selected" or "nothing_staged" or "nothing_to_summarize" or "invalid_path" or "invalid_ref" or "invalid_branch"
-                or "workspace_invalid_branch" or "workspace_invalid_ref" or "workspace_invalid_issue_key"
+                or "invalid_strategy" or "workspace_invalid_branch" or "workspace_invalid_ref" or "workspace_invalid_issue_key"
                 or "forbidden_command" or "nested_repository" => StatusCodes.Status400BadRequest,
             _ => StatusCodes.Status409Conflict,
         };
