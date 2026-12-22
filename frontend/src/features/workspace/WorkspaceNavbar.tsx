@@ -33,6 +33,7 @@ import { isTerminalActive, type TerminalDescriptor } from '../agents/terminalApi
 import { useTicketTerminal } from '../agents/useProjectTerminals'
 import { useWorkflowCard } from '../board/useWorkflowCards'
 import type { TicketDiffStats } from '../git/gitApi'
+import { UpdateButton } from '../system/UpdateButton'
 import { useTicket } from '../tickets/useTickets'
 import { ticketStatusMeta } from '../workflow/WorkflowBadge'
 import {
@@ -684,8 +685,9 @@ export const WorkspaceNavbar = memo(function WorkspaceNavbar({
 
         <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-border" />
 
-        {/* Cluster 3: Light/Dark Theme toggle + ⋯ ticket overflow menu */}
+        {/* Cluster 3: Update button + Light/Dark Theme toggle + ⋯ ticket overflow menu */}
         <div className="inline-flex items-center gap-0.5">
+          <UpdateButton variant="navbar" />
           {onThemeChange && (
             <button
               type="button"
