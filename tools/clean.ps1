@@ -1,5 +1,6 @@
 # Removes ignored/untracked build, test, and release artifacts inside this repository.
 # Never deletes any git-tracked file (`git ls-files -- <path>` must be empty before removal).
+# Leaves other checkouts inside this repository (git worktrees) alone.
 # Usage:
 #   .\tools\clean.ps1                 # removes .artifacts/, bin/, obj/, legacy output dirs, stale FakeAgents dirs
 #   .\tools\clean.ps1 -NodeModules    # also removes node_modules/ directories
@@ -188,6 +189,12 @@ while ($queue.Count -gt 0)
 
         $name = $child.Name
         if ($name -eq '.git' -or $name -eq '.artifacts')
+        {
+            continue
+        }
+
+        # Another checkout, such as a worktree under .claude/worktrees: its tracked files are unknown to this one.
+        if (Test-Path -LiteralPath (Join-Path $child.FullName '.git'))
         {
             continue
         }
