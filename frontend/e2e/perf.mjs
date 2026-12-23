@@ -1361,7 +1361,7 @@ async function main() {
         payload: updatedSummary,
       },
     ])
-    await page.getByText('Perf probe live update for ticket 42').waitFor()
+    await page.getByLabel('Context 72%', { exact: true }).waitFor()
     await sleep(200)
     const summaryMetrics = await page.evaluate(() => ({
       commits: window.__PERF_METRICS__.commits,
