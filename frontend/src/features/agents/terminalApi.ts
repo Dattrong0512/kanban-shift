@@ -370,30 +370,12 @@ export async function listProjectTerminals(projectId: string, includeEnded = tru
   return Array.isArray(list) ? list.map(normalizeTerminalDescriptor) : []
 }
 
-export async function listTicketTerminals(ticketId: string, includeEnded = true): Promise<TerminalDescriptor[]> {
-  const list = await api<TerminalDescriptor[]>(
-    `/api/tickets/${encodeURIComponent(ticketId)}/terminals?includeEnded=${includeEnded ? 'true' : 'false'}`,
-  )
-  return Array.isArray(list) ? list.map(normalizeTerminalDescriptor) : []
-}
-
 export async function startTerminal(ticketId: string, body: StartTerminalRequest): Promise<TerminalDescriptor> {
   const descriptor = await api<TerminalDescriptor>(`/api/tickets/${encodeURIComponent(ticketId)}/terminals`, {
     method: 'POST',
     body,
   })
   return normalizeTerminalDescriptor(descriptor)
-}
-
-export function startWorkspaceShell(
-  ticketId: string,
-  size?: { cols?: number; rows?: number },
-): Promise<TerminalDescriptor> {
-  return startTerminal(ticketId, {
-    kind: 'shell',
-    ...(size?.cols ? { cols: size.cols } : {}),
-    ...(size?.rows ? { rows: size.rows } : {}),
-  })
 }
 
 export const DEFAULT_TERMINAL_TAIL_BYTES = 512 * 1024

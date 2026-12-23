@@ -1,16 +1,10 @@
-import { useCallback, useEffect, useMemo } from 'react'
+import { useCallback, useEffect } from 'react'
 import { apiErrorMessage } from '../../lib/api'
 import { listTickets, type TicketCard } from '../jira/jiraApi'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
 import { createProjectStoreRegistry, preserveArrayItems, shallowEqual, useStore, type Store } from '../../lib/store'
 
 export const TICKET_EVENTS = ['TicketImported', 'TicketVersionCreated', 'TicketUpdated', 'TicketRemoved'] as const
-
-export interface TicketsState {
-  tickets: TicketCard[]
-  error: string | null
-  refresh: () => void
-}
 
 export interface TicketsStoreState {
   tickets: TicketCard[]
@@ -153,23 +147,4 @@ export function useImportedTicketKeys(projectId: string | null): ReadonlySet<str
   }, [])
 
   return useStore(store, select, shallowEqual)
-}
-
-/** Board cards of a project, reloaded whenever a ticket of that project changes. */
-export function useTickets(projectId: string | null, rt: Realtime | null): TicketsState {
-  useSyncTickets(projectId, rt)
-  const tickets = useTicketsList(projectId)
-  const error = useTicketsError(projectId)
-  const refresh = useCallback(() => {
-    refreshTickets(projectId)
-  }, [projectId])
-
-  return useMemo(
-    () => ({
-      tickets,
-      error,
-      refresh,
-    }),
-    [tickets, error, refresh],
-  )
 }

@@ -57,7 +57,27 @@ internal static class GitRunner
     };
 
     private static readonly Lazy<string?> GitPath = new(() => CommandProbe.Find("git"));
+
+    /// <summary>
+    /// The program behind the wrapper, for questions only: it puts the user's own <c>bin</c> folder before Git's tools,
+    /// so commands that run hooks or an SSH client keep the wrapper.
+    /// </summary>
+    private static readonly Lazy<string?> ReadOnlyGitPath = new(() => WithoutWrapper(GitPath.Value));
     private static readonly AsyncLocal<Action<string, IReadOnlyList<string>>?> SpawnObserver = new();
+
+    /// <summary>Git for Windows puts <c>cmd\git.exe</c> on PATH, which only starts the real program: two processes per call.</summary>
+    internal static string? WithoutWrapper(string? found)
+    {
+        var folder = Path.GetDirectoryName(found);
+
+        if (folder is null || !Path.GetFileName(folder).Equals("cmd", StringComparison.OrdinalIgnoreCase))
+        {
+            return found;
+        }
+
+        var real = Path.Combine(Path.GetDirectoryName(folder)!, "mingw64", "bin", "git.exe");
+        return File.Exists(real) ? real : found;
+    }
 
     internal static IDisposable TrackSpawns(Action<string, IReadOnlyList<string>> observer)
     {
@@ -88,7 +108,8 @@ internal static class GitRunner
     {
         ct.ThrowIfCancellationRequested();
 
-        var git = GitPath.Value ?? throw new GitOperationException("git_missing", "Git is not installed or not on PATH.");
+        var git = (readOnly ? ReadOnlyGitPath : GitPath).Value
+            ?? throw new GitOperationException("git_missing", "Git is not installed or not on PATH.");
         var argList = args as IReadOnlyList<string> ?? [.. args];
 
         var psi = new ProcessStartInfo(git)
@@ -234,7 +255,7 @@ internal static class GitRunner
             return results;
         }
 
-        var git = GitPath.Value ?? throw new GitOperationException("git_missing", "Git is not installed or not on PATH.");
+        var git = ReadOnlyGitPath.Value ?? throw new GitOperationException("git_missing", "Git is not installed or not on PATH.");
         string[] observerArgs = ["cat-file", "--batch"];
         string[] processArgs =
         [

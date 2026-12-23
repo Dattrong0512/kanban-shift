@@ -3,7 +3,6 @@ import {
   appendBoundedStream,
   appendBoundedStructuredStream,
   extractVisibleStreamText,
-  formatReadableExplainStream,
   formatReadableStepStream,
 } from './explainFormat'
 
@@ -21,7 +20,7 @@ describe('explainFormat', () => {
   })
 
   it('extracts readable summary and questions from completed Explain JSON', () => {
-    const parsed = formatReadableExplainStream(
+    const parsed = formatReadableStepStream(
       JSON.stringify({
         summary: 'Add **ticket-first** Explain streaming.',
         acceptanceCriteria: [],
@@ -36,7 +35,7 @@ describe('explainFormat', () => {
 
   it('extracts partial summary and questions while fenced or whitespace-prefixed JSON streams', () => {
     const partial = '   ```json\n  {"summary":"Line one\\nLine two","acceptanceCriteria":[],"questions":["First question"'
-    const parsed = formatReadableExplainStream(partial)
+    const parsed = formatReadableStepStream(partial)
 
     expect(parsed.summary).toBe('Line one\nLine two')
     expect(parsed.questions).toEqual(['First question'])
@@ -44,9 +43,9 @@ describe('explainFormat', () => {
   })
 
   it('hides bare, clipped, or fenced JSON fragments instead of flashing raw JSON', () => {
-    expect(formatReadableExplainStream('{"summ')).toEqual({ summary: null, questions: [], rawFallback: null })
-    expect(formatReadableExplainStream('```json\n{"thought":"hidden"')).toEqual({ summary: null, questions: [], rawFallback: null })
-    expect(formatReadableExplainStream('"acceptanceCriteria":["x"]}')).toEqual({ summary: null, questions: [], rawFallback: null })
+    expect(formatReadableStepStream('{"summ')).toEqual({ summary: null, questions: [], rawFallback: null })
+    expect(formatReadableStepStream('```json\n{"thought":"hidden"')).toEqual({ summary: null, questions: [], rawFallback: null })
+    expect(formatReadableStepStream('"acceptanceCriteria":["x"]}')).toEqual({ summary: null, questions: [], rawFallback: null })
     expect(formatReadableStepStream('```json\n{"verdict":"approved","findings":[{"id":"F-1"}]}\n```', 'codeReview')).toEqual({
       summary: null,
       questions: [],

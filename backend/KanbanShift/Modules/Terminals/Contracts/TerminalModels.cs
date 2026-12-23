@@ -177,10 +177,6 @@ public interface ITerminalsModule
 
     IReadOnlyList<TerminalDescriptor> ListForTicket(string ticketId, bool includeEnded = true);
 
-    TerminalDescriptor? GetTerminal(string terminalId);
-
-    TerminalSnapshotDto? GetSnapshot(string terminalId, long? afterOffset = null, int? tailBytes = null);
-
     Task SendInputAsync(string terminalId, string data, CancellationToken ct = default);
 
     Task ResizeAsync(string terminalId, int cols, int rows, CancellationToken ct = default);

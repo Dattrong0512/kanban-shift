@@ -5,7 +5,7 @@ import { DiffView, parsePatch } from './DiffView'
 import { MergeBranchDialog } from './MergeBranchDialog'
 import { buildUntrackedTree } from './untrackedTree'
 import { statusSignature, useGitStatus, type GitStatusState } from './useGitStatus'
-import { changedPaths, expandCommitPaths, type WorkingTreeStatus } from './gitApi'
+import { changedPaths, type WorkingTreeStatus } from './gitApi'
 import { Realtime, type EventEnvelope } from '../../lib/realtime'
 
 const status: WorkingTreeStatus = {
@@ -111,21 +111,6 @@ describe('buildUntrackedTree', () => {
       expect(tree[0].children.map((c) => c.name)).toEqual(['config.json', 'README.md', 'SKILL.md'])
     }
     expect(tree[1]).toMatchObject({ kind: 'file', name: 'new.txt', path: 'new.txt' })
-  })
-})
-
-describe('expandCommitPaths', () => {
-  it('includes originalPath for selected staged renames but not unselected renames or copies', () => {
-    const renamed: WorkingTreeStatus = {
-      ...status,
-      files: [
-        { path: 'src/new.ts', originalPath: 'src/old.ts', indexStatus: 'R', worktreeStatus: '.', kind: 'staged' },
-        { path: 'src/other-new.ts', originalPath: 'src/other-old.ts', indexStatus: 'R', worktreeStatus: '.', kind: 'staged' },
-        { path: 'src/copy.ts', originalPath: 'src/base.ts', indexStatus: 'C', worktreeStatus: '.', kind: 'staged' },
-      ],
-    }
-
-    expect(expandCommitPaths(renamed, ['src/new.ts', 'src/copy.ts'])).toEqual(['src/new.ts', 'src/copy.ts', 'src/old.ts'])
   })
 })
 

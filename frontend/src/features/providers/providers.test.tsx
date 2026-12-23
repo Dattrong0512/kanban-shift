@@ -261,7 +261,7 @@ describe('ProvidersSettings', () => {
       }),
     )
 
-    render(<ProvidersSettings projectId="proj-1" projectName="DemoRepo" />)
+    render(<ProvidersSettings />)
 
     const geminiCard = await screen.findByRole('article', { name: 'Gemini CLI' })
     expect(within(geminiCard).getByText('Ready: Ask, Write & workflow (ACP)')).toBeInTheDocument()
@@ -317,7 +317,7 @@ describe('ProvidersSettings', () => {
       }),
     )
 
-    render(<ProvidersSettings compact projectId="proj-1" projectName="DemoRepo" />)
+    render(<ProvidersSettings compact />)
 
     const claudeCard = await screen.findByRole('region', { name: 'Claude Code' })
     expect(screen.queryByRole('heading', { name: 'Settings' })).not.toBeInTheDocument()

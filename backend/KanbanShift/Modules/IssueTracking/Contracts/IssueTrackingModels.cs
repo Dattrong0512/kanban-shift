@@ -88,11 +88,7 @@ public interface IIssueTracker
 {
     Task<JiraConnectionDto> GetConnectionAsync(CancellationToken ct = default);
 
-    Task<ProjectJiraSettingsDto> GetProjectSettingsAsync(string projectId, CancellationToken ct = default);
-
     Task<JiraSearchPage> SearchAsync(string jql, string? nextPageToken, int maxResults, CancellationToken ct = default);
-
-    Task<IReadOnlyList<JiraProjectDto>> ListVisibleProjectsAsync(CancellationToken ct = default);
 
     /// <summary>One issue in the <c>evidence</c> view (description as markdown, customFields name → {id, value}).</summary>
     Task<JsonElement> GetIssueAsync(string issueKey, CancellationToken ct = default);
@@ -103,11 +99,6 @@ public interface IIssueTracker
     /// <summary>Re-parses a stored raw Jira issue snapshot offline (used to auto-heal tickets whose stored title fell back to issueKey).</summary>
     Task<JiraIssueContent?> ParseSnapshotAsync(string projectId, string issueKey, string payloadJson, CancellationToken ct = default) =>
         Task.FromResult<JiraIssueContent?>(null);
-
-    /// <summary>Custom fields of a sample issue, for choosing the AC field.</summary>
-    Task<IReadOnlyList<JiraFieldDto>> ListIssueFieldsAsync(string issueKey, CancellationToken ct = default);
-
-    Task<JsonElement> ListCommentsAsync(string issueKey, int startAt, int maxResults, CancellationToken ct = default);
 
     Task<JiraCommentPage> GetCommentsAsync(string issueKey, int startAt, int maxResults, CancellationToken ct = default);
 
@@ -122,8 +113,6 @@ public interface IIssueTracker
 public sealed record JiraCacheScope(string ConnectionId, string CloudId, long Generation, string? SiteUrl = null);
 
 public sealed record JiraToolResult(bool IsError, string Text);
-
-public sealed record JiraFieldDto(string Id, string Name, bool HasValue);
 
 /// <summary>
 /// An issue reduced to what KanbanShift imports: requirement text (summary, description, AC) and board metadata.

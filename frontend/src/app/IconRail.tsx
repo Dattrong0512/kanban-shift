@@ -1,7 +1,6 @@
 import { memo } from 'react'
 import { BarChart3, Brain, KanbanSquare, Settings, Ticket, type LucideIcon } from 'lucide-react'
 import { useAttentionCount } from '../features/board/useAgentSummaries'
-import type { Realtime } from '../lib/realtime'
 
 export type View = 'board' | 'jira' | 'memory' | 'usage' | 'settings'
 
@@ -30,8 +29,6 @@ export const ALL_NAV: readonly NavItem[] = [...TOP_NAV, SETTINGS_NAV]
 export interface IconRailProps {
   view: View
   projectId: string | null
-  realtime?: Realtime | null
-  memoryPendingCount?: number | null
   onSelectView: (view: View) => void
 }
 

@@ -3,7 +3,6 @@ using System.Reflection;
 using KanbanShift.Infrastructure.Credentials;
 using KanbanShift.Infrastructure.Diagnostics;
 using KanbanShift.Infrastructure.Events;
-using KanbanShift.Infrastructure.Jobs;
 using KanbanShift.Infrastructure.Processes;
 using KanbanShift.Infrastructure.Realtime;
 using KanbanShift.Infrastructure.Redaction;
@@ -55,8 +54,6 @@ public static class KanbanShiftHost
         s.AddSingleton<MigrationRunner>();
         s.AddSingleton<OutboxSignal>();
         s.AddSingleton<EventStore>();
-        s.AddSingleton<JobSignal>();
-        s.AddSingleton<JobQueue>();
         s.AddSingleton<ProcessRegistry>();
         s.AddSingleton<ProcessLauncher>();
         s.AddSingleton<KanbanShift.Infrastructure.Windows.ConPtyLauncher>();
@@ -104,7 +101,6 @@ public static class KanbanShiftHost
         s.AddHostedService(sp => sp.GetRequiredService<RealtimeBatcher>());
         s.AddSingleton<IEventHandler, RealtimeEventForwarder>();
         s.AddHostedService<OutboxDispatcher>();
-        s.AddHostedService<JobWorker>();
         s.AddHostedService<SystemStatusPublisher>();
         if (options.RunPipeServer)
         {

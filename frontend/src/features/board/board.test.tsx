@@ -4,9 +4,19 @@ import { HubConnectionState } from '@microsoft/signalr'
 import type { TicketCard } from '../jira/jiraApi'
 import { Realtime } from '../../lib/realtime'
 import { moveTargets, type WorkflowCard } from '../workflow/workflowApi'
-import { useTickets } from '../tickets/useTickets'
+import { useSyncTickets, useTicketsError, useTicketsList } from '../tickets/useTickets'
 import { Board, relativeTime } from './Board'
-import { useWorkflowCards } from './useWorkflowCards'
+import { useSyncWorkflowCards, useWorkflowCardsMap } from './useWorkflowCards'
+
+function useLoadedTickets(projectId: string | null, rt: Realtime | null) {
+  useSyncTickets(projectId, rt)
+  return { tickets: useTicketsList(projectId), error: useTicketsError(projectId) }
+}
+
+function useLoadedCards(projectId: string | null, rt: Realtime | null) {
+  useSyncWorkflowCards(projectId, rt)
+  return useWorkflowCardsMap(projectId)
+}
 
 const ticket = (over: Partial<TicketCard> = {}): TicketCard => ({
   id: 't1',
@@ -336,8 +346,8 @@ describe('board realtime reconciliation', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     const { result } = renderHook(() => ({
-      tickets: useTickets('p1', rt),
-      cards: useWorkflowCards('p1', rt),
+      tickets: useLoadedTickets('p1', rt),
+      cards: useLoadedCards('p1', rt),
     }))
 
     await waitFor(() => expect(result.current.tickets.tickets[0]?.title).toBe('Initial title'))
@@ -400,8 +410,8 @@ describe('board realtime reconciliation', () => {
 
     const { result, rerender } = renderHook(
       ({ projectId }: { projectId: string | null }) => ({
-        tickets: useTickets(projectId, null),
-        cards: useWorkflowCards(projectId, null),
+        tickets: useLoadedTickets(projectId, null),
+        cards: useLoadedCards(projectId, null),
       }),
       { initialProps: { projectId: 'pA' as string | null } },
     )

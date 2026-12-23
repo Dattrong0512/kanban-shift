@@ -135,20 +135,12 @@ export function McpToolGroup({
  * KanbanShift artifact tools, allowlisted Jira/Confluence read tools (with availability status),
  * and trusted project MCP read tools. Clicking any tool reveals a plain-English explanation.
  */
-export function McpToolCatalogGroups({
-  mcpTools,
-  showDisconnectedJiraTools = true,
-}: {
-  mcpTools: AgentConfigPreviewMcpTools
-  showDisconnectedJiraTools?: boolean
-}) {
+export function McpToolCatalogGroups({ mcpTools }: { mcpTools: AgentConfigPreviewMcpTools }) {
   const [selectedTool, setSelectedTool] = useState<string | null>(null)
 
   const toggleTool = (name: string) => {
     setSelectedTool((prev) => (prev === name ? null : name))
   }
-
-  const jiraTools = mcpTools.jiraConnected || showDisconnectedJiraTools ? mcpTools.jira : []
 
   return (
     <div className="flex flex-col gap-3">
@@ -162,7 +154,7 @@ export function McpToolCatalogGroups({
 
       <McpToolGroup
         title="Jira tools"
-        tools={jiraTools}
+        tools={mcpTools.jira}
         emptyText={
           mcpTools.jiraConnected
             ? 'No allowlisted Jira read tools available.'

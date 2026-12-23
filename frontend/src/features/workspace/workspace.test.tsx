@@ -1,7 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Realtime } from '../../lib/realtime'
-import { IconRail } from '../../app/IconRail'
 import type { TerminalDescriptor } from '../agents/terminalApi'
 import { defaultTerminalPool } from '../agents/terminalPool'
 import { TerminalSession } from '../agents/terminalSession'
@@ -682,11 +681,6 @@ describe('4-Zone Workspace modules', () => {
 
     const warningBox = await screen.findByTestId('right-sidebar-secret-warnings')
     expect(warningBox).toHaveTextContent('Could not verify outgoing commits for secrets')
-  })
-
-  it('never shows a pending review badge on the Memory icon', () => {
-    render(<IconRail view="board" projectId="p-prom" memoryPendingCount={5} onSelectView={vi.fn()} />)
-    expect(screen.queryByTestId('memory-pending-badge')).not.toBeInTheDocument()
   })
 
   it('ignores transient tiny terminal measurements (93x154) until layout settles and clears WebGL texture atlas on document.fonts.ready', async () => {

@@ -1,0 +1,52 @@
+import { preloadable } from '../lib/preloadable'
+
+export const TicketWorkspaceScreen = preloadable(() =>
+  import('./TicketWorkspaceOverlay').then((m) => ({ default: m.TicketWorkspaceOverlay })),
+)
+export const TicketChatScreen = preloadable(() =>
+  import('../features/chat/TicketChatPane').then((m) => ({ default: m.TicketChatPane })),
+)
+export const TicketPanelScreen = preloadable(() =>
+  import('../features/tickets/TicketPanel').then((m) => ({ default: m.TicketPanel })),
+)
+export const StartTicketScreen = preloadable(() =>
+  import('../features/workflow/StartTicketModal').then((m) => ({ default: m.StartTicketModal })),
+)
+export const ChangesScreen = preloadable(() =>
+  import('../features/git/MultiFileDiffFeed').then((m) => ({ default: m.MultiFileDiffFeed })),
+)
+
+/** Safari has no idle callback, so a short pause has to do there. */
+function whenIdle(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(() => resolve(), { timeout: 2000 })
+    } else {
+      window.setTimeout(resolve, 50)
+    }
+  })
+}
+
+/** Fetches the code of the ticket screens once the board is idle, so opening a ticket never waits for it. */
+export function preloadTicketScreens(): () => void {
+  let stopped = false
+
+  // One at a time, and only while the page has nothing else to do, so the board itself never waits for this.
+  const preloadAll = async () => {
+    for (const screen of [TicketWorkspaceScreen, TicketChatScreen, ChangesScreen, TicketPanelScreen, StartTicketScreen]) {
+      await whenIdle()
+
+      if (stopped) {
+        return
+      }
+
+      await screen.preload()
+    }
+  }
+
+  const handle = window.setTimeout(() => void preloadAll(), 1000)
+  return () => {
+    stopped = true
+    window.clearTimeout(handle)
+  }
+}

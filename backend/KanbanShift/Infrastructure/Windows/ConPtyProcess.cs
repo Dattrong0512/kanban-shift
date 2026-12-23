@@ -99,13 +99,6 @@ public sealed class ConPtyProcess : IAsyncDisposable
 
     public bool HasExited => _processExited.Task.IsCompleted;
 
-    /// <summary>Completes once the child process has exited AND all trailing ConPTY output has been drained.</summary>
-    public Task<int?> WaitForExitAsync(CancellationToken ct = default) => _exitCompletionTask.ContinueWith(
-        _ => _exitCode,
-        ct,
-        TaskContinuationOptions.ExecuteSynchronously,
-        TaskScheduler.Default);
-
     /// <summary>Writes raw terminal input (keystrokes/paste) to the ConPTY input pipe. Never logged.</summary>
     public Task WriteInputAsync(string text, CancellationToken ct = default)
     {

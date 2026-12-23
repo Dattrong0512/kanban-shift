@@ -305,11 +305,6 @@ export function useSyncGitStatus(projectId: string | null, rt: Realtime | null, 
   useTicketGitChanged(rt, projectId, ticketId, handleChanged)
 }
 
-export function useGitStatusValue(projectId: string | null, ticketId?: string): WorkingTreeStatus | null {
-  const store = gitStatusRegistry.getStore(gitStatusKey(projectId, ticketId))
-  return useStore(store, (s) => s.status)
-}
-
 /** Granular selector returning the unique changed file path count; only re-renders when the integer changes. */
 export function useGitChangedFileCount(projectId: string | null): number {
   const store = gitStatusRegistry.getStore(gitStatusKey(projectId))

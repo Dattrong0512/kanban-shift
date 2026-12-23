@@ -77,11 +77,6 @@ export function initTheme(): ResolvedTheme {
   return applyTheme(loadTheme(), false)
 }
 
-/** Applies and explicitly persists a user-selected theme preference to `localStorage['kanbanshift.theme.v2']`. */
-export function setTheme(theme: Theme): ResolvedTheme {
-  return applyTheme(theme, true)
-}
-
 export function subscribeSystemTheme(onChange: () => void): () => void {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
     return () => undefined

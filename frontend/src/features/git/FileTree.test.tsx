@@ -22,7 +22,6 @@ function makeFile(
     deletions: 4,
     oldContent: 'old\n',
     newContent: 'new\n',
-    patch: null,
     ...overrides,
   }
 }

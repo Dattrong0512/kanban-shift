@@ -32,9 +32,6 @@ internal sealed class Workspaces(
     public IDisposable WatchWorkspace(string projectId, string workspaceId, string path) =>
         watcher.WatchWorkspace(projectId, workspaceId, path);
 
-    public void UnwatchWorkspace(string projectId, string workspaceId) =>
-        watcher.UnwatchWorkspace(projectId, workspaceId);
-
     public Task<string> CompareTreesAsync(string workspacePath, string before, string after, CancellationToken ct = default) =>
         Wrap(() => GitRunner.RunCheckedAsync(workspacePath, ["diff", "--no-ext-diff", "--no-textconv", before, after, "--"],
             "diff_failed", readOnly: true, ct: ct));
@@ -54,9 +51,6 @@ internal sealed class Workspaces(
 
     public Task<WorkingTreeStatus> StatusAsync(string workspacePath, CancellationToken ct = default) =>
         Wrap(() => git.GetStatusAsync(workspacePath, ct));
-
-    public Task<BranchList> BranchesAsync(string workspacePath, CancellationToken ct = default) =>
-        Wrap(() => git.GetBranchesAsync(workspacePath, ct));
 
     public Task<BranchList> BranchesAsync(string workspacePath, string? preferredBase, CancellationToken ct = default) =>
         Wrap(() => git.GetBranchesAsync(workspacePath, preferredBase, ct));
@@ -100,9 +94,6 @@ internal sealed class Workspaces(
         CancellationToken ct = default) =>
         Wrap(() => worktrees.CleanupAsync(repoPath, worktreePath, branchName, deleteBranch, ct));
 
-    public Task DeleteBranchAsync(string repoPath, string branchName, CancellationToken ct = default) =>
-        Wrap(() => git.DeleteBranchAsync(repoPath, branchName, ct));
-
     public Task<SyncResult> SyncFromBaseAsync(
         string workspacePath,
         string? baseBranch = null,
@@ -126,18 +117,6 @@ internal sealed class Workspaces(
         try
         {
             return await action().ConfigureAwait(false);
-        }
-        catch (GitOperationException ex)
-        {
-            throw new WorkspaceException(ex.Code, ex.Message, ex.Detail);
-        }
-    }
-
-    private static async Task Wrap(Func<Task> action)
-    {
-        try
-        {
-            await action().ConfigureAwait(false);
         }
         catch (GitOperationException ex)
         {

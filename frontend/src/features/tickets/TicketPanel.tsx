@@ -79,7 +79,6 @@ export interface TicketPanelProps {
   embedded?: boolean
   /** Suppresses LiveStepStream when another surface (e.g. ChatStream) already renders live step output. */
   suppressLiveStream?: boolean
-  initialStartOpen?: boolean
   startRequestKey?: number
   workflowRefreshKey?: number
   onRemoved?: () => void
@@ -110,7 +109,6 @@ export function TicketPanel({
   jiraConnected = false,
   embedded = false,
   suppressLiveStream = false,
-  initialStartOpen = false,
   startRequestKey = 0,
   workflowRefreshKey = 0,
   onRemoved,
@@ -130,7 +128,7 @@ export function TicketPanel({
   const [actionAlert, setActionAlert] = useState<PanelAlert | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [startModalOpen, setStartModalOpen] = useState(initialStartOpen || startRequestKey > 0)
+  const [startModalOpen, setStartModalOpen] = useState(startRequestKey > 0)
   const [seenStartKey, setSeenStartKey] = useState(startRequestKey)
   const [exportRequested, setExportRequested] = useState(0)
   const [watchNeedsReconnect, setWatchNeedsReconnect] = useState(false)

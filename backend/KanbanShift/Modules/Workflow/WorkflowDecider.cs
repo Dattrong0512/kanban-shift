@@ -149,7 +149,7 @@ internal static class WorkflowDecider
 
     public static Decision Decide(WorkflowState s, WorkflowCommand command, DecideContext ctx) => command switch
     {
-        AutoPlanCommand auto when s is { Column: Column.Explain, Substate: Substate.AwaitingUser, Reason: WorkflowReasons.TicketChanged } =>
+        AutoPlanCommand when s is { Column: Column.Explain, Substate: Substate.AwaitingUser, Reason: WorkflowReasons.TicketChanged } =>
             Decision.Reject(s, "explain_required", "A successful Explain for the current ticket version is required before planning."),
         AutoPlanCommand auto when s is { Column: not Column.Explain, Substate: Substate.AwaitingUser, Reason: WorkflowReasons.TicketChanged } && ctx.HasScope =>
             Run(s with { AutoVersion = auto.Version }, Column.Plan, "Re-plan the updated requirement. Do not implement without explicit approval."),

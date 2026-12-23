@@ -14,31 +14,6 @@ public sealed record SessionLogTokenUsage(
     long? ContextWindow,
     decimal? ReportedCostUsd);
 
-/// <summary>Single turn or API call usage entry from a CLI session JSONL log (reused by Phase 4 Usage aggregation).</summary>
-public sealed record SessionLogTurnUsage(
-    string? TurnId,
-    long TimestampMs,
-    string? Model,
-    long InputTokens,
-    long OutputTokens,
-    long CacheReadTokens,
-    long CacheCreationTokens,
-    decimal? CostUsd)
-{
-    public long TotalTokens => InputTokens + OutputTokens;
-}
-
-/// <summary>Aggregated usage entries read from one CLI session JSONL file.</summary>
-public sealed record SessionLogUsageReport(
-    ProviderKind Provider,
-    string? CliSessionId,
-    string? WorkspacePath,
-    string? Model,
-    IReadOnlyList<SessionLogTurnUsage> Turns,
-    decimal? ReportedTotalCostUsd,
-    string FilePath,
-    long LastTimestampMs);
-
 /// <summary>Latest card-level status derived incrementally from a terminal CLI session JSONL file.</summary>
 public sealed record SessionLogSnapshot(
     ProviderKind Provider,
@@ -57,8 +32,6 @@ public sealed record SessionLogSnapshot(
 /// <summary>Incremental byte-offset tailer for a single CLI session JSONL file (never locks the file).</summary>
 public interface ISessionLogTailer
 {
-    string FilePath { get; }
-
     long ByteOffset { get; }
 
     /// <summary>Reads any newly appended complete lines since the previous call and returns the latest snapshot when state changed.</summary>
@@ -87,9 +60,6 @@ public interface ISessionLogReader
 {
     /// <summary>Creates an incremental tailer for a CLI session JSONL file.</summary>
     ISessionLogTailer CreateTailer(ProviderKind provider, string filePath, string? permissionMode = null, string? defaultModel = null);
-
-    /// <summary>Reads all deduplicated token/cost usage entries from a CLI session JSONL file.</summary>
-    Task<SessionLogUsageReport?> ReadUsageAsync(ProviderKind provider, string filePath, CancellationToken ct = default);
 
     /// <summary>Incrementally reads user, assistant, and concise tool-call turns from a CLI session JSONL file starting at <paramref name="byteOffset"/>.</summary>
     Task<SessionLogConversationBatch> ReadConversationTurnsAsync(
@@ -408,30 +378,6 @@ public static class SessionLogLocator
         }
 
         return null;
-    }
-
-    /// <summary>Enumerates all Codex rollout JSONL files under <c>&lt;codexHomePath&gt;\sessions</c>.</summary>
-    public static IReadOnlyList<string> EnumerateCodexRolloutLogs(string? codexHomePath)
-    {
-        if (string.IsNullOrWhiteSpace(codexHomePath))
-        {
-            return [];
-        }
-
-        var sessionsRoot = Path.Combine(codexHomePath, "sessions");
-        if (!Directory.Exists(sessionsRoot))
-        {
-            return [];
-        }
-
-        try
-        {
-            return [.. Directory.EnumerateFiles(sessionsRoot, "rollout-*.jsonl", SearchOption.AllDirectories)];
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return [];
-        }
     }
 
     internal static bool IsSafeSessionId(string? id)

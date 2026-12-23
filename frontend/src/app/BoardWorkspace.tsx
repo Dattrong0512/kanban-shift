@@ -1,13 +1,14 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Filter } from 'lucide-react'
 import { Button } from '../shared/ui/Button'
+import { CalmError } from '../shared/ui/CalmError'
 import { InlineCodeText } from '../shared/ui/InlineCodeText'
 import { Tabs, type TabItem } from '../shared/ui/Tabs'
 import { Board } from '../features/board/Board'
 import { getAgentSummariesSnapshot, getAgentSummariesStore } from '../features/board/useAgentSummaries'
 import { getWorkflowCardsSnapshot, getWorkflowCardsStore, useWorkflowCard } from '../features/board/useWorkflowCards'
 import { useGitChangedFileCount } from '../features/git/useGitStatus'
-import { getTicketsSnapshot, getTicketsStore, useTicket } from '../features/tickets/useTickets'
+import { getTicketsSnapshot, getTicketsStore, refreshTickets, useTicket, useTicketsError } from '../features/tickets/useTickets'
 import type { TicketCard } from '../features/jira/jiraApi'
 import { shallowEqual, useMultiStore, type ReadonlyStore } from '../lib/store'
 import type { Project } from '../lib/types'
@@ -75,7 +76,6 @@ interface BoardToolbarProps {
   selectedTicketId: string | null
   boardFilter: BoardFilter
   onBoardFilterChange: (filter: BoardFilter) => void
-  focusedColumn: Column | null
   onResetFilters: () => void
 }
 
@@ -86,7 +86,6 @@ const BoardToolbar = memo(function BoardToolbar({
   selectedTicketId,
   boardFilter,
   onBoardFilterChange,
-  focusedColumn,
   onResetFilters,
 }: BoardToolbarProps) {
   const [filterMenuOpen, setFilterMenuOpen] = useState(false)
@@ -122,7 +121,7 @@ const BoardToolbar = memo(function BoardToolbar({
     return () => window.removeEventListener('mousedown', onMouseDown)
   }, [filterMenuOpen])
 
-  const activeFilterCount = (boardFilter !== 'all' ? 1 : 0) + (focusedColumn !== null ? 1 : 0)
+  const activeFilterCount = boardFilter !== 'all' ? 1 : 0
 
   return (
     <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-surface px-3">
@@ -244,13 +243,12 @@ export const BoardWorkspace = memo(function BoardWorkspace({
   onAddProject,
 }: BoardWorkspaceProps) {
   const [boardFilter, setBoardFilter] = useState<BoardFilter>('all')
-  const [focusedColumn, setFocusedColumn] = useState<Column | null>(null)
 
   const filteredTickets = useFilteredTickets(projectId, boardFilter)
+  const ticketsError = useTicketsError(projectId)
 
   const handleResetFilters = useCallback(() => {
     setBoardFilter('all')
-    setFocusedColumn(null)
   }, [])
 
   return (
@@ -262,7 +260,6 @@ export const BoardWorkspace = memo(function BoardWorkspace({
         selectedTicketId={selectedTicketId}
         boardFilter={boardFilter}
         onBoardFilterChange={setBoardFilter}
-        focusedColumn={focusedColumn}
         onResetFilters={handleResetFilters}
       />
 
@@ -284,6 +281,11 @@ export const BoardWorkspace = memo(function BoardWorkspace({
                 </button>
               </p>
             )}
+            {ticketsError && (
+              <div className="px-4 pt-3">
+                <CalmError message={ticketsError} actionLabel="Try again" onAction={() => refreshTickets(projectId)} />
+              </div>
+            )}
             <div className="min-h-0 flex-1">
               <Board
                 projectId={projectId}
@@ -295,8 +297,6 @@ export const BoardWorkspace = memo(function BoardWorkspace({
                 jiraConnected={jiraConnected}
                 onLoadFromJira={onLoadFromJira}
                 onConnectJira={jiraDisconnected ? onConnectJira : undefined}
-                focusedColumn={focusedColumn}
-                onFocusColumn={setFocusedColumn}
               />
             </div>
           </div>

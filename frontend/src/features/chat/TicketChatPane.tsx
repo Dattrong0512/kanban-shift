@@ -238,7 +238,6 @@ export const TicketChatPane = memo(function TicketChatPane({
         fallbackModel={chat.model}
         fallbackProvider={chat.provider}
         contextPercent={slot.contextPercent}
-        compact={false}
       />
     ),
     [chat.model, chat.provider],

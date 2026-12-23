@@ -72,7 +72,4 @@ public interface IAgentSlotCoordinator
         Task.FromResult(false);
 
     Task<AgentSlotSnapshot> GetSnapshotAsync(CancellationToken ct = default);
-
-    /// <summary>Notifies waiting queues (structured sessions and interactive terminals) to re-evaluate capacity.</summary>
-    void NotifyCapacityChanged();
 }

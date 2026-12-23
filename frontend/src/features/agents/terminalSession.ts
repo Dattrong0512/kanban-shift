@@ -22,6 +22,7 @@ import {
   readTerminalFontFamily,
   readTerminalTheme,
 } from './terminalTheme'
+import { usesSoftwareWebgl } from './webglSupport'
 
 export const TERMINAL_TAIL_BYTES = DEFAULT_TERMINAL_TAIL_BYTES
 export const TERMINAL_QUEUE_HIGH_WATER_BYTES = 512 * 1024
@@ -33,9 +34,6 @@ export const MIN_TERMINAL_FIT_HEIGHT = 60
 const MAX_TRANSIENT_FIT_RETRIES = 6
 // ASCII-escaped Vietnamese glyph probe so JetBrains Mono loads both latin and vietnamese unicode-range subsets.
 const TERMINAL_FONT_PROBE_TEXT = 'ABC 0123 Ti\u1EBFng Vi\u1EC7t \u0111\u01A1\u01B0\u0103\u00E2'
-
-const MAX_DIAGNOSTIC_NOTES = 50
-const diagnosticNotes: string[] = []
 
 const utf8Encoder = new TextEncoder()
 const utf8Decoder = new TextDecoder('utf-8', { fatal: false })
@@ -72,21 +70,7 @@ export interface TerminalSessionOptions {
   onSnapshotTerminal?: (terminal: TerminalDescriptor) => void
 }
 
-export function getTerminalDiagnostics(): readonly string[] {
-  return diagnosticNotes
-}
-
-export function clearTerminalDiagnostics(): void {
-  diagnosticNotes.length = 0
-}
-
 function recordDiagnostic(note: string, callback?: (note: string) => void): void {
-  diagnosticNotes.push(note)
-
-  if (diagnosticNotes.length > MAX_DIAGNOSTIC_NOTES) {
-    diagnosticNotes.splice(0, diagnosticNotes.length - MAX_DIAGNOSTIC_NOTES)
-  }
-
   if (typeof console !== 'undefined' && typeof console.info === 'function') {
     console.info(`[TerminalSession] ${note}`)
   }
@@ -663,6 +647,11 @@ export class TerminalSession {
 
   private initWebglRenderer(): void {
     if (this.disposed) {
+      return
+    }
+
+    if (usesSoftwareWebgl()) {
+      this.fallbackToDomRenderer('no hardware acceleration')
       return
     }
 

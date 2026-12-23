@@ -178,7 +178,6 @@ internal sealed class AgentSummaryService : IAgentSummaries, IHostedService, IDi
 
             var summary = BuildBestSummaryForTicket(
                 projectId,
-                ticketId,
                 wf,
                 terminalPair.Descriptor,
                 terminalPair.Snapshot,
@@ -415,7 +414,6 @@ internal sealed class AgentSummaryService : IAgentSummaries, IHostedService, IDi
 
     private AgentSummaryDto? BuildBestSummaryForTicket(
         string projectId,
-        string ticketId,
         WorkflowCardDto? wf,
         TerminalSessionDescriptor? terminal,
         SessionLogSnapshot? terminalSnap,
@@ -932,9 +930,6 @@ internal sealed class AgentSummaryService : IAgentSummaries, IHostedService, IDi
         var reportedCost = usage.ReportedCostUsd is >= 0 ? usage.ReportedCostUsd : null;
         return new AgentTokenUsageDto(input, output, cacheRead, cacheCreation, total, contextWindow, reportedCost);
     }
-
-    internal static AgentTokenUsageDto? ParseStructuredUsageJson(ProviderKind provider, string? usageJson, string? model = null) =>
-        StructuredUsageCalculator.ParseTokenUsage(provider, model, usageJson);
 
     private static long? PositiveOrNull(long? value) => value is > 0 ? value : null;
 }

@@ -1,4 +1,4 @@
-import { memo, useCallback, useRef, type ReactNode } from 'react'
+import { memo, useCallback, useRef } from 'react'
 import {
   ChevronDown,
   ChevronRight,
@@ -16,13 +16,6 @@ import { RIGHT_SIDEBAR_WIDTH, type RightSectionKey } from './workspaceLayoutStor
 
 const EMPTY_FILES: readonly WorkspaceFileChangeDto[] = []
 
-export interface RightSidebarFileTreeContext {
-  projectId: string
-  ticketId: string
-  selectedPath: string | null
-  onSelectFile: (path: string) => void
-}
-
 export interface WorkspaceRightSidebarProps {
   projectId: string
   projectName?: string | null
@@ -35,8 +28,6 @@ export interface WorkspaceRightSidebarProps {
   onWidthChange: (width: number) => void
   onToggleSection: (section: RightSectionKey) => void
   onSelectFile: (path: string) => void
-  /** Optional FileTree override for custom test harnesses; defaults to folder-first `FileTree` backed by `diffStore`. */
-  renderFileTree?: (ctx: RightSidebarFileTreeContext) => ReactNode
 }
 
 /** Zone 4: changed files and Git, resizable from its left edge. */
@@ -52,7 +43,6 @@ export const WorkspaceRightSidebar = memo(function WorkspaceRightSidebar({
   onWidthChange,
   onToggleSection,
   onSelectFile,
-  renderFileTree,
 }: WorkspaceRightSidebarProps) {
   const workflow = useWorkflowCard(projectId, ticketId)
   const hasWorkspace = Boolean(workflow && workflow.column !== 'backlog' && workflow.branch)
@@ -118,22 +108,13 @@ export const WorkspaceRightSidebar = memo(function WorkspaceRightSidebar({
 
         {expandedSections.files && (
           <div className="border-t border-border/60">
-            {renderFileTree ? (
-              renderFileTree({
-                projectId,
-                ticketId,
-                selectedPath: effectiveActiveFile,
-                onSelectFile,
-              })
-            ) : (
-              <FileTree
-                key={ticketId}
-                files={treeFiles}
-                activeFilePath={effectiveActiveFile}
-                onSelectFile={onSelectFile}
-                className="max-h-[280px]"
-              />
-            )}
+            <FileTree
+              key={ticketId}
+              files={treeFiles}
+              activeFilePath={effectiveActiveFile}
+              onSelectFile={onSelectFile}
+              className="max-h-[280px]"
+            />
           </div>
         )}
       </section>

@@ -61,8 +61,8 @@ public sealed class GitChangesTests
 
         // Zero N+1: at most 1 cat-file --batch across all tracked blobs.
         Assert.Single(spawns, s => s.StartsWith("cat-file --batch", StringComparison.Ordinal));
-        Assert.Single(spawns, s => s.StartsWith("diff --numstat", StringComparison.Ordinal));
-        Assert.Single(spawns, s => s.StartsWith("diff --name-status", StringComparison.Ordinal));
+        // One comparison gives the statuses, line counts and old blob ids together.
+        Assert.Single(spawns, s => s.StartsWith("diff ", StringComparison.Ordinal));
 
         var modified = Assert.Single(changes.Files, f => f.Path == "src/app.txt");
         Assert.Equal("modified", modified.Status);
@@ -73,7 +73,6 @@ public sealed class GitChangesTests
         Assert.Equal((2, 1), (modified.Additions, modified.Deletions));
         Assert.Equal("one\ntwo\nthree\n", modified.OldContent);
         Assert.Equal("one\nTWO\nthree\nfour\n", modified.NewContent);
-        Assert.Null(modified.Patch);
 
         var added = Assert.Single(changes.Files, f => f.Path == "staged-add.txt");
         Assert.Equal("added", added.Status);
@@ -148,7 +147,7 @@ public sealed class GitChangesTests
         var git = new GitService(new SecretRedactor(), cache);
         var diff = new GitDiffService(cache);
 
-        // Cold run for 35 changed files must spawn <= 5 git processes total (O(1), never O(N)).
+        // Cold run for 35 changed files must spawn <= 4 git processes total (O(1), never O(N)).
         var coldSpawns = new ConcurrentBag<string>();
         WorkspaceChangesDto coldResult;
         using (GitRunner.TrackSpawns((_, args) => coldSpawns.Add(string.Join(' ', args))))
@@ -157,12 +156,12 @@ public sealed class GitChangesTests
         }
 
         Assert.Equal(35, coldResult.TotalFiles);
-        Assert.True(coldSpawns.Count <= 5, $"Expected <= 5 cold git spawns for 35 files, got {coldSpawns.Count}: {string.Join("; ", coldSpawns)}");
+        Assert.True(coldSpawns.Count <= 4, $"Expected <= 4 cold git spawns for 35 files, got {coldSpawns.Count}: {string.Join("; ", coldSpawns)}");
         Assert.Single(coldSpawns, s => s.StartsWith("cat-file --batch", StringComparison.Ordinal));
         Assert.All(coldResult.Files, f => Assert.NotNull(f.NewContent));
         Assert.All(coldResult.Files.Where(f => !f.Untracked), f => Assert.NotNull(f.OldContent));
 
-        // Warm run (after GetStatusAsync primes head, status flags, and untracked set) must spawn <= 3 git processes.
+        // Warm run (after GetStatusAsync primes head, status flags, and untracked set) must spawn <= 2 git processes.
         cache.Invalidate(repo.Path);
         _ = await git.GetStatusAsync(repo.Path);
 
@@ -174,7 +173,7 @@ public sealed class GitChangesTests
         }
 
         Assert.Equal(35, warmResult.TotalFiles);
-        Assert.True(warmSpawns.Count <= 3, $"Expected <= 3 warm git spawns for 35 files, got {warmSpawns.Count}: {string.Join("; ", warmSpawns)}");
+        Assert.True(warmSpawns.Count <= 2, $"Expected <= 2 warm git spawns for 35 files, got {warmSpawns.Count}: {string.Join("; ", warmSpawns)}");
         Assert.Single(warmSpawns, s => s.StartsWith("cat-file --batch", StringComparison.Ordinal));
     }
 
@@ -438,7 +437,7 @@ public sealed class GitChangesTests
     }
 
     [Fact]
-    public async Task Project_and_ticket_git_changes_endpoints_return_batched_dto_and_preserve_legacy_diff()
+    public async Task Project_diff_and_ticket_changes_endpoints_return_the_right_files()
     {
         await using var env = await SessionsTests.SetupAsync(description: WorkflowTests.WithAc);
         WorkflowTests.Script(env.Claude,
@@ -453,39 +452,12 @@ public sealed class GitChangesTests
                 },
             });
 
-        // 1. Project endpoint: /api/projects/{projectId}/git/changes
+        // 1. Project endpoint: /api/projects/{projectId}/git/diff
         env.Repo.Write("src/app.txt", "one\nPROJECT-EDIT\nthree\n");
         env.Repo.Write("proj-new.txt", "p1\np2\n");
 
-        var projectChanges = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{env.ProjectId}/git/changes?mode=current&includeContent=true");
-        Assert.Equal("current", projectChanges.GetProperty("mode").GetString());
-        Assert.Equal("HEAD", projectChanges.GetProperty("baseRef").GetString());
-        Assert.Equal(2, projectChanges.GetProperty("totalFiles").GetInt32());
-        Assert.Equal(3, projectChanges.GetProperty("totalAdditions").GetInt32());
-        Assert.Equal(1, projectChanges.GetProperty("totalDeletions").GetInt32());
-        Assert.Equal(GitDiffService.MaxBatchContentBytes, projectChanges.GetProperty("contentBudgetBytes").GetInt64());
-        Assert.True(projectChanges.GetProperty("contentUsedBytes").GetInt64() > 0);
-
-        var projFiles = projectChanges.GetProperty("files").EnumerateArray().ToList();
-        var projApp = Assert.Single(projFiles, f => f.GetProperty("path").GetString() == "src/app.txt");
-        Assert.Equal("modified", projApp.GetProperty("status").GetString());
-        Assert.Equal("file", projApp.GetProperty("kind").GetString());
-        Assert.Equal("one\ntwo\nthree\n", projApp.GetProperty("oldContent").GetString());
-        Assert.Equal("one\nPROJECT-EDIT\nthree\n", projApp.GetProperty("newContent").GetString());
-
-        var projFiltered = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{env.ProjectId}/git/changes?mode=current&paths=proj-new.txt");
-        Assert.Equal(1, projFiltered.GetProperty("totalFiles").GetInt32());
-        Assert.Equal("untracked", projFiltered.GetProperty("files")[0].GetProperty("status").GetString());
-
-        var projBadPath = await env.Ctx.JsonAsync(
-            HttpMethod.Get,
-            $"/api/projects/{env.ProjectId}/git/changes?paths=..%2Fsecret.txt",
-            expected: HttpStatusCode.BadRequest);
-        Assert.Equal("invalid_path", projBadPath.GetProperty("code").GetString());
-
-        // Legacy /git/diff stays backward-compatible.
-        var legacyProjectDiff = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{env.ProjectId}/git/diff?mode=current");
-        Assert.Single(legacyProjectDiff.GetProperty("files").EnumerateArray());
+        var projectDiff = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{env.ProjectId}/git/diff?mode=current");
+        Assert.Single(projectDiff.GetProperty("files").EnumerateArray());
 
         // 2. Ticket endpoint: /api/tickets/{ticketId}/workflow/git/changes
         var started = await WorkflowTests.StartAsync(env);
@@ -538,12 +510,11 @@ public sealed class GitChangesTests
             expected: HttpStatusCode.BadRequest);
         Assert.Equal("invalid_path", ticketBadPath.GetProperty("code").GetString());
 
-        // Legacy /workflow/git/diff and /workflow/diff remain intact.
-        var legacyTicketSummary = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{ticketId}/workflow/git/diff?mode=current");
-        Assert.Equal(2, legacyTicketSummary.GetProperty("files").GetArrayLength());
+        var ticketSummary = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{ticketId}/workflow/git/diff?mode=current");
+        Assert.Equal(2, ticketSummary.GetProperty("files").GetArrayLength());
 
-        var legacyTicketFile = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{ticketId}/workflow/diff?path=ticket-untracked.txt");
-        Assert.True(legacyTicketFile.GetProperty("untracked").GetBoolean());
+        var ticketFile = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{ticketId}/workflow/diff?path=ticket-untracked.txt");
+        Assert.True(ticketFile.GetProperty("untracked").GetBoolean());
     }
 
     [Fact]

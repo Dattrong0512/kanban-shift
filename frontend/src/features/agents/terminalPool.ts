@@ -112,14 +112,6 @@ export class TerminalPool {
     this.notifyStateListeners(terminalId)
   }
 
-  pruneExcept(validIds: ReadonlySet<string>): void {
-    for (const id of Array.from(this.sessions.keys())) {
-      if (!validIds.has(id)) {
-        this.dispose(id)
-      }
-    }
-  }
-
   disposeAll(): void {
     const entries = Array.from(this.sessions.entries())
     this.sessions.clear()

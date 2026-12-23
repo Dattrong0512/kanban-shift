@@ -43,10 +43,6 @@ export interface ProvidersSettingsProps {
   realtime?: Realtime | null
   embedded?: boolean
   compact?: boolean
-  /** Accepted for backward compatibility; per-project approval defaults live under Settings -> AI agent -> Tools & permissions. */
-  projectId?: string | null
-  /** Accepted for backward compatibility; per-project approval defaults live under Settings -> AI agent -> Tools & permissions. */
-  projectName?: string | null
   onProvidersChange?: (providers: ProviderStatus[]) => void
 }
 

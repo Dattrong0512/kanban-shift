@@ -7,8 +7,6 @@ import type { TerminalDescriptor, TerminalOutputChunk } from './terminalApi'
 import { TerminalElapsedClock } from './TerminalElapsedClock'
 import { MAX_LIVE_TERMINALS, TerminalPool } from './terminalPool'
 import {
-  clearTerminalDiagnostics,
-  getTerminalDiagnostics,
   sliceUtf8Overlap,
   splitInputIntoChunks,
   TERMINAL_INPUT_CHUNK_BYTES,
@@ -35,6 +33,7 @@ let fitCalls = 0
 let nextFitSize = { cols: 100, rows: 30 }
 let webglMode: 'ok' | 'throw-once' | 'throw-always' | 'context-loss-once' | 'context-loss-always' = 'ok'
 let webglAttempts = 0
+let softwareWebgl = false
 const contextLossHandlers: Array<() => void> = []
 
 vi.mock('@xterm/xterm', () => {
@@ -129,6 +128,8 @@ vi.mock('@xterm/addon-fit', () => {
 
   return { FitAddon: FakeFitAddon }
 })
+
+vi.mock('./webglSupport', () => ({ usesSoftwareWebgl: () => softwareWebgl }))
 
 vi.mock('@xterm/addon-webgl', () => {
   class FakeWebglAddon {
@@ -319,9 +320,9 @@ describe('TerminalSession & TerminalPool', () => {
     fitCalls = 0
     nextFitSize = { cols: 100, rows: 30 }
     webglMode = 'ok'
+    softwareWebgl = false
     webglAttempts = 0
     contextLossHandlers.length = 0
-    clearTerminalDiagnostics()
   })
 
   afterEach(() => {
@@ -524,7 +525,6 @@ describe('TerminalSession & TerminalPool', () => {
     expect(session.getState().rendererMode).toBe('dom')
     expect(session.getState().colorsLimited).toBe(true)
     expect(diagnostics).toHaveLength(1)
-    expect(getTerminalDiagnostics()).toHaveLength(1)
     session.dispose()
 
     // Context loss path: initial load succeeds -> context lost -> retries once -> second context loss falls back to DOM.
@@ -554,6 +554,16 @@ describe('TerminalSession & TerminalPool', () => {
     expect(session2.getState().colorsLimited).toBe(true)
     expect(diagnostics2).toHaveLength(1)
     session2.dispose()
+  })
+
+  it('draws with the DOM straight away when WebGL would run on the CPU', () => {
+    softwareWebgl = true
+    const session = new TerminalSession({ terminalId: 'term-software', realtime: null })
+    session.attach(makeSizedContainer())
+    expect(webglAttempts).toBe(0)
+    expect(session.getState().rendererMode).toBe('dom')
+    expect(session.getState().colorsLimited).toBe(true)
+    session.dispose()
   })
 
   it('batches keystrokes within one microtask, splits into 16 KB ordered chunks, uses connection.send, and never duplicates via REST on send error', async () => {

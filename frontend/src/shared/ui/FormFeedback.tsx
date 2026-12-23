@@ -5,18 +5,17 @@ import { InlineCodeText } from './InlineCodeText'
 export interface FormFeedbackProps {
   error?: string | null
   status?: string | null
-  focusOnError?: boolean
 }
 
 /**
  * Inline Warm Paper feedback (`role="alert"` / `role="status"`) placed directly adjacent to a form's submit action.
  * Scrolls into view and moves focus to the alert whenever an error message appears.
  */
-export function FormFeedback({ error = null, status = null, focusOnError = true }: FormFeedbackProps) {
+export function FormFeedback({ error = null, status = null }: FormFeedbackProps) {
   const alertRef = useRef<HTMLParagraphElement>(null)
 
   useLayoutEffect(() => {
-    if (!error || !focusOnError) {
+    if (!error) {
       return
     }
 
@@ -31,7 +30,7 @@ export function FormFeedback({ error = null, status = null, focusOnError = true 
     }
 
     el.focus({ preventScroll: true })
-  }, [error, focusOnError])
+  }, [error])
 
   if (!error && !status) {
     return null

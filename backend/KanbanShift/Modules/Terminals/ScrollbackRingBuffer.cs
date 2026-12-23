@@ -28,8 +28,6 @@ internal sealed class ScrollbackRingBuffer
         _buffer = new byte[capacityBytes];
     }
 
-    public int Capacity => _buffer.Length;
-
     /// <summary>
     /// Counts how many trailing bytes (0..3) at the end of <paramref name="data"/> form an incomplete
     /// multi-byte UTF-8 sequence waiting for continuation bytes in a subsequent chunk.

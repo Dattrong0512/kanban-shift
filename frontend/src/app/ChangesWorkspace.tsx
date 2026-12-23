@@ -9,7 +9,6 @@ export interface ChangesWorkspaceProps {
   currentProject: Project | null
   selectedTicketId: string | null
   onAddProject?: () => void
-  ticketOnly?: boolean
 }
 
 /** Lazy-loaded Git changes workspace shown when the Board toolbar's Changes tab is active. */
@@ -17,7 +16,6 @@ export const ChangesWorkspace = memo(function ChangesWorkspace({
   currentProject,
   selectedTicketId,
   onAddProject,
-  ticketOnly = false,
 }: ChangesWorkspaceProps) {
   const projectId = currentProject?.id ?? null
   const git = useGitStatusState(projectId)
@@ -47,14 +45,6 @@ export const ChangesWorkspace = memo(function ChangesWorkspace({
         branch={ticketBranch}
         running={selectedWorkflow?.substate === 'running'}
       />
-    )
-  }
-
-  if (ticketOnly) {
-    return (
-      <p className="m-auto max-w-xs p-4 text-center text-ui text-muted-foreground">
-        Start the ticket to see changes in its workspace.
-      </p>
     )
   }
 

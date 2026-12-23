@@ -28,7 +28,6 @@ export interface SessionStatsSlotProps {
   sessionId: string | null
   fallbackTokenUsage: AgentTokenUsage | null
   contextPercent: number | null
-  compact?: boolean
 }
 
 export interface ChatComposerProps {
@@ -476,7 +475,6 @@ export function ChatComposer({
                   sessionId,
                   fallbackTokenUsage: tokenUsage,
                   contextPercent,
-                  compact: true,
                 })
               ) : (
                 <DefaultCompactStatsPill tokenUsage={tokenUsage} contextPercent={contextPercent} />

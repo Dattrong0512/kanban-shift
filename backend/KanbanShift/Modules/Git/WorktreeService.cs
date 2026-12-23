@@ -11,6 +11,9 @@ namespace KanbanShift.Modules.Git;
 /// </summary>
 internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache? cache = null, RepoWatcher? watcher = null)
 {
+    /// <summary>Git writes files one by one unless told otherwise; four workers halve the time for a few thousand files.</summary>
+    private static readonly string[] ParallelCheckout = ["-c", "checkout.workers=4"];
+
     public async Task<IReadOnlyList<WorktreeInfo>> ListAsync(string repo, CancellationToken ct = default)
     {
         var output = await GitRunner
@@ -91,7 +94,13 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
             throw new GitOperationException("invalid_issue_key", "Ticket keys look like PROJ-102.");
         }
 
-        var branches = await git.GetBranchesAsync(repo, ct).ConfigureAwait(false);
+        // Independent questions run side by side: each Git process costs about 0.1 s.
+        var branchesTask = git.GetBranchesAsync(repo, request.DefaultBaseBranch, ct);
+        var worktreesTask = ListAsync(repo, ct);
+        await Task.WhenAll(branchesTask, worktreesTask).ConfigureAwait(false);
+
+        var branches = await branchesTask.ConfigureAwait(false);
+        var worktrees = await worktreesTask.ConfigureAwait(false);
         string rawBranch;
         if (!string.IsNullOrWhiteSpace(request.BranchName))
         {
@@ -106,30 +115,19 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
             rawBranch = BranchSlug.ForTicket(issueKey, request.Title);
         }
 
-        var branch = await GitRefs.ValidateBranchNameAsync(repo, rawBranch, ct).ConfigureAwait(false);
-        var baseBranch = string.IsNullOrWhiteSpace(request.BaseBranch)
-            ? await GitDiffService.DetectDefaultBaseAsync(repo, request.DefaultBaseBranch, ct).ConfigureAwait(false)
-            : request.BaseBranch.Trim();
+        var branchTask = GitRefs.ValidateBranchNameAsync(repo, rawBranch, ct);
+        var baseTask = ResolveBaseAsync(repo, string.IsNullOrWhiteSpace(request.BaseBranch) ? branches.DefaultBase ?? "main" : request.BaseBranch.Trim(), ct);
+        await Task.WhenAll(branchTask, baseTask).ConfigureAwait(false);
 
+        var branch = await branchTask.ConfigureAwait(false);
+        var (baseBranch, baseSha) = await baseTask.ConfigureAwait(false);
         var problems = new List<string>();
-        if (baseBranch.StartsWith('-') || baseBranch.Length > 250)
-        {
-            throw new GitOperationException("invalid_ref", "Choose a valid base branch.");
-        }
-
-        var baseExists = await GitRunner
-            .RunAsync(repo, ["rev-parse", "--verify", "--quiet", "--end-of-options", baseBranch + "^{commit}"], readOnly: true, ct: ct)
-            .ConfigureAwait(false);
-        var baseSha = baseExists.Ok && baseExists.Stdout.Trim().Length > 0 ? baseExists.Stdout.Trim() : null;
-
         var existing = branches.Local.FirstOrDefault(b => b.Name == branch);
 
-        if (existing is null && !baseExists.Ok)
+        if (existing is null && baseSha is null)
         {
             problems.Add($"Base branch '{baseBranch}' does not exist. Refresh (fetch) or choose another base.");
         }
-
-        var worktrees = await ListAsync(repo, ct).ConfigureAwait(false);
 
         // New worktrees live next to the project; a ticket started before that keeps its worktree under the app data folder.
         var legacyPath = Path.GetFullPath(Path.Combine(worktreeRoot, projectShortId, issueKey));
@@ -201,6 +199,20 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
             mainDirty, commands, problems, baseSha);
     }
 
+    private static async Task<(string Branch, string? Sha)> ResolveBaseAsync(string repo, string baseBranch, CancellationToken ct)
+    {
+        if (baseBranch.StartsWith('-') || baseBranch.Length > 250)
+        {
+            throw new GitOperationException("invalid_ref", "Choose a valid base branch.");
+        }
+
+        var commit = await GitRunner
+            .RunAsync(repo, ["rev-parse", "--verify", "--quiet", "--end-of-options", baseBranch + "^{commit}"], readOnly: true, ct: ct)
+            .ConfigureAwait(false);
+        var sha = commit.Stdout.Trim();
+        return (baseBranch, commit.Ok && sha.Length > 0 ? sha : null);
+    }
+
     public async Task<WorkspaceResult> CreateAsync(string repo, string worktreeRoot, string projectShortId, WorkspaceRequest request,
         CancellationToken ct = default)
     {
@@ -221,27 +233,50 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
             throw new GitOperationException("preview_problems", preview.Problems[0], string.Join('\n', preview.Problems));
         }
 
+        // The commit the preview found, not the name: a fetch in between may move the branch.
+        var start = preview.BaseSha ?? preview.BaseBranch;
+
         if (preview.Mode == WorkspaceMode.Worktree)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(preview.Path)!);
 
             string[] args = preview.BranchExists
-                ? ["worktree", "add", preview.Path, preview.Branch]
-                : ["worktree", "add", "-b", preview.Branch, "--no-track", preview.Path, preview.BaseBranch];
+                ? [.. ParallelCheckout, "worktree", "add", preview.Path, preview.Branch]
+                : [.. ParallelCheckout, "worktree", "add", "-b", preview.Branch, "--no-track", preview.Path, start];
 
             await GitRunner.RunCheckedAsync(repo, args, "worktree_failed", GitRunner.NetworkTimeout, ct: ct).ConfigureAwait(false);
+
+            await RefreshIndexAsync(preview.Path).ConfigureAwait(false);
         }
         else
         {
             string[] args = preview.BranchExists
-                ? ["switch", preview.Branch]
-                : ["switch", "--create", preview.Branch, "--no-track", preview.BaseBranch];
+                ? [.. ParallelCheckout, "switch", preview.Branch]
+                : [.. ParallelCheckout, "switch", "--create", preview.Branch, "--no-track", start];
 
             await GitRunner.RunCheckedAsync(repo, args, "switch_failed", ct: ct).ConfigureAwait(false);
         }
 
         cache?.InvalidateRepository(repo);
         return new WorkspaceResult(preview.Branch, preview.Path, preview.Mode, Reused: false, preview.BaseBranch, preview.BaseSha);
+    }
+
+    /// <summary>
+    /// The new files are as new as the index, so Git would read all of them again on every status and diff.
+    /// The worktree exists by now, so neither a failure nor a cancelled request may stop its creation here.
+    /// </summary>
+    private static async Task RefreshIndexAsync(string worktree)
+    {
+        try
+        {
+            await GitRunner
+                .RunAsync(worktree, ["update-index", "-q", "--refresh"], GitRunner.NetworkTimeout, ct: CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+        catch (GitOperationException)
+        {
+            // Git is only slower without it.
+        }
     }
 
     /// <summary>Manual removal only (D26): blocked while the worktree has uncommitted changes or unpushed commits. Branch is kept.</summary>

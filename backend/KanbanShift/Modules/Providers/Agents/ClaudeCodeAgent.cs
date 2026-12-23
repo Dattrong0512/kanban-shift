@@ -52,10 +52,6 @@ internal sealed class ClaudeCodeAgent : IAgentSession
         (BuiltInPermissionRuleIds.DenyCredentials, "vaultcmd"),
     ];
 
-    /// <summary>D15 always-denied Git and credential commands for Layer 1 CLI enforcement.</summary>
-    internal static readonly string[] AlwaysDeniedCommands =
-        AlwaysDeniedCommandEntries.Select(e => e.Command).ToArray();
-
     /// <summary>D15 always-denied file rules mapped to their switchable built-in rule ID (.git and credential folders).</summary>
     internal static readonly (string RuleId, string Rule)[] AlwaysDeniedFileRuleEntries =
     [
@@ -93,13 +89,6 @@ internal sealed class ClaudeCodeAgent : IAgentSession
         (BuiltInPermissionRuleIds.DenyCredentials, "Edit(~/.codex/auth.json)"),
         (BuiltInPermissionRuleIds.DenyCredentials, "Write(~/.codex/auth.json)"),
     ];
-
-    /// <summary>D15 always-denied file rules for Layer 1 CLI enforcement (.git and credential folders).</summary>
-    internal static readonly string[] AlwaysDeniedFileRules =
-        AlwaysDeniedFileRuleEntries.Select(e => e.Rule).ToArray();
-
-    /// <summary>D15 always-denied operations as Claude Code permission rules (Layer 1, enforced even under bypassPermissions).</summary>
-    internal static readonly string[] AlwaysDeniedTools = BuildAlwaysDeniedTools(null);
 
     internal static string[] BuildAlwaysDeniedTools(IReadOnlySet<string>? disabledBuiltInRules) =>
         AlwaysDeniedCommandEntries

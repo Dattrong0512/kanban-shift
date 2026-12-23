@@ -41,7 +41,6 @@ public sealed class ManagedProcess : IAsyncDisposable
     public JobObject Job { get; }
     public string RegistryId { get; }
     public ProcessSpec Spec { get; }
-    public int Pid => Process.Id;
 
     /// <summary>
     /// Graceful stop for Ctrl+C-aware children (test runners, hooks): CTRL_BREAK to the process group, wait, then kill the job.

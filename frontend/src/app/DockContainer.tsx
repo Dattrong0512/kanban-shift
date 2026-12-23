@@ -27,7 +27,6 @@ export interface DockContainerProps {
   /** Incremented by AppShell whenever an action (card click, setup start, terminal launch) should auto-expand the dock. */
   expandRequest: number
   /** When true (inside the ticket workspace overlay), fill the available pane height without changing saved dock height. */
-  fillHeight?: boolean
   /**
    * When true (Board view with workspace overlay closed), hides the full bottom AgentDock so the Board stays unobstructed,
    * showing only a compact floating pill when background PTYs are active while keeping them alive.
@@ -69,7 +68,6 @@ export const DockContainer = memo(function DockContainer({
   realtime,
   selectedTicketId,
   expandRequest,
-  fillHeight = false,
   boardHidden = false,
   suppressLiveStream = false,
   onSelectTicket,
@@ -203,18 +201,12 @@ export const DockContainer = memo(function DockContainer({
     }
   }, [activeTerminals, activeTab, onSelectTicket])
 
-  const effectiveCollapsed = boardHidden ? true : fillHeight ? false : layout.collapsed
+  const effectiveCollapsed = boardHidden || layout.collapsed
 
   return (
     <>
       <div
-        className={
-          boardHidden
-            ? 'hidden'
-            : fillHeight
-              ? 'flex min-h-0 flex-1 flex-col [&>section]:h-full! [&>section]:min-h-0 [&>section]:flex-1 [&>section>[role=separator]]:hidden'
-              : 'contents'
-        }
+        className={boardHidden ? 'hidden' : 'contents'}
       >
         <AgentDock
           terminals={terminals}

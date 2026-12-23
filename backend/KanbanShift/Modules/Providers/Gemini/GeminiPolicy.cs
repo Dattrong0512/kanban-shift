@@ -40,9 +40,6 @@ internal static class GeminiPolicy
         (BuiltInPermissionRuleIds.DenyCredentials, "vaultcmd"),
     ];
 
-    public static readonly string[] AlwaysDeniedCommands =
-        AlwaysDeniedCommandEntries.Select(e => e.Command).ToArray();
-
     /// <summary>RE2 command regexes blocking flag-prefixed Git mutations and pipe-to-shell patterns across all modes.</summary>
     public static readonly (string RuleId, string Pattern)[] AlwaysDeniedCommandRegexEntries =
     [
@@ -55,9 +52,6 @@ internal static class GeminiPolicy
         (BuiltInPermissionRuleIds.DenyCredentials, @"(?i)\bgit\s+-[^\r\n]*\bcredential\b"),
         (BuiltInPermissionRuleIds.DenyDownloadAndRun, @"(?i)\b(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b.*\|.*\b(?:sh|bash|zsh|pwsh|powershell|iex|Invoke-Expression)\b"),
     ];
-
-    public static readonly string[] AlwaysDeniedCommandRegexes =
-        AlwaysDeniedCommandRegexEntries.Select(e => e.Pattern).ToArray();
 
     private const string GitDirectoryPattern = @"(?i)(?:^|[\\/""])\.git(?:[\\/""]|$)";
 

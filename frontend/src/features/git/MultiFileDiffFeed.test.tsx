@@ -3,10 +3,10 @@ import { createRef } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   MultiFileDiffFeed,
-  PROGRESSIVE_MOUNT_BATCH_SIZE,
+  ROWS_PER_BLOCK,
   type MultiFileDiffFeedHandle,
 } from './MultiFileDiffFeed'
-import { clearHighlightCache, registerSyntaxHighlighter } from './diffHighlight'
+import { clearHighlightCache, highlightCodeLines, registerSyntaxHighlighter } from './diffHighlight'
 import { resetDiffStore, resetDiffViewPrefs } from './diffStore'
 import type { WorkspaceChangesDto, WorkspaceFileChangeDto } from './gitApi'
 
@@ -29,7 +29,6 @@ function makeFile(
     deletions: 1,
     oldContent: 'const count = 1\n',
     newContent: 'const count = 2\n',
-    patch: null,
     ...overrides,
   }
 }
@@ -58,7 +57,53 @@ function makeChanges(files: WorkspaceFileChangeDto[]): WorkspaceChangesDto {
   }
 }
 
+/** Replaces the browser's observer. The returned function reports that an element came near the viewport. */
+function stubIntersectionObserver(): (target: Element) => void {
+  const observed = new Map<Element, () => void>()
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      private readonly callback: IntersectionObserverCallback
+      constructor(callback: IntersectionObserverCallback) {
+        this.callback = callback
+      }
+      observe(target: Element) {
+        observed.set(target, () => {
+          this.callback(
+            [{ isIntersecting: true, target } as unknown as IntersectionObserverEntry],
+            this as unknown as IntersectionObserver,
+          )
+        })
+      }
+      unobserve() {}
+      disconnect() {}
+    },
+  )
+  return (target) => observed.get(target)?.()
+}
+
+const nativeScrollTo = HTMLElement.prototype.scrollTo
+
+/** jsdom has no layout: gives every file card a height and lets the 700 px high feed scroll. */
+function stubLayout(cardHeight: number, contentHeight: number): void {
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.dataset.diffFile ? cardHeight : 0
+  })
+  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(contentHeight)
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(700)
+  HTMLElement.prototype.scrollTo = function (this: HTMLElement, options?: ScrollToOptions | number) {
+    const top = typeof options === 'object' ? (options.top ?? 0) : 0
+
+    // Like a browser: no scroll event when nothing moves.
+    if (top !== this.scrollTop) {
+      this.scrollTop = top
+      fireEvent.scroll(this)
+    }
+  } as typeof HTMLElement.prototype.scrollTo
+}
+
 afterEach(() => {
+  HTMLElement.prototype.scrollTo = nativeScrollTo
   cleanup()
   resetDiffStore()
   resetDiffViewPrefs()
@@ -236,36 +281,161 @@ describe('MultiFileDiffFeed', () => {
     expect(screen.getByRole('button', { name: 'Collapse src/deleted.ts' })).toHaveAttribute('aria-expanded', 'true')
   })
 
-  it('progressively mounts 8 files per animation frame for large change sets', async () => {
-    const rafCallbacks: FrameRequestCallback[] = []
-    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
-      rafCallbacks.push(cb)
-      return rafCallbacks.length
-    })
-    vi.stubGlobal('cancelAnimationFrame', vi.fn())
+  it('draws only the files near the viewport and jumps to a distant one', () => {
+    stubLayout(260, 80 * 272)
 
-    const files = Array.from({ length: 14 }, (_, idx) =>
+    const files = Array.from({ length: 80 }, (_, idx) =>
       makeFile(`src/file-${String(idx + 1).padStart(2, '0')}.ts`),
     )
+    const ref = createRef<MultiFileDiffFeedHandle>()
 
-    render(<MultiFileDiffFeed ticketId="t-prog" changes={makeChanges(files)} viewMode="unified" />)
+    render(<MultiFileDiffFeed ref={ref} ticketId="t-many" changes={makeChanges(files)} viewMode="unified" />)
 
-    // First frame exposes at most PROGRESSIVE_MOUNT_BATCH_SIZE (8) items.
-    const initialCards = document.querySelectorAll('[data-diff-file]')
-    expect(initialCards.length).toBeLessThanOrEqual(PROGRESSIVE_MOUNT_BATCH_SIZE)
-    expect(rafCallbacks.length).toBeGreaterThan(0)
+    const drawn = () => [...document.querySelectorAll('[data-diff-file]')].map((el) => el.getAttribute('data-diff-file'))
+    expect(drawn()[0]).toBe('src/file-01.ts')
+    expect(drawn().length).toBeLessThanOrEqual(8)
 
-    // Flushing animation frames finishes progressive mount.
+    act(() => {
+      ref.current?.scrollToFile('src/file-80.ts')
+    })
+    expect(drawn()).toContain('src/file-80.ts')
+    expect(drawn()).not.toContain('src/file-01.ts')
+    expect(drawn().length).toBeLessThanOrEqual(12)
+    expect(screen.getByTestId('multi-file-diff-feed').scrollTop).toBe(80 * 272 - 700)
+  })
+
+  it('still jumps to the right place after line wrapping was switched', () => {
+    stubLayout(100, 20 * 112 + 700)
+    const changes = makeChanges(Array.from({ length: 20 }, (_, idx) => makeFile(`src/file-${String(idx + 1).padStart(2, '0')}.ts`)))
+    const ref = createRef<MultiFileDiffFeedHandle>()
+    const { rerender } = render(<MultiFileDiffFeed ref={ref} ticketId="t-look" changes={changes} viewMode="unified" wrapText />)
+
+    rerender(<MultiFileDiffFeed ref={ref} ticketId="t-look" changes={changes} viewMode="unified" wrapText={false} />)
+    act(() => {
+      ref.current?.scrollToFile('src/file-04.ts')
+    })
+
+    // Three cards of 100 px with a 12 px gap each, after 12 px of padding.
+    expect(screen.getByTestId('multi-file-diff-feed').scrollTop).toBe(12 + 3 * 112)
+  })
+
+  it('draws a long file block by block as its rows come near the viewport', () => {
+    const comesNear = stubIntersectionObserver()
+    const lineCount = ROWS_PER_BLOCK * 3
+    const content = Array.from({ length: lineCount }, (_, i) => `const line${i + 1} = ${i + 1}`).join('\n') + '\n'
+
+    render(
+      <MultiFileDiffFeed
+        ticketId="t-long"
+        changes={makeChanges([
+          makeFile('src/long.ts', { status: 'added', additions: lineCount, deletions: 0, oldContent: null, newContent: content }),
+        ])}
+        viewMode="unified"
+      />,
+    )
+
+    const lines = () => document.querySelectorAll('[data-diff-line]').length
+    const waiting = () => [...document.querySelectorAll<HTMLElement>('[data-diff-pending]')]
+    expect(lines()).toBe(ROWS_PER_BLOCK)
+    // The rows that are not drawn yet keep their place, so the scrollbar is right from the start.
+    expect(waiting().map((el) => el.style.height)).toEqual(['1000px', '1000px'])
+
+    act(() => {
+      comesNear(waiting()[0]!)
+    })
+    expect(lines()).toBe(ROWS_PER_BLOCK * 2)
+    expect(waiting()).toHaveLength(1)
+    expect(screen.getByText(/line100\b/)).toBeInTheDocument()
+  })
+
+  it('keeps every "Expand hidden lines" button reachable by keyboard before its rows are drawn', () => {
+    const comesNear = stubIntersectionObserver()
+    // A change every 20 lines: a long file with a gap between all of them.
+    const oldLines = Array.from({ length: 400 }, (_, i) => `const line${i + 1} = ${i + 1}`)
+    const newLines = oldLines.map((line, i) => (i % 20 === 10 ? `${line}0` : line))
+
+    render(
+      <MultiFileDiffFeed
+        ticketId="t-gaps"
+        changes={makeChanges([
+          makeFile('src/gaps.ts', { oldContent: oldLines.join('\n') + '\n', newContent: newLines.join('\n') + '\n' }),
+        ])}
+        viewMode="unified"
+      />,
+    )
+
+    const buttons = () => screen.getAllByRole('button', { name: /Expand \d+ hidden lines/ })
+    expect(buttons()).toHaveLength(21)
+
+    // Drawing the rows next to a focused button must not take the focus away.
+    const waiting = () => document.querySelectorAll('[data-diff-pending]')
+    const button = waiting()[0]!.nextElementSibling!.querySelector('button')!
+    const before = waiting().length
+    button.focus()
+    act(() => {
+      comesNear(waiting()[0]!)
+    })
+    expect(waiting()).toHaveLength(before - 1)
+    expect(document.activeElement).toBe(button)
+  })
+
+  it('says when only whitespace changed instead of claiming that nothing did', () => {
+    render(
+      <MultiFileDiffFeed
+        ticketId="t-space"
+        changes={makeChanges([
+          makeFile('src/a.py', { oldContent: 'if x:\n  run()\n', newContent: 'if x:\n    run()\n' }),
+          makeFile('src/b.py', { status: 'renamed', oldPath: 'src/old.py', oldContent: 'if x:\n  run()\n', newContent: 'if x:\n    run()\n' }),
+        ])}
+      />,
+    )
+    expect(screen.getByText('Only whitespace changed')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Expand src/b.py' }))
+    expect(screen.getByText('Renamed from src/old.py, only whitespace changed')).toBeInTheDocument()
+  })
+
+  it('shows a long file at once and colors it when the background work is done', async () => {
+    const requests: { id: number; path: string; lines: string[] }[] = []
+    let answer: ((event: MessageEvent) => void) | undefined
+    vi.stubGlobal(
+      'Worker',
+      class {
+        addEventListener(type: string, listener: (event: MessageEvent) => void) {
+          if (type === 'message') {
+            answer = listener
+          }
+        }
+        postMessage(request: { id: number; path: string; lines: string[] }) {
+          requests.push(request)
+        }
+      },
+    )
+    const content = Array.from({ length: 300 }, (_, i) => `const line${i + 1} = ${i + 1}`).join('\n') + '\n'
+    const feed = (newContent: string) => (
+      <MultiFileDiffFeed
+        ticketId="t-worker"
+        changes={makeChanges([makeFile('src/big.ts', { status: 'added', oldContent: null, newContent, additions: 300, deletions: 0 })])}
+        viewMode="unified"
+      />
+    )
+    const { rerender } = render(feed(content))
+
+    expect(screen.getByText('const line7 = 7')).toBeInTheDocument()
+    expect(document.querySelector('.hljs-keyword')).toBeNull()
+    expect(requests.map((r) => r.lines.length)).toEqual([0, 300])
+
     await act(async () => {
-      while (rafCallbacks.length > 0) {
-        const next = rafCallbacks.shift()!
-        next(16)
+      for (const { id, path, lines } of requests) {
+        answer?.({ data: { id, lines: highlightCodeLines(path, lines) } } as MessageEvent)
       }
     })
+    expect(document.querySelector('.hljs-keyword')).toHaveTextContent('const')
 
-    await waitFor(() => {
-      expect(document.querySelectorAll('[data-diff-file]').length).toBeGreaterThan(0)
-    })
+    // An edit shows up at once, and the lines it did not touch keep their colors meanwhile.
+    const colored = document.querySelectorAll('.hljs-keyword').length
+    rerender(feed(content.replace('const line7 = 7', 'let edited = 7')))
+    expect(screen.getByText('let edited = 7')).toBeInTheDocument()
+    expect(document.querySelectorAll('.hljs-keyword')).toHaveLength(colored - 1)
   })
 
   it('stages both oldPath and path for renamed files and surfaces stage errors inline', async () => {

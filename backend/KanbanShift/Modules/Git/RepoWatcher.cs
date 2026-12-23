@@ -231,36 +231,6 @@ internal sealed class RepoWatcher : BackgroundService, IEventHandler
         return new WatchRegistration(this, normalizedPath, tokenId);
     }
 
-    public void UnwatchWorkspace(string projectId, string workspaceId)
-    {
-        List<PathWatch>? toDispose = null;
-
-        lock (_lock)
-        {
-            foreach (var (path, watch) in _watchesByPath.ToList())
-            {
-                watch.Bindings.RemoveAll(b =>
-                    string.Equals(b.ProjectId, projectId, StringComparison.Ordinal)
-                    && string.Equals(b.WorkspaceId, workspaceId, StringComparison.Ordinal));
-
-                if (watch.Bindings.Count == 0)
-                {
-                    _watchesByPath.Remove(path);
-                    toDispose ??= [];
-                    toDispose.Add(watch);
-                }
-            }
-        }
-
-        if (toDispose is not null)
-        {
-            foreach (var watch in toDispose)
-            {
-                watch.Dispose();
-            }
-        }
-    }
-
     public void UnwatchPath(string path)
     {
         if (string.IsNullOrWhiteSpace(path))
@@ -316,22 +286,6 @@ internal sealed class RepoWatcher : BackgroundService, IEventHandler
         if (watch is not null)
         {
             OnChange(watch, fullPath);
-        }
-    }
-
-    internal void NotifyGitDirChangeForTest(string workspacePath, string fullPath)
-    {
-        var normalized = WorkspaceGitCache.NormalizeKey(workspacePath);
-        PathWatch? watch;
-
-        lock (_lock)
-        {
-            _watchesByPath.TryGetValue(normalized, out watch);
-        }
-
-        if (watch is not null)
-        {
-            OnGitDirChange(watch, fullPath);
         }
     }
 

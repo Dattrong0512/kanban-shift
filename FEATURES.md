@@ -2,6 +2,12 @@
 
 KanbanShift feature history and roadmap.
 
+## Unreleased
+
+- Faster ticket start, ticket workspace, Changes, and Jira import.
+- Smoother terminal on machines without GPU acceleration.
+- A clear message with **Try again** when tickets fail to load.
+
 ## v0.9.0
 
 - Plan approval by the user after Plan Review, with a per-project setting.
