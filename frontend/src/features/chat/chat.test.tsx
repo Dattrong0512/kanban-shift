@@ -742,7 +742,7 @@ describe('TicketChatPane integration', () => {
           return Promise.resolve(Response.json({ ...activeSession, model: 'claude-opus-5-5', effort: 'high' }))
         }
 
-        if (method === 'PATCH' && url.endsWith('/tickets/t1/workflow/models')) {
+        if (method === 'PUT' && url.endsWith('/tickets/t1/workflow/models')) {
           return Promise.resolve(Response.json(makeWorkflow({ codeModel: 'claude-opus-5-5', codeEffort: 'high' })))
         }
 
@@ -1029,6 +1029,90 @@ describe('TicketChatPane integration', () => {
     expect(localStorage.getItem('kanbanshift.chatDraft.t-err')).toBeNull()
   })
 
+  function stubModelSave(session: Session | null, saveModels: () => Response) {
+    const saves: Array<{ url: string; keepalive: boolean | undefined; body: unknown }> = []
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        const method = (init?.method ?? 'GET').toUpperCase()
+
+        if (method !== 'GET') {
+          saves.push({ url, keepalive: init?.keepalive, body: init?.body ? JSON.parse(String(init.body)) : undefined })
+          // The running session never answers: the ticket must be saved without waiting for it.
+          return url.endsWith('/workflow/models') ? Promise.resolve(saveModels()) : new Promise<Response>(() => undefined)
+        }
+
+        if (url === '/api/providers') {
+          return Promise.resolve(Response.json([makeProvider()]))
+        }
+
+        if (url.endsWith('/approval-modes')) {
+          return Promise.resolve(Response.json({ projectId: 'p1', fullAccessConfirmed: false, providers: [] }))
+        }
+
+        if (url.endsWith('/tickets/t-save')) {
+          return Promise.resolve(Response.json({ id: 't-save', projectId: 'p1', issueKey: 'PROJ-90', title: 'Save the model' }))
+        }
+
+        if (url.endsWith('/tickets/t-save/workflow')) {
+          return Promise.resolve(Response.json(makeWorkflow({ ticketId: 't-save', column: 'implement', substate: 'idle' })))
+        }
+
+        if (url.endsWith('/tickets/t-save/sessions')) {
+          return Promise.resolve(Response.json(session ? [session] : []))
+        }
+
+        if (session && url.endsWith(`/sessions/${session.id}`)) {
+          return Promise.resolve(Response.json({ session, messages: [], events: [] }))
+        }
+
+        return Promise.resolve(Response.json([]))
+      }),
+    )
+
+    render(
+      <TicketChatPane
+        projectId="p1"
+        projectName="shop-api"
+        ticketId="t-save"
+        realtime={null}
+        diffStats={{ filesChanged: 0, linesAdded: 0, linesRemoved: 0 }}
+        activeTerminal={null}
+        onFocusChanges={vi.fn()}
+        onFocusTerminal={vi.fn()}
+      />,
+    )
+
+    return saves
+  }
+
+  async function pickSonnet() {
+    fireEvent.click(await screen.findByRole('button', { name: 'Model Opus 5.5, effort Medium' }))
+    fireEvent.click(screen.getByRole('button', { name: /More models/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Sonnet 5\.5/ }))
+  }
+
+  it('saves a picked model at once, and the save outlives a page reload', async () => {
+    const saves = stubModelSave(makeSession({ id: 'sess-save', status: 'running' }), () =>
+      Response.json(makeWorkflow({ ticketId: 't-save', column: 'implement', codeModel: 'claude-sonnet-5-5' })),
+    )
+    await screen.findByRole('button', { name: 'Stop response' })
+    await pickSonnet()
+
+    await waitFor(() => expect(saves.map((save) => save.url)).toContain('/api/sessions/sess-save/settings'))
+    expect(saves.map((save) => save.url)).toContain('/api/tickets/t-save/workflow/models')
+    expect(saves.every((save) => save.keepalive === true)).toBe(true)
+  })
+
+  it('says when the picked model could not be saved for the ticket', async () => {
+    stubModelSave(null, () => Response.json({ error: 'The database is busy.' }, { status: 503 }))
+    await pickSonnet()
+
+    expect(await screen.findByText('The database is busy.')).toBeInTheDocument()
+  })
+
   it('does not overwrite saved ticket workflow models when picking a model from another provider', async () => {
     const modelPatches: Array<{ url: string; body: unknown }> = []
     const claudeProvider = makeProvider({ kind: 'claudeCode', displayName: 'Claude Code' })
@@ -1052,7 +1136,7 @@ describe('TicketChatPane integration', () => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
         const method = (init?.method ?? 'GET').toUpperCase()
 
-        if (method === 'PATCH' && url.endsWith('/workflow/models')) {
+        if (method === 'PUT' && url.endsWith('/workflow/models')) {
           modelPatches.push({ url, body: init?.body ? JSON.parse(String(init.body)) : undefined })
           return Promise.resolve(Response.json(makeWorkflow({ ticketId: 't-cross', column: 'implement' })))
         }

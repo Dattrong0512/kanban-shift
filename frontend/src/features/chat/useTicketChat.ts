@@ -1670,19 +1670,6 @@ export function useTicketChat(
       setStreamError(null)
       setAutoSwitchNotice(null)
 
-      if (session && isActive(session.status) && session.provider === next.provider) {
-        try {
-          const updated = await updateSessionSettings(session.id, {
-            model: next.model || null,
-            effort: next.effort || null,
-          })
-          setSession(updated)
-          sessionRef.current = updated
-        } catch (error: unknown) {
-          setStreamError(apiErrorMessage(error, 'Could not change the model of the running session. It applies to the next one.'))
-        }
-      }
-
       if (workflow && workflow.column !== 'backlog' && next.provider === workflow.codeProvider) {
         void updateTicketModels(ticketId, {
           codeModel: next.model || null,
@@ -1706,7 +1693,22 @@ export function useTicketChat(
               )
             }
           })
-          .catch(() => undefined)
+          .catch((error: unknown) => {
+            setStreamError(apiErrorMessage(error, 'Could not save the model for this ticket. Its next step uses the previous one.'))
+          })
+      }
+
+      if (session && isActive(session.status) && session.provider === next.provider) {
+        try {
+          const updated = await updateSessionSettings(session.id, {
+            model: next.model || null,
+            effort: next.effort || null,
+          })
+          setSession(updated)
+          sessionRef.current = updated
+        } catch (error: unknown) {
+          setStreamError(apiErrorMessage(error, 'Could not change the model of the running session. It applies to the next one.'))
+        }
       }
     },
     [askToSwitch, session, workflow, ticketId, projectId],

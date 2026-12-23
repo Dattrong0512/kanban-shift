@@ -318,7 +318,7 @@ export interface UpdateTicketModelsBody {
 export const editPlan = (ticketId: string, markdown: string) => api<Workflow>(`${base(ticketId)}/plan`, { method: 'PUT', body: { markdown } })
 
 export const updateTicketModels = (ticketId: string, body: UpdateTicketModelsBody) =>
-  api<Workflow>(`${base(ticketId)}/models`, { method: 'PUT', body })
+  api<Workflow>(`${base(ticketId)}/models`, { method: 'PUT', body, keepalive: true })
 
 export const exportPlan = (ticketId: string) => api<{ path: string }>(`${base(ticketId)}/plan/export`, { method: 'POST' })
 

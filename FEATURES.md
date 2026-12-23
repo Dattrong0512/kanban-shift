@@ -2,7 +2,7 @@
 
 KanbanShift feature history and roadmap.
 
-## Unreleased
+## v0.9.1
 
 - Faster ticket start, ticket workspace, Changes, and Jira import.
 - Smoother terminal on machines without GPU acceleration.
