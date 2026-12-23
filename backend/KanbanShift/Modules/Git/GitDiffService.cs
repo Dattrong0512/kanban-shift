@@ -390,7 +390,7 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
             byte[] bytes;
             try
             {
-                bytes = await File.ReadAllBytesAsync(safePath, ct).ConfigureAwait(false);
+                bytes = await WorkingFile.ReadAllBytesAsync(safePath, ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -991,7 +991,7 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
 
         try
         {
-            await using var stream = new FileStream(safePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 16 * 1024, useAsync: true);
+            await using var stream = WorkingFile.OpenRead(safePath);
             var buffer = new byte[16 * 1024];
             long totalRead = 0;
             var lines = 0;
@@ -1121,7 +1121,7 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
             return new FileDiff(relative, null, false, true, true, "", 0);
         }
 
-        var bytes = await File.ReadAllBytesAsync(safePath, ct).ConfigureAwait(false);
+        var bytes = await WorkingFile.ReadAllBytesAsync(safePath, ct).ConfigureAwait(false);
 
         if (bytes.AsSpan(0, Math.Min(bytes.Length, 8000)).IndexOf((byte)0) >= 0)
         {
@@ -1346,7 +1346,7 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
                         continue;
                     }
 
-                    var bytes = await File.ReadAllBytesAsync(safePath, token).ConfigureAwait(false);
+                    var bytes = await WorkingFile.ReadAllBytesAsync(safePath, token).ConfigureAwait(false);
                     scannedFiles++;
                     scannedBytes += bytes.Length;
 

@@ -26,6 +26,23 @@ public class GitDiffTests
     }
 
     [Fact]
+    public async Task A_file_that_is_being_read_can_still_be_changed_and_deleted()
+    {
+        using var repo = await GitTestRepo.CreateAsync(withRemote: false);
+        repo.Write("notes.txt", "one\n");
+        var path = Path.Combine(repo.Path, "notes.txt");
+
+        await using (WorkingFile.OpenRead(path))
+        {
+            await File.AppendAllTextAsync(path, "two\n", TestContext.Current.CancellationToken);
+            Assert.Equal("one\ntwo\n"u8.ToArray(), await WorkingFile.ReadAllBytesAsync(path, TestContext.Current.CancellationToken));
+            File.Delete(path);
+        }
+
+        Assert.False(File.Exists(path));
+    }
+
+    [Fact]
     public async Task Current_mode_shows_working_changes_renames_and_untracked()
     {
         using var repo = await GitTestRepo.CreateAsync(withRemote: false);

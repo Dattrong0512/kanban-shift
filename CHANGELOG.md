@@ -6,6 +6,7 @@
 - **Send a message at any time.** It reaches the running chat turn or workflow step at once. You no longer have to wait or stop it first.
 - **Undo works everywhere.** Undo one file, a folder or everything, also staged files and also while an agent runs or a terminal is open. New files go to the Recycle Bin.
 - **Diffs look like an IDE.** Side by side, with code colors, full-width red and green lines, marked words, ↑ ↓ between changes and a change count. Changed files are a tree.
+- **Showing changes never blocks a file.** An agent or editor can write or delete a file while the app reads it.
 - **More auto-compact sizes,** from 100K to 1M in twelve steps. The list shows which sizes are already reached.
 - **Charts answer the pointer.** Point at the context bar, a trend line, the heatmap, the health bars or a donut to read the values.
 - **Usage for the last 24 hours.** "By ticket" now counts exactly the selected period.
