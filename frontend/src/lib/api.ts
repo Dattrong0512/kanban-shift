@@ -38,7 +38,15 @@ export function isReauthError(error: unknown): boolean {
   return error instanceof ApiError && error.code === 'reauth_required'
 }
 
-export async function api<T>(path: string, init: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
+interface ApiInit {
+  method?: string
+  body?: unknown
+  signal?: AbortSignal
+  /** For small saves the screen shows before they finish: a page reload does not cancel them. */
+  keepalive?: boolean
+}
+
+export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
   const method = (init.method ?? 'GET').toUpperCase()
   const headers: Record<string, string> = { Accept: 'application/json' }
   if (init.body !== undefined) headers['Content-Type'] = 'application/json'
@@ -50,6 +58,7 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
     credentials: 'same-origin',
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
     signal: init.signal,
+    keepalive: init.keepalive,
   })
   if (!res.ok) {
     let message = res.statusText

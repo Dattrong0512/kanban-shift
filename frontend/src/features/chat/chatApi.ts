@@ -82,6 +82,7 @@ export function updateSessionSettings(sessionId: string, body: UpdateSessionSett
   return api<Session>(`/api/sessions/${encodeURIComponent(sessionId)}/settings`, {
     method: 'PATCH',
     body,
+    keepalive: true,
   })
 }
 
@@ -92,6 +93,7 @@ export function updateSessionApprovalMode(
 ): Promise<Session> {
   return api<Session>(`/api/sessions/${encodeURIComponent(sessionId)}/approval-mode`, {
     method: 'PATCH',
+    keepalive: true,
     body: {
       approvalMode,
       confirmFullAccess,
