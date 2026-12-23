@@ -68,6 +68,9 @@ public sealed class FakeAtlassianMcp : IAsyncDisposable
     /// <summary>All issues known to the fake, by key; search returns them in pages of maxResults.</summary>
     public Dictionary<string, object> Issues { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>Runs before an issue is returned, with its key.</summary>
+    public Action<string>? OnGetIssue { get; set; }
+
     /// <summary>Visible Jira projects returned by executeRead(getVisibleJiraProjects).</summary>
     public List<object> Projects { get; } =
     [
@@ -391,6 +394,12 @@ public sealed class FakeAtlassianMcp : IAsyncDisposable
     {
         var args = JsonSerializer.SerializeToElement(p.Arguments ?? new Dictionary<string, JsonElement>());
         Calls.Enqueue((p.Name, args));
+
+        if (p.Name == "getJiraIssue")
+        {
+            OnGetIssue?.Invoke(Str(args, "issueIdOrKey") ?? "");
+        }
+
         return p.Name switch
         {
             "getAccessibleAtlassianResources" => Ok(Sites),

@@ -15,7 +15,6 @@ export type DiffDisplayMode = 'split' | 'unified'
 export interface DiffViewPrefs {
   mode: DiffDisplayMode
   wrapText: boolean
-  ignoreWhitespace: boolean
 }
 
 export const DIFF_VIEW_PREFS_STORAGE_KEY = 'kanbanshift.diffViewPrefs.v1'
@@ -33,7 +32,6 @@ function createDefaultPrefs(): DiffViewPrefs {
   return {
     mode: defaultDiffDisplayMode(),
     wrapText: true,
-    ignoreWhitespace: true,
   }
 }
 
@@ -60,7 +58,6 @@ function loadPersistedPrefs(): DiffViewPrefs {
     return {
       mode: parsed.mode === 'split' || parsed.mode === 'unified' ? parsed.mode : defaults.mode,
       wrapText: typeof parsed.wrapText === 'boolean' ? parsed.wrapText : defaults.wrapText,
-      ignoreWhitespace: typeof parsed.ignoreWhitespace === 'boolean' ? parsed.ignoreWhitespace : defaults.ignoreWhitespace,
     }
   } catch {
     return defaults
@@ -108,18 +105,6 @@ export function setDiffWrapText(wrapText: boolean): void {
     }
 
     const next: DiffViewPrefs = { ...prev, wrapText }
-    persistPrefs(next)
-    return next
-  })
-}
-
-export function setDiffIgnoreWhitespace(ignoreWhitespace: boolean): void {
-  diffPrefsStore.setState((prev) => {
-    if (prev.ignoreWhitespace === ignoreWhitespace) {
-      return prev
-    }
-
-    const next: DiffViewPrefs = { ...prev, ignoreWhitespace }
     persistPrefs(next)
     return next
   })

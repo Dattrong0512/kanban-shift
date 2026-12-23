@@ -8,8 +8,6 @@ namespace KanbanShift.Modules.Usage;
 /// </summary>
 internal static class ModelPricing
 {
-    internal const string PricingVersion = "2026-12";
-
     internal static class CostSources
     {
         public const string Reported = "reported";

@@ -21,9 +21,6 @@ public interface IWorkspaces
     /// <summary>Registers a workspace directory with the Git file watcher so <c>GitChanged</c> emits for <paramref name="workspaceId"/>.</summary>
     IDisposable WatchWorkspace(string projectId, string workspaceId, string path);
 
-    /// <summary>Releases any active file watch for <paramref name="workspaceId"/>.</summary>
-    void UnwatchWorkspace(string projectId, string workspaceId);
-
     Task<string> CompareTreesAsync(string workspacePath, string before, string after, CancellationToken ct = default);
 
     Task<DiffSummary> DiffSummaryAsync(string workspacePath, DiffMode mode, string? baseRef, CancellationToken ct = default);
@@ -40,9 +37,6 @@ public interface IWorkspaces
 
     /// <summary>Working-tree status of a ticket workspace (D26 delivery).</summary>
     Task<WorkingTreeStatus> StatusAsync(string workspacePath, CancellationToken ct = default);
-
-    /// <summary>Local and remote branches of a repository checkout.</summary>
-    Task<BranchList> BranchesAsync(string workspacePath, CancellationToken ct = default);
 
     /// <summary>Local and remote branches of a repository checkout, honoring an optional preferred default base branch.</summary>
     Task<BranchList> BranchesAsync(string workspacePath, string? preferredBase, CancellationToken ct = default);
@@ -80,9 +74,6 @@ public interface IWorkspaces
 
     /// <summary>Safely removes a merged/pushed worktree and optionally deletes its merged local branch (D26).</summary>
     Task<CleanupResult> CleanupWorkspaceAsync(string repoPath, string? worktreePath, string? branchName, bool deleteBranch = true, CancellationToken ct = default);
-
-    /// <summary>Safely deletes a merged local branch (<c>git branch -d</c>); never force-deletes (D26).</summary>
-    Task DeleteBranchAsync(string repoPath, string branchName, CancellationToken ct = default);
 
     /// <summary>Syncs the current branch from a target/base branch via merge or rebase; auto-aborts on conflicts (D26).</summary>
     Task<SyncResult> SyncFromBaseAsync(string workspacePath, string? baseBranch = null, string? strategy = null, bool fetchFirst = false, CancellationToken ct = default);

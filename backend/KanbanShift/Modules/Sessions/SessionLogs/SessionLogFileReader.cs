@@ -91,40 +91,6 @@ internal sealed class SessionLogFileReader(string filePath)
         }
     }
 
-    internal static async Task<(List<string> Lines, long FileLastWriteMs)?> ReadAllLinesAsync(string filePath, CancellationToken ct)
-    {
-        FileStream stream;
-        try
-        {
-            stream = new FileStream(
-                filePath,
-                FileMode.Open,
-                FileAccess.Read,
-                FileShare.ReadWrite | FileShare.Delete,
-                bufferSize: 16 * 1024,
-                useAsync: true);
-        }
-        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
-
-        var lines = new List<string>();
-        await using (stream.ConfigureAwait(false))
-        {
-            using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 16 * 1024);
-            while (await reader.ReadLineAsync(ct).ConfigureAwait(false) is { } line)
-            {
-                if (!string.IsNullOrWhiteSpace(line))
-                {
-                    lines.Add(line);
-                }
-            }
-        }
-
-        return (lines, GetLastWriteMs(filePath));
-    }
-
     private static List<string> SplitLines(string text)
     {
         var result = new List<string>();

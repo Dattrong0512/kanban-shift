@@ -20,7 +20,6 @@ import {
   loadTicketChanges,
   resetDiffStore,
   resetDiffViewPrefs,
-  setDiffIgnoreWhitespace,
   setDiffViewMode,
   setDiffWrapText,
   setTicketChangesSnapshot,
@@ -28,7 +27,7 @@ import {
   useWorkspaceChanges,
   useWorkspaceDiffStats,
 } from './diffStore'
-import { getTicketChanges, type WorkspaceChangesDto } from './gitApi'
+import { type WorkspaceChangesDto } from './gitApi'
 import { useGitStatus } from './useGitStatus'
 
 function json(body: unknown, status = 200): Response {
@@ -172,93 +171,24 @@ describe('diffHighlight', () => {
   })
 })
 
-describe('getTicketChanges fallback', () => {
-  it('falls back to legacy getTicketDiff + getTicketFileDiff when /git/changes returns 404', async () => {
-    const calls: string[] = []
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input)
-        calls.push(url)
-
-        if (url.includes('/git/changes')) {
-          return json({ error: 'Not found' }, 404)
-        }
-
-        if (url.includes('/git/diff?')) {
-          return json({
-            mode: 'current',
-            baseRef: 'HEAD',
-            mergeBase: null,
-            files: [{ path: 'src/a.ts', oldPath: null, status: 'M', additions: 3, deletions: 1, binary: false }],
-            untracked: ['src/new.ts'],
-          })
-        }
-
-        if (url.includes('/git/status')) {
-          return json({
-            branch: 'feat/test',
-            detached: false,
-            headSha: 'abc1234',
-            upstream: null,
-            ahead: 0,
-            behind: 0,
-            hasCommits: true,
-            files: [{ path: 'src/a.ts', originalPath: null, indexStatus: 'M', worktreeStatus: '.', kind: 'staged' }],
-            lastFetchedAt: null,
-            hasTrackedChanges: true,
-            isClean: false,
-          })
-        }
-
-        if (url.includes('/workflow/diff?')) {
-          const parsed = new URL(url, 'http://localhost')
-          const p = parsed.searchParams.get('path') ?? ''
-          return json({
-            path: p,
-            oldPath: null,
-            binary: false,
-            tooLarge: false,
-            untracked: p === 'src/new.ts',
-            patch: `@@ -0,0 +1,2 @@\n+line1\n+line2\n`,
-            lines: 3,
-          })
-        }
-
-        return json({}, 404)
-      }),
-    )
-
-    const result = await getTicketChanges('t1', { mode: 'current' })
-    expect(calls.some((u) => u.includes('/api/tickets/t1/workflow/git/changes?mode=current'))).toBe(true)
-    expect(result.files).toHaveLength(2)
-    expect(result.files[0]).toMatchObject({ path: 'src/a.ts', status: 'modified', staged: true, additions: 3, deletions: 1 })
-    expect(result.files[1]).toMatchObject({ path: 'src/new.ts', status: 'untracked', untracked: true, additions: 2, deletions: 0 })
-  })
-})
-
 describe('diffStore & ticket-scoped GitChanged incremental refresh', () => {
-  it('persists view preferences (mode, wrapText, ignoreWhitespace) to localStorage with wrapText defaulting true', () => {
+  it('persists view preferences (mode, wrapText) to localStorage with wrapText defaulting true', () => {
     resetDiffViewPrefs()
     expect(getDiffViewPrefs()).toEqual({
       mode: 'split',
       wrapText: true,
-      ignoreWhitespace: true,
     })
 
     setDiffViewMode('unified')
     setDiffWrapText(false)
-    setDiffIgnoreWhitespace(false)
 
     expect(getDiffViewPrefs()).toEqual({
       mode: 'unified',
       wrapText: false,
-      ignoreWhitespace: false,
     })
     expect(JSON.parse(window.localStorage.getItem(DIFF_VIEW_PREFS_STORAGE_KEY) ?? '{}')).toEqual({
       mode: 'unified',
       wrapText: false,
-      ignoreWhitespace: false,
     })
   })
 
@@ -359,7 +289,6 @@ describe('diffStore & ticket-scoped GitChanged incremental refresh', () => {
           deletions: 0,
           oldContent: 'a\n',
           newContent: 'a1\n',
-          patch: null,
         },
         {
           path: 'src/b.ts',
@@ -376,7 +305,6 @@ describe('diffStore & ticket-scoped GitChanged incremental refresh', () => {
           deletions: 0,
           oldContent: 'b\n',
           newContent: 'b1\n',
-          patch: null,
         },
       ],
     }
@@ -507,7 +435,6 @@ describe('diffStore & ticket-scoped GitChanged incremental refresh', () => {
       deletions: 0,
       oldContent: null,
       newContent: null,
-      patch: null,
     })
     const files = [file('gstack/', 'nestedRepository', 0), file('notes.txt', 'file', 2)]
 

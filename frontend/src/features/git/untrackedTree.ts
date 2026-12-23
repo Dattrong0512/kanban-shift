@@ -100,17 +100,3 @@ export function buildUntrackedTree(files: readonly FileChange[]): UntrackedTreeN
 
   return finalizeFolder(root).children
 }
-
-/** Collects every folder path in an untracked tree so folders can start expanded cleanly. */
-export function collectUntrackedFolderPaths(nodes: readonly UntrackedTreeNode[]): string[] {
-  const result: string[] = []
-
-  for (const node of nodes) {
-    if (node.kind === 'folder') {
-      result.push(node.path)
-      result.push(...collectUntrackedFolderPaths(node.children))
-    }
-  }
-
-  return result
-}

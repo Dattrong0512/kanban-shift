@@ -1,16 +1,13 @@
-import { useCallback, useEffect, useMemo } from 'react'
+import { useCallback, useEffect } from 'react'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
 import {
   createProjectStoreRegistry,
   preserveMapValues,
   shallowEqual,
-  useMultiStore,
   useStore,
-  type ReadonlyStore,
   type Store,
 } from '../../lib/store'
-import { COLUMNS, listWorkflowCards, type Column, type Workflow, type WorkflowCard } from '../workflow/workflowApi'
-import { getTicketsSnapshot, getTicketsStore } from '../tickets/useTickets'
+import { listWorkflowCards, type Column, type Workflow, type WorkflowCard } from '../workflow/workflowApi'
 
 const EVENTS = ['WorkflowChanged', 'WorkflowDeliveryChanged', 'WorkflowWaitingChanged'] as const
 
@@ -158,57 +155,4 @@ export function useTicketColumnMap(projectId: string | null): ReadonlyMap<string
     return map
   }, [])
   return useStore(store, select, shallowEqual)
-}
-
-function columnIdListsEqual(a: ReadonlyMap<Column, string[]>, b: ReadonlyMap<Column, string[]>): boolean {
-  if (a.size !== b.size) {
-    return false
-  }
-
-  for (const [col, idsA] of a) {
-    const idsB = b.get(col)
-
-    if (!idsB || !shallowEqual(idsA, idsB)) {
-      return false
-    }
-  }
-
-  return true
-}
-
-/** Granular selector returning ordered ticket IDs grouped by column; updates only on list or column changes. */
-export function useTicketIdsByColumn(projectId: string | null): ReadonlyMap<Column, string[]> {
-  const ticketsStore = getTicketsStore(projectId)
-  const workflowsStore = getWorkflowCardsStore(projectId)
-  const stores = useMemo<readonly ReadonlyStore[]>(() => [ticketsStore, workflowsStore], [ticketsStore, workflowsStore])
-
-  const select = useCallback(() => {
-    const grouped = new Map<Column, string[]>()
-
-    for (const col of COLUMNS) {
-      grouped.set(col.id, [])
-    }
-
-    const tickets = getTicketsSnapshot(projectId).tickets
-    const cards = getWorkflowCardsSnapshot(projectId)
-
-    for (const ticket of tickets) {
-      const col = (cards.get(ticket.id)?.column ?? ticket.column) as Column
-      const bucket = grouped.get(col)
-
-      if (bucket) {
-        bucket.push(ticket.id)
-      }
-    }
-
-    return grouped
-  }, [projectId])
-
-  return useMultiStore(stores, select, columnIdListsEqual)
-}
-
-/** Workflow summaries of every card in the project, keyed by ticket id; reloaded on WorkflowChanged, WorkflowDeliveryChanged and WorkflowWaitingChanged. */
-export function useWorkflowCards(projectId: string | null, rt: Realtime | null, refreshKey = 0): Map<string, WorkflowCard> {
-  useSyncWorkflowCards(projectId, rt, refreshKey)
-  return useWorkflowCardsMap(projectId)
 }

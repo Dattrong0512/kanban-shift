@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **Faster ticket start.** The worktree is checked out in parallel, and the setup preview runs its checks at the same time.
+- **Faster ticket workspace.** The screens load before the first click, and the chat appears without waiting for the other panes.
+- **Faster Changes.** Only the rows near the screen are drawn, and long files get their colors in the background. One Git comparison replaces two.
+- **Faster Jira import.** Up to four tickets are fetched at once, and a cancelled import keeps the tickets it already stored.
+- **Smoother terminal without a GPU.** The terminal uses the DOM renderer when WebGL would be drawn by the CPU.
+- **The board says when tickets fail to load** and offers **Try again**. It used to look empty.
+- **Diff fixes.** A very long file with a few edits is no longer shown as rewritten, and a file with only whitespace changes says so.
+- **A step that just started always shows the request behind it.**
+- **The default base is always a branch,** even when a tag has the same name.
+- **Unused code removed,** including API routes that no screen called.
+
 ## 0.9.0
 
 - **You approve the plan.** A ticket stops after Plan Review until you approve the plan or request changes. Turn it off per project with **Require plan approval**.

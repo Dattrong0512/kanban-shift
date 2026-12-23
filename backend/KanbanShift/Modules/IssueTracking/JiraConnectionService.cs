@@ -106,10 +106,6 @@ internal sealed partial class JiraConnectionService(
     }
 
     /// <summary>Starts the browser sign-in (OAuth 2.1 + DCR + PKCE, loopback redirect) in the background.</summary>
-    public Task<JiraConnectionDto> StartOAuthAsync(CancellationToken ct = default) =>
-        StartOAuthAsync(null, ct);
-
-    /// <summary>Starts the browser sign-in (OAuth 2.1 + DCR + PKCE, loopback redirect) in the background.</summary>
     public Task<JiraConnectionDto> StartOAuthAsync(Uri? returnOrigin, CancellationToken ct = default)
     {
         var safeOrigin = LoopbackAuthorization.NormalizeReturnOrigin(returnOrigin);

@@ -50,12 +50,6 @@ internal sealed class TerminalResumeAssessor(
         return _providerCache;
     }
 
-    public async Task<ResumeInfo> AssessAsync(ResumeAssessmentInput input, CancellationToken ct = default)
-    {
-        var snapshot = await RefreshProvidersAsync(ct).ConfigureAwait(false);
-        return AssessWithSnapshot(input, snapshot);
-    }
-
     public ResumeInfo AssessCached(ResumeAssessmentInput input) =>
         AssessWithSnapshot(input, _providerCache);
 

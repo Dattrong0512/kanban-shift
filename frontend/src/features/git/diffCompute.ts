@@ -1,10 +1,11 @@
-import { parsePatch, type DiffLine } from './DiffView'
+import { highlightInBackground, highlightsInBackground } from './backgroundHighlight'
 import { highlightCodeLines, type HighlightedLine } from './diffHighlight'
 import type { WorkspaceFileChangeDto } from './gitApi'
 import { computeWordDiff, mergeSyntaxAndWordDiff, type StyledDiffSpan } from './wordDiff'
 
 export const DIFF_CONTEXT_LINES = 3
-const MAX_MYERS_LINES = 8000
+/** `MAX_MYERS_EDIT_DISTANCE` bounds the work, so this only stops extreme files. */
+const MAX_MYERS_LINES = 40_000
 const MAX_MYERS_EDIT_DISTANCE = 2000
 
 export interface ComputedDiffLine {
@@ -24,7 +25,7 @@ export interface DiffGap {
 }
 
 export type DiffSection =
-  | { type: 'hunk'; header: string; lines: ComputedDiffLine[] }
+  | { type: 'hunk'; lines: ComputedDiffLine[] }
   | { type: 'gap'; gap: DiffGap }
 
 export interface RenderedUnifiedLine {
@@ -49,27 +50,22 @@ export interface RenderedSplitLine {
   right: RenderedSplitSide | null
 }
 
-export interface RenderedHunkBar {
-  type: 'hunk'
-  key: string
-  text: string
-}
-
 export interface RenderedGapBar {
   type: 'gap'
   key: string
   gap: DiffGap
 }
 
-export type RenderedUnifiedRow = RenderedUnifiedLine | RenderedHunkBar | RenderedGapBar
-export type RenderedSplitRow = RenderedSplitLine | RenderedHunkBar | RenderedGapBar
+export type RenderedUnifiedRow = RenderedUnifiedLine | RenderedGapBar
+export type RenderedSplitRow = RenderedSplitLine | RenderedGapBar
 
 export interface ComputedFileDiff {
   allLines: ComputedDiffLine[]
   sections: DiffSection[]
   oldHighlights: readonly HighlightedLine[]
   newHighlights: readonly HighlightedLine[]
-  fromPatchOnly: boolean
+  /** The file is long, so its colors are still to come from `colorFileDiff`. */
+  colorsPending: boolean
 }
 
 /** Splits file text into logical lines (stripping a single trailing newline so `"a\nb\n"` has 2 lines). */
@@ -352,33 +348,6 @@ function backtrackMyers(
   return reversed
 }
 
-function formatHunkHeader(lines: readonly ComputedDiffLine[]): string {
-  let oldStart = 0
-  let oldCount = 0
-  let newStart = 0
-  let newCount = 0
-
-  for (const line of lines) {
-    if (line.oldNo !== null) {
-      if (oldStart === 0) {
-        oldStart = line.oldNo
-      }
-
-      oldCount += 1
-    }
-
-    if (line.newNo !== null) {
-      if (newStart === 0) {
-        newStart = line.newNo
-      }
-
-      newCount += 1
-    }
-  }
-
-  return `@@ -${oldStart},${oldCount} +${newStart},${newCount} @@`
-}
-
 /** Groups full-file diff lines into hunks with `DIFF_CONTEXT_LINES` context and expandable hidden gaps. */
 export function groupLinesIntoSections(
   allLines: readonly ComputedDiffLine[],
@@ -436,7 +405,6 @@ export function groupLinesIntoSections(
     const slice = allLines.slice(range.start, range.end + 1)
     sections.push({
       type: 'hunk',
-      header: formatHunkHeader(slice),
       lines: slice,
     })
     cursor = range.end + 1
@@ -460,116 +428,61 @@ export function groupLinesIntoSections(
   return sections
 }
 
-function buildSectionsFromPatch(filePath: string, patch: string): ComputedFileDiff {
-  const parsed: DiffLine[] = parsePatch(patch)
-  const sections: DiffSection[] = []
-  const allLines: ComputedDiffLine[] = []
-  let currentHeader = ''
-  let currentLines: ComputedDiffLine[] = []
-
-  const flush = () => {
-    if (currentLines.length > 0 || currentHeader) {
-      sections.push({
-        type: 'hunk',
-        header: currentHeader,
-        lines: currentLines,
-      })
-    }
-
-    currentHeader = ''
-    currentLines = []
-  }
-
-  for (const line of parsed) {
-    if (line.kind === 'hunk') {
-      if (currentHeader || currentLines.length > 0) {
-        flush()
-      }
-
-      currentHeader = line.text
-      continue
-    }
-
-    const item: ComputedDiffLine = {
-      kind: line.kind,
-      text: line.text,
-      oldNo: line.oldNo,
-      newNo: line.newNo,
-    }
-    currentLines.push(item)
-    allLines.push(item)
-  }
-
-  if (currentHeader || currentLines.length > 0) {
-    flush()
-  }
-
-  const patchTexts = allLines.map((l) => l.text)
-  const highlighted = highlightCodeLines(filePath, patchTexts)
-
-  return {
-    allLines,
-    sections,
-    oldHighlights: highlighted,
-    newHighlights: highlighted,
-    fromPatchOnly: true,
-  }
-}
-
-/** Computes diff hunks, gaps, and cached syntax token lines for a single workspace file. */
-export function computeFileDiff(
-  file: WorkspaceFileChangeDto,
-  ignoreWhitespace = true,
-): ComputedFileDiff {
-  const hasFullContent = file.oldContent !== null || file.newContent !== null
-
-  if (!hasFullContent && file.patch) {
-    return buildSectionsFromPatch(file.path, file.patch)
-  }
-
+/** Computes diff hunks, gaps, and syntax colors for a single workspace file. A long file gets its colors later. */
+export function computeFileDiff(file: WorkspaceFileChangeDto): ComputedFileDiff {
   const oldLines = splitLogicalLines(file.oldContent)
   const newLines = splitLogicalLines(file.newContent)
 
-  if (oldLines.length === 0 && newLines.length === 0 && file.patch) {
-    return buildSectionsFromPatch(file.path, file.patch)
-  }
-
-  const allLines = computeLineDiff(oldLines, newLines, ignoreWhitespace)
+  const allLines = computeLineDiff(oldLines, newLines, true)
   const sections = groupLinesIntoSections(allLines, DIFF_CONTEXT_LINES)
-  const oldHighlights = highlightCodeLines(file.oldPath ?? file.path, oldLines)
-  const newHighlights = highlightCodeLines(file.path, newLines)
+  const colorsPending = highlightsInBackground(oldLines) || highlightsInBackground(newLines)
 
   return {
     allLines,
     sections,
-    oldHighlights,
-    newHighlights,
-    fromPatchOnly: false,
+    oldHighlights: colorsPending ? [] : highlightCodeLines(file.oldPath ?? file.path, oldLines),
+    newHighlights: colorsPending ? [] : highlightCodeLines(file.path, newLines),
+    colorsPending,
   }
 }
 
-function getLineHighlightTokens(
-  computed: ComputedFileDiff,
-  line: ComputedDiffLine,
-  flatIndex: number,
-): HighlightedLine {
-  if (computed.fromPatchOnly) {
-    return computed.newHighlights[flatIndex] ?? (line.text ? [{ text: line.text, className: null }] : [])
+/** Takes over the colors of lines that an earlier version of the file had too, until its own colors are ready. */
+export function borrowColors(diff: ComputedFileDiff, earlier: ComputedFileDiff): ComputedFileDiff {
+  const known = new Map<string, HighlightedLine>()
+
+  for (const line of [...earlier.oldHighlights, ...earlier.newHighlights]) {
+    known.set(line.map((token) => token.text).join(''), line)
   }
 
-  if (line.kind === 'del' && line.oldNo !== null) {
-    return computed.oldHighlights[line.oldNo - 1] ?? (line.text ? [{ text: line.text, className: null }] : [])
+  const oldHighlights: HighlightedLine[] = []
+  const newHighlights: HighlightedLine[] = []
+
+  for (const line of diff.allLines) {
+    const colors = known.get(line.text)
+
+    if (colors && line.kind === 'del') {
+      oldHighlights[(line.oldNo ?? 0) - 1] = colors
+    } else if (colors) {
+      newHighlights[(line.newNo ?? 0) - 1] = colors
+    }
   }
 
-  if (line.newNo !== null) {
-    return computed.newHighlights[line.newNo - 1] ?? (line.text ? [{ text: line.text, className: null }] : [])
-  }
+  return { ...diff, oldHighlights, newHighlights }
+}
 
-  if (line.oldNo !== null) {
-    return computed.oldHighlights[line.oldNo - 1] ?? (line.text ? [{ text: line.text, className: null }] : [])
-  }
+/** Adds the colors that `computeFileDiff` left out. */
+export async function colorFileDiff(file: WorkspaceFileChangeDto, diff: ComputedFileDiff): Promise<ComputedFileDiff> {
+  const [oldHighlights, newHighlights] = await Promise.all([
+    highlightInBackground(file.oldPath ?? file.path, splitLogicalLines(file.oldContent)),
+    highlightInBackground(file.path, splitLogicalLines(file.newContent)),
+  ])
+  return { ...diff, oldHighlights, newHighlights, colorsPending: false }
+}
 
-  return line.text ? [{ text: line.text, className: null }] : []
+function getLineHighlightTokens(computed: ComputedFileDiff, line: ComputedDiffLine): HighlightedLine {
+  const highlights = line.kind === 'del' ? computed.oldHighlights : computed.newHighlights
+  const lineNo = line.kind === 'del' ? line.oldNo : line.newNo
+  return highlights[(lineNo ?? 0) - 1] ?? (line.text ? [{ text: line.text, className: null }] : [])
 }
 
 function plainSpansFromTokens(tokens: HighlightedLine, fallbackText: string): StyledDiffSpan[] {
@@ -588,10 +501,8 @@ function plainSpansFromTokens(tokens: HighlightedLine, fallbackText: string): St
 export function buildUnifiedRows(
   computed: ComputedFileDiff,
   expandedGapIds: ReadonlySet<string>,
-  ignoreWhitespace: boolean,
 ): RenderedUnifiedRow[] {
   const rows: RenderedUnifiedRow[] = []
-  let flatCounter = 0
 
   const emitBlock = (lines: readonly ComputedDiffLine[], prefix: string) => {
     let i = 0
@@ -600,7 +511,7 @@ export function buildUnifiedRows(
       const current = lines[i]!
 
       if (current.kind === 'ctx') {
-        const tokens = getLineHighlightTokens(computed, current, flatCounter)
+        const tokens = getLineHighlightTokens(computed, current)
         rows.push({
           type: 'line',
           key: `${prefix}:ctx:${current.oldNo ?? ''}:${current.newNo ?? ''}:${i}`,
@@ -609,43 +520,40 @@ export function buildUnifiedRows(
           newNo: current.newNo,
           spans: plainSpansFromTokens(tokens, current.text),
         })
-        flatCounter += 1
         i += 1
         continue
       }
 
-      const dels: Array<{ line: ComputedDiffLine; flatIdx: number }> = []
-      const adds: Array<{ line: ComputedDiffLine; flatIdx: number }> = []
+      const dels: ComputedDiffLine[] = []
+      const adds: ComputedDiffLine[] = []
 
       while (i < lines.length && lines[i]!.kind === 'del') {
-        dels.push({ line: lines[i]!, flatIdx: flatCounter })
-        flatCounter += 1
+        dels.push(lines[i]!)
         i += 1
       }
 
       while (i < lines.length && lines[i]!.kind === 'add') {
-        adds.push({ line: lines[i]!, flatIdx: flatCounter })
-        flatCounter += 1
+        adds.push(lines[i]!)
         i += 1
       }
 
       const pairCount = Math.min(dels.length, adds.length)
       const pairDiffs = Array.from({ length: pairCount }, (_, idx) =>
-        computeWordDiff(dels[idx]!.line.text, adds[idx]!.line.text, ignoreWhitespace),
+        computeWordDiff(dels[idx]!.text, adds[idx]!.text, true),
       )
 
       for (let d = 0; d < dels.length; d += 1) {
         const entry = dels[d]!
-        const tokens = getLineHighlightTokens(computed, entry.line, entry.flatIdx)
+        const tokens = getLineHighlightTokens(computed, entry)
         const spans =
           d < pairCount
             ? mergeSyntaxAndWordDiff(tokens, pairDiffs[d]!.oldSegments)
-            : plainSpansFromTokens(tokens, entry.line.text)
+            : plainSpansFromTokens(tokens, entry.text)
         rows.push({
           type: 'line',
-          key: `${prefix}:del:${entry.line.oldNo ?? d}:${entry.flatIdx}`,
+          key: `${prefix}:del:${entry.oldNo}`,
           kind: 'del',
-          oldNo: entry.line.oldNo,
+          oldNo: entry.oldNo,
           newNo: null,
           spans,
         })
@@ -653,17 +561,17 @@ export function buildUnifiedRows(
 
       for (let a = 0; a < adds.length; a += 1) {
         const entry = adds[a]!
-        const tokens = getLineHighlightTokens(computed, entry.line, entry.flatIdx)
+        const tokens = getLineHighlightTokens(computed, entry)
         const spans =
           a < pairCount
             ? mergeSyntaxAndWordDiff(tokens, pairDiffs[a]!.newSegments)
-            : plainSpansFromTokens(tokens, entry.line.text)
+            : plainSpansFromTokens(tokens, entry.text)
         rows.push({
           type: 'line',
-          key: `${prefix}:add:${entry.line.newNo ?? a}:${entry.flatIdx}`,
+          key: `${prefix}:add:${entry.newNo}`,
           kind: 'add',
           oldNo: null,
-          newNo: entry.line.newNo,
+          newNo: entry.newNo,
           spans,
         })
       }
@@ -688,14 +596,6 @@ export function buildUnifiedRows(
       continue
     }
 
-    if (section.header && computed.fromPatchOnly) {
-      rows.push({
-        type: 'hunk',
-        key: `hunk-${s}-${section.header}`,
-        text: section.header,
-      })
-    }
-
     emitBlock(section.lines, `hunk-${s}`)
   }
 
@@ -706,10 +606,8 @@ export function buildUnifiedRows(
 export function buildSplitRows(
   computed: ComputedFileDiff,
   expandedGapIds: ReadonlySet<string>,
-  ignoreWhitespace: boolean,
 ): RenderedSplitRow[] {
   const rows: RenderedSplitRow[] = []
-  let flatCounter = 0
 
   const emitBlock = (lines: readonly ComputedDiffLine[], prefix: string) => {
     let i = 0
@@ -718,7 +616,7 @@ export function buildSplitRows(
       const current = lines[i]!
 
       if (current.kind === 'ctx') {
-        const tokens = getLineHighlightTokens(computed, current, flatCounter)
+        const tokens = getLineHighlightTokens(computed, current)
         const spans = plainSpansFromTokens(tokens, current.text)
         rows.push({
           type: 'split',
@@ -726,23 +624,20 @@ export function buildSplitRows(
           left: { kind: 'ctx', lineNo: current.oldNo, spans },
           right: { kind: 'ctx', lineNo: current.newNo, spans },
         })
-        flatCounter += 1
         i += 1
         continue
       }
 
-      const dels: Array<{ line: ComputedDiffLine; flatIdx: number }> = []
-      const adds: Array<{ line: ComputedDiffLine; flatIdx: number }> = []
+      const dels: ComputedDiffLine[] = []
+      const adds: ComputedDiffLine[] = []
 
       while (i < lines.length && lines[i]!.kind === 'del') {
-        dels.push({ line: lines[i]!, flatIdx: flatCounter })
-        flatCounter += 1
+        dels.push(lines[i]!)
         i += 1
       }
 
       while (i < lines.length && lines[i]!.kind === 'add') {
-        adds.push({ line: lines[i]!, flatIdx: flatCounter })
-        flatCounter += 1
+        adds.push(lines[i]!)
         i += 1
       }
 
@@ -753,45 +648,45 @@ export function buildSplitRows(
         const addEntry = adds[k]
 
         if (delEntry && addEntry) {
-          const wordDiff = computeWordDiff(delEntry.line.text, addEntry.line.text, ignoreWhitespace)
-          const oldTokens = getLineHighlightTokens(computed, delEntry.line, delEntry.flatIdx)
-          const newTokens = getLineHighlightTokens(computed, addEntry.line, addEntry.flatIdx)
+          const wordDiff = computeWordDiff(delEntry.text, addEntry.text, true)
+          const oldTokens = getLineHighlightTokens(computed, delEntry)
+          const newTokens = getLineHighlightTokens(computed, addEntry)
           rows.push({
             type: 'split',
-            key: `${prefix}:pair:${delEntry.flatIdx}:${addEntry.flatIdx}`,
+            key: `${prefix}:pair:${delEntry.oldNo}:${addEntry.newNo}`,
             left: {
               kind: 'del',
-              lineNo: delEntry.line.oldNo,
+              lineNo: delEntry.oldNo,
               spans: mergeSyntaxAndWordDiff(oldTokens, wordDiff.oldSegments),
             },
             right: {
               kind: 'add',
-              lineNo: addEntry.line.newNo,
+              lineNo: addEntry.newNo,
               spans: mergeSyntaxAndWordDiff(newTokens, wordDiff.newSegments),
             },
           })
         } else if (delEntry) {
-          const oldTokens = getLineHighlightTokens(computed, delEntry.line, delEntry.flatIdx)
+          const oldTokens = getLineHighlightTokens(computed, delEntry)
           rows.push({
             type: 'split',
-            key: `${prefix}:del:${delEntry.flatIdx}`,
+            key: `${prefix}:del:${delEntry.oldNo}`,
             left: {
               kind: 'del',
-              lineNo: delEntry.line.oldNo,
-              spans: plainSpansFromTokens(oldTokens, delEntry.line.text),
+              lineNo: delEntry.oldNo,
+              spans: plainSpansFromTokens(oldTokens, delEntry.text),
             },
             right: null,
           })
         } else if (addEntry) {
-          const newTokens = getLineHighlightTokens(computed, addEntry.line, addEntry.flatIdx)
+          const newTokens = getLineHighlightTokens(computed, addEntry)
           rows.push({
             type: 'split',
-            key: `${prefix}:add:${addEntry.flatIdx}`,
+            key: `${prefix}:add:${addEntry.newNo}`,
             left: null,
             right: {
               kind: 'add',
-              lineNo: addEntry.line.newNo,
-              spans: plainSpansFromTokens(newTokens, addEntry.line.text),
+              lineNo: addEntry.newNo,
+              spans: plainSpansFromTokens(newTokens, addEntry.text),
             },
           })
         }
@@ -815,14 +710,6 @@ export function buildSplitRows(
       }
 
       continue
-    }
-
-    if (section.header && computed.fromPatchOnly) {
-      rows.push({
-        type: 'hunk',
-        key: `hunk-${s}-${section.header}`,
-        text: section.header,
-      })
     }
 
     emitBlock(section.lines, `hunk-${s}`)

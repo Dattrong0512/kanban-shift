@@ -1021,14 +1021,6 @@ internal sealed class TerminalManager(
         }
     }
 
-    public TerminalDescriptor? GetTerminal(string terminalId)
-    {
-        lock (_stateLock)
-        {
-            return _terminals.TryGetValue(terminalId, out var live) ? ToDescriptorWithResumeLocked(live) : null;
-        }
-    }
-
     public TerminalSnapshotDto? GetSnapshot(string terminalId, long? afterOffset = null, int? tailBytes = null)
     {
         if (!_terminals.TryGetValue(terminalId, out var live))
@@ -1994,7 +1986,7 @@ internal sealed class TerminalManager(
         }
 
         var discoveredId = discovered.Value.SessionId;
-        TerminalDescriptor? updatedDescriptor = null;
+        TerminalDescriptor? updatedDescriptor;
         lock (_stateLock)
         {
             if (!string.IsNullOrWhiteSpace(live.CliSessionId))
@@ -2152,8 +2144,8 @@ internal sealed class TerminalManager(
 
     private async Task<TerminalDescriptor> StopInternalAsync(LiveTerminal live, string reason, bool handBack, CancellationToken ct)
     {
-        ConPtyProcess? process = null;
-        var wasQueued = false;
+        ConPtyProcess? process;
+        bool wasQueued;
         lock (_stateLock)
         {
             if (!live.IsActive)
@@ -2513,7 +2505,7 @@ internal sealed class TerminalManager(
 
     private void UpdateWaiting(LiveTerminal live, string code, string detail)
     {
-        TerminalDescriptor? changed = null;
+        TerminalDescriptor? changed;
         lock (_stateLock)
         {
             if (live.Status != TerminalStatus.Queued || (live.WaitingCode == code && live.WaitingDetail == detail))

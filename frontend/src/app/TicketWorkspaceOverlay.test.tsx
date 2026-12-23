@@ -6,6 +6,21 @@ import { resetDiffStore, resetDiffViewPrefs, setTicketChangesSnapshot } from '..
 import { resetWorkspaceLayoutForTests } from '../features/workspace'
 import { TicketWorkspaceOverlay } from './TicketWorkspaceOverlay'
 
+/** A ticket workspace without changed files, as `GET …/git/changes` returns it. */
+const NO_CHANGES = {
+  mode: 'current',
+  baseRef: 'HEAD',
+  mergeBaseSha: null,
+  headSha: 'abc1234',
+  generation: 1,
+  totalFiles: 0,
+  totalAdditions: 0,
+  totalDeletions: 0,
+  contentBudgetBytes: 8 * 1024 * 1024,
+  contentUsedBytes: 0,
+  files: [],
+}
+
 describe('TicketWorkspaceOverlay', () => {
   beforeEach(() => {
     localStorage.clear()
@@ -242,7 +257,6 @@ describe('TicketWorkspaceOverlay', () => {
           deletions: 1,
           oldContent: 'const x = 1\n',
           newContent: 'const x = 2\n',
-          patch: null,
         },
         {
           path: 'README.md',
@@ -259,7 +273,6 @@ describe('TicketWorkspaceOverlay', () => {
           deletions: 0,
           oldContent: '# Old\n',
           newContent: '# New\n',
-          patch: null,
         },
       ],
     }
@@ -366,6 +379,10 @@ describe('TicketWorkspaceOverlay', () => {
       'fetch',
       vi.fn((input: string | URL | Request) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+
+        if (url.includes('/git/changes')) {
+          return Promise.resolve(Response.json(NO_CHANGES))
+        }
 
         if (url.includes('/workflows')) {
           return Promise.resolve(

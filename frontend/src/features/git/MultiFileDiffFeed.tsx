@@ -1,4 +1,4 @@
-import { observeElementRect, useVirtualizer } from '@tanstack/react-virtual'
+import { observeElementRect, useVirtualizer, type Range } from '@tanstack/react-virtual'
 import {
   AlertTriangle,
   Check,
@@ -11,14 +11,18 @@ import {
   X,
 } from 'lucide-react'
 import {
+  createContext,
   memo,
   useCallback,
+  useContext,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type Ref,
+  type RefObject,
 } from 'react'
 import { apiErrorMessage } from '../../lib/api'
 import { useRealtime, type Realtime } from '../../lib/realtime'
@@ -28,8 +32,16 @@ import { InlineCodeText } from '../../shared/ui/InlineCodeText'
 import {
   buildSplitRows,
   buildUnifiedRows,
+  borrowColors,
+  colorFileDiff,
   computeFileDiff,
+  type ComputedFileDiff,
+  type RenderedGapBar,
+  type RenderedSplitLine,
+  type RenderedSplitRow,
   type RenderedSplitSide,
+  type RenderedUnifiedLine,
+  type RenderedUnifiedRow,
 } from './diffCompute'
 import {
   collapseAllDiffPaths,
@@ -51,7 +63,6 @@ import { FileTypeIcon } from './fileTypeIcon'
 import {
   gitStage,
   gitUnstage,
-  type DiffMode,
   type WorkspaceChangesDto,
   type WorkspaceFileChangeDto,
 } from './gitApi'
@@ -59,13 +70,20 @@ import { setGitStatusValue, useTicketGitChanged } from './useGitStatus'
 import { useScrollSync } from './useScrollSync'
 import { WORD_DIFF_ADD_CLASS, WORD_DIFF_DEL_CLASS, type StyledDiffSpan } from './wordDiff'
 
-export const PROGRESSIVE_MOUNT_BATCH_SIZE = 8
+/** A long diff is drawn in blocks of this many rows, and only the blocks near the viewport. */
+export const ROWS_PER_BLOCK = 50
+/** How far outside the viewport files and blocks are drawn, so scrolling does not reach an empty area. */
+const DRAW_AHEAD_PX = 800
 const COLLAPSED_CARD_ESTIMATE = 48
 const EXPANDED_CARD_BASE_ESTIMATE = 72
 const DIFF_LINE_HEIGHT_ESTIMATE = 20
-const MAX_CARD_HEIGHT_ESTIMATE = 680
 const FEED_GAP_PX = 12
 const FEED_PADDING_PX = 12
+
+/** False for files that show a short notice instead of lines. */
+function hasTextDiff(file: WorkspaceFileChangeDto): boolean {
+  return !file.binary && !file.contentOmitted && !file.tooLarge && file.kind !== 'nestedRepository' && file.kind !== 'directory'
+}
 
 export interface MultiFileDiffFeedHandle {
   scrollToFile: (path: string) => void
@@ -79,12 +97,10 @@ export interface MultiFileDiffFeedProps {
   ticketId: string
   /** Optional controlled changes snapshot; when omitted, fetches and stays synced via diffStore. */
   changes?: WorkspaceChangesDto | null
-  diffScope?: DiffMode
   baseRef?: string
   /** Optional layout override (`'split' | 'unified'`); defaults to persisted diffStore preference. */
   viewMode?: DiffDisplayMode
   wrapText?: boolean
-  ignoreWhitespace?: boolean
   disabled?: boolean
   realtime?: Realtime | null
   onToggleStage?: (file: WorkspaceFileChangeDto, nextStaged: boolean) => void | Promise<void>
@@ -95,18 +111,16 @@ export interface MultiFileDiffFeedProps {
 
 /**
  * Primary Center-Right Code Changes feed rendering all changed files stacked vertically
- * in a virtualized, scroll-synced, progressive-mounted feed with sticky per-file headers.
+ * in a virtualized, scroll-synced feed with sticky per-file headers.
  */
 export function MultiFileDiffFeed({
   ref,
   projectId,
   ticketId,
   changes: controlledChanges,
-  diffScope = 'current',
   baseRef = '',
   viewMode: viewModeProp,
   wrapText: wrapTextProp,
-  ignoreWhitespace: ignoreWhitespaceProp,
   disabled = false,
   realtime,
   onToggleStage,
@@ -119,7 +133,6 @@ export function MultiFileDiffFeed({
   const prefs = useDiffViewPrefs()
   const effectiveViewMode = viewModeProp ?? prefs.mode
   const effectiveWrapText = wrapTextProp ?? prefs.wrapText
-  const effectiveIgnoreWhitespace = ignoreWhitespaceProp ?? prefs.ignoreWhitespace
 
   const isControlled = controlledChanges !== undefined
   const storeSlice = useWorkspaceChanges(ticketId)
@@ -160,12 +173,12 @@ export function MultiFileDiffFeed({
     }
 
     void loadTicketChanges(ticketId, {
-      mode: diffScope,
+      mode: 'current',
       base: baseRef || undefined,
     })
 
     return undefined
-  }, [isControlled, ticketId, diffScope, baseRef])
+  }, [isControlled, ticketId, baseRef])
 
   // Ticket-scoped GitChanged incremental refresh when uncontrolled.
   const handleGitChanged = useCallback(
@@ -181,48 +194,9 @@ export function MultiFileDiffFeed({
 
   useTicketGitChanged(isControlled ? null : activeRealtime, projectId ?? null, ticketId, handleGitChanged)
 
-  // Progressive rAF mount: reveal 8 files per animation frame so large diffs stay 60fps on open.
-  const [mountState, setMountState] = useState<{ scopeKey: string; count: number }>(() => ({
-    scopeKey: ticketId,
-    count: Math.min(effectiveFiles.length, PROGRESSIVE_MOUNT_BATCH_SIZE),
-  }))
-
-  const activeMountedCount =
-    mountState.scopeKey === ticketId
-      ? Math.max(Math.min(effectiveFiles.length, PROGRESSIVE_MOUNT_BATCH_SIZE), Math.min(effectiveFiles.length, mountState.count))
-      : Math.min(effectiveFiles.length, PROGRESSIVE_MOUNT_BATCH_SIZE)
-
-  useEffect(() => {
-    if (activeMountedCount >= effectiveFiles.length) {
-      return undefined
-    }
-
-    const schedule =
-      typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
-        ? window.requestAnimationFrame
-        : (cb: FrameRequestCallback) => globalThis.setTimeout(() => cb(Date.now()), 16) as unknown as number
-    const cancel =
-      typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function'
-        ? window.cancelAnimationFrame
-        : (id: number) => globalThis.clearTimeout(id as unknown as ReturnType<typeof setTimeout>)
-
-    const handle = schedule(() => {
-      setMountState({
-        scopeKey: ticketId,
-        count: Math.min(effectiveFiles.length, activeMountedCount + PROGRESSIVE_MOUNT_BATCH_SIZE),
-      })
-    })
-
-    return () => {
-      cancel(handle)
-    }
-  }, [ticketId, activeMountedCount, effectiveFiles.length])
-
-  const visibleCount = Math.min(effectiveFiles.length, activeMountedCount)
   const orderedPaths = useMemo(() => effectiveFiles.map((file) => file.path), [effectiveFiles])
 
   const scrollRef = useRef<HTMLDivElement>(null)
-  const pendingScrollTargetRef = useRef<number | null>(null)
 
   const handleActiveFileFromScroll = useCallback(
     (path: string | null) => {
@@ -239,30 +213,66 @@ export function MultiFileDiffFeed({
     enabled: effectiveFiles.length > 0,
   })
 
+  const fileCount = effectiveFiles.length
+  const estimateHeight = useCallback(
+    (index: number) => {
+      const file = effectiveFiles[index]
+
+      if (!file || collapsedPaths.has(file.path)) {
+        return COLLAPSED_CARD_ESTIMATE
+      }
+
+      if (!hasTextDiff(file)) {
+        return EXPANDED_CARD_BASE_ESTIMATE
+      }
+
+      const changedRows =
+        effectiveViewMode === 'split' ? Math.max(file.additions, file.deletions) : file.additions + file.deletions
+      return EXPANDED_CARD_BASE_ESTIMATE + Math.max(4, changedRows + 8) * DIFF_LINE_HEIGHT_ESTIMATE
+    },
+    [effectiveFiles, collapsedPaths, effectiveViewMode],
+  )
+
+  /** Measured heights are kept per look, so collapsing or wrapping also corrects the files that are not drawn right now. */
+  const heightKey = useCallback(
+    (index: number) => {
+      const path = effectiveFiles[index]?.path ?? String(index)
+      const look = collapsedPaths.has(path) ? 'collapsed' : `${effectiveViewMode}-${effectiveWrapText ? 'wrap' : 'long'}`
+      return `${look}:${path}`
+    },
+    [effectiveFiles, collapsedPaths, effectiveViewMode, effectiveWrapText],
+  )
+
+  /** Adds files on both sides until `DRAW_AHEAD_PX` is covered: one long file, or several short ones. */
+  const extendRange = useCallback(
+    ({ startIndex, endIndex, count }: Range) => {
+      let first = startIndex
+      let last = endIndex
+
+      for (let covered = 0; first > 0 && covered < DRAW_AHEAD_PX; covered += estimateHeight(first)) {
+        first -= 1
+      }
+
+      for (let covered = 0; last < count - 1 && covered < DRAW_AHEAD_PX; covered += estimateHeight(last)) {
+        last += 1
+      }
+
+      return Array.from({ length: last - first + 1 }, (_, offset) => first + offset)
+    },
+    [estimateHeight],
+  )
+
   // TanStack Virtual intentionally exposes an imperative virtualizer API bound to the scroll ref.
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
-    count: visibleCount,
+    count: fileCount,
     getScrollElement: () => scrollRef.current,
-    getItemKey: (index) => effectiveFiles[index]?.path ?? index,
-    estimateSize: (index) => {
-      const file = effectiveFiles[index]
-
-      if (!file) {
-        return COLLAPSED_CARD_ESTIMATE
-      }
-
-      if (collapsedPaths.has(file.path)) {
-        return COLLAPSED_CARD_ESTIMATE
-      }
-
-      const estimatedLines = Math.max(4, file.additions + file.deletions + 8)
-      return Math.min(MAX_CARD_HEIGHT_ESTIMATE, EXPANDED_CARD_BASE_ESTIMATE + estimatedLines * DIFF_LINE_HEIGHT_ESTIMATE)
-    },
+    getItemKey: heightKey,
+    estimateSize: estimateHeight,
+    rangeExtractor: extendRange,
     gap: FEED_GAP_PX,
     paddingStart: FEED_PADDING_PX,
     paddingEnd: FEED_PADDING_PX,
-    overscan: 3,
     initialRect: { width: 900, height: 700 },
     observeElementRect: (instance, cb) =>
       observeElementRect(instance, (rect) => {
@@ -275,17 +285,10 @@ export function MultiFileDiffFeed({
       }),
   })
 
-  // Complete deferred scrollToFile once progressive mount exposes the target index.
-  useEffect(() => {
-    const pendingIdx = pendingScrollTargetRef.current
-
-    if (pendingIdx === null || pendingIdx >= visibleCount) {
-      return
-    }
-
-    pendingScrollTargetRef.current = null
-    virtualizer.scrollToIndex(pendingIdx, { align: 'start' })
-  }, [visibleCount, virtualizer])
+  // The browser keeps the rows on screen in place when something above them grows. Correcting it here too would jump.
+  useLayoutEffect(() => {
+    virtualizer.shouldAdjustScrollPositionOnItemSizeChange = () => false
+  }, [virtualizer])
 
   const scrollToFile = useCallback(
     (path: string) => {
@@ -300,18 +303,9 @@ export function MultiFileDiffFeed({
       setActiveFileInView(ticketId, path, { immediate: true })
       onActiveFileChange?.(path)
 
-      if (index >= visibleCount) {
-        pendingScrollTargetRef.current = index
-        setMountState({
-          scopeKey: ticketId,
-          count: Math.min(effectiveFiles.length, index + 1),
-        })
-        return
-      }
-
       virtualizer.scrollToIndex(index, { align: 'start' })
     },
-    [effectiveFiles, ticketId, scrollSync, onActiveFileChange, visibleCount, virtualizer],
+    [effectiveFiles, ticketId, scrollSync, onActiveFileChange, virtualizer],
   )
 
   const expandAll = useCallback(() => {
@@ -442,10 +436,10 @@ export function MultiFileDiffFeed({
 
   const handleRetry = useCallback(() => {
     void loadTicketChanges(ticketId, {
-      mode: diffScope,
+      mode: 'current',
       base: baseRef || undefined,
     })
-  }, [ticketId, diffScope, baseRef])
+  }, [ticketId, baseRef])
 
   if (!isControlled && storeSlice.error && effectiveChanges === null) {
     return (
@@ -490,7 +484,7 @@ export function MultiFileDiffFeed({
       ? Math.max(0, firstItem.start - FEED_PADDING_PX - FEED_GAP_PX)
       : 0
   const paddingBottom =
-    lastItem && lastItem.index < visibleCount - 1
+    lastItem && lastItem.index < fileCount - 1
       ? Math.max(0, virtualizer.getTotalSize() - lastItem.end - FEED_PADDING_PX - FEED_GAP_PX)
       : 0
 
@@ -523,44 +517,45 @@ export function MultiFileDiffFeed({
         aria-label="Code changes"
         className="min-h-0 flex-1 overflow-y-auto bg-surface"
       >
-        <div className="flex flex-col gap-3 p-3">
-          {paddingTop > 0 && <div aria-hidden="true" style={{ height: `${paddingTop}px` }} />}
+        <ScrollAreaContext value={scrollRef}>
+          <div className="flex flex-col gap-3 p-3">
+            {paddingTop > 0 && <div aria-hidden="true" style={{ height: `${paddingTop}px` }} />}
 
-          {virtualItems.map((virtualItem) => {
-            const file = effectiveFiles[virtualItem.index]
+            {virtualItems.map((virtualItem) => {
+              const file = effectiveFiles[virtualItem.index]
 
-            if (!file) {
-              return null
-            }
+              if (!file) {
+                return null
+              }
 
-            const isCollapsed = collapsedPaths.has(file.path)
-            const isLoadingFull = storeSlice.loadingPaths.has(file.path)
-            const isStaging = stagingPaths.has(file.path)
+              const isCollapsed = collapsedPaths.has(file.path)
+              const isLoadingFull = storeSlice.loadingPaths.has(file.path)
+              const isStaging = stagingPaths.has(file.path)
 
-            return (
-              <VirtualizedDiffItem
-                key={file.path}
-                index={virtualItem.index}
-                file={file}
-                collapsed={isCollapsed}
-                viewMode={effectiveViewMode}
-                wrapText={effectiveWrapText}
-                ignoreWhitespace={effectiveIgnoreWhitespace}
-                disabled={disabled}
-                canStage={Boolean(onToggleStage || projectId)}
-                staging={isStaging}
-                loadingFull={isLoadingFull}
-                registerFileElement={scrollSync.registerFileElement}
-                measureElement={virtualizer.measureElement}
-                onToggleCollapse={handleToggleCollapse}
-                onToggleStage={handleStageCard}
-                onLoadFull={handleLoadFull}
-              />
-            )
-          })}
+              return (
+                <VirtualizedDiffItem
+                  key={file.path}
+                  index={virtualItem.index}
+                  file={file}
+                  collapsed={isCollapsed}
+                  viewMode={effectiveViewMode}
+                  wrapText={effectiveWrapText}
+                  disabled={disabled}
+                  canStage={Boolean(onToggleStage || projectId)}
+                  staging={isStaging}
+                  loadingFull={isLoadingFull}
+                  registerFileElement={scrollSync.registerFileElement}
+                  measureElement={virtualizer.measureElement}
+                  onToggleCollapse={handleToggleCollapse}
+                  onToggleStage={handleStageCard}
+                  onLoadFull={handleLoadFull}
+                />
+              )
+            })}
 
-          {paddingBottom > 0 && <div aria-hidden="true" style={{ height: `${paddingBottom}px` }} />}
-        </div>
+            {paddingBottom > 0 && <div aria-hidden="true" style={{ height: `${paddingBottom}px` }} />}
+          </div>
+        </ScrollAreaContext>
       </div>
     </div>
   )
@@ -568,13 +563,14 @@ export function MultiFileDiffFeed({
 
 export default MultiFileDiffFeed
 
+const ScrollAreaContext = createContext<RefObject<HTMLElement | null> | null>(null)
+
 interface VirtualizedDiffItemProps {
   index: number
   file: WorkspaceFileChangeDto
   collapsed: boolean
   viewMode: DiffDisplayMode
   wrapText: boolean
-  ignoreWhitespace: boolean
   disabled: boolean
   canStage: boolean
   staging: boolean
@@ -592,7 +588,6 @@ const VirtualizedDiffItem = memo(function VirtualizedDiffItem({
   collapsed,
   viewMode,
   wrapText,
-  ignoreWhitespace,
   disabled,
   canStage,
   staging,
@@ -603,13 +598,20 @@ const VirtualizedDiffItem = memo(function VirtualizedDiffItem({
   onToggleStage,
   onLoadFull,
 }: VirtualizedDiffItemProps) {
+  const itemRef = useRef<HTMLDivElement | null>(null)
   const setItemRef = useCallback(
     (el: HTMLDivElement | null) => {
+      itemRef.current = el
       registerFileElement(file.path, el)
       measureElement(el)
     },
     [file.path, registerFileElement, measureElement],
   )
+
+  // Heights are kept per look. A card that looks different but keeps its size reports no change, so measure it again.
+  useLayoutEffect(() => {
+    measureElement(itemRef.current)
+  }, [collapsed, viewMode, wrapText, measureElement])
 
   return (
     <div ref={setItemRef} data-index={index} data-diff-file={file.path}>
@@ -618,7 +620,6 @@ const VirtualizedDiffItem = memo(function VirtualizedDiffItem({
         collapsed={collapsed}
         viewMode={viewMode}
         wrapText={wrapText}
-        ignoreWhitespace={ignoreWhitespace}
         disabled={disabled}
         canStage={canStage}
         staging={staging}
@@ -636,7 +637,6 @@ interface DiffFileCardProps {
   collapsed: boolean
   viewMode: DiffDisplayMode
   wrapText: boolean
-  ignoreWhitespace: boolean
   disabled: boolean
   canStage: boolean
   staging: boolean
@@ -651,7 +651,6 @@ const DiffFileCard = memo(function DiffFileCard({
   collapsed,
   viewMode,
   wrapText,
-  ignoreWhitespace,
   disabled,
   canStage,
   staging,
@@ -793,7 +792,6 @@ const DiffFileCard = memo(function DiffFileCard({
           file={file}
           viewMode={viewMode}
           wrapText={wrapText}
-          ignoreWhitespace={ignoreWhitespace}
           expandedGapIds={expandedGapIds}
           loadingFull={loadingFull}
           onExpandGap={handleExpandGap}
@@ -804,11 +802,44 @@ const DiffFileCard = memo(function DiffFileCard({
   )
 })
 
+/** Diffs that were drawn before, so scrolling back to a file does not compute it again. */
+const knownDiffs = new WeakMap<WorkspaceFileChangeDto, ComputedFileDiff>()
+
+/** The diff of a file, or null when it has no text to compare. Long files appear at once and get their colors a moment later. */
+function useFileDiff(file: WorkspaceFileChangeDto): ComputedFileDiff | null {
+  const latest = useMemo(() => {
+    if (!hasTextDiff(file)) {
+      return null
+    }
+
+    const diff = knownDiffs.get(file) ?? computeFileDiff(file)
+    knownDiffs.set(file, diff)
+    return diff
+  }, [file])
+  const [colored, setColored] = useState(() => (latest && !latest.colorsPending ? { from: latest, diff: latest } : null))
+
+  useEffect(() => {
+    if (latest?.colorsPending) {
+      void colorFileDiff(file, latest).then((diff) => {
+        knownDiffs.set(file, diff)
+        setColored({ from: latest, diff })
+      })
+    }
+  }, [file, latest])
+
+  return useMemo(() => {
+    if (!latest?.colorsPending || !colored) {
+      return latest
+    }
+
+    return colored.from === latest ? colored.diff : borrowColors(latest, colored.diff)
+  }, [latest, colored])
+}
+
 function DiffFileCardBody({
   file,
   viewMode,
   wrapText,
-  ignoreWhitespace,
   expandedGapIds,
   loadingFull,
   onExpandGap,
@@ -817,29 +848,21 @@ function DiffFileCardBody({
   file: WorkspaceFileChangeDto
   viewMode: DiffDisplayMode
   wrapText: boolean
-  ignoreWhitespace: boolean
   expandedGapIds: ReadonlySet<string>
   loadingFull: boolean
   onExpandGap: (gapId: string) => void
   onLoadFull: () => void
 }) {
-  const computed = useMemo(() => {
-    if (file.binary || file.contentOmitted || file.tooLarge || file.kind === 'nestedRepository' || file.kind === 'directory') {
-      return null
+  const computed = useFileDiff(file)
+
+  const sections = useMemo(() => {
+    if (!computed) {
+      return []
     }
 
-    return computeFileDiff(file, ignoreWhitespace)
-  }, [file, ignoreWhitespace])
-
-  const unifiedRows = useMemo(
-    () => (computed && viewMode === 'unified' ? buildUnifiedRows(computed, expandedGapIds, ignoreWhitespace) : []),
-    [computed, viewMode, expandedGapIds, ignoreWhitespace],
-  )
-
-  const splitRows = useMemo(
-    () => (computed && viewMode === 'split' ? buildSplitRows(computed, expandedGapIds, ignoreWhitespace) : []),
-    [computed, viewMode, expandedGapIds, ignoreWhitespace],
-  )
+    const rows = viewMode === 'split' ? buildSplitRows(computed, expandedGapIds) : buildUnifiedRows(computed, expandedGapIds)
+    return splitIntoBlocks(rows)
+  }, [computed, viewMode, expandedGapIds])
 
   if (file.kind === 'nestedRepository') {
     const displayPath = file.path.replace(/\/+$/, '')
@@ -885,16 +908,17 @@ function DiffFileCardBody({
   }
 
   if (!computed || computed.sections.length === 0) {
+    const onlyWhitespace = file.additions + file.deletions > 0
     const message =
       file.status === 'renamed' && file.oldPath
-        ? `Renamed from ${file.oldPath}, no content changes`
-        : file.status === 'added' || file.status === 'untracked' || file.status === 'deleted'
-          ? 'Empty file'
-          : 'No content changes'
+        ? `Renamed from ${file.oldPath}, ${onlyWhitespace ? 'only whitespace changed' : 'no content changes'}`
+        : onlyWhitespace
+          ? 'Only whitespace changed'
+          : file.status === 'added' || file.status === 'untracked' || file.status === 'deleted'
+            ? 'Empty file'
+            : 'No content changes'
     return <p className="break-all p-3.5 text-ui text-muted-foreground">{message}</p>
   }
-
-  const textWrapClass = wrapText ? 'whitespace-pre-wrap break-words [overflow-wrap:anywhere]' : 'whitespace-pre'
 
   return (
     <div className={wrapText ? 'overflow-x-clip bg-background' : 'overflow-x-auto bg-background'}>
@@ -903,85 +927,151 @@ function DiffFileCardBody({
         data-diff-wrap={wrapText ? 'on' : 'off'}
         className={`${wrapText ? 'w-full' : 'w-max min-w-full'} font-mono text-code text-foreground`}
       >
-        {viewMode === 'split'
-          ? splitRows.map((row) => {
-              if (row.type === 'gap') {
-                return <GapRow key={row.key} hiddenCount={row.gap.hiddenCount} onExpand={() => onExpandGap(row.gap.id)} />
-              }
-
-              if (row.type === 'hunk') {
-                return (
-                  <div key={row.key} className="border-y border-border/60 bg-muted/60 px-3 py-0.5 text-meta text-muted-foreground">
-                    {row.text}
-                  </div>
-                )
-              }
-
-              return (
-                <div
-                  key={row.key}
-                  className={
-                    wrapText
-                      ? 'grid grid-cols-2 divide-x divide-border'
-                      : 'grid grid-cols-[minmax(max-content,1fr)_minmax(max-content,1fr)] divide-x divide-border'
-                  }
-                >
-                  <SplitCell side={row.left} wrapClass={textWrapClass} />
-                  <SplitCell side={row.right} wrapClass={textWrapClass} />
-                </div>
-              )
-            })
-          : unifiedRows.map((row) => {
-              if (row.type === 'gap') {
-                return <GapRow key={row.key} hiddenCount={row.gap.hiddenCount} onExpand={() => onExpandGap(row.gap.id)} />
-              }
-
-              if (row.type === 'hunk') {
-                return (
-                  <div key={row.key} className="border-y border-border/60 bg-muted/60 px-3 py-0.5 text-meta text-muted-foreground">
-                    {row.text}
-                  </div>
-                )
-              }
-
-              const rowBg =
-                row.kind === 'add'
-                  ? 'bg-[var(--diff-add-bg)]'
-                  : row.kind === 'del'
-                    ? 'bg-[var(--diff-del-bg)]'
-                    : 'bg-background'
-              const gutterBg =
-                row.kind === 'add'
-                  ? 'bg-[var(--diff-add-gutter)] text-success'
-                  : row.kind === 'del'
-                    ? 'bg-[var(--diff-del-gutter)] text-danger'
-                    : 'bg-surface/60 text-muted-foreground'
-              const marker = row.kind === 'add' ? '+' : row.kind === 'del' ? '−' : ' '
-              const markerTone =
-                row.kind === 'add'
-                  ? 'text-success font-semibold'
-                  : row.kind === 'del'
-                    ? 'text-danger font-semibold'
-                    : 'text-muted-foreground'
-
-              return (
-                <div key={row.key} data-diff-line={row.kind} className={`flex min-w-0 ${rowBg}`}>
-                  <span className={`w-10 shrink-0 select-none pr-2 text-right tabular-nums ${gutterBg}`}>
-                    {row.oldNo ?? ''}
-                  </span>
-                  <span className={`w-10 shrink-0 select-none border-r border-border/60 pr-2 text-right tabular-nums ${gutterBg}`}>
-                    {row.newNo ?? ''}
-                  </span>
-                  <span aria-hidden="true" className={`w-5 shrink-0 select-none text-center ${markerTone}`}>
-                    {marker}
-                  </span>
-                  <span className={`min-w-0 flex-1 pr-3 ${textWrapClass}`}>
-                    <HighlightedCodeSpans spans={row.spans} kind={row.kind} />
-                  </span>
-                </div>
-              )
-            })}
+        {sections.map((section) =>
+          section.type === 'gap' ? (
+            <GapRow key={section.key} hiddenCount={section.gap.hiddenCount} onExpand={() => onExpandGap(section.gap.id)} />
+          ) : (
+            <DiffBlock key={section.key} rows={section.rows} first={section.start < ROWS_PER_BLOCK} wrapText={wrapText} />
+          ),
+        )}
       </div>
+    </div>
+  )
+}
+
+type DiffLineRow = RenderedUnifiedLine | RenderedSplitLine
+
+interface DiffBlockSection {
+  type: 'block'
+  key: string
+  /** How many rows come before it in the file. */
+  start: number
+  rows: DiffLineRow[]
+}
+
+/** Cuts the lines between two gaps into blocks. Gap rows stay outside, so Tab reaches them before the lines are drawn. */
+function splitIntoBlocks(rows: readonly (RenderedUnifiedRow | RenderedSplitRow)[]): (DiffBlockSection | RenderedGapBar)[] {
+  const sections: (DiffBlockSection | RenderedGapBar)[] = []
+  let blocks = 0
+  let start = 0
+
+  for (const row of rows) {
+    if (row.type === 'gap') {
+      sections.push(row)
+      continue
+    }
+
+    let block = sections.at(-1)
+
+    if (block?.type !== 'block' || block.rows.length === ROWS_PER_BLOCK) {
+      block = { type: 'block', key: `block-${blocks}`, start, rows: [] }
+      sections.push(block)
+      blocks += 1
+    }
+
+    block.rows.push(row)
+    start += 1
+  }
+
+  return sections
+}
+
+/** Rows far from the viewport only keep their place, and are drawn once they come near. */
+const DiffBlock = memo(function DiffBlock({
+  rows,
+  first,
+  wrapText,
+}: {
+  rows: readonly DiffLineRow[]
+  first: boolean
+  wrapText: boolean
+}) {
+  const scrollArea = useContext(ScrollAreaContext)
+  const blockRef = useRef<HTMLDivElement>(null)
+  const [near, setNear] = useState(() => first || typeof IntersectionObserver === 'undefined')
+
+  useEffect(() => {
+    const block = blockRef.current
+
+    if (near || !block) {
+      return undefined
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setNear(true)
+        }
+      },
+      { root: scrollArea?.current ?? null, rootMargin: `${DRAW_AHEAD_PX}px 0px` },
+    )
+    observer.observe(block)
+    return () => {
+      observer.disconnect()
+    }
+  }, [near, scrollArea])
+
+  if (!near) {
+    const height = rows.length * DIFF_LINE_HEIGHT_ESTIMATE
+    return <div ref={blockRef} data-diff-pending={rows.length} style={{ height: `${height}px` }} />
+  }
+
+  const wrapClass = wrapText ? 'whitespace-pre-wrap break-words [overflow-wrap:anywhere]' : 'whitespace-pre'
+
+  return rows.map((row) =>
+    row.type === 'line' ? (
+      <UnifiedRow key={row.key} row={row} wrapClass={wrapClass} />
+    ) : (
+      <div
+        key={row.key}
+        className={
+          wrapText
+            ? 'grid grid-cols-2 divide-x divide-border'
+            : 'grid grid-cols-[minmax(max-content,1fr)_minmax(max-content,1fr)] divide-x divide-border'
+        }
+      >
+        <SplitCell side={row.left} wrapClass={wrapClass} />
+        <SplitCell side={row.right} wrapClass={wrapClass} />
+      </div>
+    ),
+  )
+})
+
+function UnifiedRow({ row, wrapClass }: { row: RenderedUnifiedLine; wrapClass: string }) {
+  const rowBg =
+    row.kind === 'add'
+      ? 'bg-[var(--diff-add-bg)]'
+      : row.kind === 'del'
+        ? 'bg-[var(--diff-del-bg)]'
+        : 'bg-background'
+  const gutterBg =
+    row.kind === 'add'
+      ? 'bg-[var(--diff-add-gutter)] text-success'
+      : row.kind === 'del'
+        ? 'bg-[var(--diff-del-gutter)] text-danger'
+        : 'bg-surface/60 text-muted-foreground'
+  const marker = row.kind === 'add' ? '+' : row.kind === 'del' ? '−' : ' '
+  const markerTone =
+    row.kind === 'add'
+      ? 'text-success font-semibold'
+      : row.kind === 'del'
+        ? 'text-danger font-semibold'
+        : 'text-muted-foreground'
+
+  return (
+    <div data-diff-line={row.kind} className={`flex min-w-0 ${rowBg}`}>
+      <span className={`w-10 shrink-0 select-none pr-2 text-right tabular-nums ${gutterBg}`}>
+        {row.oldNo ?? ''}
+      </span>
+      <span className={`w-10 shrink-0 select-none border-r border-border/60 pr-2 text-right tabular-nums ${gutterBg}`}>
+        {row.newNo ?? ''}
+      </span>
+      <span aria-hidden="true" className={`w-5 shrink-0 select-none text-center ${markerTone}`}>
+        {marker}
+      </span>
+      <span className={`min-w-0 flex-1 pr-3 ${wrapClass}`}>
+        <HighlightedCodeSpans spans={row.spans} kind={row.kind} />
+      </span>
     </div>
   )
 }

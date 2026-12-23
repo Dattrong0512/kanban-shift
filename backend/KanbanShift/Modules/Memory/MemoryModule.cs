@@ -88,8 +88,6 @@ public sealed class MemoryModule : IAppModule
 
             return Results.Ok(await conversations.SetIndexingEnabledAsync(projectId, request.Enabled, ct).ConfigureAwait(false));
         });
-        group.MapGet("/{id}/related", async (string projectId, string id, int revision, MemoryStore store, CancellationToken ct) =>
-            Results.Ok(await store.RelatedAsync(projectId, id, revision, ct).ConfigureAwait(false)));
         group.MapGet("", async (
             string projectId,
             string? q,

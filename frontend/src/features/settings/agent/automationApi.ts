@@ -184,8 +184,6 @@ export interface ExportAgentConfigResponse {
   files: ExportFileDiff[]
 }
 
-export const WORKFLOW_STEPS = WORKFLOW_STEP_OPTIONS.map((item) => item.value)
-
 export const SKILL_PROVIDERS = PROVIDER_SCOPE_OPTIONS
 
 export const DEFAULT_HOOK_EVENTS = [
@@ -436,14 +434,6 @@ export function findGlobalOverrideName(entry: AutomationEntry, allEntries: reado
   )
 
   return match ? match.rule.name : null
-}
-
-export function formatSkillProvider(provider: string, providers?: readonly string[]): string {
-  return formatProviderScope(providers, provider)
-}
-
-export function formatWorkflowStep(step: string, steps?: readonly string[]): string {
-  return formatStepScope(steps, step)
 }
 
 export function serializeSkill(rule: AutomationRule): SkillJsonItem {

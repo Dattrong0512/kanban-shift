@@ -347,13 +347,7 @@ public sealed class CodexReview2JiraGitTests
                 null,
                 1));
 
-        public Task<ProjectJiraSettingsDto> GetProjectSettingsAsync(string projectId, CancellationToken ct = default) =>
-            Task.FromResult(new ProjectJiraSettingsDto("PROJ", AcSourceDto.Default));
-
         public Task<JiraSearchPage> SearchAsync(string jql, string? nextPageToken, int maxResults, CancellationToken ct = default) =>
-            throw new NotImplementedException();
-
-        public Task<IReadOnlyList<JiraProjectDto>> ListVisibleProjectsAsync(CancellationToken ct = default) =>
             throw new NotImplementedException();
 
         public Task<JsonElement> GetIssueAsync(string issueKey, CancellationToken ct = default) =>
@@ -381,12 +375,6 @@ public sealed class CodexReview2JiraGitTests
                 CloudId = "cloud-1",
             };
         }
-
-        public Task<IReadOnlyList<JiraFieldDto>> ListIssueFieldsAsync(string issueKey, CancellationToken ct = default) =>
-            throw new NotImplementedException();
-
-        public Task<JsonElement> ListCommentsAsync(string issueKey, int startAt, int maxResults, CancellationToken ct = default) =>
-            throw new NotImplementedException();
 
         public Task<JiraCommentPage> GetCommentsAsync(string issueKey, int startAt, int maxResults, CancellationToken ct = default) =>
             throw new NotImplementedException();

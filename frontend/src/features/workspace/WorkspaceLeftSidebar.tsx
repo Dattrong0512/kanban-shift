@@ -10,7 +10,6 @@ export interface WorkspaceLeftSidebarProps {
   projectId: string
   activeTicketId: string
   activeDiffStats?: TicketDiffStats | null
-  diffStatsByTicket?: ReadonlyMap<string, TicketDiffStats>
   onSelectTicket: (ticketId: string) => void
   onClose: () => void
 }
@@ -58,7 +57,6 @@ export const WorkspaceLeftSidebar = memo(function WorkspaceLeftSidebar({
   projectId,
   activeTicketId,
   activeDiffStats = null,
-  diffStatsByTicket,
   onSelectTicket,
   onClose,
 }: WorkspaceLeftSidebarProps) {
@@ -146,7 +144,7 @@ export const WorkspaceLeftSidebar = memo(function WorkspaceLeftSidebar({
               const StatusIcon = status.icon
               const relTime = formatRelativeTime(wf?.updatedAt ?? ticket.lastActivityAt)
               const stats =
-                diffStatsByTicket?.get(ticket.id) ?? (selected ? activeDiffStats : null)
+                selected ? activeDiffStats : null
               const showDiffStats = Boolean(
                 stats && stats.filesChanged > 0 && (stats.linesAdded !== null || stats.linesRemoved !== null),
               )

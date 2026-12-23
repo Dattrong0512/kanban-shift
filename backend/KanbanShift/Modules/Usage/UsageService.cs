@@ -72,12 +72,7 @@ internal sealed class UsageService(
         public decimal? ReportedCost => Reported_Cost_Usd is { } r ? (decimal)r : null;
 
         public decimal? EstimatedCost => Estimated_Cost_Usd is { } e ? (decimal)e : null;
-
-        public decimal? EffectiveCost => ReportedCost ?? EstimatedCost;
     }
-
-    public Task<UsageResponseDto> GetUsageAsync(int days = DefaultDays, string? projectId = null, CancellationToken ct = default) =>
-        GetUsageAsync(new UsageQueryOptions(days, null, projectId, null, 0), ct);
 
     public async Task<UsageResponseDto> GetUsageAsync(UsageQueryOptions query, CancellationToken ct = default)
     {

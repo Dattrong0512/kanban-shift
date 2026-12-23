@@ -22,8 +22,6 @@ internal sealed class AppSettingsStore(
 
     private sealed record Row(string Key, string Value, long Updated_At);
 
-    public event Action<ConcurrencyLimitsDto>? ConcurrencyLimitsChanged;
-
     public event Action? Changed;
 
     public async Task<AgentConcurrencyLimits> GetLimitsAsync(CancellationToken ct = default)
@@ -103,7 +101,6 @@ internal sealed class AppSettingsStore(
 
         var dto = new ConcurrencyLimitsDto(maxConcurrentAgents, maxPerSubscription, nowMs);
         outbox.Notify();
-        ConcurrencyLimitsChanged?.Invoke(dto);
         Changed?.Invoke();
         return dto;
     }
@@ -129,8 +126,6 @@ internal sealed class AppSettingsStore(
 
         if (normalizedKey is MaxConcurrentAgentsKey or MaxPerSubscriptionKey)
         {
-            var refreshed = await GetConcurrencyLimitsAsync(ct).ConfigureAwait(false);
-            ConcurrencyLimitsChanged?.Invoke(refreshed);
             Changed?.Invoke();
         }
     }

@@ -5,7 +5,6 @@ import {
   initTheme,
   loadTheme,
   resolveTheme,
-  setTheme,
   subscribeSystemTheme,
   THEME_STORAGE_KEY,
 } from './theme'
@@ -83,16 +82,16 @@ describe('theme', () => {
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toBeNull()
   })
 
-  it('supports explicit persist flag, setTheme, and non-persisting applyTheme', () => {
+  it('persists only when asked to', () => {
     expect(applyTheme('dark', false)).toBe('dark')
     expect(document.documentElement).toHaveClass('dark')
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toBeNull()
 
-    expect(setTheme('light')).toBe('light')
+    expect(applyTheme('light', true)).toBe('light')
     expect(document.documentElement).not.toHaveClass('dark')
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('light')
 
-    expect(setTheme('dark')).toBe('dark')
+    expect(applyTheme('dark', true)).toBe('dark')
     expect(document.documentElement).toHaveClass('dark')
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark')
     expect(loadTheme()).toBe('dark')

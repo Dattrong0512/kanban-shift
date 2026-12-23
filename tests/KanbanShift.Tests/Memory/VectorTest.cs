@@ -67,11 +67,7 @@ public sealed class VectorTest
         Assert.Empty(await vectors.FindAsync("other", "Sign in with email", default));
         await memory.ChangeAsync("p", new MemoryChange("add", null, 0, "Sign in with email", null), default);
         var other = (await memory.ListAsync("p", null, false, default)).Single(i => i.Id != item.Id);
-        Assert.Empty(await memory.RelatedAsync("p", other.Id, 1, default));
         await memory.ChangeAsync("p", new MemoryChange("verify", other.Id, 1, null, null), default);
-        Assert.Equal(item.Id, Assert.Single(await memory.RelatedAsync("p", other.Id, 2, default)).Id);
-        Assert.Empty(await memory.RelatedAsync("other", other.Id, 2, default));
-        Assert.Empty(await memory.RelatedAsync("p", other.Id, 1, default));
         Assert.All(await memory.ListAsync("p", null, false, default), entry => Assert.Equal("verified", entry.State));
     }
 }

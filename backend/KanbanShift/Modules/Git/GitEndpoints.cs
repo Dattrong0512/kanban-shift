@@ -21,10 +21,6 @@ public sealed record MergeRequest(string? SourceBranch);
 
 public sealed record RemoveWorktreeRequest(string? Path);
 
-public sealed record CleanupWorktreeRequest(string? Path, string? Branch, bool DeleteBranch = true);
-
-public sealed record DeleteBranchRequest(string? Branch);
-
 public sealed record SyncRequest(string? BaseBranch = null, string? Strategy = null, bool FetchFirst = false, bool? Fetch = null);
 
 public sealed record RevertRequest(string? Sha);
@@ -92,13 +88,6 @@ internal static class GitEndpoints
             WithProjectAsync(projectId, projects, async p =>
                 Results.Ok(await git.MergeAsync(p.RepoPath, body.SourceBranch ?? "", ct).ConfigureAwait(false)), ct));
 
-        g.MapPost("/branches/delete", (string projectId, DeleteBranchRequest body, IProjectsFacade projects, GitService git, CancellationToken ct) =>
-            WithProjectAsync(projectId, projects, async p =>
-            {
-                await git.DeleteBranchAsync(p.RepoPath, body.Branch ?? "", ct).ConfigureAwait(false);
-                return Results.NoContent();
-            }, ct));
-
         g.MapPost("/sync", async (string projectId, HttpRequest request, IProjectsFacade projects, GitService git, CancellationToken ct) =>
         {
             var body = request.HasJsonContentType() && request.ContentLength != 0
@@ -119,25 +108,6 @@ internal static class GitEndpoints
         g.MapPost("/revert", (string projectId, RevertRequest body, IProjectsFacade projects, GitService git, CancellationToken ct) =>
             WithProjectAsync(projectId, projects, async p =>
                 Results.Ok(await git.RevertCommitAsync(p.RepoPath, body.Sha ?? "", ct).ConfigureAwait(false)), ct));
-
-        g.MapGet("/changes", (string projectId, string? mode, string? @base, bool? includeContent, bool? force, HttpRequest request,
-            IProjectsFacade projects, GitDiffService diff, CancellationToken ct) =>
-            WithProjectAsync(projectId, projects, async p =>
-            {
-                var diffMode = ParseMode(mode);
-                var resolvedBase = string.IsNullOrWhiteSpace(@base) && diffMode == DiffMode.Base && !string.IsNullOrWhiteSpace(p.DefaultBaseBranch)
-                    ? await GitDiffService.DetectDefaultBaseAsync(p.RepoPath, p.DefaultBaseBranch, ct).ConfigureAwait(false)
-                    : @base;
-                var requestedPaths = ReadQueryPaths(request);
-                return Results.Ok(await diff.GetChangesAsync(
-                    p.RepoPath,
-                    diffMode,
-                    resolvedBase,
-                    includeContent ?? true,
-                    requestedPaths,
-                    force == true,
-                    ct).ConfigureAwait(false));
-            }, ct));
 
         g.MapGet("/diff", (string projectId, string? mode, string? @base, IProjectsFacade projects, GitDiffService diff, CancellationToken ct) =>
             WithProjectAsync(projectId, projects, async p =>
@@ -160,28 +130,6 @@ internal static class GitEndpoints
                 return Results.Ok(await diff.GetFileDiffAsync(p.RepoPath, diffMode, resolvedBase, path ?? "", force == true, ct).ConfigureAwait(false));
             }, ct));
 
-        g.MapGet("/fingerprint", (string projectId, IProjectsFacade projects, FingerprintService fingerprints, CancellationToken ct) =>
-            WithProjectAsync(projectId, projects, async p => Results.Ok(await fingerprints.ComputeAsync(p.RepoPath, ct).ConfigureAwait(false)), ct));
-
-        g.MapGet("/worktrees", (string projectId, IProjectsFacade projects, WorktreeService worktrees, CancellationToken ct) =>
-            WithProjectAsync(projectId, projects, async p => Results.Ok(await worktrees.ListAsync(p.RepoPath, ct).ConfigureAwait(false)), ct));
-
-        g.MapPost("/worktrees/preview", (string projectId, WorkspaceRequest body, IProjectsFacade projects, WorktreeService worktrees, AppPaths paths,
-            CancellationToken ct) =>
-            WithProjectAsync(projectId, projects, async p =>
-            {
-                var effective = string.IsNullOrWhiteSpace(body.DefaultBaseBranch) ? body with { DefaultBaseBranch = p.DefaultBaseBranch } : body;
-                return Results.Ok(await worktrees.PreviewAsync(p.RepoPath, paths.Worktrees, ShortId(p.Id), effective, ct).ConfigureAwait(false));
-            }, ct));
-
-        g.MapPost("/worktrees", (string projectId, WorkspaceRequest body, IProjectsFacade projects, WorktreeService worktrees, AppPaths paths,
-            CancellationToken ct) =>
-            WithProjectAsync(projectId, projects, async p =>
-            {
-                var effective = string.IsNullOrWhiteSpace(body.DefaultBaseBranch) ? body with { DefaultBaseBranch = p.DefaultBaseBranch } : body;
-                return Results.Ok(await worktrees.CreateAsync(p.RepoPath, paths.Worktrees, ShortId(p.Id), effective, ct).ConfigureAwait(false));
-            }, ct));
-
         g.MapPost("/worktrees/remove", (string projectId, RemoveWorktreeRequest body, IProjectsFacade projects, WorktreeService worktrees,
             CancellationToken ct) =>
             WithProjectAsync(projectId, projects, async p =>
@@ -189,35 +137,10 @@ internal static class GitEndpoints
                 await worktrees.RemoveAsync(p.RepoPath, body.Path ?? "", ct).ConfigureAwait(false);
                 return Results.NoContent();
             }, ct));
-
-        g.MapPost("/worktrees/cleanup", (string projectId, CleanupWorktreeRequest body, IProjectsFacade projects, WorktreeService worktrees,
-            CancellationToken ct) =>
-            WithProjectAsync(projectId, projects, async p =>
-                Results.Ok(await worktrees.CleanupAsync(p.RepoPath, body.Path, body.Branch, body.DeleteBranch, ct).ConfigureAwait(false)), ct));
     }
 
     /// <summary>Folder name under the worktree root: the random tail of the project ULID (short, stable, unique enough).</summary>
     internal static string ShortId(string projectId) => projectId[^6..].ToLowerInvariant();
-
-    private static List<string>? ReadQueryPaths(HttpRequest request)
-    {
-        if (!request.Query.TryGetValue("paths", out var values) || values.Count == 0)
-        {
-            return null;
-        }
-
-        var list = new List<string>(values.Count);
-
-        foreach (var value in values)
-        {
-            if (!string.IsNullOrWhiteSpace(value))
-            {
-                list.Add(value);
-            }
-        }
-
-        return list.Count == 0 ? null : list;
-    }
 
     private static DiffMode ParseMode(string? mode)
     {

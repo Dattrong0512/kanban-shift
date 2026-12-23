@@ -69,6 +69,8 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
             ct);
     }
 
+    internal static readonly string[] DefaultBaseNames = ["main", "master", "origin/main", "origin/master"];
+
     /// <summary>Default base branch: optional project override, else remote HEAD (e.g. origin/main), else main, else master.</summary>
     public static Task<string> DetectDefaultBaseAsync(string repo, CancellationToken ct) =>
         DetectDefaultBaseAsync(repo, null, ct);
@@ -100,7 +102,7 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
             return originHead.Stdout.Trim();
         }
 
-        foreach (var candidate in new[] { "main", "master", "origin/main", "origin/master" })
+        foreach (var candidate in DefaultBaseNames)
         {
             var exists = await GitRunner
                 .RunAsync(repo, ["rev-parse", "--verify", "--quiet", candidate + "^{commit}"], readOnly: true, ct: ct)
@@ -120,24 +122,10 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
         var generation = _cache.GetGeneration(repo);
         var (baseRevision, label, mergeBase) = await ResolveBaseAsync(repo, mode, baseRef, generation, ct).ConfigureAwait(false);
 
-        var numstat = await GitRunner
-            .RunCheckedAsync(repo, ["diff", "--numstat", "-z", "--find-renames", baseRevision, "--"], "diff_failed", readOnly: true, ct: ct)
-            .ConfigureAwait(false);
-
-        var nameStatus = await GitRunner
-            .RunCheckedAsync(repo, ["diff", "--name-status", "-z", "--find-renames", baseRevision, "--"], "diff_failed", readOnly: true, ct: ct)
-            .ConfigureAwait(false);
-
-        var renameMap = ParseRenameMap(nameStatus);
-        _cache.SetRenameMap(repo, generation, baseRevision, renameMap);
-
+        var tracked = await DiffTrackedAsync(repo, baseRevision, generation, withCounts: true, ct).ConfigureAwait(false);
         var untrackedSet = await GetUntrackedFilesAsync(repo, generation, ct).ConfigureAwait(false);
         var untracked = untrackedSet.OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
-        var statuses = ParseNameStatus(nameStatus);
-        var files = ParseNumstat(numstat)
-            .Select(f => f with { Status = statuses.TryGetValue(f.Path, out var s) ? s : 'M' })
-            .OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        var files = tracked.Files.OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase).ToList();
 
         return new DiffSummary(mode, label, mergeBase, files, untracked);
     }
@@ -188,36 +176,27 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
         var head = await GetHeadAsync(repo, generation, ct).ConfigureAwait(false);
         var (baseRevision, baseLabel, mergeBaseSha) = await ResolveBaseAsync(repo, mode, baseRef, generation, ct).ConfigureAwait(false);
 
-        var numstatTask = GitRunner.RunCheckedAsync(repo, ["diff", "--numstat", "-z", "--find-renames", baseRevision, "--"], "diff_failed", readOnly: true, ct: ct);
-        var nameStatusTask = GitRunner.RunCheckedAsync(repo, ["diff", "--name-status", "-z", "--find-renames", baseRevision, "--"], "diff_failed", readOnly: true, ct: ct);
+        var trackedTask = DiffTrackedAsync(repo, baseRevision, generation, withCounts: true, ct);
         var statusTask = GetStatusFlagsAndUntrackedAsync(repo, generation, ct);
 
-        await Task.WhenAll(numstatTask, nameStatusTask, statusTask).ConfigureAwait(false);
+        await Task.WhenAll(trackedTask, statusTask).ConfigureAwait(false);
 
-        var numstat = await numstatTask.ConfigureAwait(false);
-        var nameStatus = await nameStatusTask.ConfigureAwait(false);
+        var tracked = await trackedTask.ConfigureAwait(false);
         var (statusFlags, untrackedSet) = await statusTask.ConfigureAwait(false);
 
-        var renameMap = ParseRenameMap(nameStatus);
-        _cache.SetRenameMap(repo, generation, baseRevision, renameMap);
-
-        var nameStatusDetails = ParseNameStatusDetailed(nameStatus);
         var candidates = new Dictionary<string, ChangeCandidate>(StringComparer.Ordinal);
 
-        foreach (var file in ParseNumstat(numstat))
+        foreach (var file in tracked.Files)
         {
-            var hasDetails = nameStatusDetails.TryGetValue(file.Path, out var details);
-            var code = hasDetails ? details.Code : file.Status;
-            var oldPath = (hasDetails ? details.OldPath : null) ?? file.OldPath;
             var flags = LookupStatusFlags(statusFlags, file.Path);
-            var status = flags.Conflicted ? "conflicted" : MapDiffStatusName(code);
+            var status = flags.Conflicted ? "conflicted" : MapDiffStatusName(file.Status);
             var staged = !flags.Conflicted && flags.Staged;
             var unstaged = !flags.Conflicted && flags.Unstaged;
 
             candidates[file.Path] = new ChangeCandidate
             {
                 Path = file.Path,
-                OldPath = oldPath,
+                OldPath = file.OldPath,
                 Status = status,
                 Untracked = false,
                 Staged = staged,
@@ -452,8 +431,8 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
                     continue;
                 }
 
-                var oldPath = candidate.OldPath ?? candidate.Path;
-                var spec = $"{baseRevision}:{oldPath}";
+                // Reading by blob id is about twice as fast as by path. A conflicted file may have no single old blob.
+                var spec = tracked.OldBlobs.GetValueOrDefault(candidate.Path) ?? $"{baseRevision}:{candidate.OldPath ?? candidate.Path}";
                 candidate.OldBlobSpec = spec;
                 specs.Add(spec);
             }
@@ -564,8 +543,7 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
                 candidate.Additions,
                 candidate.Deletions,
                 oldContent,
-                newContent,
-                Patch: null));
+                newContent));
         }
 
         return new WorkspaceChangesDto(
@@ -730,6 +708,19 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
         }, ct).ConfigureAwait(false);
     }
 
+    /// <summary>Compares tracked files with <paramref name="baseRevision"/> in one Git process and caches the renames.</summary>
+    private async Task<TrackedDiff> DiffTrackedAsync(string repo, string baseRevision, long generation, bool withCounts, CancellationToken ct)
+    {
+        string[] args = withCounts
+            ? ["diff", "--raw", "--no-abbrev", "--numstat", "-z", "--find-renames", baseRevision, "--"]
+            : ["diff", "--raw", "--no-abbrev", "-z", "--find-renames", baseRevision, "--"];
+        var output = await GitRunner.RunCheckedAsync(repo, args, "diff_failed", readOnly: true, ct: ct).ConfigureAwait(false);
+
+        var tracked = ParseRawNumstat(output);
+        _cache.SetRenameMap(repo, generation, baseRevision, tracked.Renames);
+        return tracked;
+    }
+
     private async Task<IReadOnlyDictionary<string, string>> GetRenameMapAsync(
         string repo,
         string baseRevision,
@@ -743,13 +734,8 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
 
         return await _cache.CoalesceAsync(repo, "meta:renames:" + baseRevision, async innerCt =>
         {
-            var summary = await GitRunner
-                .RunCheckedAsync(repo, ["diff", "--name-status", "-z", "--find-renames", baseRevision, "--"], "diff_failed", readOnly: true, ct: innerCt)
-                .ConfigureAwait(false);
-
-            var map = ParseRenameMap(summary);
-            _cache.SetRenameMap(repo, generation, baseRevision, map);
-            return map;
+            var tracked = await DiffTrackedAsync(repo, baseRevision, generation, withCounts: false, innerCt).ConfigureAwait(false);
+            return tracked.Renames;
         }, ct).ConfigureAwait(false);
     }
 
@@ -1020,35 +1006,6 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
         }
     }
 
-    internal static Dictionary<string, (char Code, string? OldPath)> ParseNameStatusDetailed(string output)
-    {
-        var map = new Dictionary<string, (char Code, string? OldPath)>(StringComparer.Ordinal);
-        var parts = output.Split('\0');
-
-        for (var i = 0; i + 1 < parts.Length; i++)
-        {
-            var code = parts[i];
-
-            if (code.Length == 0)
-            {
-                continue;
-            }
-
-            if (code[0] is 'R' or 'C' && i + 2 < parts.Length)
-            {
-                map[parts[i + 2]] = (code[0], parts[i + 1]);
-                i += 2;
-            }
-            else
-            {
-                map[parts[i + 1]] = (code[0], null);
-                i += 1;
-            }
-        }
-
-        return map;
-    }
-
     internal static (Dictionary<string, WorkspaceGitCache.FileStatusFlags> StatusFlags, HashSet<string> Untracked)
         ParsePorcelainV1Status(string output)
     {
@@ -1169,11 +1126,60 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
         return new FileDiff(relative, null, false, false, true, patch, CountLines(patch));
     }
 
+    /// <summary>Tracked changes. <paramref name="Renames"/> and <paramref name="OldBlobs"/> are keyed by the new path.</summary>
+    internal sealed record TrackedDiff(
+        IReadOnlyList<DiffFile> Files,
+        IReadOnlyDictionary<string, string> Renames,
+        IReadOnlyDictionary<string, string> OldBlobs);
+
+    /// <summary>
+    /// Raw records come first: ":oldmode newmode oldblob newblob M\0path\0", or "... R100\0old\0new\0" for renames and copies.
+    /// The numstat records follow.
+    /// </summary>
+    internal static TrackedDiff ParseRawNumstat(string output)
+    {
+        var parts = output.Split('\0');
+        var codes = new Dictionary<string, char>(StringComparer.Ordinal);
+        var renames = new Dictionary<string, string>(StringComparer.Ordinal);
+        var oldBlobs = new Dictionary<string, string>(StringComparer.Ordinal);
+        var i = 0;
+
+        while (i + 1 < parts.Length && parts[i].StartsWith(':'))
+        {
+            var fields = parts[i].Split(' ');
+            var code = fields[4][0];
+            var isPair = code is 'R' or 'C';
+            var path = parts[isPair ? i + 2 : i + 1];
+            codes[path] = code;
+
+            if (code == 'R')
+            {
+                renames[path] = parts[i + 1];
+            }
+
+            // Git writes an all-zero id when there is no old version.
+            if (fields[2].AsSpan().ContainsAnyExcept('0'))
+            {
+                oldBlobs[path] = fields[2];
+            }
+
+            i += isPair ? 3 : 2;
+        }
+
+        var files = ParseNumstat(parts.AsSpan(i));
+
+        for (var f = 0; f < files.Count; f++)
+        {
+            files[f] = files[f] with { Status = codes.GetValueOrDefault(files[f].Path, files[f].Status) };
+        }
+
+        return new TrackedDiff(files, renames, oldBlobs);
+    }
+
     /// <summary>numstat -z: "add\tdel\tpath\0" or, for renames, "add\tdel\t\0old\0new\0". Binary files use "-".</summary>
-    internal static List<DiffFile> ParseNumstat(string output)
+    private static List<DiffFile> ParseNumstat(ReadOnlySpan<string> parts)
     {
         var files = new List<DiffFile>();
-        var parts = output.Split('\0');
 
         for (var i = 0; i < parts.Length; i++)
         {
@@ -1208,59 +1214,6 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
         }
 
         return files;
-    }
-
-    /// <summary>name-status -z: "M\0path\0" or "R100\0old\0new\0". Keyed by the new path.</summary>
-    internal static Dictionary<string, char> ParseNameStatus(string output)
-    {
-        var map = new Dictionary<string, char>(StringComparer.Ordinal);
-        var parts = output.Split('\0');
-
-        for (var i = 0; i + 1 < parts.Length; i++)
-        {
-            var code = parts[i];
-
-            if (code.Length == 0)
-            {
-                continue;
-            }
-
-            if (code[0] is 'R' or 'C' && i + 2 < parts.Length)
-            {
-                map[parts[i + 2]] = code[0];
-                i += 2;
-            }
-            else
-            {
-                map[parts[i + 1]] = code[0];
-                i += 1;
-            }
-        }
-
-        return map;
-    }
-
-    internal static Dictionary<string, string> ParseRenameMap(string nameStatus)
-    {
-        // `-z` records are STATUS\0PATH\0 or, for renames/copies, STATUS\0OLD\0NEW\0; a path starting with "R" is not a status.
-        var map = new Dictionary<string, string>(StringComparer.Ordinal);
-        var parts = nameStatus.Split('\0');
-        var i = 0;
-
-        while (i < parts.Length && parts[i].Length > 0)
-        {
-            var status = parts[i];
-            var pair = status[0] is 'R' or 'C';
-
-            if (pair && i + 2 < parts.Length && status[0] == 'R')
-            {
-                map[parts[i + 2]] = parts[i + 1];
-            }
-
-            i += pair ? 3 : 2;
-        }
-
-        return map;
     }
 
     /// <summary>
@@ -1304,7 +1257,7 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
             return null;
         }
 
-        var tracked = ParseNumstat(numstatResult.Stdout);
+        var tracked = ParseNumstat(numstatResult.Stdout.Split('\0'));
         var filesChanged = tracked.Count;
         var linesAdded = 0;
         var linesRemoved = 0;

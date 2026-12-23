@@ -19,16 +19,7 @@ public sealed record UpdateApprovalModeRequest(ApprovalMode ApprovalMode, bool C
 /// <summary>Public facade for per-project provider default approval levels (D15, owned by Sessions).</summary>
 public interface IApprovalPreferences
 {
-    Task<ProjectApprovalModesDto> ListAsync(string projectId, CancellationToken ct = default);
-
     Task<ApprovalMode> GetDefaultAsync(string projectId, ProviderKind provider, CancellationToken ct = default);
-
-    Task<bool> IsFullAccessConfirmedAsync(string projectId, CancellationToken ct = default);
-
-    Task<ProjectApprovalModesDto> SetAsync(string projectId, ProviderKind provider, ApprovalMode mode, bool confirmFullAccess = false,
-        CancellationToken ct = default);
-
-    Task ConfirmFullAccessAsync(string projectId, ProviderKind provider, CancellationToken ct = default);
 }
 
 public enum PermissionRuleKind
@@ -80,8 +71,6 @@ public sealed record UpdateBuiltInPermissionRuleRequest(bool Enabled, bool Confi
 /// <summary>Read-only public facade for D15 built-in tiers and project-scoped custom rules (owned by Sessions).</summary>
 public interface IPermissionPolicyQuery
 {
-    BuiltInPermissionTiersDto BuiltInTiers { get; }
-
     Task<BuiltInPermissionTiersDto> GetBuiltInTiersAsync(string projectId, CancellationToken ct = default);
 
     Task<IReadOnlyList<PermissionRuleDto>> ListProjectRulesAsync(string projectId, CancellationToken ct = default);

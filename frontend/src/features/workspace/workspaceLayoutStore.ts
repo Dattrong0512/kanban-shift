@@ -234,19 +234,6 @@ export function toggleLeftSidebar(): void {
   }))
 }
 
-export function setRightSidebarOpen(open: boolean): void {
-  updateLayout((prev) => {
-    if (prev.rightSidebarOpen === open) {
-      return prev
-    }
-
-    return {
-      ...prev,
-      rightSidebarOpen: open,
-    }
-  })
-}
-
 export function toggleRightSidebar(): void {
   updateLayout((prev) => ({
     ...prev,
@@ -366,11 +353,6 @@ export function syncTicketStep(ticketId: string, step: Column): void {
 export function toggleRightMain(ticketId: string): void {
   const current = getTicketLayout(layoutStore.getState(), ticketId)
   setRightMainMode(ticketId, current.rightMainMode === null ? defaultTabFor(current.step) : null)
-}
-
-export function toggleRightMainChanges(ticketId: string): void {
-  const current = getTicketLayout(layoutStore.getState(), ticketId)
-  setRightMainMode(ticketId, current.rightMainMode === 'changes' ? null : 'changes')
 }
 
 export function setRequestingChanges(ticketId: string, tab: WorkspaceTab | null): void {

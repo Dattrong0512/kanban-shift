@@ -151,8 +151,7 @@ public sealed record WorkspaceFileChangeDto(
     int Additions,
     int Deletions,
     string? OldContent,
-    string? NewContent,
-    string? Patch);
+    string? NewContent);
 
 public sealed record WorkspaceChangesDto(
     DiffMode Mode,

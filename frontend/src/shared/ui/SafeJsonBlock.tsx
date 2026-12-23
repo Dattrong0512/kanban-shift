@@ -155,15 +155,14 @@ function summarizeParsedJson(value: unknown): string {
 export interface SafeJsonBlockProps {
   label: string
   raw: string
-  defaultOpen?: boolean
 }
 
 /**
  * Collapsible, indented, token-colored JSON viewer using existing design tokens and React text nodes only.
  * Never renders raw HTML or dangerouslySetInnerHTML.
  */
-export function SafeJsonBlock({ label, raw, defaultOpen = false }: SafeJsonBlockProps) {
-  const [open, setOpen] = useState(defaultOpen)
+export function SafeJsonBlock({ label, raw }: SafeJsonBlockProps) {
+  const [open, setOpen] = useState(false)
   const panelId = useId()
 
   const formatted = useMemo(() => {

@@ -43,8 +43,6 @@ internal sealed class GeminiAcpRpc : IAsyncDisposable
         _stderrReader = Task.Run(DrainStderrAsync);
     }
 
-    public ManagedProcess Process => _process;
-
     /// <summary>Starts reading stdout JSON-RPC frames in strict arrival order.</summary>
     public void StartReading(Action<JsonObject> onIncoming, Action<int?>? onClosed = null)
     {

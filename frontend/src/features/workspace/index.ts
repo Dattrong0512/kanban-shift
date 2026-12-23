@@ -21,7 +21,6 @@ export {
   setLeftSidebarOpen,
   setRequestingChanges,
   setRightMainMode,
-  setRightSidebarOpen,
   setRightSidebarWidth,
   syncResponsiveWorkspaceLayout,
   syncTicketStep,
@@ -29,7 +28,6 @@ export {
   toggleChatVisible,
   toggleLeftSidebar,
   toggleRightMain,
-  toggleRightMainChanges,
   toggleRightSection,
   toggleRightSidebar,
   useChatSplitPercent,
@@ -50,7 +48,6 @@ export {
 export { WorkspaceNavbar, type WorkspaceNavbarProps } from './WorkspaceNavbar'
 export {
   WorkspaceRightSidebar,
-  type RightSidebarFileTreeContext,
   type WorkspaceRightSidebarProps,
 } from './WorkspaceRightSidebar'
 export { WorkspaceTerminalPanel, type WorkspaceTerminalPanelProps } from './WorkspaceTerminalPanel'

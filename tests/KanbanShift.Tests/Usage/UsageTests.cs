@@ -1103,10 +1103,6 @@ public sealed class UsageTests
 
         public IReadOnlyList<TerminalDescriptor> ListForTicket(string ticketId, bool includeEnded = true) => items;
 
-        public TerminalDescriptor? GetTerminal(string terminalId) => items.FirstOrDefault(i => i.TerminalId == terminalId);
-
-        public TerminalSnapshotDto? GetSnapshot(string terminalId, long? afterOffset = null, int? tailBytes = null) => null;
-
         public Task<TerminalDescriptor> StartAsync(string ticketId, StartTerminalRequest request, CancellationToken ct = default) =>
             throw new NotSupportedException();
 

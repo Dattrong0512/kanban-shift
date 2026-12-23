@@ -33,10 +33,6 @@ export function getAgentSummariesSnapshot(projectId: string | null): Map<string,
   return agentSummariesRegistry.getState(projectId).summaries
 }
 
-export function getAgentSummarySnapshot(projectId: string | null, ticketId: string): AgentSummary | undefined {
-  return agentSummariesRegistry.getState(projectId).summaries.get(ticketId)
-}
-
 /** Triggers a REST refresh of the project's live agent summaries with structural sharing per ticket. */
 export function refreshAgentSummaries(projectId: string | null): void {
   if (!projectId) {
@@ -196,14 +192,4 @@ export function useAttentionCount(projectId: string | null): number {
   }, [projectId])
 
   return useMultiStore(stores, select)
-}
-
-/**
- * Live board-card agent summaries keyed by ticket id.
- * Fetches the initial snapshot from GET /api/projects/{projectId}/agents and applies live
- * AgentSummaryChanged SignalR events incrementally via useRealtimeEvents (re-fetching on reconnect).
- */
-export function useAgentSummaries(projectId: string | null, realtime: Realtime | null): Map<string, AgentSummary> {
-  useSyncAgentSummaries(projectId, realtime)
-  return useAgentSummariesMap(projectId)
 }

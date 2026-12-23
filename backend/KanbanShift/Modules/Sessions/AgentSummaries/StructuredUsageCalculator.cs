@@ -88,12 +88,12 @@ internal static class StructuredUsageCalculator
             return null;
         }
 
-        long? input = null;
-        long? output = null;
-        long? cacheRead = null;
+        long? input;
+        long? output;
+        long? cacheRead;
         long? cacheCreation = null;
-        long? total = null;
-        long? contextWindow = null;
+        long? total;
+        long? contextWindow;
         decimal? reportedCost = null;
 
         if (provider == ProviderKind.ClaudeCode)

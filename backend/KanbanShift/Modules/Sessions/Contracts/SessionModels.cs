@@ -280,9 +280,6 @@ public interface ISessions
 
     Task<SessionDto> SetApprovalModeAsync(string sessionId, ApprovalMode mode, bool confirmFullAccess = false, CancellationToken ct = default);
 
-    Task<SessionDto> UpdateSettingsAsync(string sessionId, UpdateSessionSettingsRequest request, CancellationToken ct = default) =>
-        throw new NotSupportedException("Updating session settings is not supported by this implementation.");
-
     Task InterruptAsync(string sessionId, CancellationToken ct = default);
 
     Task<SessionDto> StopAsync(string sessionId, CancellationToken ct = default);

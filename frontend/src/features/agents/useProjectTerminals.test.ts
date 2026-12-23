@@ -6,11 +6,28 @@ import type { TerminalDescriptor } from './terminalApi'
 import { ACTIVITY_TAB_ID } from './AgentDock'
 import { loadPersistedDockState, savePersistedDockState } from './dockPersistence'
 import {
+  dismissProjectTerminal,
   findProjectTicketTerminal,
+  focusProjectTab,
   openWorkspaceShellTerminal,
-  useProjectTerminals,
+  resizeProjectTerminal,
+  restartProjectTerminal,
+  sendProjectTerminalInput,
+  useActiveTerminalTab,
+  useProjectActivities,
+  useSyncProjectTerminals,
   useTicketTerminals,
+  useVisibleTerminals,
 } from './useProjectTerminals'
+
+function useTerminals(projectId: string | null, tickets: readonly TicketCard[], realtime: Realtime | null) {
+  useSyncProjectTerminals(projectId, realtime, tickets)
+  return {
+    terminals: useVisibleTerminals(projectId),
+    activities: useProjectActivities(projectId),
+    activeTab: useActiveTerminalTab(projectId),
+  }
+}
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -98,7 +115,7 @@ function fakeRealtime() {
   return { realtime, emit, sendTerminalInput, resizeTerminal }
 }
 
-describe('useProjectTerminals', () => {
+describe('project terminals', () => {
   beforeEach(() => {
     localStorage.clear()
   })
@@ -132,13 +149,13 @@ describe('useProjectTerminals', () => {
 
     const { realtime, emit, sendTerminalInput, resizeTerminal } = fakeRealtime()
     const { result, rerender } = renderHook(
-      ({ projectId }: { projectId: string | null }) => useProjectTerminals(projectId, sampleTickets, realtime),
+      ({ projectId }: { projectId: string | null }) => useTerminals(projectId, sampleTickets, realtime),
       { initialProps: { projectId: 'p1' as string | null } },
     )
 
     await waitFor(() => expect(result.current.terminals).toHaveLength(1))
     expect(result.current.activeTab).toBe(ACTIVITY_TAB_ID)
-    expect(result.current.findTicketTerminal('t1')?.terminalId).toBe('term-1')
+    expect(findProjectTicketTerminal('p1', 't1')?.terminalId).toBe('term-1')
 
     // Live TerminalChanged updates list and records an Activity feed entry.
     emit([
@@ -161,8 +178,8 @@ describe('useProjectTerminals', () => {
 
     // SignalR input returns false -> falls back to REST POST /api/terminals/term-1/input.
     act(() => {
-      result.current.sendInput('term-1', 'ls\r')
-      result.current.resize('term-1', 120, 40)
+      sendProjectTerminalInput(realtime, 'term-1', 'ls\r')
+      resizeProjectTerminal(realtime, 'term-1', 120, 40)
     })
 
     await waitFor(() => expect(calls).toContainEqual({ url: '/api/terminals/term-1/input', method: 'POST' }))
@@ -171,7 +188,7 @@ describe('useProjectTerminals', () => {
 
     // Dismissing a tab immediately removes it and calls DELETE /api/terminals/term-1.
     act(() => {
-      result.current.dismiss('term-1')
+      dismissProjectTerminal('p1', 'term-1')
     })
     expect(result.current.terminals).toHaveLength(0)
     await waitFor(() => expect(calls).toContainEqual({ url: '/api/terminals/term-1', method: 'DELETE' }))
@@ -225,7 +242,7 @@ describe('useProjectTerminals', () => {
     )
 
     const { realtime, emit } = fakeRealtime()
-    const { result } = renderHook(() => useProjectTerminals('p1', sampleTickets, realtime))
+    const { result } = renderHook(() => useTerminals('p1', sampleTickets, realtime))
 
     await waitFor(() => expect(result.current.terminals).toHaveLength(2))
     expect(result.current.terminals[0]?.provider).toBe('claudeCode')
@@ -236,12 +253,12 @@ describe('useProjectTerminals', () => {
 
     // Focus first active tab, then dismiss it -> immediately removed and active tab switches cleanly to second terminal.
     act(() => {
-      result.current.focusTab('term-num')
+      focusProjectTab('p1', 'term-num')
     })
     expect(result.current.activeTab).toBe('term-num')
 
     act(() => {
-      result.current.dismiss('term-num')
+      dismissProjectTerminal('p1', 'term-num')
     })
     expect(result.current.terminals.map((t) => t.terminalId)).toEqual(['term-codex'])
     expect(result.current.activeTab).toBe('term-codex')
@@ -297,17 +314,17 @@ describe('useProjectTerminals', () => {
     )
 
     const { realtime } = fakeRealtime()
-    const { result } = renderHook(() => useProjectTerminals('p1', sampleTickets, realtime))
+    const { result } = renderHook(() => useTerminals('p1', sampleTickets, realtime))
     await waitFor(() => expect(result.current.terminals).toHaveLength(2))
 
     // Failed restart must NOT delete or drop the old tab.
-    await expect(result.current.restartTerminal(result.current.terminals[0]!)).rejects.toThrow('Provider offline')
+    await expect(restartProjectTerminal('p1', result.current.terminals[0]!)).rejects.toThrow('Provider offline')
     expect(result.current.terminals.map((t) => t.terminalId)).toEqual(['term-old', 'neighbor'])
     expect(calls.some((c) => c.method === 'DELETE' && c.url === '/api/terminals/term-old')).toBe(false)
 
     // Succeeding restart passes cliSessionId and deletes the old tab ONLY AFTER launch succeeds.
     failLaunch = false
-    const restarted = await act(async () => result.current.restartTerminal(result.current.terminals[0]!))
+    const restarted = await act(async () => restartProjectTerminal('p1', result.current.terminals[0]!))
     expect(restarted.terminalId).toBe('term-new')
     expect(result.current.terminals.map((t) => t.terminalId)).toEqual(['term-new', 'neighbor'])
     expect(result.current.activeTab).toBe('term-new')
@@ -343,7 +360,7 @@ describe('useProjectTerminals', () => {
     )
 
     const { realtime, emit } = fakeRealtime()
-    const { result } = renderHook(() => useProjectTerminals('p1', sampleTickets, realtime))
+    const { result } = renderHook(() => useTerminals('p1', sampleTickets, realtime))
     await waitFor(() => expect(result.current.terminals).toHaveLength(1))
     expect(result.current.terminals[0]?.status).toBe('running')
 
@@ -414,7 +431,7 @@ describe('useProjectTerminals', () => {
     )
 
     const { realtime, emit } = fakeRealtime()
-    const { result } = renderHook(() => useProjectTerminals('p-persist', sampleTickets, realtime))
+    const { result } = renderHook(() => useTerminals('p-persist', sampleTickets, realtime))
 
     await waitFor(() => expect(result.current.terminals).toHaveLength(1))
     expect(result.current.activeTab).toBe('term-saved')
@@ -425,7 +442,7 @@ describe('useProjectTerminals', () => {
 
     // Switching model/effort uses PR4 atomic replaceTerminalId + cliSessionId resume and persists the new active tab.
     await act(async () => {
-      await result.current.restartTerminal(result.current.terminals[0]!, {
+      await restartProjectTerminal('p-persist', result.current.terminals[0]!, {
         model: 'claude-sonnet-5-5',
         effort: 'medium',
       })
@@ -481,7 +498,7 @@ describe('useProjectTerminals', () => {
 
     const { realtime } = fakeRealtime()
     const { result } = renderHook(() => {
-      useProjectTerminals('p-scope', sampleTickets, realtime)
+      useTerminals('p-scope', sampleTickets, realtime)
       return useTicketTerminals('p-scope', 't-a')
     })
 
@@ -528,7 +545,7 @@ describe('useProjectTerminals', () => {
     )
 
     const { realtime } = fakeRealtime()
-    renderHook(() => useProjectTerminals('p-shell-only', sampleTickets, realtime))
+    renderHook(() => useTerminals('p-shell-only', sampleTickets, realtime))
 
     await act(async () => {
       await openWorkspaceShellTerminal('p-shell-only', 't-shell')

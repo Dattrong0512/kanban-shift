@@ -240,8 +240,6 @@ public sealed class UsageOptions
 /// <summary>Public facade of the Usage module (D21).</summary>
 public interface IUsageService
 {
-    Task<UsageResponseDto> GetUsageAsync(int days = 30, string? projectId = null, CancellationToken ct = default);
-
     Task<UsageResponseDto> GetUsageAsync(UsageQueryOptions query, CancellationToken ct = default);
 
     Task<SessionStatsDto?> GetSessionStatsAsync(string sessionId, CancellationToken ct = default);

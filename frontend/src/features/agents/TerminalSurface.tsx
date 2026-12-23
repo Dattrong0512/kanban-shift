@@ -25,62 +25,26 @@ import {
   normalizeTerminalDescriptor,
   type TerminalDescriptor,
 } from './terminalApi'
-import { defaultTerminalPool, type TerminalPool } from './terminalPool'
+import { defaultTerminalPool } from './terminalPool'
 import type { TerminalSession, TerminalSessionState } from './terminalSession'
 
 const UNMOUNT_GRACE_MS = 50
 
-interface PendingDeactivate {
-  timer: ReturnType<typeof setTimeout>
-  token: number
-}
-
-const pendingDeactivates = new WeakMap<TerminalPool, Map<string, PendingDeactivate>>()
+const pendingDeactivates = new Map<string, ReturnType<typeof setTimeout>>()
+const attachTokens = new Map<string, number>()
 let attachSequence = 0
 
-function getPendingMap(pool: TerminalPool): Map<string, PendingDeactivate> {
-  let map = pendingDeactivates.get(pool)
-
-  if (!map) {
-    map = new Map<string, PendingDeactivate>()
-    pendingDeactivates.set(pool, map)
-  }
-
-  return map
+function cancelPendingDeactivate(terminalId: string): void {
+  clearTimeout(pendingDeactivates.get(terminalId))
+  pendingDeactivates.delete(terminalId)
 }
 
-function cancelPendingDeactivate(pool: TerminalPool, terminalId: string): void {
-  const map = pendingDeactivates.get(pool)
-  const pending = map?.get(terminalId)
-
-  if (pending) {
-    clearTimeout(pending.timer)
-    map?.delete(terminalId)
-  }
-}
-
-const activeAttachTokens = new WeakMap<TerminalPool, Map<string, number>>()
-
-function setAttachToken(pool: TerminalPool, terminalId: string, token: number): void {
-  let map = activeAttachTokens.get(pool)
-
-  if (!map) {
-    map = new Map<string, number>()
-    activeAttachTokens.set(pool, map)
-  }
-
-  map.set(terminalId, token)
-}
-
-function getAttachToken(pool: TerminalPool, terminalId: string): number | undefined {
-  return activeAttachTokens.get(pool)?.get(terminalId)
-}
-
-function clearAttachTokenIfMatches(pool: TerminalPool, terminalId: string, token: number): void {
-  const map = activeAttachTokens.get(pool)
-
-  if (map && map.get(terminalId) === token) {
-    map.delete(terminalId)
+/** Lets go of the session unless another surface has attached it since. */
+function releaseSession(session: TerminalSession, terminalId: string, token: number): void {
+  if (attachTokens.get(terminalId) === token) {
+    attachTokens.delete(terminalId)
+    session.setActive(false)
+    session.detach()
   }
 }
 
@@ -97,9 +61,7 @@ export interface TerminalSurfaceProps {
   realtime: Realtime | null
   active: boolean
   focusRequest?: number
-  pool?: TerminalPool
   actionsRef?: MutableRefObject<TerminalSurfaceActions | null>
-  onDiagnostic?: (note: string) => void
   onInput: (terminalId: string, data: string) => void
   onResize: (terminalId: string, cols: number, rows: number) => void
   onTerminalSync?: (terminal: TerminalDescriptor) => void
@@ -115,9 +77,7 @@ export function TerminalSurface({
   realtime,
   active,
   focusRequest = 0,
-  pool = defaultTerminalPool,
   actionsRef,
-  onDiagnostic,
   onInput,
   onResize,
   onTerminalSync,
@@ -146,7 +106,6 @@ export function TerminalSurface({
   const initialSizeRef = useRef({ cols: terminal.cols, rows: terminal.rows })
   const onInputRef = useRef(onInput)
   const onResizeRef = useRef(onResize)
-  const onDiagnosticRef = useRef(onDiagnostic)
   const onTerminalSyncRef = useRef(onTerminalSync)
   const onSessionStateChangeRef = useRef(onSessionStateChange)
   const rawTerminalRef = useRef(rawTerminal)
@@ -158,7 +117,6 @@ export function TerminalSurface({
   useEffect(() => {
     onInputRef.current = onInput
     onResizeRef.current = onResize
-    onDiagnosticRef.current = onDiagnostic
     onTerminalSyncRef.current = onTerminalSync
     onSessionStateChangeRef.current = onSessionStateChange
     rawTerminalRef.current = rawTerminal
@@ -167,7 +125,6 @@ export function TerminalSurface({
   }, [
     onInput,
     onResize,
-    onDiagnostic,
     onTerminalSync,
     onSessionStateChange,
     rawTerminal,
@@ -176,13 +133,13 @@ export function TerminalSurface({
   ])
 
   const subscribeSessionState = useCallback(
-    (listener: () => void) => pool.subscribeSessionState(terminal.terminalId, listener),
-    [pool, terminal.terminalId],
+    (listener: () => void) => defaultTerminalPool.subscribeSessionState(terminal.terminalId, listener),
+    [terminal.terminalId],
   )
 
   const getSessionState = useCallback(
-    () => pool.getSessionState(terminal.terminalId),
-    [pool, terminal.terminalId],
+    () => defaultTerminalPool.getSessionState(terminal.terminalId),
+    [terminal.terminalId],
   )
 
   const sessionState = useSyncExternalStore(subscribeSessionState, getSessionState)
@@ -230,18 +187,17 @@ export function TerminalSurface({
       return undefined
     }
 
-    cancelPendingDeactivate(pool, terminal.terminalId)
+    cancelPendingDeactivate(terminal.terminalId)
     const token = ++attachSequence
-    setAttachToken(pool, terminal.terminalId, token)
+    attachTokens.set(terminal.terminalId, token)
 
-    const session = pool.acquire({
+    const session = defaultTerminalPool.acquire({
       terminalId: terminal.terminalId,
       cols: initialSizeRef.current.cols,
       rows: initialSizeRef.current.rows,
       realtime,
       onInput: (id, data) => onInputRef.current(id, data),
       onResize: (id, cols, rows) => onResizeRef.current(id, cols, rows),
-      onDiagnostic: (note) => onDiagnosticRef.current?.(note),
       isProcessActive: () => isActiveProcessRef.current,
       onSnapshotTerminal: applySnapshotDescriptor,
     })
@@ -257,33 +213,21 @@ export function TerminalSurface({
 
       if (mountedRef.current) {
         // Mounted prop transition (active: true -> false or terminalId switch): deactivate immediately.
-        cancelPendingDeactivate(pool, terminal.terminalId)
-
-        if (getAttachToken(pool, terminal.terminalId) === token) {
-          clearAttachTokenIfMatches(pool, terminal.terminalId, token)
-          session.setActive(false)
-          session.detach()
-        }
-
+        cancelPendingDeactivate(terminal.terminalId)
+        releaseSession(session, terminal.terminalId, token)
         return
       }
 
       // Unmount (e.g. expanding/collapsing terminal between Right Sidebar and Center-Right):
       // wait 50ms before deactivating so a remounting TerminalSurface reparents the live xterm DOM node with zero flicker or PTY drop.
-      const pendingMap = getPendingMap(pool)
-      cancelPendingDeactivate(pool, terminal.terminalId)
+      cancelPendingDeactivate(terminal.terminalId)
       const timer = setTimeout(() => {
-        pendingMap.delete(terminal.terminalId)
-
-        if (getAttachToken(pool, terminal.terminalId) === token) {
-          clearAttachTokenIfMatches(pool, terminal.terminalId, token)
-          session.setActive(false)
-          session.detach()
-        }
+        pendingDeactivates.delete(terminal.terminalId)
+        releaseSession(session, terminal.terminalId, token)
       }, UNMOUNT_GRACE_MS)
-      pendingMap.set(terminal.terminalId, { timer, token })
+      pendingDeactivates.set(terminal.terminalId, timer)
     }
-  }, [active, terminal.terminalId, realtime, pool, applySnapshotDescriptor])
+  }, [active, terminal.terminalId, realtime, applySnapshotDescriptor])
 
   useEffect(() => {
     if (!active || focusRequest <= 0) {
