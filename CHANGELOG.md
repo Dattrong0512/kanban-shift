@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.1
 
 - **Faster ticket start.** The worktree is checked out in parallel, and the setup preview runs its checks at the same time.
 - **Faster ticket workspace.** The screens load before the first click, and the chat appears without waiting for the other panes.
@@ -9,6 +9,7 @@
 - **Smoother terminal without a GPU.** The terminal uses the DOM renderer when WebGL would be drawn by the CPU.
 - **The board says when tickets fail to load** and offers **Try again**. It used to look empty.
 - **Diff fixes.** A very long file with a few edits is no longer shown as rewritten, and a file with only whitespace changes says so.
+- **A picked model or permission mode survives a page reload** right after the choice, and a failed save shows an error.
 - **A step that just started always shows the request behind it.**
 - **The default base is always a branch,** even when a tag has the same name.
 - **Unused code removed,** including API routes that no screen called.
