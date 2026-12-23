@@ -8,7 +8,6 @@ interface Props {
   /** Optional live-drag callback for direct DOM updates during pointer movement; final value commits via `onChange` on pointer-up. */
   onDrag?: (value: number) => void
   /** Alias for `onDrag` supported for direct-DOM drag frames. */
-  onDragChange?: (value: number) => void
   /** Optional lifecycle hooks invoked when a pointer drag begins moving and when it finishes. */
   onDragStart?: () => void
   onDragEnd?: () => void
@@ -28,7 +27,6 @@ export function ResizeHandle({
   max,
   onChange,
   onDrag,
-  onDragChange,
   onDragStart,
   onDragEnd,
   onDoubleClick,
@@ -38,7 +36,6 @@ export function ResizeHandle({
   const start = useRef<{ coord: number; value: number; latest: number; moved: boolean } | null>(null)
   const clamp = (v: number) => Math.min(max, Math.max(min, Math.round(v)))
   const isHorizontal = orientation === 'horizontal'
-  const dragCallback = onDrag ?? onDragChange
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (typeof e.currentTarget.setPointerCapture === 'function') {
@@ -68,9 +65,9 @@ export function ResizeHandle({
       onDragStart?.()
     }
 
-    if (dragCallback) {
+    if (onDrag) {
       e.currentTarget.setAttribute('aria-valuenow', String(next))
-      dragCallback(next)
+      onDrag(next)
       return
     }
 
@@ -82,7 +79,7 @@ export function ResizeHandle({
     start.current = null
 
     if (active && active.moved) {
-      if (dragCallback) {
+      if (onDrag) {
         onChange(active.latest)
       }
 

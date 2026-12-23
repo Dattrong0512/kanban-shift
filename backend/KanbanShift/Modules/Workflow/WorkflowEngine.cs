@@ -1231,7 +1231,7 @@ internal sealed partial class WorkflowEngine(
 
     private static async Task<bool> HasConfirmedAcAsync(SqliteConnection c, SqliteTransaction? tx, string ticketId, int? ticketVersion, CancellationToken ct)
     {
-        var sql = ticketVersion is { } version
+        var sql = ticketVersion is not null
             ? """
               SELECT COUNT(*) FROM workflow_ac
               WHERE ticket_id = @ticketId AND ticket_version = @version AND status = 'confirmed' AND items_json <> '[]'
@@ -1250,7 +1250,7 @@ internal sealed partial class WorkflowEngine(
 
     private static async Task<bool> HasApprovedPlanAsync(SqliteConnection c, SqliteTransaction? tx, string ticketId, int? ticketVersion, CancellationToken ct)
     {
-        var sql = ticketVersion is { } version
+        var sql = ticketVersion is not null
             ? """
               SELECT COUNT(*) FROM plans
               WHERE ticket_id = @ticketId AND ticket_version = @version AND status = 'approved'

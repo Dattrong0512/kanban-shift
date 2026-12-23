@@ -241,15 +241,6 @@ public sealed class AgentSummaryTests
         Assert.True(snap4!.NeedsUser);
         Assert.Equal("Needs your answer", snap4.NeedsUserReason);
         Assert.Equal("Which layer should own the retry?", snap4.LastLine);
-
-        // Phase 4 reusable usage reader: msg_1 appeared twice (text block + tool_use block) and must be deduplicated into 1 turn.
-        var report = await reader.ReadUsageAsync(ProviderKind.ClaudeCode, logFile);
-        Assert.NotNull(report);
-        Assert.Equal("claude-sess-1", report!.CliSessionId);
-        Assert.Equal(2, report.Turns.Count);
-        Assert.Equal(142000, report.Turns[0].InputTokens);
-        Assert.Equal(8050, report.Turns[0].OutputTokens);
-        Assert.Equal(0.145m, report.ReportedTotalCostUsd);
     }
 
     [Fact]
@@ -291,6 +282,51 @@ public sealed class AgentSummaryTests
         Assert.NotNull(snap);
         Assert.False(snap!.NeedsUser);
         Assert.Equal("Running: dotnet test", snap.LastLine);
+    }
+
+    [Fact]
+    public void Codex_card_keeps_token_counts_when_a_response_record_follows()
+    {
+        var parser = new CodexRolloutLogParser(new SecretRedactor());
+        parser.FeedLine(JsonSerializer.Serialize(new
+        {
+            type = "event_msg",
+            payload = new
+            {
+                type = "token_count",
+                info = new
+                {
+                    total_token_usage = new
+                    {
+                        input_tokens = 900,
+                        output_tokens = 100,
+                        total_tokens = 1000,
+                    },
+                    last_token_usage = new
+                    {
+                        input_tokens = 0,
+                        output_tokens = 0,
+                        total_tokens = 0,
+                    },
+                },
+            },
+        }), 1);
+        parser.FeedLine(JsonSerializer.Serialize(new
+        {
+            type = "token_usage_record",
+            payload = new
+            {
+                response_id = "resp_1",
+                usage = new
+                {
+                    input_tokens = 500,
+                    output_tokens = 5,
+                    total_tokens = 505,
+                },
+            },
+        }), 2);
+
+        Assert.Equal(0, parser.BuildSnapshot(2)?.LatestUsage?.TotalTokens);
     }
 
     [Fact]
@@ -469,15 +505,6 @@ public sealed class AgentSummaryTests
         Assert.False(snap3!.NeedsUser);
         Assert.True(snap3.TurnCompleted);
         Assert.Equal("Approved. 0 blockers, 2 minor findings answered.", snap3.LastLine);
-
-        var usage = await reader.ReadUsageAsync(ProviderKind.Codex, rollout);
-        Assert.NotNull(usage);
-        Assert.Equal("codex-sess-7", usage!.CliSessionId);
-        Assert.Equal(@"C:\work\proj-a", usage.WorkspacePath);
-        Assert.Single(usage.Turns);
-        Assert.Equal(185000, usage.Turns[0].InputTokens);
-        Assert.Equal(1000, usage.Turns[0].OutputTokens);
-        Assert.Null(usage.ReportedTotalCostUsd);
     }
 
     [Fact]

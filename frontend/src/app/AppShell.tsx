@@ -64,6 +64,7 @@ import { BoardWorkspace, type MainTab } from './BoardWorkspace'
 import { DockContainer } from './DockContainer'
 import { ALL_NAV, IconRail, TOP_NAV, type View } from './IconRail'
 import { PANEL, TicketPanelContainer } from './TicketPanelContainer'
+import { preloadTicketScreens, StartTicketScreen, TicketChatScreen, TicketWorkspaceScreen } from './ticketScreens'
 import { TopBar } from './TopBar'
 
 export { PANEL }
@@ -71,9 +72,7 @@ export type { View }
 
 export const RIGHT_PANEL_OPEN_KEY = 'kanbanshift.rightPanelOpen'
 
-const LazyStartTicketModal = lazy(() => import('../features/workflow/StartTicketModal').then((m) => ({ default: m.StartTicketModal })))
 const LazyTerminalLaunchDialog = lazy(() => import('../features/agents/TerminalLaunchDialog').then((m) => ({ default: m.TerminalLaunchDialog })))
-const LazyTicketWorkspaceOverlay = lazy(() => import('./TicketWorkspaceOverlay').then((m) => ({ default: m.TicketWorkspaceOverlay })))
 
 const DialogLoadingFallback = (
   <div className="fixed inset-0 z-50 grid place-items-center bg-foreground/25">
@@ -81,7 +80,6 @@ const DialogLoadingFallback = (
   </div>
 )
 
-const LazyTicketChatPane = lazy(() => import('../features/chat/TicketChatPane').then((m) => ({ default: m.TicketChatPane })))
 const LazyJiraView = lazy(() => import('../features/jira/JiraView').then((m) => ({ default: m.JiraView })))
 const LazyMemoryView = lazy(() => import('../features/memory/MemoryView').then((m) => ({ default: m.MemoryView })))
 const LazyUsageView = lazy(() => import('../features/usage/UsageView').then((m) => ({ default: m.UsageView })))
@@ -319,7 +317,7 @@ const StartModalHost = memo(function StartModalHost({
 
   return (
     <Suspense fallback={DialogLoadingFallback}>
-      <LazyStartTicketModal
+      <StartTicketScreen
         open
         projectId={projectId}
         ticketId={ticket.id}
@@ -408,7 +406,7 @@ const WorkspaceChatHost = memo(function WorkspaceChatHost({
         </div>
       }
     >
-      <LazyTicketChatPane
+      <TicketChatScreen
         key={ticketId}
         projectId={projectId}
         projectName={projectName}
@@ -432,7 +430,6 @@ interface Props {
   connection: ConnectionStatus
   system?: SystemStatus | null
   initialView?: View
-  initialSettingsSection?: SettingsSection
   projects?: Project[]
   currentProject?: Project | null
   onSelectProject?: (id: string) => void
@@ -446,7 +443,6 @@ export function AppShell({
   connection,
   system = null,
   initialView = 'board',
-  initialSettingsSection = 'general',
   projects = [],
   currentProject = null,
   onSelectProject,
@@ -456,7 +452,7 @@ export function AppShell({
   realtime = null,
 }: Props) {
   const [view, setView] = useState<View>(initialView)
-  const [settingsSection, setSettingsSection] = useState<SettingsSection>(initialSettingsSection)
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>('general')
   const [focusProjectsToken, setFocusProjectsToken] = useState(0)
   const [focusBoardSourceToken, setFocusBoardSourceToken] = useState(0)
   const [panelOpen, setPanelOpen] = useState<boolean>(loadPanelOpen)
@@ -472,10 +468,6 @@ export function AppShell({
   const [workflowRefreshKey, setWorkflowRefreshKey] = useState(0)
   const [launchDialog, setLaunchDialog] = useState<{ ticketId: string; previous?: TerminalDescriptor } | null>(null)
   const [boardError, setBoardError] = useState<string | null>(null)
-  const [memoryPending, setMemoryPending] = useState<{ projectId: string | null; count: number }>({
-    projectId: null,
-    count: 0,
-  })
   const [selection, setSelection] = useState<{ projectId: string; ticketId: string } | null>(null)
   const [workspaceOverlay, setWorkspaceOverlay] = useState<{ projectId: string; ticketId: string } | null>(null)
   const [autoLaunchNotice, setAutoLaunchNotice] = useState<{ projectId: string; ticketId: string; message: string } | null>(null)
@@ -518,6 +510,8 @@ export function AppShell({
     lastWorkspaceTicketIdRef.current = nextTicketId
     setWorkspaceOverlay({ projectId: nextProjectId, ticketId: nextTicketId })
   }, [])
+
+  useEffect(() => preloadTicketScreens(), [])
 
   useEffect(() => {
     if (workspaceOpen) {
@@ -1053,15 +1047,6 @@ export function AppShell({
     [launchTerminal],
   )
 
-  const handleMemoryPendingCountChange = useCallback(
-    (count: number) => {
-      setMemoryPending({ projectId, count })
-    },
-    [projectId],
-  )
-
-  const memoryPendingCount = memoryPending.projectId === projectId ? memoryPending.count : null
-
   const handleHandBackTerminal = useCallback(
     async (terminalId: string) => {
       await handBackProjectTerminal(projectId, terminalId)
@@ -1238,8 +1223,6 @@ export function AppShell({
           <IconRail
             view={view}
             projectId={projectId}
-            realtime={realtime}
-            memoryPendingCount={memoryPendingCount}
             onSelectView={handleSelectView}
           />
 
@@ -1270,7 +1253,7 @@ export function AppShell({
                   </div>
                   {workspaceOpen && (
                     <Suspense fallback={DialogLoadingFallback}>
-                      <LazyTicketWorkspaceOverlay
+                      <TicketWorkspaceScreen
                         open
                         projectId={projectId}
                         projectName={currentProject?.name ?? null}
@@ -1362,7 +1345,6 @@ export function AppShell({
                     realtime={realtime}
                     onOpenTicket={selectTicket}
                     onResumeInTerminal={handleResumeConversationInTerminal}
-                    onPendingCountChange={handleMemoryPendingCountChange}
                     onAddProject={onAddProject}
                   />
                 </Suspense>

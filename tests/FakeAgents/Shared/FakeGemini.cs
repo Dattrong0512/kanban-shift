@@ -473,7 +473,7 @@ internal static class FakeGemini
                     ["kind"] = "edit",
                     ["locations"] = new JsonArray(new JsonObject { ["path"] = fullPath }),
                 });
-                ApplyWrite(scenario, relPath, fullPath);
+                ApplyWrite(scenario, fullPath);
                 SendUpdate(sessionId, new JsonObject
                 {
                     ["sessionUpdate"] = "tool_call_update",
@@ -533,7 +533,7 @@ internal static class FakeGemini
                 var allowed = decision == "proceed_once";
                 if (allowed)
                 {
-                    ApplyWrite(scenario, relPath, fullPath);
+                    ApplyWrite(scenario, fullPath);
                 }
 
                 SendUpdate(sessionId, new JsonObject
@@ -680,7 +680,7 @@ internal static class FakeGemini
         }
     }
 
-    private static void ApplyWrite(JsonObject? scenario, string relPath, string fullPath)
+    private static void ApplyWrite(JsonObject? scenario, string fullPath)
     {
         if (scenario?["writeFiles"] is JsonObject)
         {

@@ -552,7 +552,7 @@ public sealed class GitLifecycleTests
         Assert.False(Directory.Exists(workspace2));
         Assert.DoesNotContain(branch2, await env.Repo.GitAsync("branch"), StringComparison.Ordinal);
 
-        // 8. Project-level Git endpoints smoke check: merge/preview, sync, commits, revert, worktrees/cleanup, branches/delete.
+        // 8. Project-level Git endpoints smoke check: merge/preview, sync, commits, revert.
         await env.Repo.GitAsync("switch", "-q", "-c", "proj-topic");
         env.Repo.Write("proj-topic.txt", "topic\n");
         await env.Repo.GitAsync("add", "proj-topic.txt");
@@ -586,40 +586,5 @@ public sealed class GitLifecycleTests
         {
             sourceBranch = "proj-topic",
         });
-
-        using (var client = env.Ctx.F.Client())
-        using (var req = new HttpRequestMessage(HttpMethod.Post, $"/api/projects/{env.ProjectId}/git/branches/delete"))
-        {
-            req.Content = JsonContent.Create(new { branch = "proj-topic" });
-            req.Headers.Add("Cookie", env.Ctx.Cookie);
-            req.Headers.Add("Origin", env.Ctx.F.Origin);
-            req.Headers.Add(LocalSecurityMiddleware.CsrfHeader, env.Ctx.Csrf);
-            using var res = await client.SendAsync(req);
-            Assert.Equal(HttpStatusCode.NoContent, res.StatusCode);
-        }
-
-        Assert.DoesNotContain("proj-topic", await env.Repo.GitAsync("branch"), StringComparison.Ordinal);
-
-        // Project-level worktrees/cleanup endpoint.
-        var projWtCreated = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/git/worktrees", new
-        {
-            issueKey = "PROJ-99",
-            title = "Project cleanup test",
-            mode = "worktree",
-            reuseExisting = false,
-        });
-        var projWtPath = projWtCreated.GetProperty("path").GetString()!;
-        var projWtBranch = projWtCreated.GetProperty("branch").GetString()!;
-
-        var projCleanup = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/git/worktrees/cleanup", new
-        {
-            path = projWtPath,
-            branch = projWtBranch,
-            deleteBranch = true,
-        });
-        Assert.True(projCleanup.GetProperty("worktreeRemoved").GetBoolean());
-        Assert.True(projCleanup.GetProperty("branchDeleted").GetBoolean());
-        Assert.False(Directory.Exists(projWtPath));
-        Assert.DoesNotContain(projWtBranch, await env.Repo.GitAsync("branch"), StringComparison.Ordinal);
     }
 }

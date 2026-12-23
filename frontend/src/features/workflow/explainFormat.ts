@@ -219,10 +219,6 @@ export function formatReadableStepStream(text: string, step: Column | string | n
   return { summary: null, questions: [], rawFallback: withoutJsonFences }
 }
 
-export function formatReadableExplainStream(text: string): ReadableExplainPreview {
-  return formatReadableStepStream(text, 'explain')
-}
-
 /** Extracts safe user-visible delta text from a SessionEvent payload, dropping hidden reasoning/thinking payloads. */
 export function extractVisibleStreamText(eventType: string, data: Record<string, unknown> | null | undefined): string | null {
   if (!data || (eventType !== 'delta' && eventType !== 'message')) {

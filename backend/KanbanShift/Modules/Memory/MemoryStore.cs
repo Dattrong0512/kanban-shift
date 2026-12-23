@@ -54,7 +54,6 @@ internal sealed partial class MemoryStore(
     {
         public string Id { get; init; } = "";
         public long RowId { get; init; }
-        public int Depth { get; init; }
     }
 
     private sealed class RecallSummaryRow
@@ -442,7 +441,7 @@ internal sealed partial class MemoryStore(
                         JOIN to_delete d ON m.merged_into = d.id
                         WHERE m.project_id = @project
                     )
-                    SELECT id AS Id, rowid AS RowId, depth AS Depth
+                    SELECT id AS Id, rowid AS RowId
                     FROM to_delete
                     ORDER BY depth DESC
                     """, new
@@ -721,29 +720,6 @@ internal sealed partial class MemoryStore(
             : lexical;
         await EnrichItemsAsync(project, items, ct).ConfigureAwait(false);
         return items;
-    }
-
-    internal async Task<List<MemoryItem>> RelatedAsync(string project, string id, int revision, CancellationToken ct)
-    {
-        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
-        var text = await c.ExecuteScalarAsync<string>(new CommandDefinition("""
-            SELECT body FROM memories WHERE project_id=@project AND id=@id AND revision=@revision
-              AND state='verified' AND merged_into IS NULL
-            """, new
-        {
-            project,
-            id,
-            revision,
-        }, cancellationToken: ct)).ConfigureAwait(false);
-        if (text is null)
-        {
-            return [];
-        }
-
-        var nearest = await vectors.FindAsync(project, text, ct).ConfigureAwait(false);
-        var related = nearest.Where(m => m.Id != id).Take(3).ToList();
-        await EnrichItemsAsync(project, related, ct).ConfigureAwait(false);
-        return related;
     }
 
     internal static List<MemoryItem> Fuse(List<MemoryItem> lexical, List<MemoryItem> semantic)

@@ -327,20 +327,6 @@ export function formatUsd(amount: number | null | undefined): string {
   return `$${amount.toFixed(2)}`
 }
 
-export function formatDeltaPercent(delta: number | null): string {
-  if (delta === null || !Number.isFinite(delta)) {
-    return 'No prior week data'
-  }
-
-  const rounded = Math.round(delta)
-
-  if (rounded > 0) {
-    return `+${rounded}% vs last week`
-  }
-
-  return `${rounded}% vs last week`
-}
-
 export function formatPercent(value: number | null | undefined, digits = 1): string {
   if (value === null || value === undefined || !Number.isFinite(value)) {
     return '—'

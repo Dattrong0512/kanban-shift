@@ -115,7 +115,7 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
     private static async Task<BranchList> ComputeBranchesAsync(string repo, string? preferredBase, CancellationToken ct)
     {
         const string format = "%(refname)%00%(refname:short)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(HEAD)%00"
-            + "%(worktreepath)%00%(committerdate:unix)%00%(symref)%00%(subject)";
+            + "%(worktreepath)%00%(committerdate:unix)%00%(symref:short)%00%(subject)";
 
         var output = await GitRunner
             .RunCheckedAsync(repo, ["for-each-ref", "--format=" + format, "refs/heads", "refs/remotes"], "branches_failed", readOnly: true, ct: ct)
@@ -124,6 +124,10 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
         var local = new List<BranchInfo>();
         var remote = new List<RemoteBranchInfo>();
         string? current = null;
+        string? originHead = null;
+
+        // Full ref name to the shortest name that means only this branch: "heads/main" when a tag is called "main" too.
+        var branchNames = new Dictionary<string, string>(StringComparer.Ordinal);
 
         foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
@@ -141,6 +145,7 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
             {
                 var (ahead, behind, gone) = ParseTrack(f[3]);
                 var isCurrent = f[4] == "*";
+                branchNames[refName] = shortName;
 
                 if (isCurrent)
                 {
@@ -158,6 +163,10 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
                     long.TryParse(f[6], out var at) ? at * 1000 : 0,
                     f[8]));
             }
+            else if (refName == "refs/remotes/origin/HEAD" && f[7].Length > 0)
+            {
+                originHead = f[7];
+            }
             else if (refName.StartsWith("refs/remotes/", StringComparison.Ordinal) && f[7].Length == 0)
             {
                 // "origin/feature/x" → remote "origin", branch "feature/x". Symbolic refs (origin/HEAD) are skipped.
@@ -168,6 +177,7 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
                     continue;
                 }
 
+                branchNames[refName] = shortName;
                 remote.Add(new RemoteBranchInfo(shortName, shortName[..slash], shortName[(slash + 1)..], false));
             }
         }
@@ -178,7 +188,17 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
             .Select(r => r with { HasLocal = tracked.Contains(r.Name) || localNames.Contains(r.ShortName) })
             .ToList();
 
-        var defaultBase = await GitDiffService.DetectDefaultBaseAsync(repo, preferredBase, ct).ConfigureAwait(false);
+        // The list above usually answers this; Git is asked again only for a base that is not a branch.
+        string? FindBranch(string name) =>
+            branchNames.ContainsValue(name)
+                ? name
+                : branchNames.GetValueOrDefault("refs/heads/" + name) ?? branchNames.GetValueOrDefault("refs/remotes/" + name);
+
+        var defaultBase = string.IsNullOrWhiteSpace(preferredBase)
+            ? originHead ?? GitDiffService.DefaultBaseNames.Select(FindBranch).FirstOrDefault(found => found is not null)
+            : FindBranch(preferredBase.Trim());
+        defaultBase ??= await GitDiffService.DetectDefaultBaseAsync(repo, preferredBase, ct).ConfigureAwait(false);
+
         return new BranchList(current, local.OrderByDescending(b => b.IsCurrent).ThenByDescending(b => b.CommittedAt).ToList(), remoteWithFlags,
             defaultBase);
     }

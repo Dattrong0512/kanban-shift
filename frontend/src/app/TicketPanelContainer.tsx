@@ -1,13 +1,12 @@
-import { lazy, memo, Suspense, useCallback, useRef, useState } from 'react'
+import { memo, Suspense, useCallback, useRef, useState } from 'react'
 import { ResizeHandle } from '../shared/ui/ResizeHandle'
 import { useTicketTerminal } from '../features/agents/useProjectTerminals'
 import type { Realtime } from '../lib/realtime'
 import type { StartTerminalRequest } from '../features/agents/terminalApi'
 import type { Column } from '../features/workflow/workflowApi'
+import { TicketPanelScreen } from './ticketScreens'
 
 export const PANEL = { min: 360, max: 760, initial: 480 } as const
-
-const LazyTicketPanel = lazy(() => import('../features/tickets/TicketPanel').then((m) => ({ default: m.TicketPanel })))
 
 export interface TicketPanelContainerProps {
   projectId: string | null
@@ -97,7 +96,7 @@ export const TicketPanelContainer = memo(function TicketPanelContainer({
   const panelBody =
     projectId && selectedTicketId ? (
       <Suspense fallback={<div className="flex flex-1 items-center justify-center text-ui text-muted-foreground">Loading ticket…</div>}>
-        <LazyTicketPanel
+        <TicketPanelScreen
           key={selectedTicketId}
           ticketId={selectedTicketId}
           projectId={projectId}

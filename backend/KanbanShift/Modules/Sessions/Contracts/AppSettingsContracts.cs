@@ -28,9 +28,6 @@ public sealed record UpdateConcurrencyLimitsRequest(
 /// </summary>
 public interface IAppSettings
 {
-    /// <summary>Raised immediately after concurrency limits are updated and committed.</summary>
-    event Action<ConcurrencyLimitsDto>? ConcurrencyLimitsChanged;
-
     Task<ConcurrencyLimitsDto> GetConcurrencyLimitsAsync(CancellationToken ct = default);
 
     Task<ConcurrencyLimitsDto> UpdateConcurrencyLimitsAsync(int maxConcurrentAgents, int maxPerSubscription, CancellationToken ct = default);

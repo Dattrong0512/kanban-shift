@@ -222,32 +222,6 @@ internal static partial class AcceptanceCriteriaParser
         return null;
     }
 
-    /// <summary>Custom fields of an issue for the AC-source picker.</summary>
-    public static IReadOnlyList<JiraFieldDto> ListCustomFields(JsonElement rawIssue)
-    {
-        var result = new List<JiraFieldDto>();
-        var issue = JiraJson.UnwrapIssue(rawIssue);
-        foreach (var holder in new[] { issue, JiraJson.Fields(issue) })
-        {
-            if (holder.ValueKind != JsonValueKind.Object || !holder.TryGetProperty("customFields", out var custom) || custom.ValueKind != JsonValueKind.Object)
-            {
-                continue;
-            }
-
-            foreach (var p in custom.EnumerateObject())
-            {
-                var id = p.Value.ValueKind == JsonValueKind.Object ? JiraJson.String(p.Value, "id") : null;
-                if (id is not null && result.All(r => r.Id != id))
-                {
-                    var hasValue = p.Value.TryGetProperty("value", out var v) && v.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined);
-                    result.Add(new JiraFieldDto(id, p.Name, hasValue));
-                }
-            }
-        }
-
-        return result;
-    }
-
     /// <summary>Markdown representation of a Jira comment value (code blocks, hard breaks, links, external media, opaque media fallback).</summary>
     internal static string CommentMarkdownOf(JsonElement value) => FormatAdfValue(value, forComment: true);
 

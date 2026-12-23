@@ -64,9 +64,6 @@ public sealed class IssueTrackingModule : IAppModule
         jira.MapPost("/search", (JiraSearchRequest body, IIssueTracker s, CancellationToken ct) =>
             Run(() => s.SearchAsync(body.Jql ?? "", body.NextPageToken, body.MaxResults ?? 50, ct)));
 
-        jira.MapGet("/issues/{issueKey}/fields", (string issueKey, IIssueTracker s, CancellationToken ct) =>
-            Run(() => s.ListIssueFieldsAsync(issueKey, ct)));
-
         var project = api.MapGroup("/projects/{projectId}/jira");
         project.MapGet("", async (string projectId, IProjectsFacade projects, JiraConnectionService s, CancellationToken ct) =>
         {

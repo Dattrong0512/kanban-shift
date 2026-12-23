@@ -2,17 +2,13 @@ import { Fragment } from 'react'
 
 export interface InlineCodeTextProps {
   text: string
-  codeClassName?: string
 }
 
 /**
  * Renders inline backtick-wrapped commands or tokens (such as `` `git remote add origin <url>` ``)
  * as real `<code>` elements without raw backticks or `dangerouslySetInnerHTML`.
  */
-export function InlineCodeText({
-  text,
-  codeClassName = 'rounded-md bg-muted px-1 py-0.5 font-mono text-code text-foreground',
-}: InlineCodeTextProps) {
+export function InlineCodeText({ text }: InlineCodeTextProps) {
   if (!text.includes('`')) {
     return <>{text}</>
   }
@@ -45,7 +41,7 @@ export function InlineCodeText({
       {parts.map((part, index) => {
         if (part.kind === 'code') {
           return (
-            <code key={index} className={codeClassName}>
+            <code key={index} className="rounded-md bg-muted px-1 py-0.5 font-mono text-code text-foreground">
               {part.value}
             </code>
           )

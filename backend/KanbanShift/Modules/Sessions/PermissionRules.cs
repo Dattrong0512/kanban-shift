@@ -19,8 +19,6 @@ internal sealed class PermissionRules(
 
     private const string Columns = "id, project_id, ticket_id, kind, pattern, decision, source, source_hash, enabled, created_at";
 
-    public BuiltInPermissionTiersDto BuiltInTiers => PermissionPolicy.BuiltInSummary;
-
     public Task<IReadOnlySet<string>> GetDisabledBuiltInRulesAsync(string projectId, CancellationToken ct = default) =>
         builtIns.GetDisabledRuleIdsAsync(projectId, ct);
 

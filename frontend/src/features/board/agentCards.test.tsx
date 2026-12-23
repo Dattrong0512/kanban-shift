@@ -6,7 +6,7 @@ import type { TicketCard } from '../jira/jiraApi'
 import { Realtime, type EventEnvelope } from '../../lib/realtime'
 import type { WorkflowCard } from '../workflow/workflowApi'
 import { Board, TicketCardView } from './Board'
-import { useAgentSummaries } from './useAgentSummaries'
+import { useAgentSummariesMap, useSyncAgentSummaries } from './useAgentSummaries'
 
 const ticket = (over: Partial<TicketCard> = {}): TicketCard => ({
   id: 't1',
@@ -175,7 +175,7 @@ describe('TicketCardView agent enhancements', () => {
   })
 })
 
-describe('useAgentSummaries', () => {
+describe('agent summaries', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
   })
@@ -220,7 +220,10 @@ describe('useAgentSummaries', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     const { result, rerender } = renderHook(
-      ({ projectId }: { projectId: string | null }) => useAgentSummaries(projectId, rt),
+      ({ projectId }: { projectId: string | null }) => {
+        useSyncAgentSummaries(projectId, rt)
+        return useAgentSummariesMap(projectId)
+      },
       { initialProps: { projectId: 'p1' as string | null } },
     )
 

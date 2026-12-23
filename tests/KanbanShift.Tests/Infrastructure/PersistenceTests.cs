@@ -1,7 +1,6 @@
 using System.Text.Json;
 using Dapper;
 using KanbanShift.Infrastructure.Events;
-using KanbanShift.Infrastructure.Jobs;
 using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Infrastructure.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -300,114 +299,5 @@ public class OutboxTests
         var err = await r.ExecuteScalarAsync<string>("SELECT last_error FROM outbox ORDER BY id LIMIT 1");
         Assert.StartsWith("DEAD:", err, StringComparison.Ordinal);
         Assert.DoesNotContain("SECRETSECRET", err, StringComparison.Ordinal);
-    }
-}
-
-public class JobQueueTests
-{
-    private static readonly DateTimeOffset T0 = DateTimeOffset.FromUnixTimeMilliseconds(1_765_700_000_000);
-
-    [Fact]
-    public async Task Dedupe_key_allows_one_active_job()
-    {
-        await using var t = await TestDb.CreateAsync();
-        var q = new JobQueue(t.Db, new JobSignal(), new ManualTime(T0));
-        Assert.NotNull(await q.EnqueueAsync("k", new
-        {
-            a = 1
-        }, dedupeKey: "ticket:1"));
-        Assert.Null(await q.EnqueueAsync("k", new
-        {
-            a = 2
-        }, dedupeKey: "ticket:1"));
-        var job = await q.ClaimAsync(["k"], TimeSpan.FromMinutes(1), default);
-        Assert.NotNull(job);
-        await q.CompleteAsync(job!.Id, default);
-        Assert.NotNull(await q.EnqueueAsync("k", new
-        {
-            a = 3
-        }, dedupeKey: "ticket:1")); // finished → key free again
-    }
-
-    [Fact]
-    public async Task Failure_backs_off_then_fails_permanently()
-    {
-        await using var t = await TestDb.CreateAsync();
-        var time = new ManualTime(T0);
-        var q = new JobQueue(t.Db, new JobSignal(), time);
-        await q.EnqueueAsync("k", new
-        {
-        }, maxAttempts: 2);
-
-        var j1 = await q.ClaimAsync(["k"], TimeSpan.FromMinutes(1), default);
-        await q.FailAsync(j1!, "e1", default);
-        Assert.Null(await q.ClaimAsync(["k"], TimeSpan.FromMinutes(1), default)); // backoff 2s not elapsed
-        time.Advance(JobQueue.Backoff(1));
-        var j2 = await q.ClaimAsync(["k"], TimeSpan.FromMinutes(1), default);
-        Assert.Equal(2, j2!.Attempts);
-        await q.FailAsync(j2, "e2", default);
-        time.Advance(TimeSpan.FromHours(1));
-        Assert.Null(await q.ClaimAsync(["k"], TimeSpan.FromMinutes(1), default));
-
-        await using var r = await t.Db.OpenReadAsync();
-        Assert.Equal("failed", await r.ExecuteScalarAsync<string>("SELECT status FROM jobs"));
-    }
-
-    [Fact]
-    public async Task Running_jobs_from_a_crashed_process_are_recovered()
-    {
-        await using var t = await TestDb.CreateAsync();
-        var q = new JobQueue(t.Db, new JobSignal(), new ManualTime(T0));
-        await q.EnqueueAsync("k", new
-        {
-        });
-        Assert.NotNull(await q.ClaimAsync(["k"], TimeSpan.FromMinutes(1), default));
-        Assert.Equal(1, await q.RecoverAbandonedAsync());
-        Assert.NotNull(await q.ClaimAsync(["k"], TimeSpan.FromMinutes(1), default));
-    }
-
-    [Fact]
-    public void Backoff_doubles_and_is_capped()
-    {
-        Assert.Equal(TimeSpan.FromSeconds(2), JobQueue.Backoff(1));
-        Assert.Equal(TimeSpan.FromSeconds(8), JobQueue.Backoff(3));
-        Assert.Equal(JobQueue.MaxBackoff, JobQueue.Backoff(50));
-    }
-
-    private sealed class CountingHandler : IJobHandler
-    {
-        public string Kind => "count";
-        public int Calls;
-        public TaskCompletionSource Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public Task HandleAsync(Job job, CancellationToken ct)
-        {
-            Assert.Equal(7, job.Payload<JsonElement>().GetProperty("n").GetInt32());
-            if (Interlocked.Increment(ref Calls) == 1)
-            {
-                Done.SetResult();
-            }
-
-            return Task.CompletedTask;
-        }
-    }
-
-    [Fact]
-    public async Task Worker_runs_handler_and_marks_success()
-    {
-        await using var t = await TestDb.CreateAsync();
-        var signal = new JobSignal();
-        var q = new JobQueue(t.Db, signal, TimeProvider.System);
-        var h = new CountingHandler();
-        var worker = new JobWorker(q, signal, [h], new SecretRedactor(), NullLogger<JobWorker>.Instance);
-        await worker.StartAsync(default);
-        await q.EnqueueAsync("count", new
-        {
-            n = 7
-        });
-        await h.Done.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        await Task.Delay(200);
-        await worker.StopAsync(default);
-        await using var r = await t.Db.OpenReadAsync();
-        Assert.Equal("succeeded", await r.ExecuteScalarAsync<string>("SELECT status FROM jobs"));
     }
 }

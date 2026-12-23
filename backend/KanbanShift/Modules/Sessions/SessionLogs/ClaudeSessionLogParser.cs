@@ -41,14 +41,11 @@ internal sealed class ClaudeSessionLogParser(SecretRedactor redactor, string? in
     };
 
     private readonly Dictionary<string, PendingTool> _pendingTools = new(StringComparer.Ordinal);
-    private readonly List<SessionLogTurnUsage> _turns = [];
-    private readonly Dictionary<string, int> _turnIndexById = new(StringComparer.Ordinal);
     private readonly string? _initialPermissionMode = initialPermissionMode;
     private readonly string? _defaultModel = defaultModel;
 
     private string? _permissionMode = initialPermissionMode;
     private string? _cliSessionId;
-    private string? _workspacePath;
     private string? _model = defaultModel;
     private string? _effort;
     private string? _lastLine;
@@ -60,7 +57,6 @@ internal sealed class ClaudeSessionLogParser(SecretRedactor redactor, string? in
     private bool _hasError;
     private long _updatedAt;
     private SessionLogTokenUsage? _latestUsage;
-    private decimal? _reportedTotalCostUsd;
     private bool _hasData;
 
     private sealed record PendingTool(string Name, string? ApprovalLine, string? RunningLine, bool IsQuestion, bool IsPlanApproval, bool Executing);
@@ -68,11 +64,8 @@ internal sealed class ClaudeSessionLogParser(SecretRedactor redactor, string? in
     internal void Reset()
     {
         _pendingTools.Clear();
-        _turns.Clear();
-        _turnIndexById.Clear();
         _permissionMode = _initialPermissionMode;
         _cliSessionId = null;
-        _workspacePath = null;
         _model = _defaultModel;
         _effort = null;
         _lastLine = null;
@@ -84,7 +77,6 @@ internal sealed class ClaudeSessionLogParser(SecretRedactor redactor, string? in
         _hasError = false;
         _updatedAt = 0;
         _latestUsage = null;
-        _reportedTotalCostUsd = null;
         _hasData = false;
     }
 
@@ -115,11 +107,6 @@ internal sealed class ClaudeSessionLogParser(SecretRedactor redactor, string? in
             }
 
             _cliSessionId ??= Str(root, "sessionId") ?? Str(root, "session_id");
-            if (Str(root, "cwd") is { Length: > 0 } cwd)
-            {
-                _workspacePath = cwd;
-            }
-
             if (Str(root, "permissionMode") is { Length: > 0 } permMode)
             {
                 _permissionMode = permMode;
@@ -144,7 +131,7 @@ internal sealed class ClaudeSessionLogParser(SecretRedactor redactor, string? in
                     HandleUser(root);
                     break;
                 case "assistant":
-                    HandleAssistant(root, ts);
+                    HandleAssistant(root);
                     break;
                 case "progress":
                     HandleProgress(root);
@@ -161,10 +148,10 @@ internal sealed class ClaudeSessionLogParser(SecretRedactor redactor, string? in
                     _explicitApprovalReason = null;
                     break;
                 case "result":
-                    HandleResult(root, ts);
+                    HandleResult(root);
                     break;
                 case "cost-state":
-                    HandleCostState(root);
+                    ReadModelUsage(root);
                     break;
                 default:
                     return false;
@@ -199,17 +186,6 @@ internal sealed class ClaudeSessionLogParser(SecretRedactor redactor, string? in
             updatedAt,
             _latestUsage);
     }
-
-    internal SessionLogUsageReport BuildUsageReport(string filePath, long fallbackTimestampMs) =>
-        new(
-            ProviderKind.ClaudeCode,
-            _cliSessionId,
-            _workspacePath,
-            _model,
-            [.. _turns],
-            _reportedTotalCostUsd,
-            filePath,
-            _updatedAt > 0 ? _updatedAt : fallbackTimestampMs);
 
     private void HandleSystem(JsonElement root)
     {
@@ -275,7 +251,7 @@ internal sealed class ClaudeSessionLogParser(SecretRedactor redactor, string? in
         _hasError = false;
     }
 
-    private void HandleAssistant(JsonElement root, long ts)
+    private void HandleAssistant(JsonElement root)
     {
         if (!root.TryGetProperty("message", out var msg) || msg.ValueKind != JsonValueKind.Object)
         {
@@ -292,12 +268,11 @@ internal sealed class ClaudeSessionLogParser(SecretRedactor redactor, string? in
         }
 
         var stopReason = Str(msg, "stop_reason");
-        var messageId = Str(msg, "id") ?? Str(root, "requestId") ?? Str(root, "uuid");
         var costUsd = Dec(root, "costUSD") ?? Dec(root, "total_cost_usd");
 
         if (msg.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
         {
-            RecordAssistantUsage(usage, messageId, ts, costUsd);
+            RecordAssistantUsage(usage, costUsd);
         }
 
         var sawToolUse = false;
@@ -451,14 +426,9 @@ internal sealed class ClaudeSessionLogParser(SecretRedactor redactor, string? in
         }
     }
 
-    private void HandleResult(JsonElement root, long ts)
+    private void HandleResult(JsonElement root)
     {
         var cost = Dec(root, "total_cost_usd") ?? Dec(root, "costUSD");
-        if (cost is not null)
-        {
-            _reportedTotalCostUsd = cost;
-        }
-
         ReadModelUsage(root);
         var isError = root.TryGetProperty("is_error", out var errProp) && errProp.ValueKind == JsonValueKind.True;
         _hasError = isError;
@@ -469,7 +439,7 @@ internal sealed class ClaudeSessionLogParser(SecretRedactor redactor, string? in
 
         if (root.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object && _latestUsage is null)
         {
-            RecordAssistantUsage(usage, Str(root, "uuid") ?? "result", ts, cost);
+            RecordAssistantUsage(usage, cost);
         }
 
         var resultText = Str(root, "result");
@@ -477,16 +447,6 @@ internal sealed class ClaudeSessionLogParser(SecretRedactor redactor, string? in
         {
             _lastLine = formatted;
         }
-    }
-
-    private void HandleCostState(JsonElement root)
-    {
-        if (Dec(root, "totalCostUSD") is { } totalCost)
-        {
-            _reportedTotalCostUsd = totalCost;
-        }
-
-        ReadModelUsage(root);
     }
 
     private void ReadModelUsage(JsonElement root)
@@ -517,7 +477,7 @@ internal sealed class ClaudeSessionLogParser(SecretRedactor redactor, string? in
         }
     }
 
-    private void RecordAssistantUsage(JsonElement usage, string? messageId, long ts, decimal? costUsd)
+    private void RecordAssistantUsage(JsonElement usage, decimal? costUsd)
     {
         var input = Long(usage, "input_tokens") ?? 0;
         var cacheCreate = Long(usage, "cache_creation_input_tokens") ?? 0;
@@ -529,25 +489,6 @@ internal sealed class ClaudeSessionLogParser(SecretRedactor redactor, string? in
         var window = ModelContextWindows.Resolve(ProviderKind.ClaudeCode, _model, _reportedContextWindow);
         _latestUsage = new SessionLogTokenUsage(input, cacheCreate, cacheRead, output, totalContext, window, costUsd);
         _contextPercent = ModelContextWindows.ComputePercent(totalContext, window);
-
-        var turn = new SessionLogTurnUsage(messageId, ts, _model, totalInput, output, cacheRead, cacheCreate, costUsd);
-        if (messageId is not null && _turnIndexById.TryGetValue(messageId, out var existingIdx))
-        {
-            // Claude Code writes multiple assistant JSONL entries per content block sharing message.id.
-            // Overwrite the prior block entry instead of double-counting tokens, preserving any earlier cost.
-            _turns[existingIdx] = turn with
-            {
-                CostUsd = costUsd ?? _turns[existingIdx].CostUsd,
-            };
-            return;
-        }
-
-        if (messageId is not null)
-        {
-            _turnIndexById[messageId] = _turns.Count;
-        }
-
-        _turns.Add(turn);
     }
 
     private (bool NeedsUser, string? Reason, string? OverrideLine) ComputeNeedsUser()

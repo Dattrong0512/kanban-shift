@@ -71,18 +71,7 @@ internal static class FakeTerminal
             }
             else if (line.StartsWith("BURST:", StringComparison.Ordinal) && int.TryParse(line[6..], out var targetBytes))
             {
-                var written = 0;
-                var lineNum = 0;
-                var payload = new string('X', 200);
-                while (written < targetBytes)
-                {
-                    lineNum++;
-                    var text = $"BURST_{lineNum:D6}_{payload}";
-                    Console.WriteLine(text);
-                    written += text.Length + 2;
-                }
-
-                Console.WriteLine($"BURST_DONE:{lineNum}");
+                WriteBurst(targetBytes);
             }
             else if (line.Equals("SPAWN_CHILD", StringComparison.Ordinal))
             {
@@ -119,6 +108,36 @@ internal static class FakeTerminal
 
             Console.Out.Flush();
         }
+    }
+
+    /// <summary>
+    /// Writes the burst in large blocks. Each console write is a synchronous handoff to conhost, so one write per line
+    /// waits for a CPU slot thousands of times on a busy machine. Console.Out does not help: it splits text into 256-byte writes.
+    /// </summary>
+    private static void WriteBurst(int targetBytes)
+    {
+        const int blockBytes = 16 * 1024;
+        var payload = new string('X', 200);
+        var block = new StringBuilder();
+        var written = 0;
+        var lineNum = 0;
+        using var stdout = Console.OpenStandardOutput();
+        while (written < targetBytes)
+        {
+            lineNum++;
+            var text = $"BURST_{lineNum:D6}_{payload}\r\n";
+            block.Append(text);
+            written += text.Length;
+            if (block.Length >= blockBytes)
+            {
+                stdout.Write(Encoding.UTF8.GetBytes(block.ToString()));
+                block.Clear();
+            }
+        }
+
+        block.Append($"BURST_DONE:{lineNum}\r\n");
+        stdout.Write(Encoding.UTF8.GetBytes(block.ToString()));
+        stdout.Flush();
     }
 
     private static async Task ProbeMcpAsync(string provider, string[] args)

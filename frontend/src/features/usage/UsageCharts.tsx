@@ -61,11 +61,10 @@ function buildSmoothPath(points: readonly Point2D[]): string {
 export interface MiniSparklineProps {
   values: readonly number[]
   label: string
-  strokeVar?: string
 }
 
 /** Subtle crisp bottom sparkline for overview KPI cards (zero external dependencies, strict CSP safe). */
-export function MiniSparkline({ values, label, strokeVar = 'var(--primary)' }: MiniSparklineProps) {
+export function MiniSparkline({ values, label }: MiniSparklineProps) {
   const gradientId = useId()
   const width = 260
   const height = 28
@@ -93,7 +92,7 @@ export function MiniSparkline({ values, label, strokeVar = 'var(--primary)' }: M
           y1={baselineY}
           x2={width - padX}
           y2={baselineY}
-          stroke={strokeVar}
+          stroke="var(--primary)"
           strokeWidth="1.5"
           strokeOpacity="0.45"
         />
@@ -128,12 +127,12 @@ export function MiniSparkline({ values, label, strokeVar = 'var(--primary)' }: M
     >
       <defs>
         <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={strokeVar} stopOpacity="0.22" />
-          <stop offset="100%" stopColor={strokeVar} stopOpacity="0" />
+          <stop offset="0%" stopColor="var(--primary)" stopOpacity="0.22" />
+          <stop offset="100%" stopColor="var(--primary)" stopOpacity="0" />
         </linearGradient>
       </defs>
       {areaPath && <path d={areaPath} fill={`url(#${gradientId})`} />}
-      <path d={linePath} fill="none" stroke={strokeVar} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+      <path d={linePath} fill="none" stroke="var(--primary)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   )
 }

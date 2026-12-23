@@ -108,24 +108,6 @@ public sealed partial class SecretRedactor(TimeProvider? time = null)
         }
     }
 
-    public void Unregister(string? secret)
-    {
-        if (string.IsNullOrEmpty(secret))
-        {
-            return;
-        }
-
-        lock (_lock)
-        {
-            var changed = _manual.Remove(secret);
-            changed |= _temporary.Remove(secret);
-            if (changed)
-            {
-                RebuildSnapshotLocked();
-            }
-        }
-    }
-
     public StreamingRedactor CreateStream() => new(this);
 
     internal string[] SnapshotKnown()

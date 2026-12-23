@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import type { TicketCard } from '../jira/jiraApi'
 import type { EventEnvelope, Realtime } from '../../lib/realtime'
 import { createProjectStoreRegistry, preserveArrayItems, shallowEqual, useStore } from '../../lib/store'
@@ -217,26 +217,6 @@ export function loadProjectTerminals(projectId: string): void {
 
       entry.store.setState((prev) => (prev.loading ? { ...prev, loading: false } : prev))
     })
-}
-
-export function setProjectActiveTab(projectId: string | null, tabId: string): void {
-  if (!projectId) {
-    return
-  }
-
-  savePersistedDockState(projectId, { activeTab: tabId })
-
-  const entry = terminalsRegistry.getEntry(projectId)
-  entry.store.setState((prev) => {
-    if (prev.activeTab === tabId) {
-      return prev
-    }
-
-    return {
-      ...prev,
-      activeTab: tabId,
-    }
-  })
 }
 
 export function focusProjectTab(projectId: string | null, tabId: string, showIfMissing = false): void {
@@ -700,11 +680,6 @@ export function useVisibleTerminals(projectId: string | null): TerminalDescripto
   return useStore(store, (s) => s.terminals)
 }
 
-export function useProjectTerminalsLoading(projectId: string | null): boolean {
-  const store = terminalsRegistry.getStore(projectId)
-  return useStore(store, (s) => s.loading)
-}
-
 export function useProjectActivities(projectId: string | null): ActivityEntry[] {
   const store = terminalsRegistry.getStore(projectId)
   return useStore(store, (s) => s.activities)
@@ -743,134 +718,4 @@ export function useTicketTerminals(projectId: string | null, ticketId: string | 
     [ticketId],
   )
   return useStore(store, select, shallowEqual)
-}
-
-export interface ProjectTerminalsState {
-  terminals: TerminalDescriptor[]
-  activities: ActivityEntry[]
-  activeTab: string
-  setActiveTab: (tabId: string) => void
-  focusRequest: number
-  focusTab: (tabId: string) => void
-  findTicketTerminal: (ticketId: string) => TerminalDescriptor | undefined
-  openNewTerminal: (ticketId: string, body: StartTerminalRequest) => Promise<TerminalDescriptor>
-  restartTerminal: (terminal: TerminalDescriptor, overrides?: RestartTerminalOverrides) => Promise<TerminalDescriptor>
-  sendInput: (terminalId: string, data: string) => void
-  resize: (terminalId: string, cols: number, rows: number) => void
-  handBack: (terminalId: string) => Promise<TerminalDescriptor>
-  stop: (terminalId: string) => Promise<TerminalDescriptor>
-  dismiss: (terminalId: string) => void
-}
-
-/**
- * Manages the project's ConPTY terminal tabs and live Activity feed over REST + SignalR.
- * Backed by a project-scoped external store with referentially stable action callbacks.
- */
-export function useProjectTerminals(
-  projectId: string | null,
-  tickets: readonly TicketCard[],
-  realtime: Realtime | null,
-): ProjectTerminalsState {
-  useSyncProjectTerminals(projectId, realtime, tickets)
-
-  const terminals = useVisibleTerminals(projectId)
-  const activities = useProjectActivities(projectId)
-  const activeTab = useActiveTerminalTab(projectId)
-  const focusRequest = useTerminalFocusRequest(projectId)
-
-  const setActiveTab = useCallback(
-    (tabId: string) => {
-      setProjectActiveTab(projectId, tabId)
-    },
-    [projectId],
-  )
-
-  const focusTab = useCallback(
-    (tabId: string) => {
-      focusProjectTab(projectId, tabId)
-    },
-    [projectId],
-  )
-
-  const findTicketTerminal = useCallback(
-    (ticketId: string) => findProjectTicketTerminal(projectId, ticketId),
-    [projectId],
-  )
-
-  const openNewTerminal = useCallback(
-    (ticketId: string, body: StartTerminalRequest) => openNewProjectTerminal(projectId, ticketId, body),
-    [projectId],
-  )
-
-  const dismiss = useCallback(
-    (terminalId: string) => {
-      dismissProjectTerminal(projectId, terminalId)
-    },
-    [projectId],
-  )
-
-  const restartTerminal = useCallback(
-    (terminal: TerminalDescriptor, overrides?: RestartTerminalOverrides) =>
-      restartProjectTerminal(projectId, terminal, overrides),
-    [projectId],
-  )
-
-  const sendInput = useCallback(
-    (terminalId: string, data: string) => {
-      sendProjectTerminalInput(realtime, terminalId, data)
-    },
-    [realtime],
-  )
-
-  const resize = useCallback(
-    (terminalId: string, cols: number, rows: number) => {
-      resizeProjectTerminal(realtime, terminalId, cols, rows)
-    },
-    [realtime],
-  )
-
-  const handBack = useCallback(
-    (terminalId: string) => handBackProjectTerminal(projectId, terminalId),
-    [projectId],
-  )
-
-  const stop = useCallback(
-    (terminalId: string) => stopProjectTerminal(projectId, terminalId),
-    [projectId],
-  )
-
-  return useMemo(
-    () => ({
-      terminals,
-      activities,
-      activeTab,
-      setActiveTab,
-      focusRequest,
-      focusTab,
-      findTicketTerminal,
-      openNewTerminal,
-      restartTerminal,
-      sendInput,
-      resize,
-      handBack,
-      stop,
-      dismiss,
-    }),
-    [
-      terminals,
-      activities,
-      activeTab,
-      setActiveTab,
-      focusRequest,
-      focusTab,
-      findTicketTerminal,
-      openNewTerminal,
-      restartTerminal,
-      sendInput,
-      resize,
-      handBack,
-      stop,
-      dismiss,
-    ],
-  )
 }

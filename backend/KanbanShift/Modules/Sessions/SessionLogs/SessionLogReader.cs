@@ -4,46 +4,11 @@ using KanbanShift.Modules.Sessions.Contracts;
 
 namespace KanbanShift.Modules.Sessions.SessionLogs;
 
-/// <summary>Publicly exposed via <see cref="ISessionLogReader"/> for Phase 2 card tailing and Phase 4 usage aggregation.</summary>
+/// <summary>Publicly exposed via <see cref="ISessionLogReader"/> for ticket cards and conversation search.</summary>
 internal sealed class SessionLogReader(SecretRedactor redactor, TimeProvider time) : ISessionLogReader
 {
     public ISessionLogTailer CreateTailer(ProviderKind provider, string filePath, string? permissionMode = null, string? defaultModel = null) =>
         new SessionLogTailer(provider, filePath, redactor, time, permissionMode, defaultModel);
-
-    public async Task<SessionLogUsageReport?> ReadUsageAsync(ProviderKind provider, string filePath, CancellationToken ct = default)
-    {
-        var read = await SessionLogFileReader.ReadAllLinesAsync(filePath, ct).ConfigureAwait(false);
-        if (read is null)
-        {
-            return null;
-        }
-
-        var (lines, fileLastWriteMs) = read.Value;
-        var fallbackMs = fileLastWriteMs > 0 ? fileLastWriteMs : time.GetUtcNow().ToUnixTimeMilliseconds();
-        if (provider == ProviderKind.ClaudeCode)
-        {
-            var parser = new ClaudeSessionLogParser(redactor);
-            foreach (var line in lines)
-            {
-                parser.FeedLine(line, fallbackMs);
-            }
-
-            return parser.BuildUsageReport(filePath, fallbackMs);
-        }
-
-        if (provider == ProviderKind.Codex)
-        {
-            var parser = new CodexRolloutLogParser(redactor);
-            foreach (var line in lines)
-            {
-                parser.FeedLine(line, fallbackMs);
-            }
-
-            return parser.BuildUsageReport(filePath, fallbackMs);
-        }
-
-        return null;
-    }
 
     public async Task<SessionLogConversationBatch> ReadConversationTurnsAsync(
         ProviderKind provider,
@@ -74,7 +39,6 @@ internal sealed class SessionLogReader(SecretRedactor redactor, TimeProvider tim
 
     private sealed class SessionLogTailer : ISessionLogTailer
     {
-        private readonly ProviderKind _provider;
         private readonly SessionLogFileReader _reader;
         private readonly TimeProvider _time;
         private readonly ClaudeSessionLogParser? _claude;
@@ -84,7 +48,6 @@ internal sealed class SessionLogReader(SecretRedactor redactor, TimeProvider tim
         internal SessionLogTailer(ProviderKind provider, string filePath, SecretRedactor redactor, TimeProvider time, string? permissionMode,
             string? defaultModel)
         {
-            _provider = provider;
             _reader = new SessionLogFileReader(filePath);
             _time = time;
             if (provider == ProviderKind.ClaudeCode)
@@ -96,8 +59,6 @@ internal sealed class SessionLogReader(SecretRedactor redactor, TimeProvider tim
                 _codex = new CodexRolloutLogParser(redactor, defaultModel);
             }
         }
-
-        public string FilePath => _reader.FilePath;
 
         public long ByteOffset => _reader.ByteOffset;
 

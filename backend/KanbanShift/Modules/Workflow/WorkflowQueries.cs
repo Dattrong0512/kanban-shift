@@ -54,7 +54,17 @@ internal sealed partial class WorkflowEngine
 
         var state = row.State;
         await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        var stepRows = (await c.QueryAsync<StepListRow>(new CommandDefinition(
+                """
+                SELECT id, step, attempt, revision, ticket_version, plan_version, status, session_id, note, outcome_code, outcome_detail, started_at, ended_at,
+                    open_findings_json, finding_responses_json
+                FROM step_runs WHERE ticket_id = @ticketId ORDER BY started_at DESC, rowid DESC LIMIT 30
+                """, new
+                {
+                    ticketId,
+                }, cancellationToken: ct)).ConfigureAwait(false)).ToList();
         // The first run after a user's request carries the user's own text in its note.
+        // Read after the steps: a step that starts between the two reads must not show up without its request.
         var requests = (await c.QueryAsync<(string Id, string Cause)>(new CommandDefinition(
                 """
                 SELECT s.id, t.cause FROM step_runs s
@@ -67,15 +77,7 @@ internal sealed partial class WorkflowEngine
                 }, cancellationToken: ct)).ConfigureAwait(false))
             .DistinctBy(r => r.Id)
             .ToDictionary(r => r.Id, r => r.Cause);
-        var steps = (await c.QueryAsync<StepListRow>(new CommandDefinition(
-                """
-                SELECT id, step, attempt, revision, ticket_version, plan_version, status, session_id, note, outcome_code, outcome_detail, started_at, ended_at,
-                    open_findings_json, finding_responses_json
-                FROM step_runs WHERE ticket_id = @ticketId ORDER BY started_at DESC, rowid DESC LIMIT 30
-                """, new
-                {
-                    ticketId,
-                }, cancellationToken: ct)).ConfigureAwait(false))
+        var steps = stepRows
             .Select(s => new StepRunDto(s.Id, ColumnOf(s.Step), (int)s.Attempt, (int)s.Revision, (int)s.Ticket_Version, (int?)s.Plan_Version, s.Status,
                 s.Session_Id, s.Note, s.Outcome_Code, s.Outcome_Detail, s.Started_At, s.Ended_At)
             {

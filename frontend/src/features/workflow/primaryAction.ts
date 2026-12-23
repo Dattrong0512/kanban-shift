@@ -124,10 +124,3 @@ export function submitOverviewForm(formId: string) {
 
   form?.requestSubmit()
 }
-
-/** Scrolls to the Git delivery card and focuses the commit message. */
-export function focusGitDelivery() {
-  const card = document.getElementById('git-delivery')
-  card?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
-  card?.querySelector<HTMLTextAreaElement>('textarea')?.focus()
-}

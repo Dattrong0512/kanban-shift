@@ -1,5 +1,4 @@
 import {
-  lazy,
   memo,
   Suspense,
   useCallback,
@@ -72,28 +71,14 @@ import {
   WorkspaceRightSidebar,
   WorkspaceTerminalPanel,
   type DiffViewMode,
-  type RightSidebarFileTreeContext,
   type WorkspaceTab,
 } from '../features/workspace'
 import { ChangesSummary } from '../features/workflow/ChangesSummary'
 import { PlanWorkspace } from '../features/workflow/PlanWorkspace'
-
-const LazyMultiFileDiffFeed = lazy(() =>
-  import('../features/git/MultiFileDiffFeed').then((m) => ({ default: m.MultiFileDiffFeed })),
-)
+import { ChangesScreen } from './ticketScreens'
 
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-
-export interface WorkspaceChangesFeedContext {
-  projectId: string
-  ticketId: string
-  diffViewMode: DiffViewMode
-  allDiffsCollapsed: boolean
-  selectedFilePath: string | null
-  onSelectFile: (path: string | null) => void
-  diffStats: TicketDiffStats
-}
 
 export interface TicketWorkspaceOverlayProps {
   open: boolean
@@ -131,12 +116,8 @@ export interface TicketWorkspaceOverlayProps {
   }) => ReactNode
   /** Fallback static left pane for simple test harnesses. */
   chatPane?: ReactNode
-  /** Zone 3 Center-Right primary slot for `fe-diff-engine`'s `MultiFileDiffFeed`. */
-  renderChangesFeed?: (ctx: WorkspaceChangesFeedContext) => ReactNode
-  /** Backward-compatible static changes pane slot for tests or pre-merge fallbacks. */
+  /** Fallback static changes pane for simple test harnesses. */
   changesPanel?: ReactNode
-  /** Zone 4 `Files` accordion slot. */
-  renderFileTree?: (ctx: RightSidebarFileTreeContext) => ReactNode
   /** Ticket tab body (`TicketPanelContainer` with `embedded` and `suppressLiveStream`). */
   infoPanel?: ReactNode
 }
@@ -179,9 +160,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
   onClose,
   renderChatPane,
   chatPane,
-  renderChangesFeed,
   changesPanel,
-  renderFileTree,
   infoPanel,
 }: TicketWorkspaceOverlayProps) {
   const titleId = useId()
@@ -650,17 +629,8 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
       })
     : chatPane
 
-  const resolvedChangesPane = renderChangesFeed
-    ? renderChangesFeed({
-        projectId,
-        ticketId,
-        diffViewMode,
-        allDiffsCollapsed,
-        selectedFilePath,
-        onSelectFile: setSelectedFilePath,
-        diffStats,
-      })
-    : changesPanel ??
+  const resolvedChangesPane =
+    changesPanel ??
       (hasWorkspace ? (
         <Suspense
           fallback={
@@ -669,7 +639,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
             </div>
           }
         >
-          <LazyMultiFileDiffFeed
+          <ChangesScreen
             key={ticketId}
             ref={attachDiffFeedRef}
             projectId={projectId}
@@ -884,7 +854,6 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
             onWidthChange={setRightSidebarWidth}
             onToggleSection={toggleRightSection}
             onSelectFile={handleSelectFileFromTree}
-            renderFileTree={renderFileTree}
           />
         )}
       </div>

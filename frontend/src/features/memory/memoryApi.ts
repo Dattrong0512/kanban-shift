@@ -64,8 +64,6 @@ export interface MemoryMutationRequest {
   kind?: string | null
 }
 
-export type MemoryChangeRequest = MemoryMutationRequest
-
 export interface ConversationIndexingStatus {
   enabled: boolean
   conversationCount: number
@@ -185,12 +183,6 @@ export function mutateMemory(projectId: string, body: MemoryMutationRequest): Pr
     method: 'POST',
     body,
   })
-}
-
-export function findRelatedMemory(projectId: string, id: string, revision: number): Promise<MemoryEntry[]> {
-  return api<MemoryEntry[]>(
-    `/api/projects/${encodeURIComponent(projectId)}/memory/${encodeURIComponent(id)}/related?revision=${encodeURIComponent(String(revision))}`,
-  )
 }
 
 export function getConversationIndexing(projectId: string, signal?: AbortSignal): Promise<ConversationIndexingStatus> {

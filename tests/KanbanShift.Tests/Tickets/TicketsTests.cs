@@ -70,10 +70,6 @@ public class AcceptanceCriteriaParserTests
         var (missing, notFound) = AcceptanceCriteriaParser.Extract(issue, "", new AcSourceDto(AcSourceDto.Field, "customfield_99999"));
         Assert.False(notFound);
         Assert.Empty(missing);
-
-        var fields = AcceptanceCriteriaParser.ListCustomFields(issue);
-        Assert.Equal(3, fields.Count);
-        Assert.Contains(fields, f => f.Id == "customfield_10042" && f.Name == "Acceptance Criteria" && f.HasValue);
     }
 }
 
@@ -135,6 +131,118 @@ public class TicketsApiTests
         - Show an error when the password is wrong
         - Remember the session for 30 days
         """;
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Import_fetches_four_issues_at_a_time_once_jira_has_answered(bool startsWithInvalidKey)
+    {
+        var (ctx, projectId, repo) = await SetupAsync();
+        await using var _ = ctx;
+        using var __ = repo;
+        await ctx.ConnectAsync();
+        var keys = Enumerable.Range(1, 9).Select(n => $"PROJ-{n}").ToArray();
+
+        foreach (var key in keys)
+        {
+            ctx.Fake.AddIssue(key, "Sign in " + key, Description);
+        }
+
+        // The first fetch may have to renew the sign-in, so nothing may run next to it. The other eight meet in groups of four.
+        var active = 0;
+        var peak = 0;
+        var besideFirst = 0;
+        using var groupOfFour = new Barrier(4);
+        ctx.Fake.OnGetIssue = key =>
+        {
+            var now = Interlocked.Increment(ref active);
+
+            if (key == "PROJ-1")
+            {
+                Thread.Sleep(300);
+                Volatile.Write(ref besideFirst, Volatile.Read(ref active) - 1);
+            }
+            else
+            {
+                InterlockedMax(ref peak, now);
+                groupOfFour.SignalAndWait(TimeSpan.FromSeconds(10));
+            }
+
+            Interlocked.Decrement(ref active);
+        };
+
+        string[] requested = startsWithInvalidKey ? ["NOT A KEY", .. keys] : keys;
+        var imported = await ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{projectId}/tickets/import", new
+        {
+            issueKeys = requested,
+        });
+
+        Assert.Equal(0, besideFirst);
+        Assert.Equal(4, peak);
+        Assert.Equal(requested, imported.EnumerateArray().Select(r => r.GetProperty("issueKey").GetString()));
+        Assert.Equal(9, imported.EnumerateArray().Count(r => r.GetProperty("outcome").GetString() == "imported"));
+    }
+
+    private static void InterlockedMax(ref int target, int value)
+    {
+        var seen = Volatile.Read(ref target);
+
+        while (value > seen)
+        {
+            var before = Interlocked.CompareExchange(ref target, value, seen);
+
+            if (before == seen)
+            {
+                return;
+            }
+
+            seen = before;
+        }
+    }
+
+    [Fact]
+    public async Task Import_stores_each_ticket_without_waiting_for_the_slow_ones()
+    {
+        var (ctx, projectId, repo) = await SetupAsync();
+        await using var _ = ctx;
+        using var __ = repo;
+        await ctx.ConnectAsync();
+        string[] keys = ["PROJ-1", "PROJ-2", "PROJ-3"];
+
+        foreach (var key in keys)
+        {
+            ctx.Fake.AddIssue(key, "Sign in " + key, Description);
+        }
+
+        using var release = new ManualResetEventSlim();
+        ctx.Fake.OnGetIssue = key =>
+        {
+            if (key == "PROJ-3")
+            {
+                release.Wait(TimeSpan.FromSeconds(30));
+            }
+        };
+
+        var import = ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{projectId}/tickets/import", new
+        {
+            issueKeys = keys,
+        });
+
+        // The third issue is still on its way, so a request that is cancelled now keeps the first two.
+        var deadline = DateTime.UtcNow.AddSeconds(20);
+        var stored = 0;
+
+        while (stored < 2 && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(50);
+            stored = (await ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{projectId}/tickets")).GetArrayLength();
+        }
+
+        Assert.Equal(2, stored);
+        Assert.False(import.IsCompleted);
+        release.Set();
+        Assert.Equal(3, (await import).GetArrayLength());
+    }
 
     [Fact]
     public async Task Import_refresh_versions_and_stable_ac_ids()
@@ -260,9 +368,6 @@ public class TicketsApiTests
             },
         });
         ctx.Fake.AddIssue("PROJ-3", "Spike", "Investigate.");
-
-        var fields = await ctx.JsonAsync(HttpMethod.Get, "/api/jira/issues/PROJ-2/fields");
-        Assert.Equal("customfield_10042", fields[0].GetProperty("id").GetString());
 
         var result = await ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{projectId}/tickets/import", new
         {

@@ -4,7 +4,6 @@ import {
   buildDailySeries,
   formatAgentLabel,
   formatCompactTokens,
-  formatDeltaPercent,
   formatDurationMs,
   formatPercent,
   formatResetCountdown,
@@ -365,10 +364,6 @@ describe('usage formatters and derivations', () => {
     expect(formatUsd(0)).toBe('$0.00')
     expect(formatUsd(0.002)).toBe('<$0.01')
     expect(formatUsd(31.4)).toBe('$31.40')
-
-    expect(formatDeltaPercent(null)).toBe('No prior week data')
-    expect(formatDeltaPercent(14.1)).toBe('+14% vs last week')
-    expect(formatDeltaPercent(-6.4)).toBe('-6% vs last week')
 
     expect(formatAgentLabel('claudeCode', 'Sonnet')).toBe('Claude Code · Sonnet')
     expect(formatAgentLabel('codex', '')).toBe('Codex')

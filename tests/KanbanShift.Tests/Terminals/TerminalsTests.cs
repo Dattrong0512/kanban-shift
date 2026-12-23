@@ -867,6 +867,50 @@ public sealed partial class TerminalsTests
     }
 
     [Fact]
+    public async Task Fake_burst_arrives_in_blocks_instead_of_one_console_write_per_line()
+    {
+        using var tmp = new TempDir();
+        using var fakeClaude = FakeAgent.Create(ProviderKind.ClaudeCode);
+        await using var env = await SessionsTests.SetupAsync();
+        var conPtyLauncher = env.Ctx.F.App.Services.GetRequiredService<ConPtyLauncher>();
+        var output = new StringBuilder();
+        var outputLock = new Lock();
+        var reads = 0;
+
+        await using var proc = await conPtyLauncher.StartAsync(
+            new ConPtySpec(fakeClaude.Exe, [], tmp.Path, "terminal", 100, 30),
+            bytes =>
+            {
+                var text = Encoding.UTF8.GetString(bytes.Span);
+                lock (outputLock)
+                {
+                    output.Append(text);
+                    reads++;
+                }
+            },
+            ct: TestContext.Current.CancellationToken);
+
+        bool Received(string expected)
+        {
+            lock (outputLock)
+            {
+                return output.ToString().Contains(expected, StringComparison.Ordinal);
+            }
+        }
+
+        await WaitConditionAsync(() => Received("FAKE_TERM_READY"), "FAKE_TERM_READY");
+
+        // 262,144 bytes at 215 bytes per line.
+        const int lines = 1220;
+        await proc.WriteInputAsync("BURST:262144\r", TestContext.Current.CancellationToken);
+        await WaitConditionAsync(() => Received($"BURST_DONE:{lines}"), "BURST_DONE");
+
+        // One write per line needs one conhost handoff per line, which starves while Chromium renders in software.
+        Assert.True(Received($"BURST_{lines:D6}_"), "The last burst line must arrive.");
+        Assert.InRange(reads, 1, lines / 4);
+    }
+
+    [Fact]
     public async Task Starting_second_terminal_for_same_ticket_returns_409_with_activeTerminalId()
     {
         await using var env = await SessionsTests.SetupAsync();

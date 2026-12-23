@@ -19,6 +19,7 @@ namespace KanbanShift.Modules.Tickets;
 internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal outbox, IIssueTracker tracker, TimeProvider time) : ITickets, IDisposable
 {
     public const int MaxImportBatch = 50;
+    private const int MaxParallelFetches = 4;
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -71,20 +72,41 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
         await _importGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            foreach (var key in keys)
+            // Tickets are stored in the given order, each as soon as it is there, so a cancelled import keeps the ones before it.
+            // One fetch runs alone until Jira has answered: it may have to renew an expired sign-in.
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var running = new Queue<Task<FetchedIssue>>();
+            var started = 0;
+            var signedIn = false;
+            try
             {
-                var imported = await ImportOneAsync(projectId, key, expectedTicketId: null, allowInsert: true, ct).ConfigureAwait(false);
-                results.Add(imported!);
+                while (results.Count < keys.Count)
+                {
+                    while (started < keys.Count && running.Count < (signedIn ? MaxParallelFetches : 1))
+                    {
+                        running.Enqueue(FetchOneAsync(projectId, keys[started], expectedTicketId: null, allowInsert: true, stop.Token));
+                        started++;
+                    }
+
+                    var issue = await running.Dequeue().ConfigureAwait(false);
+                    signedIn |= issue.Content is not null;
+                    var imported = await StoreAsync(projectId, issue, expectedTicketId: null, allowInsert: true, ct).ConfigureAwait(false);
+                    results.Add(imported!);
+                }
+            }
+            finally
+            {
+                await stop.CancelAsync().ConfigureAwait(false);
+                await ((Task)Task.WhenAll(running)).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                if (results.Any(r => r.Outcome != ImportOutcome.Failed))
+                {
+                    outbox.Notify();
+                }
             }
         }
         finally
         {
             _importGate.Release();
-        }
-
-        if (results.Any(r => r.Outcome != ImportOutcome.Failed))
-        {
-            outbox.Notify();
         }
 
         // Connection-level problems fail every key the same way: surface them as one error.
@@ -114,8 +136,9 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
                 return null;
             }
 
-            result = await ImportOneAsync(current.Project_Id, current.Issue_Key, expectedTicketId: current.Id, allowInsert: false, ct)
+            var issue = await FetchOneAsync(current.Project_Id, current.Issue_Key, expectedTicketId: current.Id, allowInsert: false, ct)
                 .ConfigureAwait(false);
+            result = await StoreAsync(current.Project_Id, issue, expectedTicketId: current.Id, allowInsert: false, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -136,11 +159,14 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
         return result;
     }
 
-    private async Task<ImportResult?> ImportOneAsync(string projectId, string key, string? expectedTicketId, bool allowInsert, CancellationToken ct)
+    /// <summary>What Jira returned for one key: its content, or the reason there is none. Neither when the ticket is gone.</summary>
+    private readonly record struct FetchedIssue(JiraIssueContent? Content, ImportResult? Failure);
+
+    private async Task<FetchedIssue> FetchOneAsync(string projectId, string key, string? expectedTicketId, bool allowInsert, CancellationToken ct)
     {
         if (!IssueKeyRegex().IsMatch(key))
         {
-            return new ImportResult(key, ImportOutcome.Failed, null, null, "Not a Jira issue key (PROJ-123).", "invalid_key");
+            return new FetchedIssue(null, new ImportResult(key, ImportOutcome.Failed, null, null, "Not a Jira issue key (PROJ-123).", "invalid_key"));
         }
 
         var existingBeforeFetch = expectedTicketId is not null
@@ -148,7 +174,7 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
             : await ReadTicketByKeyAsync(projectId, key, ct).ConfigureAwait(false);
         if (!allowInsert && existingBeforeFetch is null)
         {
-            return null;
+            return default;
         }
 
         if (existingBeforeFetch is not null)
@@ -159,19 +185,26 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
                 && !JiraSiteIdentity.Matches(existingBeforeFetch.Jira_Cloud_Id, existingBeforeFetch.Jira_Url, connection.CloudId, connection.SiteUrl))
             {
                 var mismatch = JiraSiteIdentity.Mismatch(existingBeforeFetch.Issue_Key, existingBeforeFetch.Jira_Url, existingBeforeFetch.Jira_Cloud_Id);
-                return new ImportResult(key, ImportOutcome.Failed, existingBeforeFetch.Id, (int)existingBeforeFetch.Current_Ticket_Version, mismatch.Message,
-                    mismatch.Code);
+                return new FetchedIssue(null, new ImportResult(key, ImportOutcome.Failed, existingBeforeFetch.Id,
+                    (int)existingBeforeFetch.Current_Ticket_Version, mismatch.Message, mismatch.Code));
             }
         }
 
-        JiraIssueContent content;
         try
         {
-            content = await tracker.FetchIssueContentAsync(projectId, key, ct).ConfigureAwait(false);
+            return new FetchedIssue(await tracker.FetchIssueContentAsync(projectId, key, ct).ConfigureAwait(false), null);
         }
         catch (JiraException ex)
         {
-            return new ImportResult(key, ImportOutcome.Failed, null, null, ex.Message, ex.Code);
+            return new FetchedIssue(null, new ImportResult(key, ImportOutcome.Failed, null, null, ex.Message, ex.Code));
+        }
+    }
+
+    private async Task<ImportResult?> StoreAsync(string projectId, FetchedIssue issue, string? expectedTicketId, bool allowInsert, CancellationToken ct)
+    {
+        if (issue.Content is not { } content)
+        {
+            return issue.Failure;
         }
 
         var now = time.GetUtcNow();

@@ -78,9 +78,6 @@ internal sealed partial class WorkflowEngine
         return await DeliveryGitAsync(() => workspaces.PreviewMergeAsync(project.RepoPath, row.Branch, ct)).ConfigureAwait(false);
     }
 
-    public Task<MergeResult> MergeDeliveryAsync(string ticketId, CancellationToken ct = default) =>
-        MergeDeliveryAsync(ticketId, cleanupAfterMerge: false, deleteBranch: true, ct);
-
     public async Task<MergeResult> MergeDeliveryAsync(
         string ticketId,
         bool cleanupAfterMerge,

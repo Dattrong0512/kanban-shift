@@ -69,8 +69,6 @@ interface Props {
   /** Invoked when the user clicks the empty-Backlog Connect Jira CTA while Jira is disconnected. */
   onConnectJira?: () => void
   /** Optional column-level filter. */
-  focusedColumn?: Column | null
-  onFocusColumn?: (column: Column | null) => void
 }
 
 /** Kanban board (UI guidelines): drag cards between columns, or use "Move to…" / J, K, Enter from the keyboard. */
@@ -86,7 +84,6 @@ export const Board = memo(function Board({
   jiraConnected = false,
   onLoadFromJira,
   onConnectJira,
-  focusedColumn = null,
 }: Props) {
   const sensors = useSensors(useSensor(PointerSensor, SENSOR_OPTIONS))
   const boardRef = useRef<HTMLDivElement>(null)
@@ -120,10 +117,6 @@ export const Board = memo(function Board({
   const activeTicket = useMemo(
     () => (activeId ? (tickets.find((t) => t.id === activeId) ?? null) : null),
     [activeId, tickets],
-  )
-  const visibleColumns = useMemo(
-    () => (focusedColumn ? COLUMNS.filter((c) => c.id === focusedColumn) : COLUMNS),
-    [focusedColumn],
   )
 
   // UI guidelines: J / K move focus between cards in reading order (column by column).
@@ -193,7 +186,7 @@ export const Board = memo(function Board({
         <p id="board-help" className="sr-only">
           J and K move between cards, Enter opens the ticket terminal, and each card has a Move to menu.
         </p>
-        {visibleColumns.map(({ id, label }) => {
+        {COLUMNS.map(({ id, label }) => {
           const columnTickets = ticketsByColumn.get(id) ?? EMPTY_TICKETS
           const columnSelectedId = selectedId && columnTickets.some((t) => t.id === selectedId) ? selectedId : null
 

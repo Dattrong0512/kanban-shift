@@ -8,18 +8,14 @@ namespace KanbanShift.Modules.Sessions.SessionLogs;
 /// <summary>
 /// Stateful incremental parser for Codex rollout JSONL logs
 /// (<c>&lt;CODEX_HOME&gt;\sessions\...\rollout-*.jsonl</c>).
-/// Extracts commentary/tool status, <c>token_count</c> / <c>model_context_window</c>, pending approval/user input,
-/// and deduplicated turn usage entries.
+/// Extracts commentary/tool status, <c>token_count</c> / <c>model_context_window</c> and pending approval/user input.
 /// </summary>
 internal sealed class CodexRolloutLogParser(SecretRedactor redactor, string? defaultModel = null)
 {
-    private readonly List<SessionLogTurnUsage> _tokenCountTurns = [];
-    private readonly List<SessionLogTurnUsage> _recordTurns = [];
     private readonly HashSet<string> _seenResponseIds = new(StringComparer.Ordinal);
     private readonly string? _defaultModel = defaultModel;
 
     private string? _cliSessionId;
-    private string? _workspacePath;
     private string? _model = defaultModel;
     private string? _effort;
     private string? _lastLine;
@@ -31,16 +27,13 @@ internal sealed class CodexRolloutLogParser(SecretRedactor redactor, string? def
     private bool _hasError;
     private long _updatedAt;
     private SessionLogTokenUsage? _latestUsage;
-    private long _lastCumulativeTotalTokens;
+    private bool _hasTokenCount;
     private bool _hasData;
 
     internal void Reset()
     {
-        _tokenCountTurns.Clear();
-        _recordTurns.Clear();
         _seenResponseIds.Clear();
         _cliSessionId = null;
-        _workspacePath = null;
         _model = _defaultModel;
         _effort = null;
         _lastLine = null;
@@ -52,7 +45,7 @@ internal sealed class CodexRolloutLogParser(SecretRedactor redactor, string? def
         _hasError = false;
         _updatedAt = 0;
         _latestUsage = null;
-        _lastCumulativeTotalTokens = 0;
+        _hasTokenCount = false;
         _hasData = false;
     }
 
@@ -97,13 +90,13 @@ internal sealed class CodexRolloutLogParser(SecretRedactor redactor, string? def
                     HandleTurnContext(payload);
                     break;
                 case "event_msg":
-                    HandleEventMsg(payload, ts);
+                    HandleEventMsg(payload);
                     break;
                 case "response_item":
                     HandleResponseItem(payload);
                     break;
                 case "token_usage_record":
-                    HandleTokenUsageRecord(payload, ts);
+                    HandleTokenUsageRecord(payload);
                     break;
                 default:
                     return false;
@@ -137,25 +130,9 @@ internal sealed class CodexRolloutLogParser(SecretRedactor redactor, string? def
             _latestUsage);
     }
 
-    internal SessionLogUsageReport BuildUsageReport(string filePath, long fallbackTimestampMs) =>
-        new(
-            ProviderKind.Codex,
-            _cliSessionId,
-            _workspacePath,
-            _model,
-            _tokenCountTurns.Count > 0 ? [.. _tokenCountTurns] : [.. _recordTurns],
-            ReportedTotalCostUsd: null,
-            filePath,
-            _updatedAt > 0 ? _updatedAt : fallbackTimestampMs);
-
     private void HandleSessionMeta(JsonElement payload)
     {
         _cliSessionId ??= Str(payload, "id") ?? Str(payload, "session_id");
-        if (Str(payload, "cwd") is { Length: > 0 } cwd)
-        {
-            _workspacePath = cwd;
-        }
-
         if (Long(payload, "context_window") is > 0 and var window)
         {
             _contextWindow = window;
@@ -169,11 +146,6 @@ internal sealed class CodexRolloutLogParser(SecretRedactor redactor, string? def
             _model = model;
         }
 
-        if (Str(payload, "cwd") is { Length: > 0 } cwd)
-        {
-            _workspacePath = cwd;
-        }
-
         var effort = Str(payload, "effort") ?? Str(payload, "reasoning_effort") ?? Str(payload, "model_reasoning_effort");
         if (!string.IsNullOrWhiteSpace(effort))
         {
@@ -181,7 +153,7 @@ internal sealed class CodexRolloutLogParser(SecretRedactor redactor, string? def
         }
     }
 
-    private void HandleEventMsg(JsonElement payload, long ts)
+    private void HandleEventMsg(JsonElement payload)
     {
         var eventType = Str(payload, "type");
         switch (eventType)
@@ -199,7 +171,7 @@ internal sealed class CodexRolloutLogParser(SecretRedactor redactor, string? def
                 break;
 
             case "token_count":
-                HandleTokenCount(payload, ts);
+                HandleTokenCount(payload);
                 break;
 
             case "agent_message":
@@ -405,7 +377,7 @@ internal sealed class CodexRolloutLogParser(SecretRedactor redactor, string? def
         }
     }
 
-    private void HandleTokenCount(JsonElement payload, long ts)
+    private void HandleTokenCount(JsonElement payload)
     {
         if (!payload.TryGetProperty("info", out var info) || info.ValueKind != JsonValueKind.Object)
         {
@@ -435,30 +407,21 @@ internal sealed class CodexRolloutLogParser(SecretRedactor redactor, string? def
         _latestUsage = new SessionLogTokenUsage(input, cacheWrite, cached, output, totalTokens, effectiveWindow, ReportedCostUsd: null);
         _contextPercent = ModelContextWindows.ComputePercent(totalTokens, effectiveWindow);
 
-        // Codex repeats identical token_count events with unchanged total_token_usage; only record a turn when cumulative total rises.
-        var cumulativeTotal = hasTotal
-            ? (Long(total, "total_tokens") ?? ((Long(total, "input_tokens") ?? 0) + (Long(total, "output_tokens") ?? 0)))
-            : _lastCumulativeTotalTokens + totalTokens;
-        if (cumulativeTotal > _lastCumulativeTotalTokens)
-        {
-            _lastCumulativeTotalTokens = cumulativeTotal;
-            _tokenCountTurns.Add(new SessionLogTurnUsage(
-                TurnId: null,
-                TimestampMs: ts,
-                Model: _model,
-                InputTokens: input,
-                OutputTokens: output,
-                CacheReadTokens: cached,
-                CacheCreationTokens: cacheWrite,
-                CostUsd: null));
-        }
+        var cumulative = hasTotal ? Long(total, "total_tokens") ?? ((Long(total, "input_tokens") ?? 0) + (Long(total, "output_tokens") ?? 0)) : totalTokens;
+        _hasTokenCount |= cumulative > 0;
     }
 
-    private void HandleTokenUsageRecord(JsonElement payload, long ts)
+    private void HandleTokenUsageRecord(JsonElement payload)
     {
         if (Str(payload, "model") is { Length: > 0 } model)
         {
             _model = model;
+        }
+
+        // token_count events are exact, so a single response only counts until the first one arrives.
+        if (_hasTokenCount)
+        {
+            return;
         }
 
         var responseId = Str(payload, "response_id");
@@ -479,21 +442,8 @@ internal sealed class CodexRolloutLogParser(SecretRedactor redactor, string? def
         var totalTokens = Long(usage, "total_tokens") ?? (input + output);
 
         var effectiveWindow = ModelContextWindows.Resolve(ProviderKind.Codex, _model, _contextWindow);
-        if (_tokenCountTurns.Count == 0)
-        {
-            _latestUsage = new SessionLogTokenUsage(input, cacheWrite, cached, output, totalTokens, effectiveWindow, ReportedCostUsd: null);
-            _contextPercent = ModelContextWindows.ComputePercent(totalTokens, effectiveWindow);
-        }
-
-        _recordTurns.Add(new SessionLogTurnUsage(
-            TurnId: responseId ?? Str(payload, "turn_id"),
-            TimestampMs: ts,
-            Model: _model,
-            InputTokens: input,
-            OutputTokens: output,
-            CacheReadTokens: cached,
-            CacheCreationTokens: cacheWrite,
-            CostUsd: null));
+        _latestUsage = new SessionLogTokenUsage(input, cacheWrite, cached, output, totalTokens, effectiveWindow, ReportedCostUsd: null);
+        _contextPercent = ModelContextWindows.ComputePercent(totalTokens, effectiveWindow);
     }
 
     private static string? FormatCommand(JsonElement payload)

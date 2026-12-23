@@ -8,6 +8,21 @@ import { resetWorkspaceLayoutForTests } from '../features/workspace'
 import { COLUMNS } from '../features/workflow/workflowApi'
 import { AppShell, PANEL } from './AppShell'
 
+/** A ticket workspace without changed files, as `GET …/git/changes` returns it. */
+const NO_CHANGES = {
+  mode: 'current',
+  baseRef: 'HEAD',
+  mergeBaseSha: null,
+  headSha: 'abc1234',
+  generation: 1,
+  totalFiles: 0,
+  totalAdditions: 0,
+  totalDeletions: 0,
+  contentBudgetBytes: 8 * 1024 * 1024,
+  contentUsedBytes: 0,
+  files: [],
+}
+
 vi.mock('../features/agents/TerminalView', () => ({
   TerminalView: ({ terminal, active }: { terminal: TerminalDescriptor; active: boolean }) => (
     <div data-testid={`mock-term-${terminal.terminalId}`} data-active={active ? 'true' : 'false'}>
@@ -44,6 +59,10 @@ function stubEmptyApiFetch(opts: StubOptions = {}) {
     'fetch',
     vi.fn((input: string | URL | Request) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+
+      if (url.includes('/git/changes')) {
+        return Promise.resolve(Response.json(NO_CHANGES))
+      }
 
       if (url.includes('/jira/connection')) {
         return Promise.resolve(
@@ -102,24 +121,6 @@ function stubEmptyApiFetch(opts: StubOptions = {}) {
 
       if (url.includes('/agent-config/global')) {
         return Promise.resolve(Response.json({ projects: [], events: ['BeforeStepStart'], skills: [], hooks: [] }))
-      }
-
-      if (url.includes('/git/changes')) {
-        return Promise.resolve(
-          Response.json({
-            mode: 'current',
-            baseRef: 'HEAD',
-            mergeBaseSha: null,
-            headSha: 'abc1234',
-            generation: 1,
-            totalFiles: 0,
-            totalAdditions: 0,
-            totalDeletions: 0,
-            contentBudgetBytes: 8 * 1024 * 1024,
-            contentUsedBytes: 0,
-            files: [],
-          }),
-        )
       }
 
       if (url.includes('/git/status')) {
@@ -249,6 +250,11 @@ describe('AppShell', () => {
     const fallback = fetch
     const requests: string[] = []
     vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
+
+      if (url.includes('/git/changes')) {
+        return Promise.resolve(Response.json(NO_CHANGES))
+      }
+
       requests.push(url)
       if (url.endsWith('/conversations/c1')) {
         return Promise.resolve(Response.json(conversation))
@@ -587,6 +593,10 @@ describe('AppShell', () => {
       vi.fn((input: string | URL | Request) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
 
+        if (url.includes('/git/changes')) {
+          return Promise.resolve(Response.json(NO_CHANGES))
+        }
+
         if (url.includes('/jira/connection')) {
           return Promise.resolve(
             Response.json({
@@ -660,6 +670,11 @@ describe('AppShell', () => {
       'fetch',
       vi.fn((input: string | URL | Request, init?: RequestInit) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+
+        if (url.includes('/git/changes')) {
+          return Promise.resolve(Response.json(NO_CHANGES))
+        }
+
         const method = (init?.method ?? 'GET').toUpperCase()
         calls.push(`${method} ${url}`)
 
@@ -964,6 +979,11 @@ describe('AppShell', () => {
     const fallback = fetch
     vi.stubGlobal('fetch', vi.fn((input: string | URL | Request, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+
+      if (url.includes('/git/changes')) {
+        return Promise.resolve(Response.json(NO_CHANGES))
+      }
+
       const method = (init?.method ?? 'GET').toUpperCase()
       calls.push(`${method} ${url}`)
 
@@ -1098,6 +1118,11 @@ describe('AppShell', () => {
       'fetch',
       vi.fn((input: string | URL | Request, init?: RequestInit) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+
+        if (url.includes('/git/changes')) {
+          return Promise.resolve(Response.json(NO_CHANGES))
+        }
+
         const method = (init?.method ?? 'GET').toUpperCase()
         calls.push(`${method} ${url}`)
 
@@ -1432,6 +1457,11 @@ describe('AppShell', () => {
     const fallback = fetch
     vi.stubGlobal('fetch', vi.fn((input: string | URL | Request, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+
+      if (url.includes('/git/changes')) {
+        return Promise.resolve(Response.json(NO_CHANGES))
+      }
+
       const method = (init?.method ?? 'GET').toUpperCase()
       calls.push(`${method} ${url}`)
       return fallback(input, init)
@@ -1523,6 +1553,11 @@ describe('AppShell', () => {
       'fetch',
       vi.fn((input: string | URL | Request, init?: RequestInit) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+
+        if (url.includes('/git/changes')) {
+          return Promise.resolve(Response.json(NO_CHANGES))
+        }
+
         const method = (init?.method ?? 'GET').toUpperCase()
 
         if (url.includes('/settings/concurrency')) {
@@ -1646,24 +1681,6 @@ describe('AppShell', () => {
           )
         }
 
-        if (url.includes('/git/changes')) {
-          return Promise.resolve(
-            Response.json({
-              mode: 'current',
-              baseRef: 'HEAD',
-              mergeBaseSha: null,
-              headSha: 'abc1234',
-              generation: 1,
-              totalFiles: 0,
-              totalAdditions: 0,
-              totalDeletions: 0,
-              contentBudgetBytes: 8 * 1024 * 1024,
-              contentUsedBytes: 0,
-              files: [],
-            }),
-          )
-        }
-
         if (url.includes('/git/status')) {
           return Promise.resolve(
             Response.json({
@@ -1727,6 +1744,11 @@ describe('AppShell', () => {
       'fetch',
       vi.fn((input: string | URL | Request, init?: RequestInit) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+
+        if (url.includes('/git/changes')) {
+          return Promise.resolve(Response.json(NO_CHANGES))
+        }
+
         const method = (init?.method ?? 'GET').toUpperCase()
 
         if (method === 'POST' && url.endsWith('/tickets/t1/terminals')) {
@@ -1851,6 +1873,11 @@ describe('AppShell', () => {
       'fetch',
       vi.fn((input: string | URL | Request, init?: RequestInit) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+
+        if (url.includes('/git/changes')) {
+          return Promise.resolve(Response.json(NO_CHANGES))
+        }
+
         const method = (init?.method ?? 'GET').toUpperCase()
 
         if (method === 'POST' && url.endsWith('/tickets/t1/workflow/drag')) {
