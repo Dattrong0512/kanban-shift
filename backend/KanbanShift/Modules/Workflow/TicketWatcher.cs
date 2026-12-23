@@ -12,7 +12,8 @@ using Microsoft.Extensions.Logging;
 
 namespace KanbanShift.Modules.Workflow;
 
-internal sealed record WatchRequest(string Mode, int Minutes, int DailyLimit);
+/// <param name="AutoWrite">With mode auto: also implement the plan that passes review. A request without it never allows writing (D23).</param>
+internal sealed record WatchRequest(string Mode, int Minutes, int DailyLimit, bool AutoWrite = false);
 
 internal sealed class WatchStatus
 {
@@ -20,40 +21,84 @@ internal sealed class WatchStatus
     public string Mode { get; init; } = "disabled";
     public int Minutes { get; init; } = 5;
     public int DailyLimit { get; init; } = 3;
+    public bool AutoWrite { get; init; }
+    public int RunsToday { get; init; }
     public long? NextCheck { get; init; }
     public long? LastCheck { get; init; }
     public string? Outcome { get; init; }
     public int? PendingVersion { get; init; }
     public long? ReadyAt { get; init; }
+
+    /// <summary>Why the waiting ticket version is not planned automatically right now; null when nothing is in the way.</summary>
+    public string? Paused { get; set; }
 }
 
 internal sealed class TicketWatcher(SqliteDatabase db, IIssueTracker tracker, ITickets tickets, IProjectsFacade projects, WorkflowEngine engine,
-    ISessions sessions, IWorkspaceLeases leases, TimeProvider clock, ILogger<TicketWatcher> logger) : BackgroundService, IEventHandler, ITicketRemovalHook
+    TimeProvider clock, ILogger<TicketWatcher> logger) : BackgroundService, IEventHandler, ITicketRemovalHook
 {
     private const string ReconnectRequiredOutcome = "Reconnect required";
 
+    private const string PlanningOutcome = "Planning the updated requirement";
+
+    private const long QuietPeriodMs = 15 * 60_000;
+
     private const string Select = """
-        SELECT ticket_id AS TicketId,mode,minutes,daily_limit AS DailyLimit,next_check AS NextCheck,
+        SELECT ticket_id AS TicketId,mode,minutes,daily_limit AS DailyLimit,auto_write AS AutoWrite,
+          CASE WHEN day=@now/86400000 THEN runs ELSE 0 END AS RunsToday,next_check AS NextCheck,
           last_check AS LastCheck,outcome,pending_version AS PendingVersion,ready_at AS ReadyAt FROM ticket_watch
         """;
 
     public async Task<WatchStatus> GetAsync(string ticketId, CancellationToken ct)
     {
-        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
-        return await c.QuerySingleOrDefaultAsync<WatchStatus>(new CommandDefinition(Select + " WHERE ticket_id=@ticketId",
-            new { ticketId }, cancellationToken: ct)).ConfigureAwait(false) ?? new WatchStatus { TicketId = ticketId };
+        var now = clock.GetUtcNow().ToUnixTimeMilliseconds();
+        WatchStatus? watch;
+        await using (var c = await db.OpenReadAsync(ct).ConfigureAwait(false))
+        {
+            watch = await c.QuerySingleOrDefaultAsync<WatchStatus>(new CommandDefinition(Select + " WHERE ticket_id=@ticketId",
+                new { ticketId, now }, cancellationToken: ct)).ConfigureAwait(false);
+        }
+
+        if (watch is null)
+        {
+            return new WatchStatus { TicketId = ticketId };
+        }
+
+        if ((watch.AutoWrite || watch.PendingVersion is not null)
+            && await engine.ReadRowAsync(ticketId, ct).ConfigureAwait(false) is { Substate: not "running" } row && WorkflowDecider.HasUpdate(row.State)
+            && await tickets.GetAsync(ticketId, ct).ConfigureAwait(false) is { } ticket)
+        {
+            watch.Paused = watch.ReadyAt > now && !watch.AutoWrite
+                ? "Planning starts after 15 minutes without another change."
+                : await engine.UpdateProblemAsync(row, ticket, watch, ct).ConfigureAwait(false);
+        }
+
+        return watch;
     }
 
     public Task SaveAsync(string ticketId, WatchRequest request, CancellationToken ct)
     {
         var now = clock.GetUtcNow().ToUnixTimeMilliseconds();
-        return db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(request.Mode == "disabled"
-            ? "DELETE FROM ticket_watch WHERE ticket_id=@ticketId"
-            : """
-              INSERT INTO ticket_watch(ticket_id,mode,minutes,daily_limit,next_check) VALUES(@ticketId,@Mode,@Minutes,@DailyLimit,@now)
-              ON CONFLICT(ticket_id) DO UPDATE SET mode=@Mode,minutes=@Minutes,daily_limit=@DailyLimit,next_check=@now,
-                pending_version=CASE WHEN @Mode='auto' THEN pending_version END
-              """, new { ticketId, request.Mode, request.Minutes, request.DailyLimit, now }, tx, cancellationToken: ct)), ct);
+        var autoWrite = request is { Mode: "auto", AutoWrite: true };
+        return db.WriteAsync(async (c, tx) =>
+        {
+            if (!autoWrite)
+            {
+                // Turning Auto change code off also takes back a permission that was not used yet: its plan then waits for approval.
+                await c.ExecuteAsync(new CommandDefinition("""
+                    UPDATE ticket_workflow SET implement_source=NULL,implement_ticket_version=NULL,implement_revision=NULL
+                    WHERE ticket_id=@ticketId AND implement_source=@source
+                    """, new { ticketId, source = ImplementPermission.AutoUpdate }, tx, cancellationToken: ct)).ConfigureAwait(false);
+            }
+
+            await c.ExecuteAsync(new CommandDefinition(request.Mode == "disabled"
+                ? "DELETE FROM ticket_watch WHERE ticket_id=@ticketId"
+                : """
+                  INSERT INTO ticket_watch(ticket_id,mode,minutes,daily_limit,auto_write,next_check)
+                  VALUES(@ticketId,@Mode,@Minutes,@DailyLimit,@autoWrite,@now)
+                  ON CONFLICT(ticket_id) DO UPDATE SET mode=@Mode,minutes=@Minutes,daily_limit=@DailyLimit,auto_write=@autoWrite,next_check=@now,
+                    pending_version=CASE WHEN @Mode='auto' AND @autoWrite=0 THEN pending_version END
+                  """, new { ticketId, request.Mode, request.Minutes, request.DailyLimit, autoWrite, now }, tx, cancellationToken: ct)).ConfigureAwait(false);
+        }, ct);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -163,10 +208,6 @@ internal sealed class TicketWatcher(SqliteDatabase db, IIssueTracker tracker, IT
                 }
 
                 var row = await engine.ReadRowAsync(ticketId, ct).ConfigureAwait(false);
-                var busy = row is { Substate: "running" } or { Reason: WorkflowReasons.ManualChanges }
-                    || (await sessions.ListForTicketAsync(ticketId, ct).ConfigureAwait(false)).Any(s =>
-                        s.Status is SessionStatus.Running or SessionStatus.Queued or SessionStatus.Starting or SessionStatus.AwaitingApproval or SessionStatus.Idle)
-                    || row?.Workspace_Path is { } path && await leases.HolderAsync(path, ct).ConfigureAwait(false) is not null;
                 if (mismatched.Contains(ticketId))
                 {
                     outcome = "site_mismatch";
@@ -175,39 +216,32 @@ internal sealed class TicketWatcher(SqliteDatabase db, IIssueTracker tracker, IT
                 {
                     outcome = failure;
                 }
-                else if (busy)
-                {
-                    outcome = "Waiting for the workspace";
-                }
                 else
                 {
-                    var refresh = changed.Contains(ticket.IssueKey) || watch.LastCheck is null || pending is not null && ready <= now;
+                    // D23: looking at Jira never waits for the workspace; only planning does.
+                    var planDue = pending is not null && ready <= now;
+                    var refresh = changed.Contains(ticket.IssueKey) || watch.LastCheck is null || planDue;
                     var result = refresh ? await tickets.RefreshAsync(ticketId, ct).ConfigureAwait(false) : null;
                     watermark = now;
                     if (result?.Outcome == ImportOutcome.Updated)
                     {
                         outcome = "Requirements changed";
-                        if (watch.Mode == "auto" && row is { Col: not "backlog" })
+
+                        // Auto change code starts once the workflow holds the new version (HandleAsync). Auto plan waits for a quiet period.
+                        if (watch is { Mode: "auto", AutoWrite: false } && row is { Col: not "backlog" })
                         {
                             pending = result.Version;
-                            ready = now + 900000;
+                            ready = now + QuietPeriodMs;
                         }
                     }
-                    else if (pending is { } version && ready <= now && watch.Mode == "auto")
+                    else if (row is not null && WorkflowDecider.HasUpdate(row.State) && (watch.AutoWrite || (planDue && pending == ticket.Version)))
                     {
-                        if (ticket.Version != version || row?.Reason != WorkflowReasons.TicketChanged)
-                        {
-                            pending = null;
-                        }
-                        else if (await engine.AutoPlanAsync(ticket, ct).ConfigureAwait(false))
-                        {
-                            outcome = "Planning the updated requirement";
-                            pending = null;
-                        }
-                        else
-                        {
-                            outcome = "Waiting for a clean workspace, confirmed Jira criteria or daily quota";
-                        }
+                        outcome = await engine.StartUpdateAsync(ticketId, watch, ct).ConfigureAwait(false) ?? PlanningOutcome;
+                        pending = outcome == PlanningOutcome ? null : pending;
+                    }
+                    else if (planDue)
+                    {
+                        pending = null;
                     }
                 }
             }
@@ -224,7 +258,8 @@ internal sealed class TicketWatcher(SqliteDatabase db, IIssueTracker tracker, IT
         }
     }
 
-    public bool CanHandle(string eventType) => eventType is IssueTrackingEvents.ConnectionChanged or TicketEvents.Removed;
+    public bool CanHandle(string eventType) =>
+        eventType is IssueTrackingEvents.ConnectionChanged or TicketEvents.Removed or WorkflowEvents.Changed or SessionEventTypes.Changed;
 
     public Task OnTicketRemovedAsync(string ticketId, CancellationToken ct = default) =>
         SaveAsync(ticketId, new WatchRequest("disabled", 5, 3), ct);
@@ -236,6 +271,17 @@ internal sealed class TicketWatcher(SqliteDatabase db, IIssueTracker tracker, IT
             if (envelope.TicketId is { } ticketId)
             {
                 await OnTicketRemovedAsync(ticketId, ct).ConfigureAwait(false);
+            }
+
+            return;
+        }
+
+        if (envelope.Type is WorkflowEvents.Changed or SessionEventTypes.Changed)
+        {
+            if (envelope.TicketId is { } ticketId && await WaitingAutoWriteAsync(ticketId, ct).ConfigureAwait(false) is { } watch)
+            {
+                // The Git and provider checks must not hold up the outbox.
+                engine.Track(Task.Run(() => StartInBackgroundAsync(watch), CancellationToken.None));
             }
 
             return;
@@ -257,42 +303,29 @@ internal sealed class TicketWatcher(SqliteDatabase db, IIssueTracker tracker, IT
             }, tx, cancellationToken: ct)), ct).ConfigureAwait(false);
     }
 
-    private static string FailureOutcome(JiraException ex) =>
-        ex.Code == "reauth_required" ? ReconnectRequiredOutcome : ex.Code;
-}
-
-internal sealed partial class WorkflowEngine
-{
-    internal async Task<bool> AutoPlanAsync(TicketDetailDto ticket, CancellationToken ct)
+    /// <summary>The settings of a ticket whose newer version may start now: Auto change code is on and no step runs.</summary>
+    private async Task<WatchStatus?> WaitingAutoWriteAsync(string ticketId, CancellationToken ct)
     {
-        var ac = ticket.AcceptanceCriteria.Where(a => a.State != "removed").Select(a => new AcItemDto(a.Key, a.Text)).ToList();
-        var row = await ReadRowAsync(ticket.Id, ct).ConfigureAwait(false);
-        if (ac.Count == 0 || row?.Col == "explain" || row?.Workspace_Path is not { } path || !(await TicketTreeAsync(row, path, ct).ConfigureAwait(false)).IsClean)
-        {
-            return false;
-        }
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        return await c.QuerySingleOrDefaultAsync<WatchStatus>(new CommandDefinition(Select + """
+             WHERE ticket_id=@ticketId AND mode='auto' AND auto_write=1 AND EXISTS(SELECT 1 FROM ticket_workflow
+                WHERE ticket_id=@ticketId AND pending_ticket_version IS NOT NULL AND substate<>'running')
+            """, new { ticketId, now = clock.GetUtcNow().ToUnixTimeMilliseconds() }, cancellationToken: ct)).ConfigureAwait(false);
+    }
 
-        var day = Now() / 86400000;
+    private async Task StartInBackgroundAsync(WatchStatus watch)
+    {
         try
         {
-            await ExecuteAsync(ticket.Id, new AutoPlanCommand(ticket.Version), "watch", "system", async (c, tx, current) =>
-            {
-                var count = await c.ExecuteAsync(new CommandDefinition("""
-                    UPDATE ticket_watch SET runs=CASE WHEN day=@day THEN runs+1 ELSE 1 END,day=@day
-                    WHERE ticket_id=@Id AND mode='auto' AND pending_version=@Version AND ready_at<=@now AND (day<>@day OR runs<daily_limit)
-                    """, new { ticket.Id, ticket.Version, day, now = Now() }, tx, cancellationToken: ct)).ConfigureAwait(false);
-                if (count != 1 || current.Revision != row.Revision)
-                {
-                    throw new WorkflowException("watch_deferred", "Waiting for the next eligible check.");
-                }
-
-                await UpsertAcAsync(c, tx, ticket.Id, ticket.Version, "jira", "confirmed", ac, ct).ConfigureAwait(false);
-            }, ct).ConfigureAwait(false);
-            return true;
+            await engine.StartUpdateAsync(watch.TicketId, watch, CancellationToken.None).ConfigureAwait(false);
         }
-        catch (WorkflowException ex) when (ex.Code == "watch_deferred")
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            return false;
+            // The next check tries again.
+            logger.LogWarning("Automatic update of {TicketId} did not start ({Kind}).", watch.TicketId, ex.GetType().Name);
         }
     }
+
+    private static string FailureOutcome(JiraException ex) =>
+        ex.Code == "reauth_required" ? ReconnectRequiredOutcome : ex.Code;
 }

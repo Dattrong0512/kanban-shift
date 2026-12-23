@@ -118,7 +118,11 @@ describe('PlanWorkspace', () => {
     render(pane())
     const form = await screen.findByRole('form', { name: 'Review questions' })
     fireEvent.change(within(form).getByLabelText('Answer to F1'), { target: { value: 'Per user' } })
-    fireEvent.click(within(form).getByRole('button', { name: 'Answer' }))
-    await waitFor(() => expect(posts[0]?.body).toEqual({ answers: [{ findingId: 'F1', answer: 'Per user' }] }))
+    fireEvent.click(within(form).getByRole('button', { name: 'Answer & implement' }))
+    await waitFor(() => expect(posts[0]?.body).toEqual({
+      answers: [{ findingId: 'F1', answer: 'Per user' }],
+      implement: true,
+      target: { ticketVersion: 1, revision: 1, planVersion: 2, reviewId: 'r1' },
+    }))
   })
 })

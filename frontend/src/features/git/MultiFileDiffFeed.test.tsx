@@ -1,3 +1,5 @@
+import { gitStage } from './gitApi'
+import { pathsOf } from './GitFileList'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createRef } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -115,7 +117,7 @@ afterEach(() => {
 
 describe('MultiFileDiffFeed', () => {
   it('renders a calm centered "No changes yet" empty state when 0 files changed', () => {
-    render(<MultiFileDiffFeed ticketId="t-empty" changes={makeChanges([])} />)
+    render(<MultiFileDiffFeed viewKey="t-empty" changes={makeChanges([])} />)
 
     const empty = screen.getByTestId('diff-feed-empty')
     expect(empty).toHaveClass('bg-surface')
@@ -140,7 +142,7 @@ describe('MultiFileDiffFeed', () => {
 
     const { rerender } = render(
       <MultiFileDiffFeed
-        ticketId="t1"
+        viewKey="t1"
         changes={changes}
         viewMode="split"
         onToggleStage={onToggleStage}
@@ -185,7 +187,7 @@ describe('MultiFileDiffFeed', () => {
     // Switching to Unified view works cleanly.
     rerender(
       <MultiFileDiffFeed
-        ticketId="t1"
+        viewKey="t1"
         changes={changes}
         viewMode="unified"
         onToggleStage={onToggleStage}
@@ -209,7 +211,7 @@ describe('MultiFileDiffFeed', () => {
       }),
     ])
 
-    render(<MultiFileDiffFeed ticketId="t-hunk" changes={changes} viewMode="unified" />)
+    render(<MultiFileDiffFeed viewKey="t-hunk" changes={changes} viewMode="unified" />)
 
     // Middle lines (lines 6..20 -> 15 hidden lines) are collapsed behind an Expand button.
     expect(screen.queryByText('line12')).not.toBeInTheDocument()
@@ -246,7 +248,7 @@ describe('MultiFileDiffFeed', () => {
     render(
       <MultiFileDiffFeed
         ref={ref}
-        ticketId="t-ctrl"
+        viewKey="t-ctrl"
         changes={changes}
         viewMode="unified"
         onLoadFullDiff={onLoadFullDiff}
@@ -289,7 +291,7 @@ describe('MultiFileDiffFeed', () => {
     )
     const ref = createRef<MultiFileDiffFeedHandle>()
 
-    render(<MultiFileDiffFeed ref={ref} ticketId="t-many" changes={makeChanges(files)} viewMode="unified" />)
+    render(<MultiFileDiffFeed ref={ref} viewKey="t-many" changes={makeChanges(files)} viewMode="unified" />)
 
     const drawn = () => [...document.querySelectorAll('[data-diff-file]')].map((el) => el.getAttribute('data-diff-file'))
     expect(drawn()[0]).toBe('src/file-01.ts')
@@ -308,9 +310,9 @@ describe('MultiFileDiffFeed', () => {
     stubLayout(100, 20 * 112 + 700)
     const changes = makeChanges(Array.from({ length: 20 }, (_, idx) => makeFile(`src/file-${String(idx + 1).padStart(2, '0')}.ts`)))
     const ref = createRef<MultiFileDiffFeedHandle>()
-    const { rerender } = render(<MultiFileDiffFeed ref={ref} ticketId="t-look" changes={changes} viewMode="unified" wrapText />)
+    const { rerender } = render(<MultiFileDiffFeed ref={ref} viewKey="t-look" changes={changes} viewMode="unified" wrapText />)
 
-    rerender(<MultiFileDiffFeed ref={ref} ticketId="t-look" changes={changes} viewMode="unified" wrapText={false} />)
+    rerender(<MultiFileDiffFeed ref={ref} viewKey="t-look" changes={changes} viewMode="unified" wrapText={false} />)
     act(() => {
       ref.current?.scrollToFile('src/file-04.ts')
     })
@@ -326,7 +328,7 @@ describe('MultiFileDiffFeed', () => {
 
     render(
       <MultiFileDiffFeed
-        ticketId="t-long"
+        viewKey="t-long"
         changes={makeChanges([
           makeFile('src/long.ts', { status: 'added', additions: lineCount, deletions: 0, oldContent: null, newContent: content }),
         ])}
@@ -356,7 +358,7 @@ describe('MultiFileDiffFeed', () => {
 
     render(
       <MultiFileDiffFeed
-        ticketId="t-gaps"
+        viewKey="t-gaps"
         changes={makeChanges([
           makeFile('src/gaps.ts', { oldContent: oldLines.join('\n') + '\n', newContent: newLines.join('\n') + '\n' }),
         ])}
@@ -382,7 +384,7 @@ describe('MultiFileDiffFeed', () => {
   it('says when only whitespace changed instead of claiming that nothing did', () => {
     render(
       <MultiFileDiffFeed
-        ticketId="t-space"
+        viewKey="t-space"
         changes={makeChanges([
           makeFile('src/a.py', { oldContent: 'if x:\n  run()\n', newContent: 'if x:\n    run()\n' }),
           makeFile('src/b.py', { status: 'renamed', oldPath: 'src/old.py', oldContent: 'if x:\n  run()\n', newContent: 'if x:\n    run()\n' }),
@@ -413,7 +415,7 @@ describe('MultiFileDiffFeed', () => {
     const content = Array.from({ length: 300 }, (_, i) => `const line${i + 1} = ${i + 1}`).join('\n') + '\n'
     const feed = (newContent: string) => (
       <MultiFileDiffFeed
-        ticketId="t-worker"
+        viewKey="t-worker"
         changes={makeChanges([makeFile('src/big.ts', { status: 'added', oldContent: null, newContent, additions: 300, deletions: 0 })])}
         viewMode="unified"
       />
@@ -490,7 +492,7 @@ describe('MultiFileDiffFeed', () => {
       }),
     ])
 
-    render(<MultiFileDiffFeed projectId="p1" ticketId="t-stage" changes={changes} viewMode="split" wrapText={false} />)
+    render(<MultiFileDiffFeed onToggleStage={async (file) => { await gitStage("p1", pathsOf(file)) }} viewKey="t-stage" changes={changes} viewMode="split" wrapText={false} />)
 
     // With wrapText=false, Split view switches to overflow-x-auto horizontal scrolling without overflow-hidden clipping.
     const splitEl = document.querySelector('[data-diff-mode="split"]')!

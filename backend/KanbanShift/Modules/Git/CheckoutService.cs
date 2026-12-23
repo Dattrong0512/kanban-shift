@@ -1,0 +1,278 @@
+using System.Security.Cryptography;
+using System.Text;
+using KanbanShift.Modules.Git.Contracts;
+using KanbanShift.Modules.Projects.Contracts;
+
+namespace KanbanShift.Modules.Git;
+
+internal sealed record CheckoutRequest(string? Message, string? Scope, bool Push, string? PreviewToken, bool AcknowledgeSecrets,
+    string? RemoteBranch, string? Token, bool AllowMergeCommit, bool DeleteMergedBranch, string[]? Paths);
+
+internal sealed class CheckoutService(GitService git, WorktreeService worktrees, GitDiffService diff, ICheckoutTickets tickets)
+{
+    private static string Digest(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+
+    public async Task<List<GitCheckout>> ListAsync(ProjectDto p, CancellationToken ct)
+    {
+        var trees = (await worktrees.ListAsync(p.RepoPath, ct).ConfigureAwait(false)).Where(t => !t.Bare).ToArray();
+        var branches = await git.GetBranchesAsync(p.RepoPath, p.DefaultBaseBranch, ct).ConfigureAwait(false);
+        var target = GitService.FindBase(branches);
+        var use = await tickets.DescribeAsync(p.Id, trees.Select(t => new CheckoutPlace(t.Path, t.Branch)).ToList(), ct).ConfigureAwait(false);
+        return trees.Select((t, i) => new GitCheckout(Digest($"{p.Id}:{t.Path}:{t.Branch}"), Path.GetFileName(t.Path), t.Path,
+            string.Equals(Path.TrimEndingDirectorySeparator(p.RepoPath), t.Path, StringComparison.OrdinalIgnoreCase), t.Branch, t.HeadSha,
+            target is not null && target.Name == t.Branch, use[i].TicketId, use[i].TicketKey, WorktreeService.LockedText(t), use[i].Busy,
+            !Directory.Exists(t.Path))).ToList();
+    }
+
+    private async Task<GitCheckout> FindAsync(ProjectDto p, string id, CancellationToken ct) =>
+        (await ListAsync(p, ct).ConfigureAwait(false)).FirstOrDefault(t => t.Id == id && !t.Missing)
+        ?? throw new GitOperationException("unknown_worktree", "This checkout changed or disappeared. Refresh the list.");
+
+    private async Task<CheckoutState> StateAsync(ProjectDto p, GitCheckout t, CancellationToken ct)
+    {
+        var status = await git.GetStatusAsync(t.Path, ct).ConfigureAwait(false);
+        var branches = await git.GetBranchesAsync(t.Path, p.DefaultBaseBranch, ct).ConfigureAwait(false);
+        var target = GitService.FindBase(branches);
+        var branch = GitService.FindLocal(branches, status.Branch);
+        var merged = await GitService.IsMergedAsync(t.Path, branches, status.Branch, [target], null, ct).ConfigureAwait(false) == true;
+        var remote = await git.DefaultRemoteAsync(t.Path, ct).ConfigureAwait(false);
+        var upstream = branch?.Upstream is { } name ? new CheckoutUpstream(name, branch.UpstreamGone) : null;
+        var unavailable = t.Busy ?? t.Locked;
+        var detached = unavailable ?? (status.Detached ? "Check out a branch first." : null);
+        var dirty = detached ?? (!status.IsClean ? "Commit local changes first." : null);
+        var noRemote = remote is null ? "No remote is configured." : null;
+        var tracking = dirty ?? (upstream is not { Gone: false } ? "Track an existing remote branch first." : null);
+        var noBase = dirty ?? (target is null || target.Name == t.Branch ? "Choose a feature branch first." : null);
+        static ActionState Action(string? why) => new(why is null, why);
+        var actions = new Dictionary<string, ActionState>
+        {
+            ["openMain"] = Action(t.HoldsBase ? "Already on the base branch." : null),
+            ["track"] = Action(detached ?? noRemote),
+            ["fetch"] = Action(unavailable ?? noRemote),
+            ["pull"] = Action(tracking),
+            ["sync"] = Action(tracking),
+            ["push"] = Action(detached ?? noRemote),
+            ["commit"] = Action(detached ?? (status.IsClean ? "No changes to commit." : null)),
+            ["merge"] = Action(noBase),
+            ["updateFromBase"] = Action(noBase),
+            ["removeWorktree"] = Action(unavailable ?? (t.Primary || t.HoldsBase ? "Keep the primary and base checkouts." :
+                !status.IsClean ? "Commit local changes first." : null)),
+        };
+        return new CheckoutState(t, status, upstream, remote is null ? null : $"{remote}/{status.Branch}", target?.Name, merged, actions);
+    }
+
+    public async Task<CheckoutState> MainAsync(ProjectDto p, CancellationToken ct)
+    {
+        var list = await ListAsync(p, ct).ConfigureAwait(false);
+        if (list.Find(t => t.HoldsBase && !t.Missing) is { } opened)
+        {
+            return await StateAsync(p, opened, ct).ConfigureAwait(false);
+        }
+
+        var primary = list.Find(t => t.Primary) ?? throw new GitOperationException("unknown_worktree", "No primary folder.");
+        var target = (await worktrees.FindBaseAsync(p.RepoPath, p.DefaultBaseBranch, ct).ConfigureAwait(false)).Base
+            ?? throw new GitOperationException("no_base", "Configure a base branch first.");
+        await using (await tickets.HoldAsync(p.Id, [new(primary.Path, CheckoutWork.ChangeFiles)], ct).ConfigureAwait(false))
+        {
+            if (!(await git.GetStatusAsync(primary.Path, ct).ConfigureAwait(false)).IsClean)
+            {
+                throw new GitOperationException("dirty", "Commit local changes in the main folder first.");
+            }
+
+            await git.SwitchAsync(primary.Path, target.Name, target.Local is null ? target.Remote?.Name : null, ct).ConfigureAwait(false);
+        }
+
+        return await StateAsync(p, (await ListAsync(p, ct).ConfigureAwait(false)).First(t => t.Primary), ct).ConfigureAwait(false);
+    }
+
+    private async Task<(SyncPreview Preview, string Sha)> SyncPreviewAsync(GitCheckout t, CancellationToken ct)
+    {
+        var (branch, sha) = await git.FetchUpstreamAsync(t.Path, t.Branch!, ct).ConfigureAwait(false);
+        var token = Digest($"{t.Id}:{branch.Sha}:{branch.Upstream}:{sha}");
+        return (new SyncPreview(branch.Upstream!, branch.Behind, branch.Ahead, branch.Behind > 0 && branch.Ahead > 0, token), sha);
+    }
+
+    private async Task<(QuickMergePreview Preview, CheckoutPlace Target, string? Sha)> PreviewAsync(ProjectDto p, GitCheckout t, CancellationToken ct)
+    {
+        var use = (await tickets.DescribeAsync(p.Id, [new(t.Path, t.Branch)], ct).ConfigureAwait(false))[0];
+        var target = await worktrees.RequireBaseCheckoutAsync(p.RepoPath, use.BaseBranch ?? p.DefaultBaseBranch, ct).ConfigureAwait(false);
+        var status = await git.GetStatusAsync(target.Path, ct).ConfigureAwait(false);
+        var preview = await git.PreviewMergeAsync(target.Path, t.Branch!, target.Branch, ct).ConfigureAwait(false);
+        var verified = use.VerifiedTree is not null && t.HeadSha is not null &&
+            use.VerifiedTree == await GitService.TreeOfAsync(t.Path, t.HeadSha, ct).ConfigureAwait(false);
+        var token = Digest($"{t.Id}:{t.HeadSha}:{target.Path}:{target.Branch}:{status.HeadSha}");
+        return (new QuickMergePreview(preview, verified && status.IsClean && preview.BehindCommits == 0, token), target, status.HeadSha);
+    }
+
+    public async Task<object> ReadAsync(ProjectDto p, string id, string? action, DiffMode mode, CancellationToken ct)
+    {
+        var t = await FindAsync(p, id, ct).ConfigureAwait(false);
+        return action switch
+        {
+            null or "" => await StateAsync(p, t, ct).ConfigureAwait(false),
+            "changes" => await diff.GetChangesAsync(t.Path, mode, p.DefaultBaseBranch, ct: ct).ConfigureAwait(false),
+            "push/preview" => await git.PreviewPublishAsync(t.Path, null, ct).ConfigureAwait(false),
+            "sync/preview" => (await SyncPreviewAsync(t, ct).ConfigureAwait(false)).Preview,
+            "merge/preview" => (await PreviewAsync(p, t, ct).ConfigureAwait(false)).Preview,
+            _ => throw new GitOperationException("invalid_action", "Unknown Git operation."),
+        };
+    }
+
+    private static void CheckToken(string? token, string current)
+    {
+        if (token != current)
+        {
+            throw new GitOperationException("preview_stale", "The branches moved. Refresh the preview and try again.");
+        }
+    }
+
+    public async Task<object> WriteAsync(ProjectDto p, string id, string action, CheckoutRequest body, CancellationToken ct)
+    {
+        var t = await FindAsync(p, id, ct).ConfigureAwait(false);
+        var state = await StateAsync(p, t, ct).ConfigureAwait(false);
+        var key = action switch
+        {
+            "remove" => "removeWorktree",
+            "update-from-base" => "updateFromBase",
+            _ => action,
+        };
+        if (state.Actions.TryGetValue(key, out var check) && !check.Enabled)
+        {
+            throw new GitOperationException("unavailable", check.Reason!);
+        }
+
+        var folders = new List<CheckoutHold> { new(t.Path, key switch
+        {
+            "removeWorktree" => CheckoutWork.Remove,
+            "merge" or "pull" or "sync" or "updateFromBase" => CheckoutWork.ChangeFiles,
+            _ => CheckoutWork.Commit,
+        }) };
+        if (key == "merge")
+        {
+            folders.Add(new((await PreviewAsync(p, t, ct).ConfigureAwait(false)).Target.Path, CheckoutWork.ChangeFiles));
+        }
+
+        string? sha = null;
+        string? pushError = null;
+        await using (await tickets.HoldAsync(p.Id, folders, ct).ConfigureAwait(false))
+        {
+            t = await FindAsync(p, id, ct).ConfigureAwait(false);
+            var path = t.Path;
+            if (folders[0].Work != CheckoutWork.Commit && !(await git.GetStatusAsync(path, ct).ConfigureAwait(false)).IsClean)
+            {
+                throw new GitOperationException("dirty", "Commit local changes first.");
+            }
+
+            switch (key)
+            {
+                case "fetch":
+                    await git.FetchAsync(path, ct: ct).ConfigureAwait(false);
+                    break;
+                case "track":
+                    await git.TrackAsync(path, t.Branch!, body.RemoteBranch ?? "", ct).ConfigureAwait(false);
+                    break;
+                case "stage":
+                    await git.StageAsync(path, body.Paths ?? [], ct).ConfigureAwait(false);
+                    break;
+                case "unstage":
+                    await git.UnstageAsync(path, body.Paths ?? [], ct).ConfigureAwait(false);
+                    break;
+                case "push":
+                    CheckToken(body.PreviewToken, (await git.PreviewPublishAsync(path, null, ct).ConfigureAwait(false)).PreviewToken);
+                    await git.PushAsync(path, null, body.AcknowledgeSecrets, body.PreviewToken, ct).ConfigureAwait(false);
+                    break;
+                case "commit":
+                    if (body.Push)
+                    {
+                        CheckToken(body.PreviewToken, (await git.PreviewPublishAsync(path, null, ct).ConfigureAwait(false)).PreviewToken);
+                    }
+
+                    sha = body.Scope switch
+                    {
+                        "all" => (await git.CommitAllAsync(path, body.Message ?? "", ct).ConfigureAwait(false)).Sha,
+                        "staged" => (await git.CommitStagedAsync(path, body.Message ?? "", ct).ConfigureAwait(false)).Sha,
+                        _ => throw new GitOperationException("invalid_scope", "Choose staged files or all changes."),
+                    };
+                    if (body.Push)
+                    {
+                        try
+                        {
+                            await git.PushAsync(path, null, false, null, ct).ConfigureAwait(false);
+                        }
+                        catch (GitOperationException ex)
+                        {
+                            pushError = ex.Message;
+                        }
+                    }
+
+                    break;
+                case "sync":
+                case "pull":
+                    var (preview, tip) = await SyncPreviewAsync(t, ct).ConfigureAwait(false);
+                    if (key == "sync")
+                    {
+                        CheckToken(body.Token, preview.Token);
+                    }
+
+                    if (preview.Diverged)
+                    {
+                        throw new GitOperationException("diverged", "Both sides have changes. Resolve the divergence first.");
+                    }
+
+                    if (preview.Incoming > 0)
+                    {
+                        await git.FastForwardAsync(path, tip, ct).ConfigureAwait(false);
+                    }
+                    else if (key == "sync" && preview.Outgoing > 0)
+                    {
+                        await git.PushAsync(path, null, false, null, ct).ConfigureAwait(false);
+                    }
+
+                    break;
+                case "updateFromBase":
+                    await git.SyncFromBaseAsync(path, state.Base, "merge", true, ct).ConfigureAwait(false);
+                    break;
+                case "merge":
+                    var (merge, target, targetSha) = await PreviewAsync(p, t, ct).ConfigureAwait(false);
+                    CheckToken(body.Token, merge.Token);
+                    if (target.Path != folders[1].Path || !(await git.GetStatusAsync(target.Path, ct).ConfigureAwait(false)).IsClean ||
+                        !merge.CanMerge || (!merge.FastForward && !body.AllowMergeCommit))
+                    {
+                        throw new GitOperationException("merge_blocked", "Review the source and target again.");
+                    }
+
+                    await git.MergeAsync(target.Path, t.Branch!, new GitService.MergeExpectation(target.Branch!, targetSha, t.HeadSha,
+                        !body.AllowMergeCommit), ct).ConfigureAwait(false);
+                    break;
+                case "removeWorktree":
+                    if (body.DeleteMergedBranch && !state.Merged)
+                    {
+                        throw new GitOperationException("unmerged", "Keep this branch until it is merged.");
+                    }
+
+                    var cleanup = await worktrees.CleanupAsync(p.RepoPath, path, t.Branch, body.DeleteMergedBranch, p.DefaultBaseBranch, ct).ConfigureAwait(false);
+                    if (cleanup.WorktreeRemoved && t.TicketId is not null)
+                    {
+                        await tickets.WorktreeRemovedAsync(t.TicketId, cleanup.BranchDeleted, ct).ConfigureAwait(false);
+                    }
+
+                    break;
+                default:
+                    throw new GitOperationException("invalid_action", "Unknown Git operation.");
+            }
+
+            if (key != "removeWorktree" && t.TicketId is not null)
+            {
+                await tickets.DeliveryChangedAsync(t.TicketId, key == "merge" ? true : null, ct).ConfigureAwait(false);
+            }
+        }
+
+        if (key == "removeWorktree")
+        {
+            return await ListAsync(p, ct).ConfigureAwait(false);
+        }
+
+        state = await StateAsync(p, await FindAsync(p, id, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+        return sha is null ? state : new CheckoutCommitResult(sha, state, pushError);
+    }
+}

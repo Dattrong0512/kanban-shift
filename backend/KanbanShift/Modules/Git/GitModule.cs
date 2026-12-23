@@ -13,6 +13,7 @@ public sealed class GitModule : IAppModule
         services.AddSingleton<GitFacade>();
         services.AddSingleton<WorkspaceGitCache>();
         services.AddSingleton<GitService>();
+        services.AddSingleton<CheckoutService>();
         services.AddSingleton<GitDiffService>();
         services.AddSingleton<FingerprintService>();
         services.AddSingleton<WorktreeService>();

@@ -59,7 +59,7 @@ internal sealed partial class ProviderService : IProviderQuotaReader
             }
 
             var rollout = await ScanLatestCodexRolloutQuotaAsync(ct).ConfigureAwait(false);
-            if (IsNewerQuota(rollout, best))
+            if (IsNewerQuota(rollout, best) && IsFromCurrentAccount(rollout, row))
             {
                 best = rollout;
             }
@@ -67,7 +67,7 @@ internal sealed partial class ProviderService : IProviderQuotaReader
         else if (kind == ProviderKind.ClaudeCode)
         {
             var logQuota = await ScanLatestClaudeLogQuotaAsync(ct).ConfigureAwait(false);
-            if (IsNewerQuota(logQuota, best))
+            if (IsNewerQuota(logQuota, best) && IsFromCurrentAccount(logQuota, row))
             {
                 best = logQuota;
             }
@@ -98,9 +98,7 @@ internal sealed partial class ProviderService : IProviderQuotaReader
 
             await using var rpc = await CodexRpc.StartAsync(launcher, exe, home, cwd, null, null, timeoutCts.Token).ConfigureAwait(false);
             await rpc.InitializeAsync(timeoutCts.Token).ConfigureAwait(false);
-            var response = await rpc.RequestAsync("account/rateLimits/read", new JsonObject(), QuotaProbeTimeout, timeoutCts.Token).ConfigureAwait(false);
-            var payload = response?["rateLimits"] ?? response?["rate_limits"] ?? response;
-            return ProviderSignals.FromCodex(payload, time.GetUtcNow().ToUnixTimeMilliseconds());
+            return await ReadCodexQuotaAsync(rpc, timeoutCts.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -114,12 +112,29 @@ internal sealed partial class ProviderService : IProviderQuotaReader
         }
     }
 
+    /// <summary>The usage of the account that is signed in right now, or null when Codex does not report it.</summary>
+    private async Task<ProviderQuotaDto?> ReadCodexQuotaAsync(CodexRpc rpc, CancellationToken ct)
+    {
+        try
+        {
+            var response = await rpc.RequestAsync("account/rateLimits/read", new JsonObject(), QuotaProbeTimeout, ct).ConfigureAwait(false);
+            var payload = response?["rateLimits"] ?? response?["rate_limits"] ?? response;
+            return ProviderSignals.FromCodex(payload, time.GetUtcNow().ToUnixTimeMilliseconds());
+        }
+        catch (Exception ex) when (ex is CodexRpcException or TimeoutException)
+        {
+            log.LogDebug("Codex did not report its rate limits: {Type}", ex.GetType().Name);
+            return null;
+        }
+    }
+
+    /// <summary>Session logs do not name the account, so entries from before the last account change do not count.</summary>
+    private static bool IsFromCurrentAccount(ProviderQuotaDto? quota, ProviderRow? row) =>
+        quota is not null && (row?.Quota_Since is not { } since || quota.UpdatedAt >= since);
+
     private async Task<ProviderQuotaDto?> ScanLatestCodexRolloutQuotaAsync(CancellationToken ct)
     {
-        var codexHome = string.IsNullOrWhiteSpace(options.CodexHomeOverride)
-            ? ProviderCatalog.CodexHome(paths)
-            : options.CodexHomeOverride;
-        var sessionsDir = Path.Combine(codexHome, "sessions");
+        var sessionsDir = Path.Combine(ProviderCatalog.CodexHome(paths, options), "sessions");
         if (!Directory.Exists(sessionsDir))
         {
             return null;
@@ -381,10 +396,7 @@ internal sealed partial class ProviderService : IProviderQuotaReader
 
     private async Task SaveQuotaUpsertAsync(ProviderKind kind, ProviderQuotaDto quota, ProviderQuotaDto? previous, CancellationToken ct)
     {
-        var visible = previous is null
-            || previous.Limited != quota.Limited
-            || previous.UsingOverage != quota.UsingOverage
-            || !previous.Windows.Select(w => (w.Name, Math.Round(w.UsedPercent))).SequenceEqual(quota.Windows.Select(w => (w.Name, Math.Round(w.UsedPercent))));
+        var visible = !LooksSame(previous, quota);
 
         await db.WriteAsync(async (c, tx) =>
         {
@@ -414,6 +426,19 @@ internal sealed partial class ProviderService : IProviderQuotaReader
         {
             outbox.Notify();
         }
+    }
+
+    /// <summary>True when both show the same limit state and whole percentages.</summary>
+    private static bool LooksSame(ProviderQuotaDto? a, ProviderQuotaDto? b)
+    {
+        if (a is null || b is null)
+        {
+            return a is null && b is null;
+        }
+
+        return a.Limited == b.Limited
+            && a.UsingOverage == b.UsingOverage
+            && a.Windows.Select(w => (w.Name, Math.Round(w.UsedPercent))).SequenceEqual(b.Windows.Select(w => (w.Name, Math.Round(w.UsedPercent))));
     }
 
     private static ProviderQuotaDto? DeserializeQuota(string? json)

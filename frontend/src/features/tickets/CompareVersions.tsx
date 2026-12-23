@@ -12,8 +12,6 @@ interface Snapshot {
 interface Comparison {
   before: Snapshot
   after: Snapshot
-  patch: string | null
-  warning: string | null
 }
 
 function documentLines(snapshot: Snapshot) {
@@ -95,10 +93,6 @@ export function CompareVersions({ ticket }: { ticket: TicketDetail }) {
           <h4 className="text-meta font-semibold text-muted-foreground">Requirements, criteria and plan</h4>
           <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-card bg-muted p-2.5 font-mono text-code">
             {changes(result) || 'Unchanged'}
-          </pre>
-          <h4 className="text-meta font-semibold text-muted-foreground">Code and documentation</h4>
-          <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-card bg-muted p-2.5 font-mono text-code">
-            {result.warning || result.patch || 'Unchanged'}
           </pre>
         </div>
       )}

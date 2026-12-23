@@ -620,25 +620,21 @@ public sealed class ProviderTests
         Assert.True(opus.IsDefault);
         Assert.Equal(["low", "medium", "high", "max"], opus.Efforts);
 
-        // Fallback models when probe returns nothing carry explicit versioned IDs, names, and efforts.
-        var fallback = ProviderModelCatalog.ParseClaudeModels(null);
-        Assert.Contains(fallback, m => m.Id == "claude-opus-4-6" && m.DisplayName == "Claude Opus 4.6 (claude-opus-4-6)");
-        Assert.Contains(fallback, m => m.Id == "claude-sonnet-4-6" && m.DisplayName == "Claude Sonnet 4.6 (claude-sonnet-4-6)" && m.IsDefault);
-        Assert.Contains(fallback, m => m.Id == "claude-haiku-4-5" && m.DisplayName == "Claude Haiku 4.5 (claude-haiku-4-5)");
+        // Offline aliases follow the installed CLI. Do not guess a version or reasoning level.
+        Assert.Empty(ProviderModelCatalog.ParseClaudeModels(null));
+        var fallback = ProviderModelCatalog.ClaudeAliases();
+        Assert.Equal(["opus", "sonnet", "haiku"], fallback.Select(m => m.Id));
+        Assert.All(fallback, m => Assert.Empty(m.Efforts ?? []));
+        Assert.All(fallback, m => Assert.Contains("latest", m.DisplayName, StringComparison.Ordinal));
 
-        // Cached SQLite normalization heals stale pre-v0.4.2 rows with bare aliases and "Default (recommended)".
-        var healed = ProviderModelCatalog.NormalizeCachedClaudeModels(
-        [
-            new ModelDto("default", "Default (recommended)", true, ["low", "medium", "high"]),
-            new ModelDto("opus", "Opus", false, []),
-            new ModelDto("sonnet", "Sonnet", false, []),
+        var generations = ProviderModelCatalog.Finish([
+            new ModelDto("claude-sonnet-5-6", "Sonnet", true, ["medium"]),
+            new ModelDto("claude-opus-4-6", "Older Opus", false, ["low"]),
+            new ModelDto("claude-opus-5-6", "Opus", false, ["medium", "max"]),
         ]);
-        Assert.Equal(2, healed.Count);
-        Assert.DoesNotContain(healed, m => m.Id == "default");
-        Assert.Equal("Claude Opus 4.6 (claude-opus-4-6)", healed[0].DisplayName);
-        Assert.Equal(["low", "medium", "high", "max"], healed[0].Efforts);
-        Assert.Equal("Claude Sonnet 4.6 (claude-sonnet-4-6)", healed[1].DisplayName);
-        Assert.Equal(["low", "medium", "high"], healed[1].Efforts);
+        Assert.Equal(["claude-sonnet-5-6", "claude-opus-5-6"], generations.Where(m => !m.Older).Select(m => m.Id));
+        Assert.Equal(["medium", "max"], generations[1].Efforts);
+        Assert.True(generations[2].Older);
 
         // Codex models carry full IDs in displayName and all reasoning effort levels.
         var rawCodex = (System.Text.Json.Nodes.JsonNode.Parse("""

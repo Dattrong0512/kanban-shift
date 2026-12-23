@@ -262,6 +262,10 @@ public static class SessionEventTypes
 /// <summary>Resolves a ticket's active workspace path (such as its dedicated worktree) for standalone ticket chat sessions.</summary>
 public interface ITicketWorkspaceLookup
 {
+    Task<string?> PlanContextAsync(string ticketId, CancellationToken ct);
+
+    Task<bool> IsPlanningAsync(string ticketId, CancellationToken ct);
+
     Task<string?> FindWorkspacePathAsync(string ticketId, CancellationToken ct = default);
 }
 

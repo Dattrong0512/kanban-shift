@@ -7,6 +7,8 @@ export type AuthState = 'unknown' | 'loggedOut' | 'loggedIn' | 'expired'
 export type ProfileAuthMode = 'subscription' | 'apiKey'
 
 export interface ProviderModel {
+  older?: boolean
+  resolvedId?: string | null
   id: string
   displayName: string
   isDefault: boolean

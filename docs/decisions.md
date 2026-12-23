@@ -94,7 +94,7 @@ Learnings and replies are saved directly as verified memory (no review queue sin
 
 ## D23. Ticket Watcher and Auto Update guardrails
 
-Ticket Watcher is opt-in per ticket, deterministic, debounced, and always stops for user approval after Plan Review. → [D23](decisions/D23-ticket-watcher-and-auto-update.md)
+Ticket Watcher defaults to off. Manual notifies, legacy Auto plans only, and Auto change code permits one reviewed implementation per eligible update. → [D23](decisions/D23-ticket-watcher-and-auto-update.md)
 
 ## D24. Two-channel context injection without workspace files
 

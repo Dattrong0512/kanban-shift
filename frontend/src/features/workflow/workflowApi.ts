@@ -73,15 +73,42 @@ export interface FindingFollowup {
 }
 
 /** Something only the user can decide: a reviewer question, or the agents disagreeing on a finding. */
-interface ReviewQuestion {
+export interface ReviewQuestion {
   id: string
   kind: 'question' | 'disagreement'
   text: string
+  /** Missing on reviews from servers before 0.10: free text. */
+  format?: 'text' | 'yesNo' | 'single' | 'multiple' | 'select'
+  options?: QuestionOption[]
+  /** The user may write their own answer instead of, or next to, the options. */
+  allowOther?: boolean
+  minChoices?: number
+  maxChoices?: number | null
+  rationale?: string | null
+}
+
+export interface QuestionOption {
+  id: string
+  label: string
+  detail?: string | null
+  recommended?: boolean
+  /** Cannot be combined with another option. */
+  exclusive?: boolean
 }
 
 export interface ReviewAnswer {
   findingId: string
+  /** The user's own text; may be empty when options were picked. */
   answer: string
+  optionIds?: string[]
+}
+
+/** What the user was looking at when answering. The server refuses a stale one. */
+export interface AnswerTarget {
+  ticketVersion: number
+  revision: number
+  planVersion: number
+  reviewId: string
 }
 
 interface AcItem {
@@ -194,6 +221,8 @@ export interface ExplainResult {
 }
 
 export interface Workflow {
+  pendingTicketVersion?: number | null
+  implementAfterReview?: string | null
   ticketId: string
   projectId: string
   column: Column
@@ -282,9 +311,15 @@ export const getWorkflow = (ticketId: string) => api<Workflow>(base(ticketId))
 
 export const startTicket = (ticketId: string, body: StartTicketBody) => api<Workflow>(`${base(ticketId)}/start`, { method: 'POST', body })
 
-/** D11: answer every open review question; the producing step runs again with the answers. */
-export const answerReview = (ticketId: string, answers: ReviewAnswer[]) =>
-  api<Workflow>(`${base(ticketId)}/answer`, { method: 'POST', body: { answers } })
+/**
+ * D11: answer every open review question; the producing step runs again with the answers.
+ * With implementTarget, the revised plan is implemented once its review passes, without a second approval.
+ */
+export const answerReview = (ticketId: string, answers: ReviewAnswer[], implementTarget?: AnswerTarget) =>
+  api<Workflow>(`${base(ticketId)}/answer`, {
+    method: 'POST',
+    body: implementTarget ? { answers, implement: true, target: implementTarget } : { answers },
+  })
 
 export const confirmAc = (ticketId: string, items: string[]) => api<Workflow>(`${base(ticketId)}/confirm-ac`, { method: 'POST', body: { items } })
 
@@ -315,7 +350,7 @@ export interface UpdateTicketModelsBody {
   reviewEffort: string | null
 }
 
-export const editPlan = (ticketId: string, markdown: string) => api<Workflow>(`${base(ticketId)}/plan`, { method: 'PUT', body: { markdown } })
+export const editPlan = (ticketId: string, markdown: string, baseVersion?: number) => api<Workflow>(`${base(ticketId)}/plan`, { method: 'PUT', body: { markdown, baseVersion } })
 
 export const updateTicketModels = (ticketId: string, body: UpdateTicketModelsBody) =>
   api<Workflow>(`${base(ticketId)}/models`, { method: 'PUT', body, keepalive: true })

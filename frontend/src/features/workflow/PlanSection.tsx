@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { CheckCircle2, FileDown, Pencil, XCircle } from 'lucide-react'
 import { Button } from '../../shared/ui/Button'
 import { Markdown } from '../../shared/ui/Markdown'
@@ -21,6 +21,27 @@ interface Props {
 /** D16: the plan (sanitized Markdown), editing it as a new version that is reviewed again, and manual export to the repo. */
 export function PlanSection({ ticketId, plan, canEdit, busy, confirmExport: controlledConfirm, onConfirmExportChange, title, onSave }: Props) {
   const [draft, setDraft] = useState<string | null>(null)
+  const editor = useRef<HTMLTextAreaElement>(null)
+  const cursor = useRef(0)
+  const editing = draft !== null
+  const beginEdit = (offset: number) => {
+    cursor.current = offset
+    setDraft(plan.markdown)
+  }
+  useLayoutEffect(() => {
+    const field = editor.current
+    if (editing && field) {
+      field.focus({ preventScroll: true })
+      field.setSelectionRange(cursor.current, cursor.current)
+      const scroller = field.closest<HTMLElement>('.overflow-y-auto')
+      if (scroller) {
+        const before = field.value.slice(0, cursor.current).split('\n').length
+        const total = field.value.split('\n').length
+        scroller.scrollTop += field.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+          + field.scrollHeight * (before - 1) / total - scroller.clientHeight / 3
+      }
+    }
+  }, [editing])
   const [localConfirm, setLocalConfirm] = useState(false)
   const [exported, setExported] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -66,7 +87,7 @@ export function PlanSection({ ticketId, plan, canEdit, busy, confirmExport: cont
             <Button
               variant="secondary"
               disabled={!canEdit || busy}
-              onClick={() => setDraft(plan.markdown)}
+              onClick={() => beginEdit(0)}
               title={canEdit ? 'Edit the plan; it is reviewed again' : 'Stop the running step to edit the plan'}
               className="h-8 px-3 text-ui"
             >
@@ -111,7 +132,7 @@ export function PlanSection({ ticketId, plan, canEdit, busy, confirmExport: cont
 
       {draft === null ? (
         <>
-          <Markdown text={plan.markdown} className="text-body" />
+          <Markdown text={plan.markdown} onEdit={canEdit && !busy ? beginEdit : undefined} className="text-body" />
           {plan.acMapping.length > 0 && (
             <ul className="flex flex-col gap-1.5 border-t border-border pt-2 text-meta">
               {plan.acMapping.map((m) => (
@@ -129,14 +150,31 @@ export function PlanSection({ ticketId, plan, canEdit, busy, confirmExport: cont
             Plan text
           </label>
           <textarea
+            ref={editor}
             id="plan-editor"
+            disabled={busy}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) {
+                return
+              }
+              if (event.key === 'Escape') {
+                event.stopPropagation()
+                setDraft(null)
+              }
+              if (event.ctrlKey && event.key === 's') {
+                event.preventDefault()
+                if (draft.trim() && draft.trim() !== plan.markdown.trim()) {
+                  void save()
+                }
+              }
+            }}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             rows={10}
-            className="w-full resize-y rounded-input border border-input bg-card px-2.5 py-2 font-mono text-code text-foreground"
+            className="min-h-72 w-full resize-y [field-sizing:content] rounded-input border border-input bg-card px-2.5 py-2 font-mono text-code text-foreground"
           />
           <p className="text-meta text-muted-foreground">Saving creates plan v{plan.version + 1} and runs Plan Review.</p>
-          <div className="flex gap-2">
+          <div className="sticky bottom-0 flex gap-2 bg-background py-2">
             <Button
               variant="primary"
               disabled={busy || !draft.trim() || draft.trim() === plan.markdown.trim()}

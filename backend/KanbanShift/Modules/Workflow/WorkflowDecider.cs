@@ -8,7 +8,21 @@ internal sealed record Budget(int PlanReview, int Testing, int CodeReview, int I
     public static readonly Budget Fresh = new(0, 0, 0, 0);
 }
 
+/// <summary>
+/// D11: the user's standing permission to implement the next plan that passes Plan Review, without a second approval. It covers one run of
+/// one ticket version and one revision. It lives only while Plan and Plan Review run; anything else that happens on the way clears it.
+/// </summary>
+internal sealed record ImplementPermission(string Source, int TicketVersion, int Revision)
+{
+    /// <summary>The user pressed "Answer &amp; implement" (<see cref="AnswerCommand"/>).</summary>
+    public const string Answer = "answer";
+
+    /// <summary>The user let the ticket watcher apply requirement updates to the code (<see cref="AutoPlanCommand"/>).</summary>
+    public const string AutoUpdate = "autoUpdate";
+}
+
 /// <param name="PendingTicketVersion">D23: a new ticket version that arrived while a step was running; applied at the next step boundary.</param>
+/// <param name="Implement">D11: set while a plan that may go straight to code is being written and reviewed.</param>
 internal sealed record WorkflowState(
     Column Column,
     Substate Substate,
@@ -17,7 +31,7 @@ internal sealed record WorkflowState(
     int Revision,
     Budget Used,
     int InvalidRetries,
-    int? PendingTicketVersion = null, int? AutoVersion = null)
+    int? PendingTicketVersion = null, int? AutoVersion = null, ImplementPermission? Implement = null)
 {
     public static readonly WorkflowState New = new(Column.Backlog, Substate.Idle, null, null, 1, Budget.Fresh, 0);
 
@@ -28,6 +42,10 @@ internal sealed record WorkflowState(
             Substate = substate,
             Reason = reason,
             Detail = detail,
+
+            // The one place that ends a permission: it lives only while its own plan is written or reviewed.
+            Implement = column is Column.Plan or Column.PlanReview && substate == Substate.Running && PendingTicketVersion is null
+                && Implement?.Revision == Revision ? Implement : null,
         };
 }
 
@@ -92,9 +110,15 @@ internal sealed record ManualChangesCommand : WorkflowCommand;
 /// <summary>D23/D27: the imported requirement changed (new ticket version).</summary>
 internal sealed record TicketChangedCommand(int Version) : WorkflowCommand;
 
-/// <summary>D23: the user reviewed the changed requirement and continues (re-plan).</summary>
+/// <summary>D23: the user applies the newest ticket version (Apply update).</summary>
 internal sealed record ContinueCommand : WorkflowCommand;
-internal sealed record AutoPlanCommand(int Version) : WorkflowCommand;
+
+/// <summary>
+/// D23: the ticket watcher plans again for a new ticket version. <paramref name="Implement"/> is the one way to grant
+/// <see cref="ImplementPermission.AutoUpdate"/>: set it only when the user opted in to automatic code changes for this ticket. The plan then
+/// follows the same path as "Answer &amp; implement": Plan, Plan Review, and Implement without a second approval when the review passes.
+/// </summary>
+internal sealed record AutoPlanCommand(int Version, bool Implement = false) : WorkflowCommand;
 internal sealed record ApproveImplementationCommand : WorkflowCommand;
 
 /// <summary>D7: after manual changes the workspace is back to the code that passed tests and review.</summary>
@@ -104,7 +128,8 @@ internal sealed record ManualRevertCommand : WorkflowCommand;
 internal sealed record PlanEditedCommand : WorkflowCommand;
 
 /// <summary>D11: the user answered the review's questions; the producing step runs again with the review feedback (no retry budget spent).</summary>
-internal sealed record AnswerCommand(string Note) : WorkflowCommand;
+/// <param name="ImplementFor">"Answer &amp; implement": the ticket version the user allowed code changes for; null for a plain answer.</param>
+internal sealed record AnswerCommand(string Note, int? ImplementFor = null) : WorkflowCommand;
 
 internal abstract record WorkflowEffect;
 
@@ -134,6 +159,18 @@ internal sealed record DecideContext(bool HasConfirmedAc, RetryLimits Limits, bo
 
     /// <summary>The user already approved the current plan version.</summary>
     public bool PlanApprovedByUser { get; init; }
+
+    /// <summary>The imported ticket version.</summary>
+    public int? TicketVersion { get; init; }
+
+    /// <summary>The ticket version the latest Explain or Plan run worked from.</summary>
+    public int? WorkVersion { get; init; }
+
+    /// <summary>D23: Auto change code is on for this ticket right now.</summary>
+    public bool AutoWrite { get; init; }
+
+    /// <summary>D23: why an automatic update may not write in the workspace right now.</summary>
+    public string? AutoWriteProblem { get; init; }
 }
 
 /// <summary>
@@ -145,14 +182,17 @@ internal static class WorkflowDecider
     private static readonly Column[] Order =
         [Column.Backlog, Column.Explain, Column.Plan, Column.PlanReview, Column.Implement, Column.Testing, Column.CodeReview, Column.Done];
 
+    /// <summary>What the user reads when the review, plan or ticket moved on while they were answering.</summary>
+    public const string StaleAnswer = "This question changed since you opened it. Read the latest plan and review, then answer again.";
+
     public static int Index(Column c) => Array.IndexOf(Order, c);
 
     public static Decision Decide(WorkflowState s, WorkflowCommand command, DecideContext ctx) => command switch
     {
-        AutoPlanCommand when s is { Column: Column.Explain, Substate: Substate.AwaitingUser, Reason: WorkflowReasons.TicketChanged } =>
-            Decision.Reject(s, "explain_required", "A successful Explain for the current ticket version is required before planning."),
-        AutoPlanCommand auto when s is { Column: not Column.Explain, Substate: Substate.AwaitingUser, Reason: WorkflowReasons.TicketChanged } && ctx.HasScope =>
-            Run(s with { AutoVersion = auto.Version }, Column.Plan, "Re-plan the updated requirement. Do not implement without explicit approval."),
+        RunStepCommand { HandBack: true } when HasUpdate(s) => Decision.Ignore(s),
+        _ when HasUpdate(s) && BuildsOnActiveWork(command) =>
+            Decision.Reject(s, "ticket_changed", "Jira has a newer version of this ticket. Apply the update first."),
+        AutoPlanCommand auto => AutoPlan(s, auto, ctx),
         ApproveImplementationCommand when s is
         {
             Column: Column.PlanReview, Substate: Substate.AwaitingUser,
@@ -170,11 +210,11 @@ internal static class WorkflowDecider
         DragCommand d => Drag(s, d.Target, d.Note, ctx),
         RunTestsCommand => RunTests(s),
         ManualChangesCommand => ManualChanges(s),
-        TicketChangedCommand t => TicketChanged(s, t.Version),
+        TicketChangedCommand t => TicketChanged(s, t.Version, ctx),
         ContinueCommand => Continue(s, ctx),
         ManualRevertCommand => ManualRevert(s, ctx),
         PlanEditedCommand => PlanEdited(s, ctx),
-        AnswerCommand a => Answer(s, a.Note, ctx),
+        AnswerCommand a => Answer(s, a, ctx),
         _ => Decision.Reject(s, "unknown_command", "Unknown workflow command."),
     };
 
@@ -192,6 +232,12 @@ internal static class WorkflowDecider
         if (s.Substate == Substate.Running)
         {
             actions.Add("cancel");
+        }
+
+        if (HasUpdate(s))
+        {
+            actions.Add("continue");
+            return actions;
         }
 
         if (s.Substate == Substate.Idle && s.Column is not (Column.Done or Column.Testing)
@@ -213,11 +259,6 @@ internal static class WorkflowDecider
         if (s is { Column: Column.Explain, Substate: Substate.AwaitingUser, Reason: WorkflowReasons.ConfirmAc })
         {
             actions.Add("confirmAc");
-        }
-
-        if (s is { Substate: Substate.AwaitingUser, Reason: WorkflowReasons.TicketChanged })
-        {
-            actions.Add("continue");
         }
 
         if (s is { Column: Column.PlanReview or Column.CodeReview, Substate: Substate.AwaitingUser, Reason: WorkflowReasons.ReviewQuestion })
@@ -303,13 +344,18 @@ internal static class WorkflowDecider
             return Decision.Ignore(s);
         }
 
-        // D23: a requirement change that arrived during the step is applied now, instead of starting the next step.
-        if (s.PendingTicketVersion is { } pending)
+        var o = c.Outcome;
+
+        // D23: a newer ticket version stops outdated work at the step boundary, unless this work already started from that version.
+        if (s.PendingTicketVersion > (ctx.WorkVersion ?? 0))
         {
-            return TicketChanged(s with { Substate = Substate.Idle }, pending);
+            // An automatic update builds on tested code, so what the agent just wrote is still tested before the ticket stops.
+            return ctx.AutoWrite && s.Column == Column.Implement && o.Kind == OutcomeKind.Passed
+                ? Run(s with { InvalidRetries = 0 }, Column.Testing)
+                : Hold(s);
         }
 
-        var o = c.Outcome;
+        s = s with { PendingTicketVersion = null };
         switch (o.Kind)
         {
             case OutcomeKind.Failed:
@@ -337,17 +383,21 @@ internal static class WorkflowDecider
                 new Decision(next.To(Column.Explain, Substate.Idle), []),
             (Column.Explain, OutcomeKind.Passed or OutcomeKind.NeedsAcConfirmation) =>
                 new Decision(next.To(Column.Explain, Substate.AwaitingUser, WorkflowReasons.ConfirmAc, o.Detail), []),
-            (Column.Plan, OutcomeKind.Passed) => Run(next, Column.PlanReview),
+            (Column.Plan, OutcomeKind.Passed) => Run(next, Column.PlanReview, next.Implement is null
+                ? null
+                : "Coding starts as soon as this review passes. If the plan does more than the acceptance criteria and the user's decisions ask for, "
+                  + "raise a question instead of approving it."),
             (Column.PlanReview, OutcomeKind.Passed) when !ctx.HasScope =>
                 new Decision(next.To(Column.PlanReview, Substate.Blocked, WorkflowReasons.ReviewInvalid,
                     "Confirmed acceptance criteria are required before implementing."), []),
             (Column.PlanReview, OutcomeKind.Passed) when !ctx.HasApprovedPlan =>
                 new Decision(next.To(Column.PlanReview, Substate.Blocked, WorkflowReasons.ReviewInvalid,
                     "An approved plan is required before implementing."), []),
+            (Column.PlanReview, OutcomeKind.Passed) when MayImplement(s, ctx) => Run(next with { AutoVersion = null }, Column.Implement),
             (Column.PlanReview, OutcomeKind.Passed) when s.AutoVersion is not null || ctx.RequirePlanApproval =>
                 new Decision(next.To(Column.PlanReview, Substate.AwaitingUser, WorkflowReasons.ApproveImplementation,
                     s.AutoVersion is not null
-                        ? "Review the plan for this Jira version before allowing any code changes."
+                        ? ctx.AutoWriteProblem ?? "Review the plan for this Jira version before allowing any code changes."
                         : "Read the plan, then approve it or request changes. No code changes until you approve."), []),
             (Column.PlanReview, OutcomeKind.Passed) => Run(next, Column.Implement),
             (Column.PlanReview or Column.CodeReview, OutcomeKind.NeedsAnswer) =>
@@ -381,6 +431,11 @@ internal static class WorkflowDecider
     private static Decision Run(WorkflowState s, Column column, string? note = null) =>
         new(s.To(column, Substate.Running), [new StartStepEffect(column, note)]);
 
+    /// <summary>Consumes the permission: leaving Plan Review for Implement ends it, so it starts one Implement at most.</summary>
+    private static bool MayImplement(WorkflowState s, DecideContext ctx) =>
+        s.Implement is { } p && p.Revision == s.Revision && p.TicketVersion == ctx.TicketVersion
+        && (p.Source != ImplementPermission.AutoUpdate || (ctx.AutoWrite && ctx.AutoWriteProblem is null));
+
     /// <summary>A rejection loop (no revision bump, D27): spend budget, go back to the producing step or block when exhausted.</summary>
     private static Decision Loop(WorkflowState s, DecideContext ctx, Func<Budget, Budget> spend, Func<Budget, bool> exhausted, Column back, string? note)
     {
@@ -393,7 +448,7 @@ internal static class WorkflowDecider
             { Used = used }, []);
         }
 
-        return Run(s with { Used = used }, back, note);
+        return Run(s with { Used = used, Implement = null }, back, note);
     }
 
     private static Decision ConfirmAc(WorkflowState s)
@@ -463,13 +518,9 @@ internal static class WorkflowDecider
             return Decision.Reject(s, "not_running", "Nothing is running for this ticket.");
         }
 
-        if (s.PendingTicketVersion is { } pending)
-        {
-            var changed = TicketChanged(s with { Substate = Substate.Idle }, pending);
-            return changed with { Effects = [new StopStepEffect("cancelled"), .. changed.Effects] };
-        }
-
-        return new Decision(s.To(s.Column, Substate.Interrupted, WorkflowReasons.Cancelled), [new StopStepEffect("cancelled")]);
+        return HasUpdate(s)
+            ? Hold(s, "cancelled")
+            : new Decision(s.To(s.Column, Substate.Interrupted, WorkflowReasons.Cancelled), [new StopStepEffect("cancelled")]);
     }
 
     private static Decision Rework(WorkflowState s, ReworkCommand r, DecideContext ctx)
@@ -630,6 +681,12 @@ internal static class WorkflowDecider
             return Decision.Ignore(s);
         }
 
+        // The evidence is already stale, and the newer ticket version stays the one thing to decide.
+        if (HasUpdate(s))
+        {
+            return s.Substate == Substate.Running ? Hold(s, "superseded") : Decision.Ignore(s);
+        }
+
         var effects = new List<WorkflowEffect>();
         if (s.Substate == Substate.Running)
         {
@@ -641,52 +698,91 @@ internal static class WorkflowDecider
             "Files changed outside an agent step. Run the tests when you are done, or ask the agent to change code."), effects);
     }
 
-    private static Decision TicketChanged(WorkflowState s, int version)
+    /// <summary>
+    /// D23/D27: a newer ticket version waits next to the active work. The column, the files and a running step stay; old test and review
+    /// results stop counting at once.
+    /// </summary>
+    private static Decision TicketChanged(WorkflowState s, int version, DecideContext ctx)
     {
-        if (s.Column == Column.Backlog)
+        if (s.Column == Column.Backlog || version <= Math.Max(s.PendingTicketVersion ?? 0, ctx.WorkVersion ?? 0))
         {
             return Decision.Ignore(s);
         }
 
-        // Never cut into a running step (D23 guardrail): remember the change and apply it when the step ends.
-        if (s.Substate == Substate.Running)
-        {
-            return s.PendingTicketVersion == version ? Decision.Ignore(s) : new Decision(s with { PendingTicketVersion = version }, []);
-        }
+        var next = s with { PendingTicketVersion = version, Implement = null };
 
-        var effects = new List<WorkflowEffect>();
-        if (Index(s.Column) >= Index(Column.Testing))
-        {
-            effects.Add(new InvalidateResultsEffect());
-        }
-
-        // D27: a new ticket version is a new revision. The watcher must recheck eligibility before starting a plan.
-        var next = NewRevision(s) with { PendingTicketVersion = null, AutoVersion = null };
-        if (s.Column == Column.Explain)
-        {
-            return new Decision(next.To(Column.Explain, Substate.AwaitingUser, WorkflowReasons.TicketChanged,
-                $"The Jira requirement changed (version {version}). Review the updated ticket, then continue to run Explain again."), effects);
-        }
-
-        return new Decision(next.To(Column.Plan, Substate.AwaitingUser, WorkflowReasons.TicketChanged,
-            $"The Jira requirement changed (version {version}). Review the ticket and acceptance criteria, then continue to plan again."), effects);
+        // Never cut into a running step (D23 guardrail).
+        return s.Substate == Substate.Running
+            ? new Decision(next.To(s.Column, Substate.Running, s.Reason, s.Detail), StaleEvidence(s))
+            : Hold(next);
     }
+
+    /// <summary>Stops outdated work where it is and waits for the newer ticket version. Done means verified (D26), so a Done ticket goes back to Testing.</summary>
+    internal static Decision Hold(WorkflowState s, string? stopStep = null)
+    {
+        List<WorkflowEffect> effects = stopStep is null ? [] : [new StopStepEffect(stopStep)];
+        effects.AddRange(StaleEvidence(s));
+        return new Decision(s.To(s.Column == Column.Done ? Column.Testing : s.Column, Substate.AwaitingUser, WorkflowReasons.TicketChanged,
+            $"Jira has a newer version of this ticket (version {s.PendingTicketVersion}). Read the changes, then apply the update."), effects);
+    }
+
+    private static List<WorkflowEffect> StaleEvidence(WorkflowState s) =>
+        Index(s.Column) >= Index(Column.Testing) ? [new InvalidateResultsEffect()] : [];
+
+    /// <summary>A newer ticket version waits. Tickets held before 0.10 have only the reason, and their revision already counts the change.</summary>
+    internal static bool HasUpdate(WorkflowState s) =>
+        s.PendingTicketVersion is not null || s is { Substate: Substate.AwaitingUser, Reason: WorkflowReasons.TicketChanged };
+
+    /// <summary>Commands that would go on with work for an older ticket version. Explain and Backlog start over, so they stay possible.</summary>
+    private static bool BuildsOnActiveWork(WorkflowCommand command) =>
+        command is ApproveImplementationCommand or AnswerCommand or RetryCommand or RunStepCommand or ReworkCommand or RunTestsCommand
+            or PlanEditedCommand or ConfirmAcCommand or DragCommand { Target: not (Column.Backlog or Column.Explain) };
+
+    /// <summary>D27: applying the newest ticket version is one new revision, however many versions arrived.</summary>
+    private static WorkflowState TakeUpdate(WorkflowState s) =>
+        (s.PendingTicketVersion is null ? s : NewRevision(s)) with { AutoVersion = null };
 
     private static Decision Continue(WorkflowState s, DecideContext ctx)
     {
-        if (s is not { Substate: Substate.AwaitingUser, Reason: WorkflowReasons.TicketChanged })
+        if (!HasUpdate(s))
         {
             return Decision.Reject(s, "not_awaiting_change", "This ticket is not waiting for a requirement change review.");
         }
 
-        if (s.Column == Column.Explain)
+        var next = TakeUpdate(s);
+        var started = s.Column == Column.Explain
+            ? Run(next, Column.Explain, "The requirement changed. Explain the updated ticket version.")
+            : ctx.HasScope
+                ? Run(next, Column.Plan, ReplanNote)
+                : Run(next, Column.Explain);
+        return s.Substate == Substate.Running ? started with { Effects = [new StopStepEffect("superseded"), .. started.Effects] } : started;
+    }
+
+    private const string ReplanNote = "The requirement changed since the last plan. Plan again for the current ticket version.";
+
+    private static Decision AutoPlan(WorkflowState s, AutoPlanCommand command, DecideContext ctx)
+    {
+        if (s.Column == Column.Backlog || s.Substate == Substate.Running || !HasUpdate(s))
         {
-            return Run(s, Column.Explain, "The requirement changed. Explain the updated ticket version.");
+            return Decision.Reject(s, "not_awaiting_change", "This ticket is not waiting for a requirement change.");
         }
 
-        return ctx.HasScope
-            ? Run(s, Column.Plan, "The requirement changed since the last plan. Plan again for the current ticket version.")
-            : Run(s, Column.Explain);
+        if (s.Column == Column.Explain)
+        {
+            return Decision.Reject(s, "explain_required", "A successful Explain for the current ticket version is required before planning.");
+        }
+
+        if (RequireConfirmedAcForPlan(s, ctx) is { } noAc)
+        {
+            return noAc;
+        }
+
+        var next = TakeUpdate(s);
+        return Run(next with
+        {
+            AutoVersion = command.Version,
+            Implement = command.Implement ? new ImplementPermission(ImplementPermission.AutoUpdate, command.Version, next.Revision) : null,
+        }, Column.Plan, command.Implement ? ReplanNote : ReplanNote + " Do not implement without explicit approval.");
     }
 
     private static Decision PlanEdited(WorkflowState s, DecideContext ctx)
@@ -716,7 +812,7 @@ internal static class WorkflowDecider
         return new Decision(s.To(Column.PlanReview, Substate.Running) with { InvalidRetries = 0 }, effects);
     }
 
-    private static Decision Answer(WorkflowState s, string note, DecideContext ctx)
+    private static Decision Answer(WorkflowState s, AnswerCommand answer, DecideContext ctx)
     {
         if (s is not { Column: Column.PlanReview or Column.CodeReview, Substate: Substate.AwaitingUser, Reason: WorkflowReasons.ReviewQuestion })
         {
@@ -724,6 +820,19 @@ internal static class WorkflowDecider
         }
 
         var target = s.Column == Column.PlanReview ? Column.Plan : Column.Implement;
+        if (answer.ImplementFor is { } version)
+        {
+            if (target != Column.Plan)
+            {
+                return Decision.Reject(s, "invalid_answer", "Only answers about the plan can allow the implementation to start.");
+            }
+
+            if (version != ctx.TicketVersion)
+            {
+                return Decision.Reject(s, "stale_answer", StaleAnswer);
+            }
+        }
+
         if (target == Column.Plan && RequireConfirmedAcForPlan(s, ctx) is { } noAc)
         {
             return noAc;
@@ -735,7 +844,11 @@ internal static class WorkflowDecider
         }
 
         // The user is in the loop here, so the answered round costs no retry budget; the next review re-checks everything.
-        return Run(s with { InvalidRetries = 0 }, target, note);
+        return Run(s with
+        {
+            InvalidRetries = 0,
+            Implement = answer.ImplementFor is { } allowed ? new ImplementPermission(ImplementPermission.Answer, allowed, s.Revision) : null,
+        }, target, answer.Note);
     }
 
     private static Decision ManualRevert(WorkflowState s, DecideContext ctx)
@@ -786,11 +899,13 @@ internal static class WorkflowDecider
         return null;
     }
 
-    /// <summary>D27: a human intent starts a new revision with a fresh retry budget.</summary>
+    /// <summary>D27: a human intent starts a new revision with a fresh retry budget. Its steps read the newest ticket version.</summary>
     private static WorkflowState NewRevision(WorkflowState s) => s with
     {
         Revision = s.Revision + 1,
         Used = Budget.Fresh,
         InvalidRetries = 0,
+        Implement = null,
+        PendingTicketVersion = null,
     };
 }

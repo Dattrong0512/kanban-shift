@@ -34,6 +34,8 @@ export interface SessionStatsTriggerProps {
   fallbackProvider?: ProviderKind | null
   contextPercent?: number | null
   compact?: boolean
+  compactNext?: boolean
+  onCompact?: () => void
   align?: 'left' | 'right'
   placement?: 'top' | 'bottom'
   defaultExpandedMore?: boolean
@@ -407,6 +409,8 @@ export function SessionStatsTrigger({
   fallbackProvider = null,
   contextPercent = null,
   compact = false,
+  compactNext = false,
+  onCompact,
   align = 'right',
   placement = 'top',
   defaultExpandedMore = false,
@@ -515,10 +519,6 @@ export function SessionStatsTrigger({
   }, [open])
 
   const resolvedContextPercent = useMemo(() => {
-    if (contextPercent !== null && Number.isFinite(contextPercent)) {
-      return Math.max(0, Math.min(100, contextPercent))
-    }
-
     if (
       effectiveStats.contextUsedTokens !== null &&
       effectiveStats.contextWindow !== null &&
@@ -527,16 +527,8 @@ export function SessionStatsTrigger({
       return Math.max(0, Math.min(100, (effectiveStats.contextUsedTokens / effectiveStats.contextWindow) * 100))
     }
 
-    if (
-      fallbackTokenUsage?.totalTokens &&
-      fallbackTokenUsage.contextWindow &&
-      fallbackTokenUsage.contextWindow > 0
-    ) {
-      return Math.max(0, Math.min(100, (fallbackTokenUsage.totalTokens / fallbackTokenUsage.contextWindow) * 100))
-    }
-
-    return null
-  }, [contextPercent, effectiveStats, fallbackTokenUsage])
+    return contextPercent !== null && Number.isFinite(contextPercent) ? Math.max(0, Math.min(100, contextPercent)) : null
+  }, [contextPercent, effectiveStats])
 
   const hasTokens = effectiveStats.totalTokens > 0
   const secondaryPct =
@@ -591,6 +583,7 @@ export function SessionStatsTrigger({
           <Activity aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
         )}
 
+        {compactNext && <span>Compact next</span>}
         {hasTokens ? (
           <span>
             {formatCompactTokens(effectiveStats.totalTokens)}
@@ -608,6 +601,37 @@ export function SessionStatsTrigger({
           data-testid="session-stats-popover"
           className={positionClass}
         >
+          <section aria-label="Context window" className="mb-3 flex flex-col gap-2 border-b border-border pb-3 text-ui">
+            <div className="flex justify-between font-medium">
+              <span>Context window</span>
+              <span>{resolvedContextPercent === null ? 'Unavailable' : Math.round(resolvedContextPercent) + '% used'}</span>
+            </div>
+            {resolvedContextPercent !== null && (
+              <progress aria-label="Context used" className="h-2 w-full accent-primary" value={resolvedContextPercent} max={100} />
+            )}
+            {effectiveStats.contextWindow && effectiveStats.contextUsedTokens !== null ? (
+              <span className="font-mono text-code">
+                {formatCompactTokens(effectiveStats.contextUsedTokens)} of {formatCompactTokens(effectiveStats.contextWindow)} ·{' '}
+                {formatCompactTokens(Math.max(0, effectiveStats.contextWindow - effectiveStats.contextUsedTokens))} free
+              </span>
+            ) : null}
+            {effectiveStats.contextBreakdown && (
+              <dl className="grid grid-cols-2 gap-1 text-meta">
+                <dt>New input</dt><dd className="text-right font-mono">{formatCompactTokens(effectiveStats.contextBreakdown.input)}</dd>
+                <dt>Cached input</dt><dd className="text-right font-mono">{formatCompactTokens(effectiveStats.contextBreakdown.cached)}</dd>
+                <dt>Output</dt><dd className="text-right font-mono">{formatCompactTokens(effectiveStats.contextBreakdown.output)}</dd>
+              </dl>
+            )}
+            <div className="text-meta text-muted-foreground">Session totals · Input {formatCompactTokens(effectiveStats.inputTokens)} · Output {formatCompactTokens(effectiveStats.outputTokens)} · Cached {formatCompactTokens(effectiveStats.cacheReadTokens)}</div>
+            {onCompact && (
+              <>
+                <button type="button" aria-pressed={compactNext} className="rounded-input border border-border px-2 py-1 text-primary hover:bg-muted" onClick={onCompact}>
+                  {compactNext ? 'Cancel compaction' : 'Compact on next message'}
+                </button>
+                <p className="text-meta text-muted-foreground">Start a fresh session with a short local summary. Chat history stays available.</p>
+              </>
+            )}
+          </section>
           <SessionStatsPopoverContent
             stats={effectiveStats}
             loading={loading}

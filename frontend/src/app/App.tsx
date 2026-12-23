@@ -1,4 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { api } from '../lib/api'
+import { useTabReturnRefresh } from '../lib/useTabReturnRefresh'
 import { AppShell } from './AppShell'
 import { SignInRequired } from './SignInRequired'
 import { bootstrapAuth, logout, type AuthState } from '../lib/auth'
@@ -45,6 +47,12 @@ export function App() {
       cancelled = true
     }
   }, [])
+
+  useTabReturnRefresh(() => {
+    void api<void>('/api/providers/recheck', { method: 'POST' }).catch(() => {
+      // Background checks retry on the next focus or sign-in change.
+    })
+  }, auth === 'authenticated')
 
   // Defer CLI probes until the onboarding screen mounts.
   useEffect(() => {

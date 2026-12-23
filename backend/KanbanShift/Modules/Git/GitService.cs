@@ -43,8 +43,8 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
             .ConfigureAwait(false);
 
         var lastFetch = await GetLastFetchTimeAsync(repo, ct).ConfigureAwait(false);
-        var hasRemote = await HasRemoteAsync(repo, generation, ct).ConfigureAwait(false);
-        var parsed = GitStatusParser.Parse(output, lastFetch, hasRemote);
+        var remotes = await GetRemotesAsync(repo, ct).ConfigureAwait(false);
+        var parsed = GitStatusParser.Parse(output, lastFetch, remotes.Count > 0);
         var files = parsed.Files
             .Select(f => GitRefs.IsNestedRepository(repo, f.Path) ? f with { IsNestedRepository = true } : f)
             .ToList();
@@ -115,7 +115,7 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
     private static async Task<BranchList> ComputeBranchesAsync(string repo, string? preferredBase, CancellationToken ct)
     {
         const string format = "%(refname)%00%(refname:short)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(HEAD)%00"
-            + "%(worktreepath)%00%(committerdate:unix)%00%(symref:short)%00%(subject)";
+            + "%(worktreepath)%00%(committerdate:unix)%00%(symref:short)%00%(objectname)%00%(subject)";
 
         var output = await GitRunner
             .RunCheckedAsync(repo, ["for-each-ref", "--format=" + format, "refs/heads", "refs/remotes"], "branches_failed", readOnly: true, ct: ct)
@@ -133,7 +133,7 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
         {
             var f = line.TrimEnd('\r').Split('\0');
 
-            if (f.Length < 9)
+            if (f.Length < 10)
             {
                 continue;
             }
@@ -161,7 +161,11 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
                     gone,
                     f[5].Length > 0 ? f[5].Replace('/', '\\') : null,
                     long.TryParse(f[6], out var at) ? at * 1000 : 0,
-                    f[8]));
+                    f[9])
+                {
+                    Ref = refName,
+                    Sha = f[8],
+                });
             }
             else if (refName == "refs/remotes/origin/HEAD" && f[7].Length > 0)
             {
@@ -178,7 +182,11 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
                 }
 
                 branchNames[refName] = shortName;
-                remote.Add(new RemoteBranchInfo(shortName, shortName[..slash], shortName[(slash + 1)..], false));
+                remote.Add(new RemoteBranchInfo(shortName, shortName[..slash], shortName[(slash + 1)..], false)
+                {
+                    Ref = refName,
+                    Sha = f[8],
+                });
             }
         }
 
@@ -200,16 +208,19 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
         defaultBase ??= await GitDiffService.DetectDefaultBaseAsync(repo, preferredBase, ct).ConfigureAwait(false);
 
         return new BranchList(current, local.OrderByDescending(b => b.IsCurrent).ThenByDescending(b => b.CommittedAt).ToList(), remoteWithFlags,
-            defaultBase);
+            defaultBase)
+        {
+            DefaultBaseRef = branchNames.FirstOrDefault(b => b.Value == defaultBase).Key,
+        };
     }
 
-    /// <summary>On-demand fetch of all remotes (never polled).</summary>
-    public async Task FetchAsync(string repo, CancellationToken ct = default)
+    /// <summary>On-demand fetch of one remote or all of them (never polled). Only remote refs change.</summary>
+    public async Task FetchAsync(string repo, string? remote = null, CancellationToken ct = default)
     {
         try
         {
             await GitRunner
-                .RunCheckedAsync(repo, ["fetch", "--all", "--prune", "--quiet"], "fetch_failed", GitRunner.NetworkTimeout, ct: ct)
+                .RunCheckedAsync(repo, ["fetch", "--prune", "--quiet", remote ?? "--all"], "fetch_failed", GitRunner.NetworkTimeout, ct: ct)
                 .ConfigureAwait(false);
         }
         finally
@@ -239,7 +250,7 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
 
             var localName = await GitRefs.ValidateBranchNameAsync(repo, branch, ct).ConfigureAwait(false);
 
-            if (branches.Local.Any(b => b.Name == localName))
+            if (FindLocal(branches, localName) is not null)
             {
                 throw new GitOperationException("branch_exists", $"A local branch '{localName}' already exists.");
             }
@@ -252,7 +263,7 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
         {
             var name = await GitRefs.ValidateBranchNameAsync(repo, branch, ct).ConfigureAwait(false);
             var branches = await GetBranchesAsync(repo, ct).ConfigureAwait(false);
-            var target = branches.Local.FirstOrDefault(b => b.Name == name)
+            var target = FindLocal(branches, name)
                 ?? throw new GitOperationException("unknown_ref", $"Branch '{name}' does not exist.");
 
             var root = Path.GetFullPath(repo).TrimEnd('\\');
@@ -418,15 +429,7 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
     /// </summary>
     public async Task<CommitResult> CommitAsync(string repo, string message, IReadOnlyList<string> paths, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(message))
-        {
-            throw new GitOperationException("message_required", "Write a commit message.");
-        }
-
-        if (message.Length > 10_000)
-        {
-            throw new GitOperationException("message_too_long", "The commit message is too long.");
-        }
+        RequireMessage(message);
 
         if (paths.Count == 0)
         {
@@ -543,6 +546,49 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
     /// <summary>Commits currently staged files. Repository hooks run (no --no-verify). Runs only on explicit user action (D26).</summary>
     public async Task<CommitResult> CommitStagedAsync(string repo, string message, CancellationToken ct = default)
     {
+        RequireMessage(message);
+
+        var status = await GetStatusAsync(repo, ct).ConfigureAwait(false);
+
+        if (!status.Files.Any(f => f.Kind == FileChangeKind.Staged))
+        {
+            throw new GitOperationException("nothing_staged", "Stage at least one file before committing.");
+        }
+
+        return await CommitIndexAsync(repo, message, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Stages every changed file except nested repositories, then commits. Repository hooks run (no --no-verify).</summary>
+    public async Task<CommitResult> CommitAllAsync(string repo, string message, CancellationToken ct = default)
+    {
+        RequireMessage(message);
+
+        var status = await GetStatusAsync(repo, ct).ConfigureAwait(false);
+
+        if (status.Files.All(f => f.IsNestedRepository))
+        {
+            throw new GitOperationException("nothing_to_commit", "There are no changes to commit.");
+        }
+
+        var nested = status.Files
+            .Where(f => f.IsNestedRepository)
+            .Select(f => ":(exclude,literal)" + f.Path.TrimEnd('/'))
+            .Distinct(StringComparer.Ordinal);
+
+        try
+        {
+            await GitRunner.RunCheckedAsync(repo, ["add", "--all", "--", ".", .. nested], "stage_failed", ct: ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _cache.Invalidate(repo);
+        }
+
+        return await CommitIndexAsync(repo, message, ct).ConfigureAwait(false);
+    }
+
+    private static void RequireMessage(string message)
+    {
         if (string.IsNullOrWhiteSpace(message))
         {
             throw new GitOperationException("message_required", "Write a commit message.");
@@ -552,14 +598,10 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
         {
             throw new GitOperationException("message_too_long", "The commit message is too long.");
         }
+    }
 
-        var status = await GetStatusAsync(repo, ct).ConfigureAwait(false);
-
-        if (!status.Files.Any(f => f.Kind == FileChangeKind.Staged))
-        {
-            throw new GitOperationException("nothing_staged", "Stage at least one file before committing.");
-        }
-
+    private async Task<CommitResult> CommitIndexAsync(string repo, string message, CancellationToken ct)
+    {
         try
         {
             var commit = await GitRunner
@@ -641,9 +683,9 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
 
     /// <summary>
     /// Read-only pre-merge check between <paramref name="sourceBranch"/> and the current branch of <paramref name="repo"/>.
-    /// Never modifies the index, refs, or working tree (D26).
+    /// Never modifies the index, refs, or working tree (D26). Refuses when the folder is not on <paramref name="expectedTarget"/>.
     /// </summary>
-    public async Task<MergePreview> PreviewMergeAsync(string repo, string sourceBranch, CancellationToken ct = default)
+    public async Task<MergePreview> PreviewMergeAsync(string repo, string sourceBranch, string? expectedTarget = null, CancellationToken ct = default)
     {
         var source = await GitRefs.ValidateBranchNameAsync(repo, sourceBranch, ct).ConfigureAwait(false);
         var status = await GetStatusAsync(repo, ct).ConfigureAwait(false);
@@ -653,6 +695,8 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
             throw new GitOperationException("detached", "Check out a target branch before previewing a merge.");
         }
 
+        RequireTarget(repo, status.Branch, expectedTarget);
+
         if (string.Equals(status.Branch, source, StringComparison.Ordinal))
         {
             throw new GitOperationException("same_branch", $"'{source}' is already the current branch.");
@@ -660,37 +704,24 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
 
         var branches = await GetBranchesAsync(repo, ct).ConfigureAwait(false);
 
-        if (!branches.Local.Any(b => string.Equals(b.Name, source, StringComparison.Ordinal)))
+        if (FindLocal(branches, source) is null)
         {
             throw new GitOperationException("unknown_ref", $"Local branch '{source}' does not exist.");
         }
 
         var targetRef = $"refs/heads/{status.Branch}";
         var sourceRef = $"refs/heads/{source}";
-
-        var aheadRes = await GitRunner
-            .RunAsync(repo, ["rev-list", "--count", $"{targetRef}..{sourceRef}"], readOnly: true, ct: ct)
+        var counts = await GitRunner
+            .RunAsync(repo, ["rev-list", "--left-right", "--count", $"{targetRef}...{sourceRef}"], readOnly: true, ct: ct)
             .ConfigureAwait(false);
+        var sides = counts.Stdout.Split((char[])['\t', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries);
 
-        if (!aheadRes.Ok || !int.TryParse(aheadRes.Stdout.Trim(), out var aheadCommits))
+        if (!counts.Ok || sides.Length < 2 || !int.TryParse(sides[0], out var behindCommits) || !int.TryParse(sides[1], out var aheadCommits))
         {
-            var detail = string.IsNullOrWhiteSpace(aheadRes.Stderr) ? aheadRes.Stdout.Trim() : aheadRes.Stderr.Trim();
+            var detail = string.IsNullOrWhiteSpace(counts.Stderr) ? counts.Stdout.Trim() : counts.Stderr.Trim();
             throw new GitOperationException(
                 "merge_preview_failed",
                 $"Could not compare '{source}' against '{status.Branch}'.",
-                string.IsNullOrWhiteSpace(detail) ? null : redactor.Redact(detail));
-        }
-
-        var behindRes = await GitRunner
-            .RunAsync(repo, ["rev-list", "--count", $"{sourceRef}..{targetRef}"], readOnly: true, ct: ct)
-            .ConfigureAwait(false);
-
-        if (!behindRes.Ok || !int.TryParse(behindRes.Stdout.Trim(), out var behindCommits))
-        {
-            var detail = string.IsNullOrWhiteSpace(behindRes.Stderr) ? behindRes.Stdout.Trim() : behindRes.Stderr.Trim();
-            throw new GitOperationException(
-                "merge_preview_failed",
-                $"Could not compare '{status.Branch}' against '{source}'.",
                 string.IsNullOrWhiteSpace(detail) ? null : redactor.Redact(detail));
         }
 
@@ -753,11 +784,14 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
             redactedDetail);
     }
 
+    /// <summary>What the caller checked before a merge; anything else is refused.</summary>
+    internal sealed record MergeExpectation(string Target, string? TargetSha = null, string? SourceSha = null, bool FastForwardOnly = false);
+
     /// <summary>
     /// Merges a local branch into the current branch of <paramref name="repo"/>. Refuses cleanly when the target working tree
     /// has tracked changes or when merge conflicts occur (automatically aborting conflicted merges so the tree stays clean, D26).
     /// </summary>
-    public async Task<MergeResult> MergeAsync(string repo, string sourceBranch, CancellationToken ct = default)
+    public async Task<MergeResult> MergeAsync(string repo, string sourceBranch, MergeExpectation? expected = null, CancellationToken ct = default)
     {
         var source = await GitRefs.ValidateBranchNameAsync(repo, sourceBranch, ct).ConfigureAwait(false);
         var status = await GetStatusAsync(repo, ct).ConfigureAwait(false);
@@ -766,6 +800,8 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
         {
             throw new GitOperationException("detached", "Check out a target branch before merging.");
         }
+
+        RequireTarget(repo, status.Branch, expected?.Target);
 
         if (status.HasTrackedChanges)
         {
@@ -779,16 +815,23 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
 
         var branches = await GetBranchesAsync(repo, ct).ConfigureAwait(false);
 
-        if (!branches.Local.Any(b => string.Equals(b.Name, source, StringComparison.Ordinal)))
+        var tip = FindLocal(branches, source)?.Sha
+            ?? throw new GitOperationException("unknown_ref", $"Local branch '{source}' does not exist.");
+
+        if ((expected?.SourceSha is { } sourceSha && sourceSha != tip) || (expected?.TargetSha is { } targetSha && targetSha != status.HeadSha))
         {
-            throw new GitOperationException("unknown_ref", $"Local branch '{source}' does not exist.");
+            throw new GitOperationException("preview_stale", "The branches moved since the preview. Refresh and try again.");
         }
+
+        // The commit, not the name: a tag may have the same name, and the branch may move in between.
+        var into = status.Branch is "main" or "master" ? "" : $" into {status.Branch}";
+        string[] args = expected?.FastForwardOnly == true
+            ? ["merge", "--ff-only", tip]
+            : ["merge", "--no-edit", "-m", $"Merge branch '{source}'{into}", tip];
 
         try
         {
-            var merge = await GitRunner
-                .RunAsync(repo, ["merge", "--no-edit", source], GitRunner.HookTimeout, ct: ct)
-                .ConfigureAwait(false);
+            var merge = await GitRunner.RunAsync(repo, args, GitRunner.HookTimeout, ct: ct).ConfigureAwait(false);
             var output = (merge.Stdout + "\n" + merge.Stderr).Trim();
 
             if (!merge.Ok)
@@ -844,7 +887,7 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
         }
 
         var branches = await GetBranchesAsync(repo, ct).ConfigureAwait(false);
-        var target = branches.Local.FirstOrDefault(b => string.Equals(b.Name, name, StringComparison.Ordinal))
+        var target = FindLocal(branches, name)
             ?? throw new GitOperationException("unknown_ref", $"Local branch '{name}' does not exist.");
 
         if (target.IsCurrent || target.WorktreePath is not null)
@@ -1497,12 +1540,10 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
         return (stagePaths, commitPaths);
     }
 
-    private static async Task<(string Remote, string? UpstreamRemote)> ResolveRemoteAsync(
+    private async Task<(string Remote, string? UpstreamRemote)> ResolveRemoteAsync(
         string repo, WorkingTreeStatus status, string? remoteOverride, CancellationToken ct)
     {
-        var remotes = (await GitRunner.RunCheckedAsync(repo, ["remote"], "no_remote", readOnly: true, ct: ct).ConfigureAwait(false))
-            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .ToList();
+        var remotes = await GetRemotesAsync(repo, ct).ConfigureAwait(false);
 
         if (remotes.Count == 0)
         {
@@ -1523,9 +1564,11 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
             return (upstreamRemote, upstreamRemote);
         }
 
-        var fallback = remotes.Contains("origin", StringComparer.Ordinal) ? "origin" : remotes[0];
-        return (fallback, null);
+        return (DefaultRemote(remotes)!, null);
     }
+
+    private static string? DefaultRemote(IReadOnlyList<string> remotes) =>
+        remotes.Contains("origin", StringComparer.Ordinal) ? "origin" : remotes.Count == 0 ? null : remotes[0];
 
     private static async Task<(string RemoteBranch, string RemoteRef)> ResolveUpstreamTargetAsync(
         string repo, string localBranch, string remote, CancellationToken ct)
@@ -1645,27 +1688,27 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
         return (warnings, false);
     }
 
-    private async Task<bool> HasRemoteAsync(string repo, long generation, CancellationToken ct)
+    /// <summary>Remote names, cached until the repository's config file changes.</summary>
+    private async Task<IReadOnlyList<string>> GetRemotesAsync(string repo, CancellationToken ct)
     {
-        if (_cache.TryGetHasRemote(repo, out var cached))
+        if (_cache.TryGetRemotes(repo, out var cached))
         {
             return cached;
         }
 
-        return await _cache.CoalesceAsync(repo, "meta:has-remote", async innerCt =>
+        var generation = _cache.GetGeneration(repo);
+        return await _cache.CoalesceAsync<IReadOnlyList<string>>(repo, "meta:remotes", async innerCt =>
         {
-            var remotes = await GitRunner.RunAsync(repo, ["remote"], readOnly: true, ct: innerCt).ConfigureAwait(false);
+            var output = await GitRunner.RunAsync(repo, ["remote"], readOnly: true, ct: innerCt).ConfigureAwait(false);
 
-            if (!remotes.Ok)
+            if (!output.Ok)
             {
-                return false;
+                return [];
             }
 
-            var hasRemote = remotes.Stdout
-                .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Length > 0;
-            _cache.SetHasRemote(repo, generation, hasRemote);
-            return hasRemote;
+            var remotes = output.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            _cache.SetRemotes(repo, generation, remotes);
+            return remotes;
         }, ct).ConfigureAwait(false);
     }
 

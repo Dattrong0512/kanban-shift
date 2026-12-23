@@ -190,6 +190,7 @@ export interface SessionStatsDto {
   cacheReadTokens: number
   cacheCreationTokens: number
   totalTokens: number
+  contextBreakdown?: { input: number; cached: number; output: number } | null
   contextUsedTokens: number | null
   contextWindow: number | null
   apiEquivalentUsd: number | null

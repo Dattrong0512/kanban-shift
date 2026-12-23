@@ -1,26 +1,17 @@
 import { memo } from 'react'
 import { Button } from '../shared/ui/Button'
-import { useWorkflowCard } from '../features/board/useWorkflowCards'
-import { ChangesPanel, TicketChanges } from '../features/git/ChangesPanel'
+import { ChangesPanel } from '../features/git/ChangesPanel'
 import { useGitStatusState } from '../features/git/useGitStatus'
 import type { Project } from '../lib/types'
 
 export interface ChangesWorkspaceProps {
   currentProject: Project | null
-  selectedTicketId: string | null
   onAddProject?: () => void
 }
 
-/** Lazy-loaded Git changes workspace shown when the Board toolbar's Changes tab is active. */
-export const ChangesWorkspace = memo(function ChangesWorkspace({
-  currentProject,
-  selectedTicketId,
-  onAddProject,
-}: ChangesWorkspaceProps) {
-  const projectId = currentProject?.id ?? null
-  const git = useGitStatusState(projectId)
-  const selectedWorkflow = useWorkflowCard(projectId, selectedTicketId)
-  const ticketBranch = selectedWorkflow?.column !== 'backlog' ? selectedWorkflow?.branch : null
+/** Lazy-loaded Git changes of the project folder, shown when the Board toolbar's Changes tab is active. */
+export const ChangesWorkspace = memo(function ChangesWorkspace({ currentProject, onAddProject }: ChangesWorkspaceProps) {
+  const git = useGitStatusState(currentProject?.id ?? null)
 
   if (!currentProject) {
     return (
@@ -33,18 +24,6 @@ export const ChangesWorkspace = memo(function ChangesWorkspace({
           </Button>
         )}
       </div>
-    )
-  }
-
-  if (selectedTicketId && ticketBranch) {
-    return (
-      <TicketChanges
-        key={selectedTicketId}
-        projectId={currentProject.id}
-        ticketId={selectedTicketId}
-        branch={ticketBranch}
-        running={selectedWorkflow?.substate === 'running'}
-      />
     )
   }
 

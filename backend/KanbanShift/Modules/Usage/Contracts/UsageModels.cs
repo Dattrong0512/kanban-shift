@@ -148,7 +148,8 @@ public sealed record UsageTurnSummaryDto(
     long TotalTokens,
     decimal? CostUsd,
     long? DurationMs,
-    long? TtftMs);
+    long? TtftMs,
+    string? TicketKey = null);
 
 /// <summary>Observed local offline quota snapshot for one provider/profile.</summary>
 public sealed record QuotaSnapshotDto(
@@ -200,7 +201,10 @@ public sealed record SessionStatsDto(
     double? SubagentCacheHitPercent,
     decimal? SubagentEstCostUsd,
     decimal? CombinedEstCostUsd,
-    string StreamMode);
+    string StreamMode,
+    ContextBreakdown? ContextBreakdown = null);
+
+public sealed record ContextBreakdown(long Input, long Cached, long Output);
 
 /// <summary>Terminal session metadata consumed by Usage to locate CLI JSONL logs and deduplicate resumed sessions.</summary>
 public sealed record UsageTerminalDescriptor(

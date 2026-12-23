@@ -610,8 +610,9 @@ public sealed class WorkflowTests
         // The running step is not cut short; when it ends the ticket waits for the user on a new revision.
         await Task.Delay(500);
         Assert.Equal("implement/running", State(await GetAsync(env)));
-        var w = await WaitAsync(env, "plan/awaitingUser");
-        Assert.Equal(("ticketChanged", 2), (w.GetProperty("reason").GetString(), w.GetProperty("revision").GetInt32()));
+        var w = await WaitAsync(env, "implement/awaitingUser");
+        Assert.Equal(2, w.GetProperty("pendingTicketVersion").GetInt32());
+        Assert.Equal(("ticketChanged", 1), (w.GetProperty("reason").GetString(), w.GetProperty("revision").GetInt32()));
         Assert.Contains("continue", w.GetProperty("allowedActions").EnumerateArray().Select(a => a.GetString()));
         Assert.Equal(["succeeded"], w.GetProperty("steps").EnumerateArray().Where(s => s.GetProperty("step").GetString() == "implement")
             .Select(s => s.GetProperty("status").GetString()));
@@ -678,10 +679,19 @@ public sealed class WorkflowTests
         Assert.Equal("unchanged", unchanged.GetProperty("code").GetString());
         await env.Ctx.JsonAsync(HttpMethod.Put, $"/api/tickets/{env.Tickets[0]}/workflow/plan", new { markdown = " " }, HttpStatusCode.BadRequest);
 
+        // An edit of another version never overwrites the current plan.
+        var stale = await env.Ctx.JsonAsync(HttpMethod.Put, $"/api/tickets/{env.Tickets[0]}/workflow/plan", new
+        {
+            markdown = "## Plan\nold draft",
+            baseVersion = 7,
+        }, HttpStatusCode.Conflict);
+        Assert.Equal("plan_changed", stale.GetProperty("code").GetString());
+
         Script(env.Claude, new { match = "Current step: PlanReview.", delayMs = 1_500, structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) }, implement);
         var edited = await env.Ctx.JsonAsync(HttpMethod.Put, $"/api/tickets/{env.Tickets[0]}/workflow/plan", new
         {
             markdown = "## Plan\n1. Add the sign-in form\n2. Show an error on a wrong password\n3. Lock after 5 tries",
+            baseVersion = 1,
         });
         Assert.Equal("planReview/running", State(edited));
         Assert.Equal((2, "user", "draft"), (edited.GetProperty("plan").GetProperty("version").GetInt32(),
@@ -1112,14 +1122,15 @@ public sealed class WorkflowTests
 
         var awaiting = await WaitAsync(env, "explain/awaitingUser");
         Assert.Equal("ticketChanged", awaiting.GetProperty("reason").GetString());
-        Assert.Equal(2, awaiting.GetProperty("revision").GetInt32());
+        Assert.Equal(1, awaiting.GetProperty("revision").GetInt32());
+        Assert.Equal(2, awaiting.GetProperty("pendingTicketVersion").GetInt32());
 
         // Calling changeCode before the new version's AC are confirmed and Explain passes is rejected.
         var changeCodeBlocked = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/changeCode", new
         {
             text = "Try skipping explain",
         }, HttpStatusCode.Conflict);
-        Assert.Equal("ac_required", changeCodeBlocked.GetProperty("code").GetString());
+        Assert.Equal("ticket_changed", changeCodeBlocked.GetProperty("code").GetString());
 
         // Continue runs a fresh Explain for ticket version 2 and stops at explain/idle for reading.
         Script(env.Claude,

@@ -24,7 +24,6 @@ internal sealed class RepoWatcher : BackgroundService, IEventHandler
     {
         "node_modules",
         ".vs",
-        "bin",
         "obj",
         "dist",
         ".artifacts",
@@ -478,9 +477,12 @@ internal sealed class RepoWatcher : BackgroundService, IEventHandler
             return false;
         }
 
-        foreach (var segment in segments)
+        // A tools/bin folder often contains tracked scripts. Skip only build configurations under bin.
+        for (var i = 0; i < segments.Length; i++)
         {
-            if (IgnoredDirectories.Contains(segment))
+            var segment = segments[i];
+            if (IgnoredDirectories.Contains(segment) || (segment.Equals("bin", StringComparison.OrdinalIgnoreCase) && i + 1 < segments.Length
+                && (segments[i + 1].Equals("Debug", StringComparison.OrdinalIgnoreCase) || segments[i + 1].Equals("Release", StringComparison.OrdinalIgnoreCase))))
             {
                 return true;
             }

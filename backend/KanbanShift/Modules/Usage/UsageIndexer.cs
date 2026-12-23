@@ -627,12 +627,8 @@ internal sealed class UsageIndexer(
 
             var estimatedCost = turn.InputTokens > 0 || turn.OutputTokens > 0
                 ? ModelPricing.EstimateCostUsd(
-                    report.Provider,
-                    model,
-                    turn.InputTokens,
-                    turn.OutputTokens,
-                    turn.CacheReadTokens,
-                    turn.CacheCreationTokens)
+                    model, new(turn.InputTokens, turn.OutputTokens, turn.CacheReadTokens, turn.CacheCreationTokens),
+                    DateTimeOffset.FromUnixTimeMilliseconds(turn.TimestampMs), turn.ContextUsedTokens ?? 0)
                 : null;
 
             var turnKey = !string.IsNullOrWhiteSpace(turn.TurnId)

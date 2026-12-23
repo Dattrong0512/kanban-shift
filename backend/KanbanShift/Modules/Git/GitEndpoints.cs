@@ -32,6 +32,20 @@ internal static class GitEndpoints
     {
         var g = api.MapGroup("/projects/{projectId}/git");
 
+        g.MapGet("/checkouts", (string projectId, IProjectsFacade projects, CheckoutService service, CancellationToken ct) =>
+            WithProjectAsync(projectId, projects, async p => Results.Ok(await service.ListAsync(p, ct).ConfigureAwait(false)), ct));
+
+        g.MapPost("/checkouts/main", (string projectId, IProjectsFacade projects, CheckoutService service, CancellationToken ct) =>
+            WithProjectAsync(projectId, projects, async p => Results.Ok(await service.MainAsync(p, ct).ConfigureAwait(false)), ct));
+
+        g.MapGet("/checkouts/{id}/{**operation}", (string projectId, string id, string? operation, string? mode, IProjectsFacade projects,
+            CheckoutService service, CancellationToken ct) =>
+            WithProjectAsync(projectId, projects, async p => Results.Ok(await service.ReadAsync(p, id, operation, ParseMode(mode), ct).ConfigureAwait(false)), ct));
+
+        g.MapPost("/checkouts/{id}/{operation}", (string projectId, string id, string operation, CheckoutRequest body, IProjectsFacade projects,
+            CheckoutService service, CancellationToken ct) =>
+            WithProjectAsync(projectId, projects, async p => Results.Ok(await service.WriteAsync(p, id, operation, body, ct).ConfigureAwait(false)), ct));
+
         g.MapGet("/status", (string projectId, IProjectsFacade projects, GitService git, CancellationToken ct) =>
             WithProjectAsync(projectId, projects, async p => Results.Ok(await git.GetStatusAsync(p.RepoPath, ct).ConfigureAwait(false)), ct));
 
@@ -41,7 +55,7 @@ internal static class GitEndpoints
         g.MapPost("/fetch", (string projectId, IProjectsFacade projects, GitService git, CancellationToken ct) =>
             WithProjectAsync(projectId, projects, async p =>
             {
-                await git.FetchAsync(p.RepoPath, ct).ConfigureAwait(false);
+                await git.FetchAsync(p.RepoPath, ct: ct).ConfigureAwait(false);
                 return Results.Ok(await git.GetStatusAsync(p.RepoPath, ct).ConfigureAwait(false));
             }, ct));
 
@@ -82,11 +96,11 @@ internal static class GitEndpoints
 
         g.MapGet("/merge/preview", (string projectId, string? source, IProjectsFacade projects, GitService git, CancellationToken ct) =>
             WithProjectAsync(projectId, projects, async p =>
-                Results.Ok(await git.PreviewMergeAsync(p.RepoPath, source ?? "", ct).ConfigureAwait(false)), ct));
+                Results.Ok(await git.PreviewMergeAsync(p.RepoPath, source ?? "", ct: ct).ConfigureAwait(false)), ct));
 
         g.MapPost("/merge", (string projectId, MergeRequest body, IProjectsFacade projects, GitService git, CancellationToken ct) =>
             WithProjectAsync(projectId, projects, async p =>
-                Results.Ok(await git.MergeAsync(p.RepoPath, body.SourceBranch ?? "", ct).ConfigureAwait(false)), ct));
+                Results.Ok(await git.MergeAsync(p.RepoPath, body.SourceBranch ?? "", ct: ct).ConfigureAwait(false)), ct));
 
         g.MapPost("/sync", async (string projectId, HttpRequest request, IProjectsFacade projects, GitService git, CancellationToken ct) =>
         {
@@ -170,6 +184,10 @@ internal static class GitEndpoints
         try
         {
             return await action(project).ConfigureAwait(false);
+        }
+        catch (WorkspaceException ex)
+        {
+            return Results.Json(new { error = ex.Message, code = ex.Code }, statusCode: StatusFor(ex.Code));
         }
         catch (GitOperationException ex)
         {

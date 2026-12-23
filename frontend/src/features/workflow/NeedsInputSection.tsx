@@ -3,7 +3,7 @@ import { Button } from '../../shared/ui/Button'
 import { Card } from '../../shared/ui/Card'
 import { Disclosure } from '../../shared/ui/Disclosure'
 import type { ApprovalChoice, PendingApproval } from '../agents/sessionApi'
-import type { ReviewAnswer, StartTicketBody, Workflow } from './workflowApi'
+import type { AnswerTarget, ReviewAnswer, StartTicketBody, Workflow } from './workflowApi'
 import { ProviderSignIn } from '../providers/ProviderSignIn'
 import { AcEditor } from './AcEditor'
 import { ApprovalCard } from './ApprovalCard'
@@ -36,7 +36,7 @@ interface Props {
   onStart: (body: StartTicketBody) => Promise<boolean>
   onCancelStart: () => void
   onConfirmAc: (items: string[]) => Promise<boolean>
-  onAnswerReview: (answers: ReviewAnswer[]) => Promise<boolean>
+  onAnswerReview: (answers: ReviewAnswer[], target?: AnswerTarget) => Promise<boolean>
   onRework: (scope: boolean, text: string) => Promise<boolean>
   onResolveApproval?: (sessionId: string, requestId: string, choice: ApprovalChoice) => void | Promise<void>
   onOpenTerminal?: () => void

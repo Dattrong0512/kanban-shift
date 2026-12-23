@@ -96,6 +96,7 @@ const connectedJira: JiraConnection = {
 describe('v0.2.0 Web UI review findings regressions (B1-B10)', () => {
   beforeAll(async () => {
     await Promise.all([
+      import('../../app/TicketWorkspaceOverlay'),
       import('../jira/JiraView'),
       import('../tickets/TicketPanel'),
     ])
@@ -245,7 +246,9 @@ describe('v0.2.0 Web UI review findings regressions (B1-B10)', () => {
               comments: [],
               linkedIssues: [],
               confluencePages: [],
-              acceptanceCriteria: { items: [], source: 'heading' },
+              acceptanceCriteria: [],
+              links: [],
+              commentCount: 0,
             }),
           )
         }

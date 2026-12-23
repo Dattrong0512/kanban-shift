@@ -25,7 +25,6 @@ import {
   type RefObject,
 } from 'react'
 import { apiErrorMessage } from '../../lib/api'
-import { useRealtime, type Realtime } from '../../lib/realtime'
 import { Button } from '../../shared/ui/Button'
 import { CalmError } from '../../shared/ui/CalmError'
 import { InlineCodeText } from '../../shared/ui/InlineCodeText'
@@ -44,11 +43,11 @@ import {
   type RenderedUnifiedRow,
 } from './diffCompute'
 import {
+  canLoadPaths,
   collapseAllDiffPaths,
   expandAllDiffPaths,
   loadOmittedFileContent,
   loadTicketChanges,
-  refreshTicketChangesForPaths,
   setActiveFileInView,
   setDiffPathCollapsed,
   setTicketChangesSnapshot,
@@ -58,15 +57,9 @@ import {
   useWorkspaceChanges,
   type DiffDisplayMode,
 } from './diffStore'
-import { shouldAutoCollapse, sortDiffs } from './fileTreeModel'
+import { shouldAutoCollapse, sortDiffs } from './diffFiles'
 import { FileTypeIcon } from './fileTypeIcon'
-import {
-  gitStage,
-  gitUnstage,
-  type WorkspaceChangesDto,
-  type WorkspaceFileChangeDto,
-} from './gitApi'
-import { setGitStatusValue, useTicketGitChanged } from './useGitStatus'
+import type { WorkspaceChangesDto, WorkspaceFileChangeDto } from './gitApi'
 import { useScrollSync } from './useScrollSync'
 import { WORD_DIFF_ADD_CLASS, WORD_DIFF_DEL_CLASS, type StyledDiffSpan } from './wordDiff'
 
@@ -93,16 +86,15 @@ export interface MultiFileDiffFeedHandle {
 
 export interface MultiFileDiffFeedProps {
   ref?: Ref<MultiFileDiffFeedHandle>
-  projectId?: string
-  ticketId: string
+  /** The diff store to show, from `diffViewKey`. */
+  viewKey: string
   /** Optional controlled changes snapshot; when omitted, fetches and stays synced via diffStore. */
   changes?: WorkspaceChangesDto | null
-  baseRef?: string
   /** Optional layout override (`'split' | 'unified'`); defaults to persisted diffStore preference. */
   viewMode?: DiffDisplayMode
   wrapText?: boolean
   disabled?: boolean
-  realtime?: Realtime | null
+  emptyText?: string
   onToggleStage?: (file: WorkspaceFileChangeDto, nextStaged: boolean) => void | Promise<void>
   onLoadFullDiff?: (path: string) => void | Promise<void>
   onActiveFileChange?: (path: string | null) => void
@@ -115,28 +107,24 @@ export interface MultiFileDiffFeedProps {
  */
 export function MultiFileDiffFeed({
   ref,
-  projectId,
-  ticketId,
+  viewKey,
   changes: controlledChanges,
-  baseRef = '',
   viewMode: viewModeProp,
   wrapText: wrapTextProp,
   disabled = false,
-  realtime,
+  emptyText = 'No changes yet',
   onToggleStage,
   onLoadFullDiff,
   onActiveFileChange,
   className,
 }: MultiFileDiffFeedProps) {
-  const contextRealtime = useRealtime()
-  const activeRealtime = realtime !== undefined ? realtime : contextRealtime
   const prefs = useDiffViewPrefs()
   const effectiveViewMode = viewModeProp ?? prefs.mode
   const effectiveWrapText = wrapTextProp ?? prefs.wrapText
 
   const isControlled = controlledChanges !== undefined
-  const storeSlice = useWorkspaceChanges(ticketId)
-  const storeCollapsedPaths = useCollapsedDiffPaths(ticketId)
+  const storeSlice = useWorkspaceChanges(viewKey)
+  const storeCollapsedPaths = useCollapsedDiffPaths(viewKey)
 
   const effectiveChanges = isControlled ? controlledChanges : storeSlice.changes
   const effectiveFiles = useMemo(
@@ -162,9 +150,9 @@ export function MultiFileDiffFeed({
   // Sync controlled snapshots into diffStore so imperative controls & selectors remain consistent.
   useEffect(() => {
     if (isControlled && controlledChanges) {
-      setTicketChangesSnapshot(ticketId, controlledChanges, { immediate: true })
+      setTicketChangesSnapshot(viewKey, controlledChanges, { immediate: true })
     }
-  }, [isControlled, controlledChanges, ticketId])
+  }, [isControlled, controlledChanges, viewKey])
 
   // Load initial changes when uncontrolled.
   useEffect(() => {
@@ -172,27 +160,10 @@ export function MultiFileDiffFeed({
       return undefined
     }
 
-    void loadTicketChanges(ticketId, {
-      mode: 'current',
-      base: baseRef || undefined,
-    })
+    void loadTicketChanges(viewKey)
 
     return undefined
-  }, [isControlled, ticketId, baseRef])
-
-  // Ticket-scoped GitChanged incremental refresh when uncontrolled.
-  const handleGitChanged = useCallback(
-    (paths: readonly string[] | null) => {
-      if (isControlled) {
-        return
-      }
-
-      void refreshTicketChangesForPaths(ticketId, paths)
-    },
-    [isControlled, ticketId],
-  )
-
-  useTicketGitChanged(isControlled ? null : activeRealtime, projectId ?? null, ticketId, handleGitChanged)
+  }, [isControlled, viewKey])
 
   const orderedPaths = useMemo(() => effectiveFiles.map((file) => file.path), [effectiveFiles])
 
@@ -200,10 +171,10 @@ export function MultiFileDiffFeed({
 
   const handleActiveFileFromScroll = useCallback(
     (path: string | null) => {
-      setActiveFileInView(ticketId, path)
+      setActiveFileInView(viewKey, path)
       onActiveFileChange?.(path)
     },
-    [ticketId, onActiveFileChange],
+    [viewKey, onActiveFileChange],
   )
 
   const scrollSync = useScrollSync({
@@ -290,31 +261,42 @@ export function MultiFileDiffFeed({
     virtualizer.shouldAdjustScrollPositionOnItemSizeChange = () => false
   }, [virtualizer])
 
+  /** A file that was picked before its diff arrived. */
+  const waitingPathRef = useRef<string | null>(null)
+
   const scrollToFile = useCallback(
     (path: string) => {
       const index = effectiveFiles.findIndex((file) => file.path === path)
 
       if (index < 0) {
+        waitingPathRef.current = path
         return
       }
 
-      setDiffPathCollapsed(ticketId, path, false)
+      waitingPathRef.current = null
+      setDiffPathCollapsed(viewKey, path, false)
       scrollSync.beginProgrammaticScroll(path)
-      setActiveFileInView(ticketId, path, { immediate: true })
+      setActiveFileInView(viewKey, path, { immediate: true })
       onActiveFileChange?.(path)
 
       virtualizer.scrollToIndex(index, { align: 'start' })
     },
-    [effectiveFiles, ticketId, scrollSync, onActiveFileChange, virtualizer],
+    [effectiveFiles, viewKey, scrollSync, onActiveFileChange, virtualizer],
   )
 
+  useEffect(() => {
+    if (waitingPathRef.current) {
+      scrollToFile(waitingPathRef.current)
+    }
+  }, [scrollToFile])
+
   const expandAll = useCallback(() => {
-    expandAllDiffPaths(ticketId)
-  }, [ticketId])
+    expandAllDiffPaths(viewKey)
+  }, [viewKey])
 
   const collapseAll = useCallback(() => {
-    collapseAllDiffPaths(ticketId)
-  }, [ticketId])
+    collapseAllDiffPaths(viewKey)
+  }, [viewKey])
 
   useImperativeHandle(
     ref,
@@ -327,76 +309,26 @@ export function MultiFileDiffFeed({
   )
 
   const [stagingPaths, setStagingPaths] = useState<Set<string>>(() => new Set())
-  const [stageErrorState, setStageErrorState] = useState<{ ticketId: string; message: string | null }>({
-    ticketId,
+  const [stageErrorState, setStageErrorState] = useState<{ viewKey: string; message: string | null }>({
+    viewKey,
     message: null,
   })
-  const stageError = stageErrorState.ticketId === ticketId ? stageErrorState.message : null
+  const stageError = stageErrorState.viewKey === viewKey ? stageErrorState.message : null
 
   const handleStageToggle = useCallback(
     async (file: WorkspaceFileChangeDto, nextStaged: boolean) => {
-      if (disabled) {
+      if (disabled || !onToggleStage) {
         return
       }
 
-      const targetTicketId = ticketId
-      const stagePaths =
-        file.oldPath && file.oldPath !== file.path ? [file.oldPath, file.path] : [file.path]
-
-      setStageErrorState({ ticketId: targetTicketId, message: null })
-
-      if (onToggleStage) {
-        setStagingPaths((prev) => {
-          const next = new Set(prev)
-          next.add(file.path)
-          return next
-        })
-
-        try {
-          await onToggleStage(file, nextStaged)
-        } catch (error: unknown) {
-          const fallback = nextStaged ? `Could not stage ${file.path}.` : `Could not unstage ${file.path}.`
-          setStageErrorState({
-            ticketId: targetTicketId,
-            message: apiErrorMessage(error, fallback) || fallback,
-          })
-        } finally {
-          setStagingPaths((prev) => {
-            const next = new Set(prev)
-            next.delete(file.path)
-            return next
-          })
-        }
-
-        return
-      }
-
-      if (!projectId) {
-        return
-      }
-
-      setStagingPaths((prev) => {
-        const next = new Set(prev)
-        next.add(file.path)
-        return next
-      })
+      setStageErrorState({ viewKey, message: null })
+      setStagingPaths((prev) => new Set(prev).add(file.path))
 
       try {
-        const updatedStatus = nextStaged
-          ? await gitStage(projectId, stagePaths, targetTicketId)
-          : await gitUnstage(projectId, stagePaths, targetTicketId)
-
-        setGitStatusValue(projectId, updatedStatus, targetTicketId)
-
-        if (!isControlled) {
-          await refreshTicketChangesForPaths(targetTicketId, stagePaths)
-        }
+        await onToggleStage(file, nextStaged)
       } catch (error: unknown) {
         const fallback = nextStaged ? `Could not stage ${file.path}.` : `Could not unstage ${file.path}.`
-        setStageErrorState({
-          ticketId: targetTicketId,
-          message: apiErrorMessage(error, fallback) || fallback,
-        })
+        setStageErrorState({ viewKey, message: apiErrorMessage(error, fallback) || fallback })
       } finally {
         setStagingPaths((prev) => {
           const next = new Set(prev)
@@ -405,14 +337,14 @@ export function MultiFileDiffFeed({
         })
       }
     },
-    [disabled, onToggleStage, projectId, ticketId, isControlled],
+    [disabled, onToggleStage, viewKey],
   )
 
   const handleToggleCollapse = useCallback(
     (path: string) => {
-      toggleDiffPathCollapsed(ticketId, path)
+      toggleDiffPathCollapsed(viewKey, path)
     },
-    [ticketId],
+    [viewKey],
   )
 
   const handleStageCard = useCallback(
@@ -429,17 +361,14 @@ export function MultiFileDiffFeed({
         return
       }
 
-      void loadOmittedFileContent(ticketId, path)
+      void loadOmittedFileContent(viewKey, path)
     },
-    [onLoadFullDiff, ticketId],
+    [onLoadFullDiff, viewKey],
   )
 
   const handleRetry = useCallback(() => {
-    void loadTicketChanges(ticketId, {
-      mode: 'current',
-      base: baseRef || undefined,
-    })
-  }, [ticketId, baseRef])
+    void loadTicketChanges(viewKey)
+  }, [viewKey])
 
   if (!isControlled && storeSlice.error && effectiveChanges === null) {
     return (
@@ -471,7 +400,7 @@ export function MultiFileDiffFeed({
         data-testid="diff-feed-empty"
         className={`flex min-h-0 flex-1 items-center justify-center bg-surface p-6 ${className ?? ''}`}
       >
-        <p className="text-ui text-muted-foreground">No changes yet</p>
+        <p className="text-ui text-muted-foreground">{emptyText}</p>
       </div>
     )
   }
@@ -503,7 +432,7 @@ export function MultiFileDiffFeed({
           <button
             type="button"
             aria-label="Dismiss stage error"
-            onClick={() => setStageErrorState({ ticketId, message: null })}
+            onClick={() => setStageErrorState({ viewKey, message: null })}
             className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-danger hover:bg-danger/15"
           >
             <X aria-hidden="true" className="size-3.5" />
@@ -541,7 +470,8 @@ export function MultiFileDiffFeed({
                   viewMode={effectiveViewMode}
                   wrapText={effectiveWrapText}
                   disabled={disabled}
-                  canStage={Boolean(onToggleStage || projectId)}
+                  canStage={Boolean(onToggleStage)}
+                  canLoadFull={Boolean(onLoadFullDiff) || canLoadPaths(viewKey)}
                   staging={isStaging}
                   loadingFull={isLoadingFull}
                   registerFileElement={scrollSync.registerFileElement}
@@ -573,6 +503,7 @@ interface VirtualizedDiffItemProps {
   wrapText: boolean
   disabled: boolean
   canStage: boolean
+  canLoadFull: boolean
   staging: boolean
   loadingFull: boolean
   registerFileElement: (path: string, element: HTMLElement | null) => void
@@ -590,6 +521,7 @@ const VirtualizedDiffItem = memo(function VirtualizedDiffItem({
   wrapText,
   disabled,
   canStage,
+  canLoadFull,
   staging,
   loadingFull,
   registerFileElement,
@@ -622,6 +554,7 @@ const VirtualizedDiffItem = memo(function VirtualizedDiffItem({
         wrapText={wrapText}
         disabled={disabled}
         canStage={canStage}
+        canLoadFull={canLoadFull}
         staging={staging}
         loadingFull={loadingFull}
         onToggleCollapse={onToggleCollapse}
@@ -639,6 +572,7 @@ interface DiffFileCardProps {
   wrapText: boolean
   disabled: boolean
   canStage: boolean
+  canLoadFull: boolean
   staging: boolean
   loadingFull: boolean
   onToggleCollapse: (path: string) => void
@@ -653,6 +587,7 @@ const DiffFileCard = memo(function DiffFileCard({
   wrapText,
   disabled,
   canStage,
+  canLoadFull,
   staging,
   loadingFull,
   onToggleCollapse,
@@ -706,7 +641,8 @@ const DiffFileCard = memo(function DiffFileCard({
     staging ||
     !canStage ||
     file.kind === 'nestedRepository' ||
-    file.status === 'conflicted'
+    file.status === 'conflicted' ||
+    !(file.staged || file.unstaged || file.untracked)
 
   const headerToneClass =
     file.status === 'deleted'
@@ -793,6 +729,7 @@ const DiffFileCard = memo(function DiffFileCard({
           viewMode={viewMode}
           wrapText={wrapText}
           expandedGapIds={expandedGapIds}
+          canLoadFull={canLoadFull}
           loadingFull={loadingFull}
           onExpandGap={handleExpandGap}
           onLoadFull={handleLoadFullForFile}
@@ -841,6 +778,7 @@ function DiffFileCardBody({
   viewMode,
   wrapText,
   expandedGapIds,
+  canLoadFull,
   loadingFull,
   onExpandGap,
   onLoadFull,
@@ -849,6 +787,7 @@ function DiffFileCardBody({
   viewMode: DiffDisplayMode
   wrapText: boolean
   expandedGapIds: ReadonlySet<string>
+  canLoadFull: boolean
   loadingFull: boolean
   onExpandGap: (gapId: string) => void
   onLoadFull: () => void
@@ -894,15 +833,17 @@ function DiffFileCardBody({
         <span>
           Diff content omitted by default to keep the workspace fast (+{file.additions} -{file.deletions}).
         </span>
-        <Button
-          variant="secondary"
-          onClick={onLoadFull}
-          disabled={loadingFull}
-          className="h-7 rounded-[6px] px-2.5 text-meta"
-        >
-          {loadingFull && <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />}
-          <span>Load full diff</span>
-        </Button>
+        {canLoadFull && (
+          <Button
+            variant="secondary"
+            onClick={onLoadFull}
+            disabled={loadingFull}
+            className="h-7 rounded-[6px] px-2.5 text-meta"
+          >
+            {loadingFull && <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />}
+            <span>Load full diff</span>
+          </Button>
+        )}
       </div>
     )
   }

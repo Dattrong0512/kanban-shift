@@ -1,3 +1,6 @@
+import { setCheckoutDiffMode, type CheckoutView } from '../git/checkoutStore'
+import { GitPanel } from '../git/GitPanel'
+import type { DiffMode } from '../git/gitApi'
 import { memo, useCallback, useRef } from 'react'
 import {
   ChevronDown,
@@ -27,7 +30,8 @@ export interface WorkspaceRightSidebarProps {
   width: number
   onWidthChange: (width: number) => void
   onToggleSection: (section: RightSectionKey) => void
-  onSelectFile: (path: string) => void
+  checkoutView?: CheckoutView
+  onSelectFile: (path: string, mode?: DiffMode) => void
 }
 
 /** Zone 4: changed files and Git, resizable from its left edge. */
@@ -42,6 +46,7 @@ export const WorkspaceRightSidebar = memo(function WorkspaceRightSidebar({
   width,
   onWidthChange,
   onToggleSection,
+  checkoutView,
   onSelectFile,
 }: WorkspaceRightSidebarProps) {
   const workflow = useWorkflowCard(projectId, ticketId)
@@ -83,6 +88,24 @@ export const WorkspaceRightSidebar = memo(function WorkspaceRightSidebar({
       data-testid="workspace-right-sidebar"
       className="flex min-h-0 shrink-0 flex-col divide-y divide-border overflow-y-auto bg-surface"
       >
+      {checkoutView?.checkout ? (
+        <>
+          <label className="flex items-center gap-2 px-3 py-2 text-ui">
+            Show
+            <select
+              value={checkoutView.mode}
+              className="min-w-0 flex-1 rounded-input border border-border bg-card p-1"
+              onChange={(event) => setCheckoutDiffMode(ticketId, event.target.value as DiffMode)}
+            >
+              <option value="current">Uncommitted changes</option>
+              <option value="base">Branch against base</option>
+            </select>
+          </label>
+          <GitPanel key={checkoutView.checkout.id} projectId={projectId} ticketId={ticketId} projectName={projectName}
+            view={checkoutView} narrow={width < 310} onSelectFile={onSelectFile} />
+        </>
+      ) : (
+      <>
       <section aria-label="Files section" className="flex flex-col">
         <button
           type="button"
@@ -150,6 +173,8 @@ export const WorkspaceRightSidebar = memo(function WorkspaceRightSidebar({
         )}
       </section>
 
+      </>
+      )}
     </aside>
     </>
   )

@@ -64,6 +64,95 @@ public class GitApiTests
     }
 
     [Fact]
+    public async Task Sync_refuses_a_remote_that_advanced_after_preview_and_leaves_sibling_edits_alone()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        var sibling = Path.Combine(repo.Root, "sibling");
+        await repo.GitAsync("worktree", "add", "-q", "-b", "feature", sibling);
+        var edited = Path.Combine(sibling, "src", "app.txt");
+        File.WriteAllText(edited, "unsaved work\n");
+        var (f, cookie, csrf, id) = await SetupAsync(repo);
+        await using var _ = f;
+        var url = $"/api/projects/{id}/git/checkouts";
+        using var list = await SendAsync(f, cookie, csrf, HttpMethod.Get, url);
+        list.EnsureSuccessStatusCode();
+        var places = await list.Content.ReadFromJsonAsync<JsonElement>();
+        var main = places.EnumerateArray().Single(p => p.GetProperty("primary").GetBoolean()).GetProperty("id").GetString();
+        var feature = places.EnumerateArray().Single(p => p.GetProperty("branch").GetString() == "feature").GetProperty("id").GetString();
+        using var changes = await SendAsync(f, cookie, csrf, HttpMethod.Get, $"{url}/{feature}/changes?mode=current");
+        changes.EnsureSuccessStatusCode();
+        var diff = await changes.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("src/app.txt", diff.GetProperty("files")[0].GetProperty("path").GetString());
+
+        await repo.PushFromOtherCloneAsync("one.txt", "1");
+        using var preview = await SendAsync(f, cookie, csrf, HttpMethod.Get, $"{url}/{main}/sync/preview");
+        preview.EnsureSuccessStatusCode();
+        var plan = await preview.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(1, plan.GetProperty("incoming").GetInt32());
+        var head = await repo.GitAsync("rev-parse", "HEAD");
+        await repo.PushFromOtherCloneAsync("two.txt", "2");
+        using var sync = await SendAsync(f, cookie, csrf, HttpMethod.Post, $"{url}/{main}/sync",
+            new { token = plan.GetProperty("token").GetString() });
+        Assert.Equal(HttpStatusCode.Conflict, sync.StatusCode);
+        Assert.Equal(head, await repo.GitAsync("rev-parse", "HEAD"));
+        Assert.Equal("unsaved work\n", File.ReadAllText(edited));
+        Assert.Equal("feature", (await GitTestRepo.RunAsync(sibling, "branch", "--show-current")).Trim());
+    }
+
+    [Fact]
+    public async Task Checkout_changes_stay_local_and_merge_requires_a_current_preview()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        var featurePath = Path.Combine(repo.Root, "feature-folder");
+        await repo.GitAsync("worktree", "add", "-q", "-b", "ticket-feature", featurePath);
+        var (f, cookie, csrf, id) = await SetupAsync(repo);
+        await using var host = f;
+        var url = $"/api/projects/{id}/git/checkouts";
+        using var list = await SendAsync(f, cookie, csrf, HttpMethod.Get, url);
+        var places = await list.Content.ReadFromJsonAsync<JsonElement>();
+        var feature = places.EnumerateArray().Single(p => p.GetProperty("branch").GetString() == "ticket-feature").GetProperty("id").GetString();
+        var endpoint = $"{url}/{feature}";
+        var before = await repo.GitAsync("rev-parse", "HEAD");
+        File.WriteAllText(Path.Combine(featurePath, "one.txt"), "first change");
+        using var dirty = await SendAsync(f, cookie, csrf, HttpMethod.Post, endpoint + "/remove", new { deleteMergedBranch = false });
+        Assert.Equal(HttpStatusCode.Conflict, dirty.StatusCode);
+        using var stage = await SendAsync(f, cookie, csrf, HttpMethod.Post, endpoint + "/stage", new { paths = new[] { "one.txt" } });
+        stage.EnsureSuccessStatusCode();
+        using var commit = await SendAsync(f, cookie, csrf, HttpMethod.Post, endpoint + "/commit",
+            new { scope = "staged", message = "First change", push = false });
+        commit.EnsureSuccessStatusCode();
+        Assert.Equal(before, await repo.GitAsync("rev-parse", "HEAD"));
+        Assert.False(File.Exists(Path.Combine(repo.Path, "one.txt")));
+
+        async Task<string> PreviewAsync()
+        {
+            using var response = await SendAsync(f, cookie, csrf, HttpMethod.Get, endpoint + "/merge/preview");
+            response.EnsureSuccessStatusCode();
+            var preview = await response.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal("main", preview.GetProperty("targetBranch").GetString());
+            return preview.GetProperty("token").GetString()!;
+        }
+
+        var stale = await PreviewAsync();
+        File.WriteAllText(Path.Combine(featurePath, "two.txt"), "second change");
+        using var second = await SendAsync(f, cookie, csrf, HttpMethod.Post, endpoint + "/commit",
+            new { scope = "all", message = "Second change", push = false });
+        second.EnsureSuccessStatusCode();
+        using var rejected = await SendAsync(f, cookie, csrf, HttpMethod.Post, endpoint + "/merge",
+            new { token = stale, allowMergeCommit = true });
+        Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
+        Assert.Equal(before, await repo.GitAsync("rev-parse", "HEAD"));
+        using var merged = await SendAsync(f, cookie, csrf, HttpMethod.Post, endpoint + "/merge",
+            new { token = await PreviewAsync(), allowMergeCommit = true });
+        merged.EnsureSuccessStatusCode();
+        Assert.Equal("second change", File.ReadAllText(Path.Combine(repo.Path, "two.txt")));
+        using var removed = await SendAsync(f, cookie, csrf, HttpMethod.Post, endpoint + "/remove", new { deleteMergedBranch = false });
+        removed.EnsureSuccessStatusCode();
+        Assert.False(Directory.Exists(featurePath));
+        Assert.Equal(await repo.GitAsync("rev-parse", "HEAD"), await repo.GitAsync("rev-parse", "ticket-feature"));
+    }
+
+    [Fact]
     public async Task Mutations_need_csrf_and_unknown_projects_are_404()
     {
         using var repo = await GitTestRepo.CreateAsync();

@@ -155,6 +155,15 @@ describe('SessionStatsTrigger and SessionStatsPopover', () => {
     expect(dashes.length).toBeGreaterThanOrEqual(8)
   })
 
+  it('shows the context meter and lets an idle chat compact on demand', () => {
+    const onCompact = vi.fn()
+    render(<SessionStatsTrigger contextPercent={45} onCompact={onCompact} />)
+    fireEvent.click(screen.getByTestId('session-stats-trigger'))
+    expect(screen.getByRole('progressbar', { name: 'Context used' })).toHaveAttribute('value', '45')
+    fireEvent.click(screen.getByRole('button', { name: 'Compact on next message' }))
+    expect(onCompact).toHaveBeenCalledOnce()
+  })
+
   it('renders trigger pill from fallbackTokenUsage in compact and full modes without requiring an API call', () => {
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)

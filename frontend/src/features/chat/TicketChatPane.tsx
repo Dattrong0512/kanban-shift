@@ -137,6 +137,46 @@ export const TicketChatPane = memo(function TicketChatPane({
 
   const chat = useTicketChat(projectId, ticketId, realtime, handleStepStarted)
 
+  const { workflow, setIntent, intent, sendMessage } = chat
+  const planning = workflow?.column === 'plan' || workflow?.column === 'planReview'
+  const [pending, setPending] = useState<{ ticketId: string; revision: number; text: string } | null>(null)
+  const sending = useRef(false)
+  useEffect(() => {
+    if (!planning) {
+      return
+    }
+    const select = (event: Event) => {
+      const { reviewId, question } = (event as CustomEvent).detail
+      if (workflow?.reviews.some((r) => r.id === reviewId)) {
+        setIntent('ask')
+        setDraft((old) => [old, `About ${question.id}: ${question.text}\n`].filter(Boolean).join('\n'))
+        composerRef.current?.querySelector('textarea')?.focus()
+      }
+    }
+    window.addEventListener('kanbanshift:ask-plan', select)
+    return () => window.removeEventListener('kanbanshift:ask-plan', select)
+  }, [planning, workflow, setIntent, setDraft])
+
+  useEffect(() => {
+    if (!pending || sending.current || pending.ticketId !== ticketId || !workflow || workflow.substate === 'running') {
+      return
+    }
+    const restore = () => setDraft((old) => [pending.text, old].filter(Boolean).join('\n'))
+    if (!planning || intent !== 'ask' || pending.revision !== workflow.revision) {
+      restore()
+      setPending(null)
+      return
+    }
+    sending.current = true
+    void sendMessage(pending.text).then((accepted) => {
+      if (!accepted) {
+        restore()
+      }
+      setPending(null)
+      sending.current = false
+    })
+  }, [pending, ticketId, planning, intent, workflow, sendMessage, setDraft])
+
   const timeline = useMemo(() => withWorkflowMilestones(chat.timeline, chat.workflow), [chat.timeline, chat.workflow])
 
   const hasActiveTerminal = Boolean(
@@ -238,9 +278,11 @@ export const TicketChatPane = memo(function TicketChatPane({
         fallbackModel={chat.model}
         fallbackProvider={chat.provider}
         contextPercent={slot.contextPercent}
+        compactNext={chat.compactNext}
+        onCompact={chat.session?.status === 'idle' && !chat.session.workflowStep && !chat.busy ? chat.toggleCompact : undefined}
       />
     ),
-    [chat.model, chat.provider],
+    [chat.model, chat.provider, chat.session, chat.busy, chat.compactNext, chat.toggleCompact],
   )
 
   return (
@@ -259,7 +301,7 @@ export const TicketChatPane = memo(function TicketChatPane({
         onOpenTab={onOpenTab}
         onRetryPrompt={(prompt) => void chat.sendMessage(prompt)}
         onOpenInTerminal={handleOpenChatInTerminal}
-        onPromoteAskToCode={handlePromoteAskToCode}
+        onPromoteAskToCode={chat.workflow?.column === 'plan' || chat.workflow?.column === 'planReview' ? undefined : handlePromoteAskToCode}
         onQuickPrompt={(prompt) => {
           setDraft(prompt)
           composerRef.current?.querySelector('textarea')?.focus()
@@ -286,7 +328,17 @@ export const TicketChatPane = memo(function TicketChatPane({
         onSwitchAfterFailure={chat.switchAfterFailure}
       />
 
+      {pending?.ticketId === ticketId && (
+        <div className="flex items-center justify-between gap-2 px-3 text-meta" role="status">
+          <span>Question queued until planning pauses</span>
+          <button type="button" className="text-link" onClick={() => {
+            setDraft((old) => [pending.text, old].filter(Boolean).join('\n'))
+            setPending(null)
+          }}>Cancel</button>
+        </div>
+      )}
       <ChatComposer
+        planning={planning}
         ticketId={ticketId}
         sessionId={chat.session?.id ?? summary?.sessionId ?? null}
         provider={chat.provider}
@@ -311,6 +363,10 @@ export const TicketChatPane = memo(function TicketChatPane({
         onDraftChange={setDraft}
         onSend={async (text) => {
           const submittedTicketId = ticketId
+          if (planning && chat.intent === 'ask' && chat.workflow?.substate === 'running') {
+            setPending((old) => ({ ticketId, revision: chat.workflow?.revision ?? 0, text: [old?.ticketId === ticketId ? old.text : '', text].filter(Boolean).join('\n') }))
+            return true
+          }
           const accepted = await chat.sendMessage(text)
 
           if (accepted) {

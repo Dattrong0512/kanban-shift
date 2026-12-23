@@ -20,7 +20,7 @@ internal sealed class WorkspaceGitCache
 
     internal readonly record struct FileStatusFlags(bool Staged, bool Unstaged, bool Conflicted);
 
-    private sealed record RemoteSnapshot(bool HasRemote, DateTime ConfigWriteUtc, long ConfigLength);
+    private sealed record RemoteSnapshot(IReadOnlyList<string> Names, DateTime ConfigWriteUtc, long ConfigLength);
 
     private sealed record FetchHeadSnapshot(long? LastFetchedAt, DateTime WriteUtc, bool Existed);
 
@@ -538,14 +538,14 @@ internal sealed class WorkspaceGitCache
         }
     }
 
-    public bool TryGetHasRemote(string workspacePath, out bool hasRemote)
+    public bool TryGetRemotes(string workspacePath, out IReadOnlyList<string> remotes)
     {
         var entry = GetOrCreate(workspacePath);
         var commonDir = GetCommonDirFast(workspacePath, entry);
 
         if (commonDir is null)
         {
-            hasRemote = false;
+            remotes = [];
             return false;
         }
 
@@ -558,16 +558,16 @@ internal sealed class WorkspaceGitCache
                 && entry.Remote.ConfigWriteUtc == config.LastWriteTimeUtc
                 && entry.Remote.ConfigLength == config.Length)
             {
-                hasRemote = entry.Remote.HasRemote;
+                remotes = entry.Remote.Names;
                 return true;
             }
 
-            hasRemote = false;
+            remotes = [];
             return false;
         }
     }
 
-    public void SetHasRemote(string workspacePath, long expectedGeneration, bool hasRemote)
+    public void SetRemotes(string workspacePath, long expectedGeneration, IReadOnlyList<string> remotes)
     {
         var entry = GetOrCreate(workspacePath);
         var commonDir = GetCommonDirFast(workspacePath, entry);
@@ -591,7 +591,7 @@ internal sealed class WorkspaceGitCache
                 return;
             }
 
-            entry.Remote = new RemoteSnapshot(hasRemote, config.LastWriteTimeUtc, config.Length);
+            entry.Remote = new RemoteSnapshot(remotes, config.LastWriteTimeUtc, config.Length);
         }
     }
 

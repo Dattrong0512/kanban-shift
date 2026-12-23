@@ -1776,6 +1776,10 @@ public sealed partial class TerminalsTests
 
     private sealed class MapWorkspaceLookup(ConcurrentDictionary<string, string> map) : ITicketWorkspaceLookup
     {
+        public Task<string?> PlanContextAsync(string ticketId, CancellationToken ct) => Task.FromResult<string?>(null);
+
+        public Task<bool> IsPlanningAsync(string ticketId, CancellationToken ct) => Task.FromResult(false);
+
         public Task<string?> FindWorkspacePathAsync(string ticketId, CancellationToken ct = default) =>
             Task.FromResult(map.TryGetValue(ticketId, out var path) ? path : null);
     }
