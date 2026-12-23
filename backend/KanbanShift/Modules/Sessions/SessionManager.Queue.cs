@@ -167,6 +167,7 @@ internal sealed partial class SessionManager
                         Effort = row.Effort,
                         WorkflowStep = row.Workflow_Step,
                         ApprovalMode = approvalMode,
+                        CliApprovalMode = approvalMode,
                         ReopenedConversation = row.Cli_Session_Id is not null,
                         HoldsWorkspaceLease = mode == AgentMode.Write,
                     };
@@ -213,6 +214,7 @@ internal sealed partial class SessionManager
             var profile = await providers.ResolveAsync(live.Kind, row.Profile_Id, ct).ConfigureAwait(false);
             var access = mcp.Grant(live.Id, live.ProjectId, live.TicketId, row.Workflow_Step, row.Provider_Kind);
             var effectiveApproval = mode == AgentMode.Write ? live.ApprovalMode : ApprovalMode.ReadOnly;
+            live.CliApprovalMode = effectiveApproval;
             var disabledBuiltInRules = await permissionRules.GetDisabledBuiltInRulesAsync(live.ProjectId, ct).ConfigureAwait(false);
             // Workflow steps keep the CLI's own limit; the setting is about chats.
             var autoCompact = row.Workflow_Step is null ? (await appSettings.GetAutoCompactAsync(ct).ConfigureAwait(false)).ThresholdTokens : null;

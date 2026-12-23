@@ -16,10 +16,18 @@ public sealed record ProjectApprovalModesDto(
 
 public sealed record UpdateApprovalModeRequest(ApprovalMode ApprovalMode, bool ConfirmFullAccess = false);
 
+public sealed record UpdateTicketApprovalModeRequest(ProviderKind Provider, ApprovalMode ApprovalMode, bool ConfirmFullAccess = false);
+
+/// <summary>The level the user chose for a ticket, or null while the ticket follows the project's defaults.</summary>
+public sealed record TicketApprovalModeDto(ApprovalMode? ApprovalMode);
+
 /// <summary>Public facade for per-project provider default approval levels (D15, owned by Sessions).</summary>
 public interface IApprovalPreferences
 {
     Task<ApprovalMode> GetDefaultAsync(string projectId, ProviderKind provider, CancellationToken ct = default);
+
+    /// <summary>The level the user chose for this ticket when the provider supports it, otherwise the project's default.</summary>
+    Task<ApprovalMode> GetForTicketAsync(string ticketId, string projectId, ProviderKind provider, CancellationToken ct = default);
 }
 
 public enum PermissionRuleKind

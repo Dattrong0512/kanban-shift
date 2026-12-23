@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.12.0
+
+- **Full access works at once.** A new permission level counts for the running step, the later steps and the question that is open. Full access asks nothing more. The built-in denials stay.
+- **Send a message at any time.** It reaches the running chat turn or workflow step at once. You no longer have to wait or stop it first.
+- **Undo works everywhere.** Undo one file, a folder or everything, also staged files and also while an agent runs or a terminal is open. New files go to the Recycle Bin.
+- **Diffs look like an IDE.** Side by side, with code colors, full-width red and green lines, marked words, ↑ ↓ between changes and a change count. Changed files are a tree.
+- **More auto-compact sizes,** from 100K to 1M in twelve steps. The list shows which sizes are already reached.
+- **Charts answer the pointer.** Point at the context bar, a trend line, the heatmap, the health bars or a donut to read the values.
+- **Usage for the last 24 hours.** "By ticket" now counts exactly the selected period.
+- **The Ticket tab comes before Terminal.**
+- **[Interactive demo](https://dattrong0512.github.io/kanban-shift/demo.html)** in one HTML file, with sample data.
+
 ## 0.11.0
 
 - **Only the current plan is stored.** A new plan replaces the older ones. **The first start of this version deletes older plans and their reviews from the database.** The ticket shows one line per step under **Activity**.
@@ -63,7 +75,7 @@
 - **Per-ticket lock-free PowerShell Workspace Shell ConPTY & `⤢` expand:** added `kind: "shell"` ConPTY terminals launching allowlisted `pwsh.exe` / Windows PowerShell (`-NoLogo`) inside the ticket workspace without acquiring workspace writer leases, consuming agent slots, or leaking MCP tokens, strictly isolated per ticket inside Right Sidebar `Terminal` (zero `Activity`/`Logs`/cross-ticket leakage) with seamless `⤢` promotion into Center-Right and opt-in `Open in CLI` for agent CLIs.
 - **Hybrid Virtualized Claude Chat, 2-tier Composer & queue cancel API:** upgraded `ChatStream` with hybrid virtualization, typed tool action classification (`actionType` + file/command metadata), inline queued follow-up banners with `DELETE /api/sessions/{id}/queue/{messageId}` cancellation, and a unified 2-tier bordered `ChatComposer` card.
 - **Batched `git cat-file --batch` changes API & worktree `gitDir` watcher:** added `GET /api/tickets/{id}/workflow/git/changes` and `GET /api/projects/{id}/git/changes` backed by batched `git cat-file --batch` blob streaming with byte budgets and incremental `?paths=...` refresh, plus worktree `.git` `gitDir` watching and ticket-scoped `GitChanged` events.
-- **SHOP-1052 OAuth/auth-expired & activity loop reliability fixes:** hardened `WorkflowAuthRetry`, `ClaudeCodeAgent` stderr diagnostics, `ProviderService` auth probing, and session event normalization to eliminate auth-expired retry loops and surface actionable diagnostics.
+- **Sign-in and activity loop fixes:** hardened `WorkflowAuthRetry`, `ClaudeCodeAgent` stderr diagnostics, `ProviderService` auth probing, and session event normalization to eliminate auth-expired retry loops and surface actionable diagnostics.
 
 ## 0.7.0
 
@@ -113,4 +125,60 @@
 - Added project memory and redacted conversation search.
 - Improved Git diff, worktree watching, browser performance, and workflow recovery.
 
-See the [feature history](FEATURES.md) for details on this and earlier releases.
+## 0.4.2 — 2026-12-18
+
+- Warm Charcoal default dark theme.
+- Improved terminal controls, clipboard, ConPTY, and SignalR.
+- Versioned model selection and flexible workspace setup.
+- Automatic terminal launch and Jira title recovery.
+
+## 0.4.1 — 2026-12-18
+
+- Ticket Setup Modal before work starts.
+- Simplified ticket Overview and docked Logs.
+- Improved drag-and-drop and branch naming.
+- Automatic Jira and provider authentication refresh.
+- Improved Jira issue parsing and release tests.
+
+## 0.4.0 — 2026-12-18
+
+- Redesigned workspace with an interactive terminal dock.
+- Live agent activity and context usage.
+- Parallel agents and broadcast input.
+- Usage dashboard and quota tracking.
+- Git staging, commit, merge, and diff management.
+- Permission rules, MCP catalog, model selection, and sign-in recovery.
+
+## 0.3.0 — 2026-12-18
+
+- Automatic CLI detection and refresh.
+- Trust-preserving configuration export.
+- Improved skills, hooks, and permission validation.
+- Responsive settings and live JSON synchronization.
+- Remote-aware Git publishing and improved npm installation.
+
+## 0.2.0 — 2026-12-17
+
+- Two-step onboarding and environment setup.
+- Jira board integration and link-based import.
+- Unified AI agent settings.
+- Repository configuration through `.kanbanshift/`.
+- Global skills and hooks.
+- Live JSON editors.
+
+## 0.1.0 — 2026-12-17
+
+- Kanban workflow with review and verification gates.
+- Claude Code, Codex, and Gemini CLI integration.
+- Agent permissions, approval modes, and concurrency controls.
+- Read-only Jira and Confluence integration via MCP.
+- Git worktrees, branches, and user-controlled delivery.
+- Project memory, skills, hooks, and automation.
+- Ticket Watcher and requirement version history.
+- Local SQLite storage.
+- Single Windows x64 executable and npm launcher.
+- Accessible light and dark themes.
+
+## 0.1.0-rc.1 — 2026-12-15
+
+- First pre-release with workflow, agents, Git, Jira, and single-file packaging.

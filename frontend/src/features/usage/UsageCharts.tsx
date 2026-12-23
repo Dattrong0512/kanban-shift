@@ -1,5 +1,5 @@
-import { useId } from 'react'
-import type { SessionTurnPoint } from './usageApi'
+import { useId, useState, type FocusEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
+import { formatBucketRange, formatPercent, formatShortDateTime, formatSpeed, type SessionTurnPoint } from './usageApi'
 
 export const SERIES_COLORS = [
   'var(--primary)',
@@ -58,13 +58,117 @@ function buildSmoothPath(points: readonly Point2D[]): string {
   return d
 }
 
+/** Puts an element at a share of its box. Set from script because the CSP forbids style attributes (D12). */
+function placeAt(xPercent: number, yPercent?: number) {
+  return (el: HTMLElement | null) => {
+    if (el) {
+      el.style.left = `${xPercent.toFixed(2)}%`
+
+      if (yPercent !== undefined) {
+        el.style.top = `${yPercent.toFixed(2)}%`
+      }
+    }
+  }
+}
+
+export interface ChartTipProps {
+  /** Where the point is, as a share of the width. */
+  xPercent: number
+  /** Top edge of the mark in pixels, when the mark does not start at the top of the box. */
+  topPx?: number
+  children: ReactNode
+}
+
+/** The values of one mark. It sits above the mark, never leaves the sides of the chart, and never takes the pointer. */
+export function ChartTip({ xPercent, topPx = 0, children }: ChartTipProps) {
+  return (
+    <div
+      role="status"
+      data-testid="chart-tip"
+      ref={(el) => {
+        if (el) {
+          const x = Math.max(0, Math.min(100, xPercent))
+          el.style.left = `${x.toFixed(2)}%`
+          el.style.transform = `translateX(-${x.toFixed(2)}%)`
+          el.style.bottom = `calc(100% - ${topPx.toFixed(1)}px + 6px)`
+        }
+      }}
+      className="pointer-events-none absolute z-20 flex flex-col gap-0.5 whitespace-nowrap rounded-control border border-border bg-card px-2 py-1 text-meta text-muted-foreground shadow-card-drag"
+    >
+      {children}
+    </div>
+  )
+}
+
+function CursorLine({ xPercent }: { xPercent: number }) {
+  return <span aria-hidden="true" ref={placeAt(xPercent)} className="pointer-events-none absolute inset-y-0 w-px bg-muted-foreground/60" />
+}
+
+function CursorDot({ xPercent, yPercent, className }: { xPercent: number; yPercent: number; className: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      ref={placeAt(xPercent, yPercent)}
+      className={`pointer-events-none absolute size-2 -translate-1/2 rounded-full ring-2 ring-card ${className}`}
+    />
+  )
+}
+
+/** Finds the data point nearest to the pointer. The arrow keys do the same for the keyboard. */
+function usePointInspector(xPercents: readonly number[]) {
+  const [picked, setPicked] = useState<number | null>(null)
+  const last = xPercents.length - 1
+  const index = picked !== null && picked <= last ? picked : null
+
+  return {
+    index,
+    handlers: {
+      tabIndex: 0,
+      onPointerMove: (event: PointerEvent<HTMLElement>) => {
+        const box = event.currentTarget.getBoundingClientRect()
+        const x = box.width > 0 ? ((event.clientX - box.left) / box.width) * 100 : 0
+        let nearest = 0
+
+        for (let i = 1; i <= last; i += 1) {
+          if (Math.abs((xPercents[i] ?? 0) - x) < Math.abs((xPercents[nearest] ?? 0) - x)) {
+            nearest = i
+          }
+        }
+
+        setPicked(nearest)
+      },
+      onPointerLeave: () => setPicked(null),
+      onFocus: (event: FocusEvent<HTMLElement>) => {
+        if (event.currentTarget.matches(':focus-visible')) {
+          setPicked((current) => current ?? last)
+        }
+      },
+      onBlur: () => setPicked(null),
+      onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
+        const from = index ?? last
+        const next: Record<string, number> = { ArrowLeft: Math.max(0, from - 1), ArrowRight: Math.min(last, from + 1), Home: 0, End: last }
+        const target = next[event.key]
+
+        if (target !== undefined) {
+          event.preventDefault()
+          setPicked(target)
+        }
+      },
+    },
+  }
+}
+
 export interface MiniSparklineProps {
   values: readonly number[]
   label: string
+  /** The time that all values cover together. */
+  startMs: number
+  endMs: number
+  format: (value: number) => string
 }
 
-/** Subtle crisp bottom sparkline for overview KPI cards (zero external dependencies, strict CSP safe). */
-export function MiniSparkline({ values, label }: MiniSparklineProps) {
+/** Small trend line for the overview cards. Pointing at it shows the value and its time. */
+export function MiniSparkline({ values, label, startMs, endMs, format }: MiniSparklineProps) {
   const gradientId = useId()
   const width = 260
   const height = 28
@@ -75,6 +179,12 @@ export function MiniSparkline({ values, label }: MiniSparklineProps) {
 
   const safeValues = values.length > 0 ? values.map((v) => (Number.isFinite(v) && v > 0 ? v : 0)) : [0, 0]
   const maxVal = Math.max(...safeValues, 0)
+  const count = safeValues.length
+  const points: Point2D[] = safeValues.map((val, idx) => ({
+    x: count === 1 ? width / 2 : padX + (idx / (count - 1)) * usableW,
+    y: padY + (1 - (maxVal > 0 ? val / maxVal : 0)) * usableH,
+  }))
+  const { index, handlers } = usePointInspector(points.map((pt) => (pt.x / width) * 100))
 
   if (maxVal <= 0) {
     const baselineY = height - 3
@@ -100,13 +210,6 @@ export function MiniSparkline({ values, label }: MiniSparklineProps) {
     )
   }
 
-  const count = safeValues.length
-  const points: Point2D[] = safeValues.map((val, idx) => {
-    const x = count === 1 ? width / 2 : padX + (idx / (count - 1)) * usableW
-    const y = padY + (1 - val / maxVal) * usableH
-    return { x, y }
-  })
-
   const linePath = points
     .map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`)
     .join(' ')
@@ -117,23 +220,38 @@ export function MiniSparkline({ values, label }: MiniSparklineProps) {
       ? `${linePath} L ${lastPt.x.toFixed(1)} ${height} L ${firstPt.x.toFixed(1)} ${height} Z`
       : ''
 
+  const picked = index === null ? null : points[index]
+  const step = (endMs - startMs) / count
+
   return (
-    <svg
-      viewBox={`0 0 ${width} ${height}`}
-      preserveAspectRatio="none"
-      role="img"
-      aria-label={label}
-      className="block h-[28px] w-full"
-    >
-      <defs>
-        <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="var(--primary)" stopOpacity="0.22" />
-          <stop offset="100%" stopColor="var(--primary)" stopOpacity="0" />
-        </linearGradient>
-      </defs>
-      {areaPath && <path d={areaPath} fill={`url(#${gradientId})`} />}
-      <path d={linePath} fill="none" stroke="var(--primary)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
+    <div className="relative" {...handlers} role="group" aria-label={`${label}, use the arrow keys to read the values`}>
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        preserveAspectRatio="none"
+        role="img"
+        aria-label={label}
+        className="block h-[28px] w-full"
+      >
+        <defs>
+          <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--primary)" stopOpacity="0.22" />
+            <stop offset="100%" stopColor="var(--primary)" stopOpacity="0" />
+          </linearGradient>
+        </defs>
+        {areaPath && <path d={areaPath} fill={`url(#${gradientId})`} />}
+        <path d={linePath} fill="none" stroke="var(--primary)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+      {picked && index !== null && (
+        <>
+          <CursorLine xPercent={(picked.x / width) * 100} />
+          <CursorDot xPercent={(picked.x / width) * 100} yPercent={(picked.y / height) * 100} className="bg-primary" />
+          <ChartTip xPercent={(picked.x / width) * 100}>
+            <span className="font-mono text-code font-semibold tabular-nums text-foreground">{format(safeValues[index] ?? 0)}</span>
+            <span className="tabular-nums">{formatBucketRange(startMs + index * step, startMs + (index + 1) * step)}</span>
+          </ChartTip>
+        </>
+      )}
+    </div>
   )
 }
 
@@ -141,7 +259,7 @@ export interface ThroughputCacheSparklineProps {
   turns: readonly SessionTurnPoint[]
 }
 
-/** Dual-series smooth SVG sparkline (Speed tok/s + Cache hit rate %) matching the compact Session Statistics popover. */
+/** Speed and cache hit rate of the last turns. Pointing at a turn shows both values. */
 export function ThroughputCacheSparkline({ turns }: ThroughputCacheSparklineProps) {
   const speedFillId = useId()
   const width = 264
@@ -163,15 +281,16 @@ export function ThroughputCacheSparkline({ turns }: ThroughputCacheSparklineProp
   const speedRange = Math.max(1, maxSpeed - minSpeed)
 
   const count = turns.length
+  const xs = turns.map((_, i) => (count === 1 ? width - padX : padX + (i / (count - 1)) * usableW))
+  const { index, handlers } = usePointInspector(xs.map((x) => (x / width) * 100))
 
   for (let i = 0; i < count; i += 1) {
     const turn = turns[i]
+    const x = xs[i]
 
-    if (!turn) {
+    if (!turn || x === undefined) {
       continue
     }
-
-    const x = count === 1 ? width - padX : padX + (i / (count - 1)) * usableW
 
     if (turn.speedTokPerSec !== null && Number.isFinite(turn.speedTokPerSec)) {
       const normalized = Math.max(0, Math.min(1, (turn.speedTokPerSec - minSpeed) / speedRange))
@@ -210,78 +329,77 @@ export function ThroughputCacheSparkline({ turns }: ThroughputCacheSparklineProp
       : ''
 
   const baselineY = padTop + usableH * 0.62
+  const turn = index === null ? null : turns[index]
+  const cursorX = index === null ? null : (xs[index] ?? null)
+  const speedDot = cursorX === null ? lastSpeed : speedPoints.find((pt) => pt.x === cursorX)
+  const cacheDot = cursorX === null ? lastCache : cachePoints.find((pt) => pt.x === cursorX)
 
   return (
-    <svg
-      viewBox={`0 0 ${width} ${height}`}
-      role="img"
-      aria-label="Throughput speed and cache hit rate over recent turns"
-      data-testid="throughput-cache-sparkline"
-      className="block h-[68px] w-full overflow-visible"
-    >
-      <defs>
-        <linearGradient id={speedFillId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="var(--primary)" stopOpacity="0.20" />
-          <stop offset="100%" stopColor="var(--primary)" stopOpacity="0" />
-        </linearGradient>
-      </defs>
+    <div className="relative" {...handlers} role="group" aria-label="Recent turns, use the arrow keys to read the values">
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        preserveAspectRatio="none"
+        role="img"
+        aria-label="Throughput speed and cache hit rate over recent turns"
+        data-testid="throughput-cache-sparkline"
+        className="block h-[68px] w-full"
+      >
+        <defs>
+          <linearGradient id={speedFillId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--primary)" stopOpacity="0.20" />
+            <stop offset="100%" stopColor="var(--primary)" stopOpacity="0" />
+          </linearGradient>
+        </defs>
 
-      <line
-        x1={padX}
-        y1={baselineY}
-        x2={width - padX}
-        y2={baselineY}
-        stroke="var(--border)"
-        strokeWidth="1"
-        strokeDasharray="3 3"
-      />
-
-      {speedArea && <path d={speedArea} fill={`url(#${speedFillId})`} />}
-
-      {cachePoints.length > 1 && (
-        <path
-          d={cachePath}
-          fill="none"
-          stroke="var(--status-success)"
-          strokeWidth="1.6"
-          strokeLinecap="round"
-          strokeLinejoin="round"
+        <line
+          x1={padX}
+          y1={baselineY}
+          x2={width - padX}
+          y2={baselineY}
+          stroke="var(--border)"
+          strokeWidth="1"
+          strokeDasharray="3 3"
         />
-      )}
 
-      {speedPoints.length > 1 && (
-        <path
-          d={speedPath}
-          fill="none"
-          stroke="var(--primary)"
-          strokeWidth="1.8"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      )}
+        {speedArea && <path d={speedArea} fill={`url(#${speedFillId})`} />}
 
-      {lastCache && (
-        <circle
-          cx={lastCache.x}
-          cy={lastCache.y}
-          r="3"
-          fill="var(--status-success)"
-          stroke="var(--surface)"
-          strokeWidth="1.5"
-        />
-      )}
+        {cachePoints.length > 1 && (
+          <path
+            d={cachePath}
+            fill="none"
+            stroke="var(--status-success)"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        )}
 
-      {lastSpeed && (
-        <circle
-          cx={lastSpeed.x}
-          cy={lastSpeed.y}
-          r="3.2"
-          fill="var(--primary)"
-          stroke="var(--surface)"
-          strokeWidth="1.5"
-        />
+        {speedPoints.length > 1 && (
+          <path d={speedPath} fill="none" stroke="var(--primary)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+        )}
+      </svg>
+
+      {cursorX !== null && <CursorLine xPercent={(cursorX / width) * 100} />}
+      {cacheDot && <CursorDot xPercent={(cacheDot.x / width) * 100} yPercent={(cacheDot.y / height) * 100} className="bg-success" />}
+      {speedDot && <CursorDot xPercent={(speedDot.x / width) * 100} yPercent={(speedDot.y / height) * 100} className="bg-primary" />}
+      {turn && cursorX !== null && (
+        <ChartTip xPercent={(cursorX / width) * 100}>
+          <span className="tabular-nums">{formatShortDateTime(turn.atMs)}</span>
+          <TipRow keyClass="bg-primary" label="Speed" value={turn.speedTokPerSec === null ? 'not reported' : formatSpeed(turn.speedTokPerSec)} />
+          <TipRow keyClass="bg-success" label="Cache hit" value={turn.cacheHitPercent === null ? 'not reported' : formatPercent(turn.cacheHitPercent)} />
+        </ChartTip>
       )}
-    </svg>
+    </div>
+  )
+}
+
+function TipRow({ keyClass, label, value }: { keyClass: string; label: string; value: string }) {
+  return (
+    <span className="flex items-center gap-1.5">
+      <span aria-hidden="true" className={`h-[2px] w-2.5 rounded-full ${keyClass}`} />
+      <span className="flex-1">{label}</span>
+      <span className="pl-3 font-mono text-code font-semibold tabular-nums text-foreground">{value}</span>
+    </span>
   )
 }
 
@@ -301,7 +419,7 @@ export interface DistributionDonutProps {
   emptyText?: string
 }
 
-/** Crisp zero-dependency SVG donut chart with centered metric and model legend. */
+/** Donut with a legend. Pointing at a slice or its legend row shows that slice in the center. */
 export function DistributionDonut({
   slices,
   centerPrimary,
@@ -313,6 +431,7 @@ export function DistributionDonut({
   const strokeWidth = 14
   const radius = (size - strokeWidth) / 2
   const circumference = 2 * Math.PI * radius
+  const [activeId, setActiveId] = useState<string | null>(null)
   const positiveSlices = slices.filter((s) => Number.isFinite(s.value) && s.value > 0)
   const total = positiveSlices.reduce((sum, s) => sum + s.value, 0)
 
@@ -349,9 +468,31 @@ export function DistributionDonut({
     }
   }
 
+  const active = positiveSlices.find((slice) => slice.id === activeId) ?? null
+
+  // By angle, because a gap or a very small slice is hard to hit.
+  const onPointerMove = (event: PointerEvent<HTMLElement>) => {
+    const box = event.currentTarget.getBoundingClientRect()
+    const x = ((event.clientX - box.left) / box.width - 0.5) * size
+    const y = ((event.clientY - box.top) / box.height - 0.5) * size
+    const onRing = Math.abs(Math.hypot(x, y) - radius) <= strokeWidth
+    const turn = (Math.atan2(y, x) / (2 * Math.PI) + 1.25) % 1
+    let end = 0
+    const hit = positiveSlices.find((slice) => {
+      end += slice.value / total
+      return turn < end
+    })
+    setActiveId(onRing && hit ? hit.id : null)
+  }
+
   return (
     <div className="flex flex-col items-center gap-5 sm:flex-row sm:items-center">
-      <div className="relative size-[148px] shrink-0">
+      <div
+        data-testid="donut"
+        className="relative size-[148px] shrink-0"
+        onPointerMove={onPointerMove}
+        onPointerLeave={() => setActiveId(null)}
+      >
         <svg viewBox={`0 0 ${size} ${size}`} role="img" aria-label={ariaLabel} className="size-full -rotate-90">
           <circle
             cx={size / 2}
@@ -373,16 +514,16 @@ export function DistributionDonut({
               strokeDasharray={`${seg.dashLength.toFixed(2)} ${circumference.toFixed(2)}`}
               strokeDashoffset={seg.dashOffset.toFixed(2)}
               strokeLinecap="butt"
-            >
-              <title>{`${seg.slice.label}: ${seg.slice.formattedValue} (${seg.slice.sharePercent.toFixed(1)}%)`}</title>
-            </circle>
+              className={`transition-opacity duration-150 ${active && active.id !== seg.slice.id ? 'opacity-30' : ''}`}
+            />
           ))}
         </svg>
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
           <span className="max-w-[96px] truncate font-mono text-body font-semibold tabular-nums text-foreground">
-            {centerPrimary}
+            {active ? active.formattedValue : centerPrimary}
           </span>
-          <span className="text-meta text-muted-foreground">{centerSecondary}</span>
+          <span className="max-w-[104px] truncate text-meta text-muted-foreground">{active ? active.label : centerSecondary}</span>
+          {active && <span className="font-mono text-code tabular-nums text-muted-foreground">{active.sharePercent.toFixed(1)}%</span>}
         </div>
       </div>
 
@@ -394,7 +535,12 @@ export function DistributionDonut({
             const dotClass = SERIES_DOT_CLASSES[idx % SERIES_DOT_CLASSES.length] ?? 'bg-primary'
 
             return (
-              <li key={slice.id} className="flex items-center justify-between gap-3 text-ui">
+              <li
+                key={slice.id}
+                onPointerEnter={() => setActiveId(slice.id)}
+                onPointerLeave={() => setActiveId(null)}
+                className={`-mx-1.5 flex items-center justify-between gap-3 rounded-control px-1.5 text-ui ${active?.id === slice.id ? 'bg-muted' : ''}`}
+              >
                 <span className="flex min-w-0 items-center gap-2">
                   <span aria-hidden="true" className={`inline-block size-2.5 shrink-0 rounded-full ${dotClass}`} />
                   <span className="truncate font-mono text-code text-foreground" title={slice.label}>

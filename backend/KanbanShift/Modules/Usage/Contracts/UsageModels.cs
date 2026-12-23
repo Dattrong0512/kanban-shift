@@ -10,7 +10,7 @@ public sealed record UsageQueryOptions(
     ProviderKind? Provider = null,
     int TzOffsetMinutes = 0);
 
-/// <summary>Top-level payload returned by <c>GET /api/usage</c> (backward-compatible plus Powertools analytics fields).</summary>
+/// <summary>Top-level payload returned by <c>GET /api/usage</c> (backward-compatible plus the analytics fields).</summary>
 public sealed record UsageResponseDto(
     int Days,
     long GeneratedAt,

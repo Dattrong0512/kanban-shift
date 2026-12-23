@@ -99,6 +99,11 @@ public enum CheckoutWork
     /// <summary>Changes the index, commits or refs. An open terminal may stay.</summary>
     Commit,
 
+    /// <summary>
+    /// Undoes file edits that the user picked. Like the user's own editor it needs no lease: an agent and terminals may keep working.
+    /// </summary>
+    UndoEdits,
+
     /// <summary>Changes files or the checked-out branch.</summary>
     ChangeFiles,
 

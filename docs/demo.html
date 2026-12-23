@@ -1,0 +1,909 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Interactive mock of KanbanShift. Sample data only: no agent, no Git and no network.">
+  <title>KanbanShift interactive demo</title>
+  <style>
+    :root {
+      --background: #fff; --surface: #f3f3f1; --card: #fff; --muted: #e7e6e2; --border: #dcdbd6; --input: #76746e;
+      --foreground: #0f0f0e; --muted-foreground: #5b5953; --primary: #4b4fc0; --primary-foreground: #fff;
+      --success: #1c7541; --danger: #bf2c2c; --warning: #95570a; --running: #1f6f86;
+      --blue: #1f5bbf; --violet: #7a3fc4;
+      --tint-blue: #e6eefd; --tint-violet: #f1eafd; --tint-amber: #fdf2dd; --tint-teal: #dff4f6; --tint-green: #e1f6e8;
+      --add-bg: #dcfce7; --add-gutter: #ccf5dc; --add-word: #a7f3c4; --del-bg: #fee2e2; --del-gutter: #fad1d1; --del-word: #fbc9c9;
+      --code-keyword: #0000e0; --code-type: #166378; --code-string: #a31515; --code-comment: #0a6b12; --code-number: #08634a;
+      --shadow: 0 8px 24px rgb(28 27 24 / .14);
+      color-scheme: light;
+    }
+    [data-theme="dark"] {
+      --background: #1e1e1e; --surface: #181818; --card: #242424; --muted: #2c2c2c; --border: #333; --input: #7c7c7c;
+      --foreground: #f5f5f4; --muted-foreground: #a8a6a0; --primary: #8e92f0; --primary-foreground: #16152a;
+      --success: #7bc496; --danger: #f08a80; --warning: #e3b25c; --running: #6cc3d9;
+      --blue: #7fb0f5; --violet: #c0a0f5;
+      --tint-blue: #22304a; --tint-violet: #33284a; --tint-amber: #3a2f1c; --tint-teal: #1d353b; --tint-green: #1f3628;
+      --add-bg: #163021; --add-gutter: #1d4029; --add-word: #224c36; --del-bg: #4a1f21; --del-gutter: #582528; --del-word: #732c30;
+      --code-keyword: #74bbf3; --code-type: #4ec9b0; --code-string: #e8b196; --code-comment: #8fc37f; --code-number: #b5cea8;
+      --shadow: 0 8px 24px rgb(0 0 0 / .45);
+      color-scheme: dark;
+    }
+
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      display: flex; flex-direction: column; background: var(--background); color: var(--foreground);
+      font: 14px/1.45 Inter, "Segoe UI", system-ui, sans-serif;
+    }
+    h1, h2, h3, p, ul, ol, dl, dd { margin: 0; padding: 0; }
+    ul, ol { list-style: none; }
+    a { color: var(--primary); }
+    button, input, textarea { font: inherit; color: inherit; }
+    button { cursor: pointer; border: 0; background: none; padding: 0; }
+    button:disabled { cursor: not-allowed; color: var(--muted-foreground); opacity: .7; }
+    :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+    code, .mono { font-family: "JetBrains Mono", "Cascadia Mono", Consolas, monospace; font-size: 13px; }
+    .num { font-variant-numeric: tabular-nums; }
+    .muted { color: var(--muted-foreground); }
+    .ok { color: var(--success); }
+    .bad { color: var(--danger); }
+    .row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .grow { flex: 1; min-width: 0; }
+    .cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .btn { border: 1px solid var(--border); border-radius: 8px; background: var(--card); padding: 5px 10px; font-size: 13px; }
+    .btn:hover:not(:disabled) { background: var(--muted); }
+    .btn.primary { border-color: var(--primary); background: var(--primary); color: var(--primary-foreground); font-weight: 600; }
+    .btn.primary:hover:not(:disabled) { background: var(--primary); filter: brightness(1.08); }
+    .link { color: var(--primary); }
+    .link:hover { text-decoration: underline; }
+
+    /* Shell */
+    .topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-height: 48px; padding: 6px 14px; border-bottom: 1px solid var(--border); background: var(--surface); }
+    .brand { font-size: 16px; font-weight: 600; }
+    .badge { border-radius: 99px; background: var(--tint-violet); color: var(--violet); padding: 2px 9px; font-size: 12px; font-weight: 600; }
+    .views { display: flex; gap: 2px; border: 1px solid var(--border); border-radius: 99px; padding: 3px; background: var(--background); }
+    .views button { border-radius: 99px; padding: 3px 12px; color: var(--muted-foreground); }
+    .views [aria-pressed="true"] { background: var(--muted); color: var(--foreground); font-weight: 600; }
+    main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+    .view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+    .try { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 8px 14px; border-bottom: 1px solid var(--border); font-size: 13px; }
+    .try li { display: flex; gap: 5px; color: var(--muted-foreground); }
+    .try li.done { color: var(--success); }
+
+    /* Board */
+    .board { flex: 1; min-height: 0; display: flex; gap: 10px; overflow: auto; padding: 12px 14px; }
+    .column { flex: 1 0 210px; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); overflow: hidden; }
+    .column.over { outline: 2px solid var(--primary); outline-offset: -2px; }
+    .column h2 { display: flex; justify-content: space-between; padding: 9px 12px; font-size: 14px; background: var(--tint, transparent); color: var(--ink, inherit); }
+    .cards { flex: 1; display: flex; flex-direction: column; gap: 8px; padding: 8px; overflow-y: auto; }
+    .card { position: relative; border: 1px solid var(--border); border-radius: 10px; background: var(--card); padding: 9px 11px; cursor: grab; }
+    .card:hover { border-color: var(--input); }
+    .card.dragging { opacity: .45; }
+    .card .open { display: block; width: 100%; text-align: left; font-weight: 600; margin: 4px 0 6px; }
+    .card .open::after { content: ""; position: absolute; inset: 0; }
+    .card .more { position: relative; z-index: 1; border-radius: 6px; padding: 0 6px; }
+    .card .more:hover { background: var(--muted); }
+    .status { display: inline-flex; align-items: center; gap: 6px; border-radius: 99px; background: var(--muted); padding: 1px 9px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+    .status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--muted-foreground); }
+    .status.running { background: var(--tint-teal); color: var(--running); } .status.running::before { background: var(--running); animation: pulse 1.4s infinite; }
+    .status.waiting { background: var(--tint-amber); color: var(--warning); } .status.waiting::before { background: var(--warning); }
+    .status.passed { background: var(--tint-green); color: var(--success); } .status.passed::before { background: var(--success); }
+    @keyframes pulse { 50% { opacity: .3; } }
+
+    /* Ticket workspace */
+    .wshead { display: flex; align-items: center; gap: 12px; padding: 7px 14px; border-bottom: 1px solid var(--border); }
+    .ws { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(270px, 1fr) minmax(0, 2.2fr) 270px; }
+    .ws > * { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+    .ws > * + * { border-left: 1px solid var(--border); }
+    .stream { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 14px; }
+    .stream .step { border-left: 2px solid var(--border); padding-left: 10px; }
+    .stream .me { align-self: flex-end; max-width: 88%; border-radius: 12px; background: var(--muted); padding: 7px 11px; overflow-wrap: anywhere; }
+    .stream .to { display: block; font-size: 12px; color: var(--muted-foreground); }
+    .ask { border: 1px solid var(--warning); border-radius: 10px; padding: 10px 12px; display: grid; gap: 8px; }
+    .composer { margin: 0 14px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+    .composer textarea { display: block; width: 100%; min-height: 52px; resize: none; border: 0; background: none; padding: 10px 12px; outline-offset: -2px; border-radius: 12px; }
+    .composer .row { padding: 6px 10px 9px; }
+    .pill { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: 99px; background: var(--card); padding: 2px 9px; font-size: 13px; }
+    .pill:hover { background: var(--muted); }
+    .tabs { display: flex; gap: 4px; padding: 0 12px; border-bottom: 1px solid var(--border); }
+    .tabs button { padding: 10px 8px; color: var(--muted-foreground); border-bottom: 2px solid transparent; }
+    .tabs [aria-selected="true"] { color: var(--foreground); font-weight: 600; border-color: var(--primary); }
+    .panel { flex: 1; min-height: 0; overflow: auto; padding: 14px; background: var(--surface); }
+    .doc { max-width: 70ch; display: grid; gap: 10px; }
+    .doc ol { list-style: decimal; padding-left: 22px; display: grid; gap: 4px; }
+    .doc h3 { font-size: 14px; }
+
+    /* Diff */
+    .difftools { position: sticky; top: -14px; z-index: 3; margin: -14px -14px 12px; padding: 7px 14px; border-bottom: 1px solid var(--border); background: var(--surface); }
+    .file { margin-bottom: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); overflow: hidden; }
+    .file.current { border-color: var(--primary); }
+    .file header { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-bottom: 1px solid var(--border); font-size: 13px; }
+    .lines { display: grid; grid-template-columns: 1fr 1fr; font-family: "JetBrains Mono", "Cascadia Mono", Consolas, monospace; font-size: 12.5px; line-height: 20px; }
+    .lines.unified { grid-template-columns: 1fr; }
+    .line { display: flex; min-width: 0; }
+    .line:nth-child(even) { border-left: 1px solid var(--border); }
+    .unified .line { border: 0; }
+    .line .no { flex: 0 0 34px; padding-right: 7px; text-align: right; color: var(--muted-foreground); user-select: none; }
+    .line .sign { flex: 0 0 16px; text-align: center; user-select: none; }
+    .line .code { min-width: 0; flex: 1; white-space: pre-wrap; overflow-wrap: anywhere; padding-right: 6px; }
+    .line.add { background: var(--add-bg); } .line.add .no { background: var(--add-gutter); color: var(--foreground); } .line.add mark { background: var(--add-word); }
+    .line.del { background: var(--del-bg); } .line.del .no { background: var(--del-gutter); color: var(--foreground); } .line.del mark { background: var(--del-word); }
+    .line.none { background: repeating-linear-gradient(-45deg, var(--border) 0 1px, transparent 1px 7px) var(--surface); }
+    .line.at { box-shadow: inset 3px 0 var(--primary); }
+    mark { color: inherit; border-radius: 2px; }
+    .k { color: var(--code-keyword); } .t { color: var(--code-type); } .s { color: var(--code-string); } .c { color: var(--code-comment); } .n { color: var(--code-number); }
+
+    /* Git changes */
+    .git { overflow-y: auto; background: var(--surface); padding: 12px; gap: 10px; }
+    .git h2 { font-size: 14px; }
+    .git input { width: 100%; border: 1px solid var(--input); border-radius: 8px; background: var(--background); padding: 6px 9px; }
+    .tree li { display: flex; align-items: center; gap: 6px; min-height: 26px; border-radius: 6px; font-size: 13px; padding-right: 4px; }
+    .tree li:hover { background: var(--muted); }
+    .tree .letter { width: 14px; text-align: center; font-weight: 700; color: var(--warning); }
+    .tree .icon { border-radius: 5px; padding: 0 5px; } .tree .icon:hover { background: var(--border); }
+
+    /* Lists, dialogs, tips */
+    .menu { position: fixed; z-index: 20; min-width: 170px; max-height: 340px; overflow-y: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--card); box-shadow: var(--shadow); padding: 4px; }
+    .menu button { display: flex; align-items: baseline; gap: 8px; width: 100%; text-align: left; border-radius: 7px; padding: 5px 8px; }
+    .menu button:hover, .menu button:focus-visible { background: var(--muted); }
+    .menu .tick { width: 14px; color: var(--primary); font-weight: 700; }
+    .menu small { display: block; color: var(--muted-foreground); font-size: 12px; }
+    .menu .hint { margin-left: auto; padding-left: 16px; color: var(--muted-foreground); font-size: 12px; }
+    .pop { position: fixed; z-index: 15; width: 320px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); box-shadow: var(--shadow); padding: 14px; display: grid; gap: 10px; }
+    .meter { position: relative; padding: 6px 0; margin: -6px 0; }
+    .meter div { display: flex; height: 8px; border-radius: 99px; overflow: hidden; background: var(--muted); }
+    .meter i { height: 100%; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+    .parts li { display: flex; align-items: center; gap: 8px; border-radius: 6px; padding: 1px 6px; margin: 0 -6px; }
+    .parts li.on { background: var(--muted); }
+    .tip { position: fixed; z-index: 30; pointer-events: none; border: 1px solid var(--border); border-radius: 8px; background: var(--card); box-shadow: var(--shadow); padding: 5px 9px; font-size: 12px; color: var(--muted-foreground); }
+    .tip b { display: block; color: var(--foreground); font-size: 13px; }
+    dialog { width: min(420px, 92vw); border: 1px solid var(--border); border-radius: 14px; background: var(--card); color: var(--foreground); padding: 18px; }
+    dialog::backdrop { background: rgb(0 0 0 / .4); }
+    dialog form { display: grid; gap: 12px; }
+    .toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 40; max-width: 90vw; border-radius: 10px; background: var(--foreground); color: var(--background); padding: 8px 14px; }
+
+    /* Usage and terminal */
+    .usage { overflow-y: auto; padding: 20px; }
+    .usage > div { width: 100%; max-width: 980px; margin: 0 auto; display: grid; gap: 14px; }
+    .cards3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+    .box { border: 1px solid var(--border); border-radius: 12px; background: var(--card); padding: 14px; }
+    .box strong { display: block; font-size: 22px; }
+    .bars { display: flex; align-items: flex-end; gap: 2px; height: 170px; border-bottom: 1px solid var(--border); }
+    .bars button { flex: 1; height: 100%; display: flex; align-items: flex-end; border-radius: 4px 4px 0 0; }
+    .bars i { display: block; width: 100%; border-radius: 4px 4px 0 0; background: var(--primary); }
+    .bars button:hover, .bars button:focus-visible { background: var(--muted); }
+    .axis { display: flex; justify-content: space-between; padding-top: 5px; font-size: 12px; color: var(--muted-foreground); }
+    .term { height: 100%; display: flex; flex-direction: column; border-radius: 8px; background: #181818; color: #d4d3ce; padding: 12px; }
+    .term pre { flex: 1; margin: 0; overflow: auto; white-space: pre-wrap; font: 13px/1.5 "JetBrains Mono", "Cascadia Mono", Consolas, monospace; }
+    .term label { display: flex; gap: 8px; font: 13px "JetBrains Mono", "Cascadia Mono", Consolas, monospace; }
+    .term input { flex: 1; border: 0; background: none; color: #f5f5f4; outline: none; }
+
+    @media (max-width: 1050px) {
+      .ws { grid-template-columns: minmax(0, 1fr); overflow-y: auto; display: block; }
+      .ws > * { border-left: 0 !important; border-top: 1px solid var(--border); }
+      .stream, .panel { overflow: visible; }
+      .cards3 { grid-template-columns: 1fr; }
+      .difftools { position: static; flex-wrap: wrap; }
+      .topbar .note { order: 1; flex-basis: 100%; white-space: normal; }
+    }
+    @media (prefers-reduced-motion: reduce) { .status::before { animation: none !important; } }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <span class="brand">KanbanShift</span>
+    <span class="badge">Demo</span>
+    <nav class="views" aria-label="Views" id="views"></nav>
+    <span class="grow muted cut note">Sample data. No agent, no Git and no network.</span>
+    <button class="btn" id="reset">Reset</button>
+    <button class="btn" id="theme"></button>
+    <a href="https://github.com/Dattrong0512/kanban-shift">GitHub</a>
+  </header>
+  <ul class="try" id="try" aria-label="Things to try"></ul>
+  <main id="main"></main>
+  <dialog id="dialog"></dialog>
+  <noscript><p>This demo needs JavaScript.</p></noscript>
+
+  <script>
+    'use strict'
+
+    // A hand-written mock of the real app. It shows how the parts behave; it is not the app's code.
+
+    const COLUMNS = [
+      ['backlog', 'Backlog'], ['explain', 'Explain', 'blue'], ['plan', 'Plan', 'violet'], ['planReview', 'Plan Review', 'amber', 'warning'],
+      ['implement', 'Implement', 'teal', 'running'], ['testing', 'Testing', 'amber', 'warning'], ['codeReview', 'Code Review', 'violet'],
+      ['done', 'Done', 'green', 'success'],
+    ]
+    const nameOf = (id) => COLUMNS.find((column) => column[0] === id)[1]
+
+    const LEVELS = [
+      ['Read-only', 'The agent can read, never write.'],
+      ['Manual', 'Asks before edits and commands.'],
+      ['Accept edits', 'Edits files freely, asks before commands.'],
+      ['Full access', 'Asks nothing. Hard limits still apply.'],
+    ]
+    const SIZES = [100, 125, 150, 175, 200, 225, 250, 300, 400, 500, 750, 1000]
+    const WINDOW = 200
+
+    const FILES = {
+      'src/Services/LoginService.cs': [
+`public sealed class LoginService(IUserStore users, ILogger log)
+{
+    private const int MaxAttempts = 3;
+
+    public async Task<LoginResult> SignInAsync(string email, string password)
+    {
+        var user = await users.FindAsync(email);
+        if (user is null)
+        {
+            return LoginResult.Failed("Unknown user");
+        }
+
+        // Compare the password hash.
+        if (!user.Verify(password))
+        {
+            return LoginResult.Failed("Wrong password");
+        }
+
+        return LoginResult.Ok(user.Id);
+    }
+}`,
+`public sealed class LoginService(IUserStore users, ILogger log)
+{
+    private const int MaxAttempts = 5;
+
+    public async Task<LoginResult> SignInAsync(string email, string password)
+    {
+        var user = await users.FindAsync(email);
+        if (user is null)
+        {
+            return LoginResult.Failed("Wrong email or password");
+        }
+
+        if (user.FailedAttempts >= MaxAttempts)
+        {
+            return LoginResult.Locked(user.UnlockAt);
+        }
+
+        // Compare the password hash.
+        if (!user.Verify(password))
+        {
+            await users.AddFailedAttemptAsync(user.Id);
+            return LoginResult.Failed("Wrong email or password");
+        }
+
+        return LoginResult.Ok(user.Id);
+    }
+}`],
+      'src/Services/Auth/LoginResult.cs': [null,
+`public sealed record LoginResult(bool Success, string? Error)
+{
+    public static LoginResult Ok(string userId) => new(true, null);
+    public static LoginResult Failed(string error) => new(false, error);
+}`],
+      'web/app/login/LoginForm.tsx': [
+`export function LoginForm({ onSubmit }: Props) {
+  const [email, setEmail] = useState('')
+
+  return (
+    <form onSubmit={() => onSubmit(email)}>
+      <EmailInput value={email} onChange={setEmail} />
+      <button type="submit">Sign in</button>
+    </form>
+  )
+}`,
+`export function LoginForm({ onSubmit, error }: Props) {
+  const [email, setEmail] = useState('')
+  const valid = email.includes('@')
+
+  return (
+    <form onSubmit={() => onSubmit(email)}>
+      {error && <Banner tone="danger">{error}</Banner>}
+      <EmailInput value={email} onChange={setEmail} />
+      <button type="submit" disabled={!valid}>Sign in</button>
+    </form>
+  )
+}`],
+    }
+
+    const freshState = () => ({
+      view: 'board', ticket: null, tab: 'changes', split: innerWidth > 1250, level: 'Manual', compactAt: null, usage: '24h', change: -1, file: null,
+      context: { cached: 118, input: 21, output: 3 },
+      files: Object.keys(FILES).map((path) => ({ path, staged: false })),
+      tickets: [
+        { key: 'SHOP-18', title: 'Send a password reset email', column: 'backlog' },
+        { key: 'SHOP-21', title: 'Remember me on the sign-in form', column: 'backlog' },
+        { key: 'SHOP-15', title: 'Export orders as CSV', column: 'planReview', status: ['waiting', 'Your decision'], agent: 'Codex' },
+        { key: 'SHOP-12', title: 'Lock the account after failed sign-ins', column: 'implement', status: ['waiting', 'Asks a question'], agent: 'Claude Code' },
+        { key: 'SHOP-9', title: 'Show stock in the product list', column: 'codeReview', status: ['passed', 'Passed'], agent: 'Codex' },
+        { key: 'SHOP-4', title: 'Fix the rounding of discounts', column: 'done', status: ['passed', 'Committed'], agent: 'Claude Code' },
+      ],
+      chat: [
+        { step: 'Explain', text: 'The account must lock after repeated failed sign-ins.' },
+        { step: 'Plan Review', text: 'Passed. No open questions.' },
+        { step: 'Implement', text: 'Added the lock and the error banner. Running the tests next.' },
+        { ask: 'npm install zod' },
+      ],
+      done: new Set(),
+    })
+    let state = freshState()
+    const timers = new Set()
+
+    const later = (ms, run) => {
+      const id = setTimeout(() => { timers.delete(id); run(); render() }, ms)
+      timers.add(id)
+    }
+
+    // ---- small DOM helpers. Text always goes in as text, never as HTML.
+    function h(tag, props, ...children) {
+      const el = document.createElement(tag)
+      for (const [name, value] of Object.entries(props ?? {})) {
+        if (value === null || value === undefined || value === false) continue
+        if (name.startsWith('on')) el.addEventListener(name.slice(2), value)
+        else if (name === 'css') Object.assign(el.style, value)
+        else if (name === 'class') el.className = value
+        else el.setAttribute(name, value === true ? '' : value)
+      }
+      el.append(...children.flat(3).filter((child) => child !== null && child !== undefined && child !== false))
+      return el
+    }
+    const $ = (id) => document.getElementById(id)
+    const kilo = (n) => n >= 1000 ? `${n / 1000}M` : `${n}K`
+
+    let tipEl = null
+    function tip(anchor, value, detail) {
+      tipEl?.remove()
+      tipEl = h('div', { class: 'tip', role: 'status' }, h('b', { class: 'num' }, value), detail)
+      document.body.append(tipEl)
+      const at = anchor.getBoundingClientRect()
+      const left = Math.max(6, Math.min(at.left + at.width / 2 - tipEl.offsetWidth / 2, innerWidth - tipEl.offsetWidth - 6))
+      tipEl.style.left = `${left}px`
+      tipEl.style.top = `${Math.max(6, at.top - tipEl.offsetHeight - 6)}px`
+    }
+    function noTip() { tipEl?.remove(); tipEl = null }
+
+    function placeNear(el, anchor) {
+      const at = anchor.getBoundingClientRect()
+      const up = innerHeight - at.bottom < el.offsetHeight + 12 && at.top > innerHeight - at.bottom
+      el.style.top = `${up ? Math.max(6, at.top - el.offsetHeight - 6) : at.bottom + 6}px`
+      el.style.left = `${Math.max(6, Math.min(at.left, innerWidth - el.offsetWidth - 6))}px`
+    }
+
+    function openMenu(anchor, label, options, choose) {
+      closeMenu()
+      const menu = h('div', { class: 'menu', role: 'listbox', 'aria-label': label }, options.map((option) =>
+        h('button', { role: 'option', 'aria-selected': String(option.on ?? false), onclick: () => { closeMenu(); anchor.focus(); choose(option.id) } },
+          h('span', { class: 'tick', 'aria-hidden': 'true' }, option.on ? '✓' : ''),
+          h('span', null, option.label, option.detail && h('small', null, option.detail)),
+          option.hint && h('span', { class: 'hint' }, option.hint))))
+      menu.addEventListener('keydown', (event) => {
+        const items = [...menu.children]
+        const step = { ArrowDown: 1, ArrowUp: -1 }[event.key]
+        if (step) { event.preventDefault(); items[(items.indexOf(document.activeElement) + step + items.length) % items.length].focus() }
+        if (event.key === 'Escape') { event.stopPropagation(); closeMenu(); anchor.focus() }
+      })
+      document.body.append(menu)
+      placeNear(menu, anchor)
+      const start = menu.querySelector('[aria-selected="true"]') ?? menu.firstChild
+      start.focus()
+    }
+    function closeMenu() { document.querySelector('.menu')?.remove() }
+    document.addEventListener('pointerdown', (event) => {
+      if (!event.target.closest('.menu')) closeMenu()
+      if (!event.target.closest('.menu, .pop, [data-stats]')) document.querySelector('.pop')?.remove()
+    })
+    document.addEventListener('keydown', (event) => { if (event.key === 'Escape') document.querySelector('.pop')?.remove() })
+
+    function toast(text) {
+      document.querySelector('.toast')?.remove()
+      const el = h('div', { class: 'toast', role: 'status' }, text)
+      document.body.append(el)
+      setTimeout(() => el.remove(), 3200)
+    }
+
+    function confirmBox(title, text, label, run) {
+      const dialog = $('dialog')
+      dialog.replaceChildren(h('form', { method: 'dialog', 'aria-label': title },
+        h('h2', null, title), h('p', { class: 'muted' }, text),
+        h('div', { class: 'row', css: { justifyContent: 'flex-end' } },
+          h('button', { class: 'btn', autofocus: true }, 'Cancel'), h('button', { class: 'btn primary', onclick: run }, label))))
+      dialog.showModal()
+    }
+
+    // ---- diff: longest common lines, then the changed part of a pair of lines
+    function diffLines(before, after) {
+      const a = before === null ? [] : before.split('\n')
+      const b = after.split('\n')
+      const best = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0))
+      for (let i = a.length - 1; i >= 0; i--)
+        for (let j = b.length - 1; j >= 0; j--)
+          best[i][j] = a[i] === b[j] ? best[i + 1][j + 1] + 1 : Math.max(best[i + 1][j], best[i][j + 1])
+
+      const rows = []
+      let i = 0, j = 0
+      while (i < a.length || j < b.length) {
+        if (i < a.length && j < b.length && a[i] === b[j]) { rows.push({ old: { no: i + 1, text: a[i++] }, new: { no: j + 1, text: b[j++] } }); continue }
+        const removed = [], added = []
+        while ((i < a.length || j < b.length) && !(i < a.length && j < b.length && a[i] === b[j])) {
+          if (j >= b.length || (i < a.length && best[i + 1][j] >= best[i][j + 1])) removed.push({ no: i + 1, text: a[i++] })
+          else added.push({ no: j + 1, text: b[j++] })
+        }
+        for (let k = 0; k < Math.max(removed.length, added.length); k++) {
+          const row = { changed: true, first: k === 0, old: removed[k], new: added[k] }
+          if (row.old && row.new) markWords(row)
+          rows.push(row)
+        }
+      }
+      return rows
+    }
+
+    function markWords({ old, new: next }) {
+      const a = old.text, b = next.text
+      let start = 0, end = 0
+      while (start < Math.min(a.length, b.length) && a[start] === b[start]) start++
+      while (end < Math.min(a.length, b.length) - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++
+      if (start + end < Math.max(a.length, b.length) * 0.35) return
+      old.mark = [start, a.length - end]
+      next.mark = [start, b.length - end]
+    }
+
+    const TOKEN = /(\/\/.*)|("[^"]*"|'[^']*')|\b(public|private|sealed|class|record|const|int|string|bool|static|async|await|var|if|is|null|return|new|true|false|export|function)\b|\b(\d+)\b|\b([A-Z]\w+)\b/g
+    function paint({ text, mark: marked }) {
+      const pieces = []
+      let at = 0
+      for (const match of text.matchAll(TOKEN)) {
+        pieces.push([text.slice(at, match.index), ''], [match[0], 'csknt'[match.slice(1).findIndex(Boolean)]])
+        at = match.index + match[0].length
+      }
+      pieces.push([text.slice(at), ''])
+
+      let pos = 0
+      return pieces.filter(([part]) => part).flatMap(([part, kind]) => {
+        const from = pos
+        pos += part.length
+        const cuts = marked ? [from, Math.max(from, Math.min(pos, marked[0])), Math.max(from, Math.min(pos, marked[1])), pos] : [from, pos]
+        return cuts.slice(1).map((to, n) => {
+          const chunk = text.slice(cuts[n], to)
+          if (!chunk) return null
+          const span = kind ? h('span', { class: kind }, chunk) : document.createTextNode(chunk)
+          return marked && n === 1 ? h('mark', null, span) : span
+        })
+      })
+    }
+
+    const diffOf = (path) => diffLines(FILES[path][0], FILES[path][1])
+    const counts = (rows) => ({
+      changes: rows.filter((row) => row.first).length,
+      add: rows.filter((row) => row.changed && row.new).length,
+      del: rows.filter((row) => row.changed && row.old).length,
+    })
+    const countText = ({ changes, add, del }) => h('span', { class: 'num' },
+      changes !== undefined && h('span', { class: 'muted' }, `${changes} ${changes === 1 ? 'change' : 'changes'} `),
+      h('span', { class: 'bad' }, `−${del} `), h('span', { class: 'ok' }, `+${add}`))
+
+    // ---- actions
+    const TRY = [
+      ['drag', 'Drag a card to another column'], ['open', 'Open SHOP-12'], ['full', 'Switch Manual to Full access'], ['send', 'Message the running step'],
+      ['undo', 'Undo a file'], ['context', 'Point at the context bar'], ['usage', 'Read the usage chart'],
+    ]
+    function tried(id) {
+      if (!state.done.has(id)) { state.done.add(id); renderTry() }
+    }
+    const current = () => state.tickets.find((ticket) => ticket.key === state.ticket)
+
+    function move(key, column) {
+      const ticket = state.tickets.find((item) => item.key === key)
+      if (ticket.column === column) return
+      if (column === 'done' && !(ticket.column === 'codeReview' && ticket.status?.[0] === 'passed')) {
+        toast('Done needs passing tests and a passing code review of the current code.')
+        return
+      }
+      ticket.column = column
+      ticket.agent ??= 'Claude Code'
+      tried('drag')
+      if (column === 'backlog') ticket.status = null
+      else if (column === 'done') ticket.status = ['passed', 'Ready to commit']
+      else {
+        ticket.status = ['running', 'Running']
+        later(2600, () => {
+          if (ticket.column === column) ticket.status = column === 'planReview' ? ['waiting', 'Your decision'] : ['passed', 'Passed']
+        })
+      }
+      render()
+    }
+
+    function setLevel(level) {
+      state.level = level
+      if (level === 'Full access') tried('full')
+      answer(level === 'Full access' ? 'Allowed by Full access' : null)
+      render()
+    }
+
+    function answer(result) {
+      const open = state.chat.find((item) => item.ask && !item.result)
+      if (!open || !result) return
+      open.result = result
+      const ticket = state.tickets.find((item) => item.key === 'SHOP-12')
+      if (ticket.column === 'implement') ticket.status = ['running', 'Running']
+      later(1500, () => {
+        state.chat.push({ step: 'Implement', text: result === 'Denied' ? 'Continuing without the package. 12 tests pass.' : 'Installed. 14 tests pass.' })
+      })
+    }
+
+    function send(text) {
+      const used = usedContext()
+      const step = nameOf(current().column)
+      if (state.compactAt && used >= state.compactAt) {
+        state.chat.push({ note: `Context reached ${kilo(state.compactAt)}, so older messages were summarized.` })
+        state.context = { cached: 9, input: 6, output: 1 }
+      } else {
+        state.context.input += 2
+      }
+      state.chat.push({ me: text, to: step })
+      tried('send')
+      later(1100, () => state.chat.push({ step, text: 'Got it. I will include that in the current step.' }))
+      render()
+    }
+    const usedContext = () => state.context.cached + state.context.input + state.context.output
+
+    function undo(paths) {
+      const one = paths.length === 1
+      confirmBox(one ? 'Undo the changes in this file?' : `Undo the changes in ${paths.length} files?`,
+        `${paths.join(', ')}. The files go back to the last commit. The real app moves new files to the Recycle Bin.`, 'Undo changes', () => {
+          state.files = state.files.filter((file) => !paths.includes(file.path))
+          tried('undo')
+          render()
+        })
+    }
+
+    // ---- views
+    function renderTry() {
+      $('try').replaceChildren(...TRY.map(([id, label]) => h('li', { class: state.done.has(id) ? 'done' : '' }, h('span', { 'aria-hidden': 'true' }, state.done.has(id) ? '✓' : '○'), label)))
+    }
+
+    const statusChip = (ticket) => ticket.status && h('span', { class: `status ${ticket.status[0]}` }, ticket.status[1])
+
+    function boardView() {
+      return h('div', { class: 'board' }, COLUMNS.map(([id, label, tint, ink]) => {
+        const cards = state.tickets.filter((ticket) => ticket.column === id)
+        const column = h('section', {
+          class: 'column', 'aria-label': label,
+          ondragover: (event) => { event.preventDefault(); column.classList.add('over') },
+          ondragleave: () => column.classList.remove('over'),
+          ondrop: (event) => { event.preventDefault(); column.classList.remove('over'); move(event.dataTransfer.getData('text/plain'), id) },
+        },
+          h('h2', { css: tint ? { background: `var(--tint-${tint})`, color: `var(--${ink ?? tint})` } : null }, label, h('span', { class: 'num' }, String(cards.length))),
+          h('div', { class: 'cards' }, cards.length ? cards.map(card) : h('p', { class: 'muted' }, 'No tickets')))
+        return column
+      }))
+    }
+
+    function card(ticket) {
+      const el = h('article', {
+        class: 'card', draggable: 'true',
+        ondragstart: (event) => { event.dataTransfer.setData('text/plain', ticket.key); el.classList.add('dragging') },
+        ondragend: () => el.classList.remove('dragging'),
+      },
+        h('div', { class: 'row' }, h('span', { class: 'mono muted grow' }, ticket.key),
+          h('button', {
+            class: 'more', 'aria-label': `Move ${ticket.key}`,
+            onclick: (event) => openMenu(event.currentTarget, `Move ${ticket.key}`, COLUMNS.map(([id, label]) => ({ id, label, on: id === ticket.column })), (id) => move(ticket.key, id)),
+          }, '⋯')),
+        h('button', { class: 'open', onclick: () => openTicket(ticket) }, ticket.title),
+        h('div', { class: 'row' }, statusChip(ticket), ticket.agent && h('span', { class: 'muted cut' }, ticket.agent)))
+      return el
+    }
+
+    function openTicket(ticket) {
+      state.ticket = ticket.key
+      state.view = 'ticket'
+      state.tab = ['backlog', 'explain'].includes(ticket.column) ? 'ticket' : ['plan', 'planReview'].includes(ticket.column) ? 'plan' : 'changes'
+      if (ticket.key === 'SHOP-12') tried('open')
+      render()
+    }
+
+    function ticketView() {
+      const ticket = current()
+      const showTab = { plan: planTab, changes: changesTab, ticket: ticketTab, terminal: terminalTab }[state.tab]
+      const tabs = [['plan', 'Plan'], ['changes', `Changes ${hasCode(ticket) ? state.files.length : ''}`], ['ticket', 'Ticket'], ['terminal', 'Terminal']]
+      return h('div', { class: 'view' },
+        h('div', { class: 'wshead' },
+          h('button', { class: 'btn', onclick: () => go('board') }, '← Board'), h('b', { class: 'mono' }, ticket.key),
+          h('span', { class: 'cut grow' }, ticket.title), h('span', { class: 'muted' }, nameOf(ticket.column)), statusChip(ticket)),
+        h('div', { class: 'ws' }, chatPane(ticket),
+          h('section', { 'aria-label': 'Main pane' },
+            h('div', { class: 'tabs', role: 'tablist' }, tabs.map(([id, label]) =>
+              h('button', { role: 'tab', 'aria-selected': String(state.tab === id), 'data-tab': id, onclick: () => { state.tab = id; render(); document.querySelector(`[data-tab="${id}"]`).focus() } }, label))),
+            h('div', { class: 'panel', id: 'panel', role: 'tabpanel' }, showTab(ticket))),
+          gitPane(ticket)))
+    }
+
+    const hasCode = (ticket) => ['implement', 'testing', 'codeReview'].includes(ticket.column)
+
+    function chatPane(ticket) {
+      const own = ticket.key === 'SHOP-12' ? state.chat : (ticket.chat ??= [])
+      const input = h('textarea', {
+        'aria-label': 'Message', placeholder: ticket.column === 'backlog' ? 'Ask about this ticket...' : `Message ${nameOf(ticket.column)} while it runs...`,
+        onkeydown: (event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); submit() } },
+      })
+      const submit = () => {
+        const text = input.value.trim()
+        if (!text) return
+        input.value = ''
+        if (ticket.key === 'SHOP-12') send(text)
+        else {
+          own.push({ me: text, to: nameOf(ticket.column) })
+          tried('send')
+          render()
+        }
+        document.querySelector('.composer textarea').focus()
+      }
+
+      return h('section', { 'aria-label': 'Chat' },
+        h('div', { class: 'stream', id: 'stream' }, own.length ? own.map(message) : h('p', { class: 'muted' }, 'No messages yet.')),
+        h('div', { class: 'composer' }, input, h('div', { class: 'row' },
+          h('button', {
+            class: 'pill', 'aria-label': `Permission mode: ${state.level}`, 'data-level': true,
+            onclick: (event) => openMenu(event.currentTarget, 'Permission mode', LEVELS.map(([id, detail]) => ({ id, label: id, detail, on: id === state.level })), (id) => {
+              if (id !== 'Full access') return setLevel(id)
+              confirmBox('Give the agent Full access?', 'It takes effect at once, also for the question that is open now.', 'Use Full access', () => setLevel(id))
+            }),
+          }, state.level),
+          h('button', { class: 'pill num', 'data-stats': true, 'aria-label': 'Context', onclick: (event) => openContext(event.currentTarget) }, `${usedContext()}K · ${Math.round(share(usedContext()))}%`),
+          h('span', { class: 'grow' }), h('button', { class: 'btn primary', onclick: submit }, 'Send'))))
+    }
+
+    function message(item) {
+      if (item.me) return h('div', { class: 'me' }, item.me, h('span', { class: 'to' }, `To ${item.to}`))
+      if (item.note) return h('p', { class: 'muted' }, item.note)
+      if (item.ask) {
+        return h('div', { class: 'ask', role: 'group', 'aria-label': 'Approval' }, h('b', null, 'Run this command?'), h('code', null, item.ask),
+          item.result ? h('span', { class: item.result === 'Denied' ? 'bad' : 'ok' }, item.result) : h('div', { class: 'row' },
+            h('button', { class: 'btn primary', onclick: () => { answer('Allowed once'); render() } }, 'Allow once'),
+            h('button', { class: 'btn', onclick: () => { answer('Denied'); render() } }, 'Deny')))
+      }
+      return h('div', { class: 'step' }, h('b', null, item.step), h('p', null, item.text))
+    }
+
+    const limit = () => Math.min(WINDOW, state.compactAt ?? WINDOW)
+    const share = (tokens) => Math.min(100, tokens / limit() * 100)
+
+    function openContext(anchor) {
+      const old = document.querySelector('.pop')
+      if (old) { old.remove(); return }
+      const pop = h('div', { class: 'pop', role: 'dialog', 'aria-label': 'Context' })
+      const draw = () => {
+        const used = usedContext()
+        const parts = [['Cached input', state.context.cached, 'var(--primary)'], ['New input', state.context.input, 'var(--warning)'], ['Output', state.context.output, 'var(--success)']]
+        const free = Math.max(0, limit() - used)
+        const all = [...parts, ['Free space', free, 'var(--muted)']]
+        const rows = all.map(([label, tokens, color], n) => h('li', { onpointerenter: () => point(n), onpointerleave: () => point(null) },
+          h('span', { class: 'dot', css: { background: color, border: n === 3 ? '1px solid var(--input)' : '' } }), h('span', { class: 'grow' }, label),
+          h('span', { class: 'mono num' }, `${tokens}K`), h('span', { class: 'mono num muted' }, `${share(tokens).toFixed(1)}%`)))
+        const bars = all.map(([, tokens, color], n) => h('i', { css: { width: `${n === 3 ? 100 - share(used) : tokens / used * share(used)}%`, background: color } }))
+        const meter = h('div', { class: 'meter', onpointerleave: () => point(null), onpointermove: (event) => {
+          const at = bars.findIndex((bar) => event.clientX <= bar.getBoundingClientRect().right)
+          point(at < 0 ? null : at)
+        } }, h('div', { role: 'img', 'aria-label': `${Math.round(share(used))}% of the context used` }, bars))
+        const point = (n) => {
+          bars.forEach((bar, k) => { bar.style.opacity = n === null || n === k ? 1 : .35 })
+          rows.forEach((row, k) => row.classList.toggle('on', n === k))
+          if (n === null) return noTip()
+          tip(bars[n], `${all[n][1]}K`, `${all[n][0]} · ${share(all[n][1]).toFixed(1)}%`)
+          tried('context')
+        }
+        pop.replaceChildren(
+          h('div', { class: 'row' }, h('b', { class: 'grow' }, `Used ${Math.round(share(used))}%`), h('span', { class: 'mono num muted' }, `${used}K / ${kilo(limit())}`)),
+          meter,
+          h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Auto-compact at'), h('button', {
+            class: 'btn', 'aria-label': 'Auto-compact at', onclick: (event) => openMenu(event.currentTarget, 'Auto-compact at',
+              [{ id: null, label: 'Default', hint: 'the CLI decides', on: !state.compactAt }, ...SIZES.filter((size) => size <= WINDOW).map((size) => ({
+                id: size, label: kilo(size), on: state.compactAt === size, hint: used >= size ? 'compacts on the next message' : null,
+              }))], (id) => { state.compactAt = id; render(); draw() }),
+          }, `${state.compactAt ? kilo(state.compactAt) : 'Default'} ▾`)),
+          h('ul', { class: 'parts' }, rows))
+      }
+      draw()
+      document.body.append(pop)
+      placeNear(pop, anchor)
+    }
+
+    function planTab(ticket) {
+      if (ticket.column === 'backlog' || ticket.column === 'explain') return h('p', { class: 'muted' }, 'No plan yet. Drag the card to Plan.')
+      return h('article', { class: 'doc' }, h('h2', null, 'Implementation plan'),
+        h('ol', null, h('li', null, 'Count failed sign-ins per account.'), h('li', null, 'Lock the account for 15 minutes after five failures.'), h('li', null, 'Show one neutral error message in the form.')),
+        h('h3', null, 'Acceptance criteria'), h('p', null, 'The sixth attempt is refused, even with the right password.'),
+        ticket.column === 'planReview' && h('div', { class: 'row' },
+          h('button', { class: 'btn primary', onclick: () => { move(ticket.key, 'implement'); state.tab = 'changes'; render() } }, 'Approve'),
+          h('button', { class: 'btn', onclick: () => move(ticket.key, 'plan') }, 'Request changes')))
+    }
+
+    function ticketTab(ticket) {
+      return h('article', { class: 'doc' }, h('h2', null, ticket.title), h('p', null, 'Imported from Jira, read-only.'),
+        h('h3', null, 'Description'), h('p', null, 'As a shop owner I want sign-ins to be safe, so that nobody can guess a password.'))
+    }
+
+    function terminalTab() {
+      const out = h('pre', null, 'Mock terminal. Try: help, git status, npm test\n')
+      const replies = {
+        help: 'help  git status  npm test  clear', 'npm test': '14 tests passed',
+        'git status': () => state.files.map((file) => `${file.staged ? 'staged  ' : 'modified'}  ${file.path}`).join('\n') || 'nothing to commit, working tree clean',
+      }
+      const input = h('input', { 'aria-label': 'Terminal input', autocomplete: 'off', spellcheck: 'false', onkeydown: (event) => {
+        if (event.key !== 'Enter') return
+        const command = input.value.trim()
+        input.value = ''
+        if (command === 'clear') { out.textContent = ''; return }
+        const reply = Object.hasOwn(replies, command) ? replies[command] : `${command}: not part of this demo`
+        out.append(`PS shop> ${command}\n${typeof reply === 'function' ? reply() : reply}\n`)
+        out.scrollTop = out.scrollHeight
+      } })
+      return h('div', { class: 'term' }, out, h('label', null, 'PS shop>', input))
+    }
+
+    function changesTab(ticket) {
+      if (!hasCode(ticket) || !state.files.length) return h('p', { class: 'muted' }, 'No changes.')
+      const diffs = state.files.map((file) => ({ file, rows: diffOf(file.path) }))
+      const total = diffs.map(({ rows }) => counts(rows)).reduce((sum, one) => ({ add: sum.add + one.add, del: sum.del + one.del }), { add: 0, del: 0 })
+      const stepTo = (delta) => {
+        const all = [...document.querySelectorAll('[data-change]')]
+        state.change = (state.change + delta + all.length) % all.length
+        all.forEach((row, n) => row.classList.toggle('at', n === state.change))
+        all[state.change].scrollIntoView({ block: 'center', behavior: 'smooth' })
+      }
+      return [
+        h('div', { class: 'row difftools' },
+          h('button', { class: 'btn', 'aria-label': 'Previous change', onclick: () => stepTo(-1) }, '↑'), h('button', { class: 'btn', 'aria-label': 'Next change', onclick: () => stepTo(1) }, '↓'),
+          h('span', null, `${diffs.length} ${diffs.length === 1 ? 'file' : 'files'}`), countText(total), h('span', { class: 'grow' }),
+          h('button', { class: 'btn', 'aria-pressed': String(state.split), onclick: () => { state.split = !state.split; render() } }, state.split ? 'Side by side' : 'Unified'),
+          h('button', { class: 'btn', onclick: () => { state.files.forEach((file) => { file.staged = true }); render() } }, '+ Stage all'),
+          h('button', { class: 'btn', onclick: () => undo(state.files.map((file) => file.path)) }, 'Undo all')),
+        diffs.map(({ file, rows }) => h('section', { class: `file ${state.file === file.path ? 'current' : ''}`, 'data-file': file.path, 'aria-label': `Diff of ${file.path}` },
+          h('header', null, h('span', { class: 'mono cut grow', title: file.path }, h('span', { class: 'muted' }, file.path.slice(0, file.path.lastIndexOf('/') + 1)), file.path.split('/').pop()),
+            countText(counts(rows)),
+            h('button', { class: 'link', 'aria-label': `${file.staged ? 'Unstage' : 'Stage'} ${file.path}`, onclick: () => { file.staged = !file.staged; render() } }, file.staged ? '− Unstage' : '+ Stage'),
+            h('button', { class: 'link', 'aria-label': `Undo changes in ${file.path}`, onclick: () => undo([file.path]) }, 'Undo')),
+          h('div', { class: `lines ${state.split ? '' : 'unified'}` }, state.split ? rows.flatMap(splitRow) : unifiedRows(rows)))),
+      ]
+    }
+
+    function line(side, kind, start) {
+      if (!side) return h('div', { class: 'line none' })
+      const indent = side.text.length - side.text.trimStart().length + 2
+      return h('div', { class: `line ${kind}`, 'data-change': start },
+        h('span', { class: 'no num' }, String(side.no)), h('span', { class: 'sign', 'aria-hidden': 'true' }, kind === 'add' ? '+' : kind === 'del' ? '−' : ''),
+        h('span', { class: 'code', css: { paddingLeft: `${indent}ch`, textIndent: `-${indent}ch` } }, side.text ? paint(side) : ' '))
+    }
+    const splitRow = (row) => [line(row.old, row.changed ? 'del' : '', row.first && !!row.old), line(row.new, row.changed ? 'add' : '', row.first && !row.old)]
+    function unifiedRows(rows) {
+      const out = []
+      for (let i = 0; i < rows.length;) {
+        if (!rows[i].changed) { out.push(line(rows[i++].new, '')); continue }
+        let end = i + 1
+        while (rows[end]?.changed && !rows[end].first) end++
+        const block = rows.slice(i, end)
+        const lines = [...block.filter((row) => row.old).map((row) => [row.old, 'del']), ...block.filter((row) => row.new).map((row) => [row.new, 'add'])]
+        out.push(...lines.map(([side, kind], n) => line(side, kind, n === 0)))
+        i = end
+      }
+      return out
+    }
+
+    function gitPane(ticket) {
+      const files = hasCode(ticket) ? state.files : []
+      const staged = files.filter((file) => file.staged)
+      const input = h('input', { 'aria-label': 'Commit message', placeholder: 'Commit message', value: staged.length ? `${ticket.key}: ${ticket.title}` : null })
+      return h('aside', { class: 'git', 'aria-label': 'Git changes' }, h('h2', null, 'Git changes'),
+        h('p', { class: 'muted mono cut' }, `⎇ ${ticket.key}-${ticket.title.toLowerCase().replaceAll(' ', '-')}`), input,
+        h('button', { class: 'btn', disabled: !staged.length, onclick: () => {
+          state.files = state.files.filter((file) => !file.staged)
+          toast(`Committed ${staged.length} ${staged.length === 1 ? 'file' : 'files'}. Nothing is pushed.`)
+          render()
+        } }, 'Commit staged'),
+        tree('Staged changes', staged, true), tree('Changes', files.filter((file) => !file.staged), false))
+    }
+
+    function tree(title, files, staged) {
+      const rows = []
+      const walk = (list, prefix, depth) => {
+        const folders = Map.groupBy(list.filter((file) => file.path.slice(prefix.length).includes('/')), (file) => file.path.slice(prefix.length).split('/')[0])
+        for (let [name, inside] of folders) {
+          let path = `${prefix}${name}/`
+          // A folder with only one folder inside shares its row.
+          for (;;) {
+            const next = new Set(inside.map((file) => file.path.slice(path.length).split('/')))
+            const names = new Set([...next].map((parts) => parts.length > 1 ? parts[0] : null))
+            if (names.size !== 1 || names.has(null)) break
+            const [only] = names
+            name += `/${only}`
+            path += `${only}/`
+          }
+          rows.push(h('li', { class: 'muted', css: { paddingLeft: `${depth * 12}px` } }, '▾', name))
+          walk(inside, path, depth + 1)
+        }
+        for (const file of list.filter((item) => !item.path.slice(prefix.length).includes('/'))) {
+          const name = file.path.slice(prefix.length)
+          rows.push(h('li', { css: { paddingLeft: `${depth * 12}px` } },
+            h('button', { class: 'cut grow', css: { textAlign: 'left' }, onclick: () => showFile(file.path) }, name),
+            h('button', { class: 'icon', 'aria-label': `Undo ${file.path}`, title: 'Undo changes', onclick: () => undo([file.path]) }, '↶'),
+            h('button', { class: 'icon', 'aria-label': `${staged ? 'Unstage' : 'Stage'} file ${file.path}`, title: staged ? 'Unstage' : 'Stage', onclick: () => { file.staged = !staged; render() } }, staged ? '−' : '+'),
+            h('span', { class: 'letter' }, FILES[file.path][0] === null ? 'A' : 'M')))
+        }
+      }
+      if (files.length) rows.push(h('li', { class: 'muted mono' }, 'C:\\code\\shop'))
+      walk(files, '', 1)
+      return h('section', null, h('h3', { css: { fontSize: '13px' } }, `${title} (${files.length})`), h('ul', { class: 'tree' }, rows))
+    }
+
+    function showFile(path) {
+      state.file = path
+      state.tab = 'changes'
+      render()
+      document.querySelector(`[data-file="${path}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+    }
+
+    const RANGES = [['24h', 'Last 24 hours', 24], ['7d', 'Last 7 days', 28], ['30d', 'Last 30 days', 30]]
+    function usageView() {
+      const [, label, count] = RANGES.find(([id]) => id === state.usage)
+      const perBar = { '24h': 1, '7d': 6, '30d': 24 }[state.usage]
+      const end = new Date()
+      end.setMinutes(0, 0, 0)
+      const data = Array.from({ length: count }, (_, n) => {
+        const at = new Date(end - (count - 1 - n) * perBar * 3600e3)
+        const awake = perBar > 6 || (at.getHours() > 7 && at.getHours() < 20)
+        return { at, tokens: awake ? Math.round((1 + Math.sin(n * 1.7) * .6 + Math.cos(n * .6) * .35) * 160 * perBar) : 0 }
+      })
+      const total = data.reduce((sum, bar) => sum + bar.tokens, 0)
+      const peak = Math.max(...data.map((bar) => bar.tokens))
+      const when = (date) => date.toLocaleString('en-US', perBar === 24 ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
+      const compact = (n) => n === 0 ? '0' : n >= 1000 ? `${(n / 1000).toFixed(1)}M` : `${n}K`
+      const models = [['Claude Code · Opus', .58], ['Codex', .31], ['Claude Code · Haiku', .11]]
+      return h('div', { class: 'usage view' }, h('div', null,
+        h('div', { class: 'row' }, h('h1', { class: 'grow', css: { fontSize: '20px' } }, 'Usage'), h('button', {
+          class: 'btn', 'aria-label': `Usage period: ${label}`, onclick: (event) => openMenu(event.currentTarget, 'Usage period', RANGES.map(([id, name]) => ({ id, label: name, on: id === state.usage })), (id) => { state.usage = id; render() }),
+        }, `${label} ▾`)),
+        h('div', { class: 'cards3' }, [['Requests', String(Math.round(total / 38))], ['Tokens', compact(total)], ['API equivalent', `$${(total / 950).toFixed(2)}`]].map(([name, value]) =>
+          h('div', { class: 'box' }, h('span', { class: 'muted' }, name), h('strong', { class: 'num' }, value)))),
+        h('section', { class: 'box', 'aria-label': 'Tokens over time' }, h('h2', { css: { fontSize: '14px', marginBottom: '12px' } }, 'Tokens over time'),
+          h('div', { class: 'bars', onpointerleave: noTip }, data.map((bar) => {
+            const show = (event) => { tip(event.currentTarget.firstChild, `${compact(bar.tokens)} tokens`, when(bar.at)); tried('usage') }
+            return h('button', { 'aria-label': `${when(bar.at)}: ${compact(bar.tokens)} tokens`, onpointerenter: show, onfocus: show, onblur: noTip }, h('i', { css: { height: `${bar.tokens / peak * 100}%` } }))
+          })),
+          h('div', { class: 'axis num' }, h('span', null, when(data[0].at)), h('span', null, when(data.at(-1).at)))),
+        h('section', { class: 'box', 'aria-label': 'By model' }, h('h2', { css: { fontSize: '14px', marginBottom: '8px' } }, 'By model'), models.map(([name, part]) =>
+          h('div', { class: 'row', css: { padding: '4px 0' } }, h('span', { css: { width: '170px' } }, name),
+            h('span', { class: 'grow', css: { height: '8px', borderRadius: '99px', background: 'var(--muted)' } }, h('i', { css: { display: 'block', height: '100%', width: `${part * 100}%`, borderRadius: '99px', background: 'var(--primary)' } })),
+            h('span', { class: 'mono num', css: { width: '64px', textAlign: 'right' } }, compact(Math.round(total * part))))))))
+    }
+
+    function go(view) { closeMenu(); state.view = view; render() }
+
+    function render() {
+      noTip()
+      const keep = Object.fromEntries(['panel', 'stream'].map((id) => [id, $(id)?.scrollTop]))
+      const draft = document.querySelector('.composer textarea')
+      const text = draft?.value
+      const typing = draft && document.activeElement === draft
+      const chatLength = $('stream')?.childElementCount
+      $('views').replaceChildren(...[['board', 'Board'], ['usage', 'Usage']].map(([id, label]) =>
+        h('button', { 'aria-pressed': String(state.view === id || (id === 'board' && state.view === 'ticket')), onclick: () => go(id) }, label)))
+      $('main').replaceChildren({ board: boardView, ticket: ticketView, usage: usageView }[state.view]())
+      $('theme').textContent = document.documentElement.dataset.theme === 'dark' ? 'Light theme' : 'Dark theme'
+      renderTry()
+      if ($('panel') && keep.panel) $('panel').scrollTop = keep.panel
+      const stream = $('stream')
+      if (stream) stream.scrollTop = stream.childElementCount !== chatLength ? stream.scrollHeight : keep.stream
+      const box = document.querySelector('.composer textarea')
+      if (box && text) box.value = text
+      if (box && typing) box.focus()
+    }
+
+    document.documentElement.dataset.theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+    $('theme').onclick = () => { document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; render() }
+    $('reset').onclick = () => { timers.forEach(clearTimeout); timers.clear(); document.querySelector('.pop')?.remove(); state = freshState(); render() }
+    render()
+  </script>
+</body>
+</html>

@@ -471,7 +471,7 @@ describe('ModelEffortPopover & PermissionModePopover', () => {
 })
 
 describe('ChatComposer', () => {
-  it('renders 2-tier unified composer card with diff summary, stats slot, Open in CLI icon, queued follow-up banner, + menu, and Stop/Queue buttons', () => {
+  it('renders 2-tier unified composer card with diff summary, stats slot, Open in CLI icon, queued follow-up banner, + menu, and Stop button', () => {
     const onSend = vi.fn()
     const onStop = vi.fn()
     const onCancelQueuedMessage = vi.fn()
@@ -559,7 +559,7 @@ describe('ChatComposer', () => {
     fireEvent.keyDown(textarea, { key: 'Enter' })
     expect(onSend).toHaveBeenCalledWith('Add unit tests for the cart')
 
-    // Streaming switches primary button to Stop (and shows Queue when text is entered).
+    // Streaming switches the primary button to Stop, and Send comes back when text is entered.
     rerender(
       <ChatComposer
         ticketId="t1"
@@ -665,7 +665,7 @@ describe('ChatComposer', () => {
 })
 
 describe('TicketChatPane integration', () => {
-  it('calls PATCH /settings for mid-session model/effort switches and gates Full access behind D15 confirmation before PATCH /approval-mode', async () => {
+  it('calls PATCH /settings for mid-session model/effort switches and asks once before Full access, which then applies to the whole ticket (D15)', async () => {
     const calls: Array<{ method: string; url: string; body?: unknown }> = []
     const activeSession = makeSession({ id: 'sess-live', status: 'idle', approvalMode: 'autoEdits' })
 
@@ -746,8 +746,8 @@ describe('TicketChatPane integration', () => {
           return Promise.resolve(Response.json(makeWorkflow({ codeModel: 'claude-opus-5-5', codeEffort: 'high' })))
         }
 
-        if (method === 'PATCH' && url.endsWith('/sessions/sess-live/approval-mode')) {
-          return Promise.resolve(Response.json({ ...activeSession, approvalMode: 'fullAccess' }))
+        if (method === 'PUT' && url.endsWith('/tickets/t1/approval-mode')) {
+          return Promise.resolve(Response.json({ approvalMode: 'fullAccess' }))
         }
 
         return Promise.resolve(Response.json({}))
@@ -784,20 +784,20 @@ describe('TicketChatPane integration', () => {
       }),
     )
 
-    // Selecting Full access opens D15 confirmation dialog before calling PATCH /approval-mode.
+    // Selecting Full access opens the D15 confirmation dialog before anything is saved.
     fireEvent.click(screen.getByRole('button', { name: /Permission mode: Auto/ }))
     fireEvent.click(screen.getByRole('radio', { name: /Full access/ }))
 
     const confirmDialog = await screen.findByRole('alertdialog')
-    expect(calls.some((c) => c.url.endsWith('/approval-mode'))).toBe(false)
+    expect(calls.some((c) => c.method !== 'GET' && c.url.endsWith('/approval-mode'))).toBe(false)
 
     fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Enable Full access' }))
 
     await waitFor(() =>
       expect(calls).toContainEqual({
-        method: 'PATCH',
-        url: '/api/sessions/sess-live/approval-mode',
-        body: { approvalMode: 'fullAccess', confirmFullAccess: true },
+        method: 'PUT',
+        url: '/api/tickets/t1/approval-mode',
+        body: { provider: 'claudeCode', approvalMode: 'fullAccess', confirmFullAccess: true },
       }),
     )
 
@@ -1724,7 +1724,7 @@ describe('TicketChatPane integration', () => {
     expect(screen.queryByText('Added unit tests with Codex.')).not.toBeInTheDocument()
   })
 
-  it('queues messages when session is starting/queued, interrupts cleanly on Stop, and unlocks Backlog chat once started', async () => {
+  it('sends messages into a turn that is starting, interrupts cleanly on Stop, and unlocks Backlog chat once started', async () => {
     const sentMessages: unknown[] = []
     let interruptedCount = 0
     let startingStatus: Session['status'] = 'starting'
@@ -1823,14 +1823,14 @@ describe('TicketChatPane integration', () => {
       />,
     )
 
-    // Session in 'starting' shows Stop button and sends delivery: 'queue' (not 'inject').
+    // A session in 'starting' shows Stop, and a message goes to the agent right away instead of waiting for the turn to end.
     const stopBtn = await screen.findByRole('button', { name: 'Stop response' })
     const textarea = screen.getByRole('textbox', { name: 'Message to agent' })
     fireEvent.change(textarea, { target: { value: 'Follow up while starting' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Queue follow-up message' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
 
     await waitFor(() => expect(sentMessages).toHaveLength(1))
-    expect(sentMessages[0]).toMatchObject({ text: 'Follow up while starting', delivery: 'queue' })
+    expect(sentMessages[0]).toMatchObject({ text: 'Follow up while starting', delivery: 'now' })
 
     // Clicking Stop calls /interrupt and refreshes session snapshot so streaming ends!
     fireEvent.click(stopBtn)
@@ -1862,6 +1862,104 @@ describe('TicketChatPane integration', () => {
 
     refreshWorkflowCards('p-backlog')
     await waitFor(() => expect(backlogInput).toBeEnabled())
+  })
+
+  it('sends into the running step, shows what was sent, and answers its open question by switching to Full access', async () => {
+    const calls: Array<{ method: string; url: string; body?: unknown }> = []
+    const stepMessages: unknown[] = []
+    let approval: unknown = {
+      requestId: 'req-1',
+      toolName: 'Bash',
+      description: 'npm install',
+      input: { command: 'npm install' },
+      reason: null,
+      canRemember: false,
+      createdAt: 1,
+    }
+    const step = () =>
+      makeSession({ id: 'sess-step', workflowStep: 'implement', status: approval ? 'awaitingApproval' : 'running', pendingApproval: approval as never })
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        const method = (init?.method ?? 'GET').toUpperCase()
+        const body = init?.body ? (JSON.parse(String(init.body)) as unknown) : undefined
+        calls.push({ method, url, body })
+
+        if (url === '/api/providers') {
+          return Promise.resolve(Response.json([makeProvider()]))
+        }
+
+        if (url.endsWith('/approval-modes')) {
+          return Promise.resolve(Response.json({ projectId: 'p1', fullAccessConfirmed: true, providers: [] }))
+        }
+
+        if (url.endsWith('/tickets/t1/approval-mode')) {
+          if (method === 'PUT') {
+            approval = null
+          }
+
+          return Promise.resolve(Response.json({ approvalMode: method === 'PUT' ? 'fullAccess' : 'autoEdits' }))
+        }
+
+        if (url.endsWith('/tickets/t1/workflow')) {
+          return Promise.resolve(Response.json(makeWorkflow({ column: 'implement', substate: 'running' })))
+        }
+
+        if (url.endsWith('/sessions/step-messages')) {
+          return Promise.resolve(Response.json(stepMessages))
+        }
+
+        if (method === 'POST' && url.endsWith('/sessions/sess-step/messages')) {
+          stepMessages.push({ id: 'm1', sessionId: 'sess-step', step: 'implement', text: (body as { text: string }).text, at: 5 })
+          return Promise.resolve(Response.json(step()))
+        }
+
+        if (url.endsWith('/tickets/t1/sessions')) {
+          return Promise.resolve(Response.json([step()]))
+        }
+
+        return Promise.resolve(Response.json({}))
+      }),
+    )
+
+    render(
+      <TicketChatPane
+        projectId="p1"
+        ticketId="t1"
+        realtime={null}
+        diffStats={{ filesChanged: 0, linesAdded: 0, linesRemoved: 0 }}
+        activeTerminal={null}
+        onFocusChanges={vi.fn()}
+        onFocusTerminal={vi.fn()}
+      />,
+    )
+
+    // The level saved for the ticket is shown, and the box says who reads the message.
+    expect(await screen.findByRole('button', { name: /Permission mode: Auto/ })).toBeInTheDocument()
+    const box = screen.getByRole('textbox', { name: 'Message to agent' })
+    await waitFor(() => expect(box).toHaveAttribute('placeholder', 'Message Implement while it runs...'))
+    fireEvent.change(box, { target: { value: 'Use the existing form' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
+
+    expect(await screen.findByText('Use the existing form', { selector: 'div' })).toBeInTheDocument()
+    expect(screen.getByText('To Implement')).toBeInTheDocument()
+    expect(box).toHaveValue('')
+    expect(calls.filter((c) => c.method === 'POST')).toEqual([
+      { method: 'POST', url: '/api/sessions/sess-step/messages', body: { text: 'Use the existing form', delivery: 'now' } },
+    ])
+
+    // Full access answers the question that is on screen; nobody has to click Allow.
+    expect(screen.getAllByText(/npm install/).length).toBeGreaterThan(0)
+    fireEvent.click(screen.getByRole('button', { name: /Permission mode: Auto/ }))
+    fireEvent.click(screen.getByRole('radio', { name: /Full access/ }))
+    await waitFor(() => expect(screen.queryAllByText(/npm install/)).toHaveLength(0))
+    expect(calls).toContainEqual({
+      method: 'PUT',
+      url: '/api/tickets/t1/approval-mode',
+      body: { provider: 'claudeCode', approvalMode: 'fullAccess', confirmFullAccess: true },
+    })
   })
 
   it('replaces a broken model with one from the same provider, and never changes provider or resends on its own', async () => {

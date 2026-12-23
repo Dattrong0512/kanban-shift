@@ -28,7 +28,6 @@ import { CalmError } from '../../shared/ui/CalmError'
 import { refreshWorkflowCards } from '../board/useWorkflowCards'
 import {
   applyStash,
-  discardPaths,
   getIndexLock,
   removeIndexLock,
   saveStash,
@@ -71,13 +70,14 @@ import {
   useCommitDraft,
   type CheckoutView,
   type CheckoutWork,
+  type UndoRequest,
 } from './checkoutStore'
 import { useActiveFileInView, useWorkspaceChanges } from './diffStore'
-import { DiscardDialog, HistoryDialog, MergeDialog, OpenMainDialog, PushDialog, RemoveLockDialog, RemoveWorktreeDialog, SyncDialog, TrackDialog } from './GitDialogs'
+import { HistoryDialog, MergeDialog, OpenMainDialog, PushDialog, RemoveLockDialog, RemoveWorktreeDialog, SyncDialog, TrackDialog, UndoDialog } from './GitDialogs'
 import { BranchPicker, CheckoutPicker, Stashes } from './CheckoutTools'
 import { GitFileList } from './GitFileList'
 import { GitMenu, type GitMenuItem } from './GitMenu'
-import { PICKER_BUTTON_CLASS } from './OptionPicker'
+import { PICKER_BUTTON_CLASS } from '../../shared/ui/OptionPicker'
 import { changedPaths, gitGenerateCommitMessage, gitRevertCommit, type CommitInfo, type DiffMode, type PublishPreview } from './gitApi'
 
 type CommitScope = 'staged' | 'all'
@@ -86,14 +86,14 @@ type OpenDialog =
   | { kind: 'push'; preview: PublishPreview; scope: CommitScope | null }
   | { kind: 'sync'; preview: SyncPreview }
   | { kind: 'merge'; preview: QuickMergePreview }
-  | { kind: 'discard'; paths: string[] }
+  | { kind: 'undo'; request: UndoRequest }
   | { kind: 'removeLock'; age: string }
   | { kind: 'openMain' | 'track' | 'removeWorktree' | 'history' }
 
 const WORKING_TEXT: Record<CheckoutWork, string> = {
   branch: 'Switching branches…',
   stash: 'Updating the working tree…',
-  discard: 'Discarding changes…',
+  discard: 'Undoing changes…',
   unlock: 'Removing the lock…',
   preview: 'Checking…',
   generate: 'Writing a message…',
@@ -344,15 +344,7 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
     [projectId, checkout],
   )
 
-  const askDiscard = useCallback((paths: string[]) => setDialog({ kind: 'discard', paths }), [])
-
-  const discard = (paths: string[]) =>
-    change(
-      'discard',
-      'Could not discard the changes.',
-      () => discardPaths(projectId, checkout.id, paths),
-      paths.length === 1 ? `Discarded the changes in ${paths[0]}.` : `Discarded the changes in ${paths.length} files.`,
-    )
+  const askUndo = useCallback((request: UndoRequest) => setDialog({ kind: 'undo', request }), [])
 
   const stateOf = (action: CheckoutAction): ActionState => {
     if (!state) {
@@ -668,13 +660,15 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
           <Loading>Reading the changes…</Loading>
         ) : (
           <GitFileList
+            rootPath={checkout.path}
             files={status.files}
             branchFiles={view.mode === 'base' ? diff.files : null}
             baseRef={diff.changes?.baseRef ?? null}
             activePath={activePath}
             stageBlocked={working ? 'Wait for the current operation.' : checkout.busy ?? checkout.locked}
             onStage={stage}
-            onDiscard={askDiscard}
+            undoBlocked={working ? 'Wait for the current operation.' : checkout.locked}
+            onUndo={askUndo}
             onOpen={onSelectFile}
           />
         )}
@@ -749,18 +743,7 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
           }}
         />
       )}
-      {dialog?.kind === 'discard' && (
-        <DiscardDialog
-          checkout={checkout}
-          tracked={dialog.paths.filter((path) => !files.some((f) => f.path === path && f.kind === 'untracked'))}
-          untracked={dialog.paths.filter((path) => files.some((f) => f.path === path && f.kind === 'untracked'))}
-          onClose={closeDialog}
-          onConfirm={() => {
-            closeDialog()
-            void discard(dialog.paths)
-          }}
-        />
-      )}
+      {dialog?.kind === 'undo' && <UndoDialog projectId={projectId} checkout={checkout} request={dialog.request} onClose={closeDialog} />}
       {dialog?.kind === 'removeLock' && (
         <RemoveLockDialog
           checkout={checkout}

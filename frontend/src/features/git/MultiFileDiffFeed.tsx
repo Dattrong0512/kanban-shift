@@ -1,13 +1,18 @@
 import { observeElementRect, useVirtualizer, type Range } from '@tanstack/react-virtual'
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   Check,
   ChevronDown,
   ChevronRight,
   Copy,
   Info,
   Loader2,
+  Minus,
+  Plus,
   RotateCw,
+  Undo2,
   UnfoldVertical,
   X,
 } from 'lucide-react'
@@ -39,7 +44,6 @@ import {
   type RenderedGapBar,
   type RenderedSplitLine,
   type RenderedSplitRow,
-  type RenderedSplitSide,
   type RenderedUnifiedLine,
   type RenderedUnifiedRow,
 } from './diffCompute'
@@ -62,10 +66,10 @@ import {
   type DiffDisplayMode,
 } from './diffStore'
 import { shouldAutoCollapse, sortDiffs } from './diffFiles'
+import { ChangeCounts, PathLabel, SplitCell, UnifiedRow } from './diffRows'
 import { FileTypeIcon } from './fileTypeIcon'
 import type { WorkspaceChangesDto, WorkspaceFileChangeDto } from './gitApi'
 import { useScrollSync } from './useScrollSync'
-import { WORD_DIFF_ADD_CLASS, WORD_DIFF_DEL_CLASS, type StyledDiffSpan } from './wordDiff'
 
 /** A long diff is drawn in blocks of this many rows, and only the blocks near the viewport. */
 export const ROWS_PER_BLOCK = 50
@@ -76,6 +80,21 @@ const EXPANDED_CARD_BASE_ESTIMATE = 72
 const DIFF_LINE_HEIGHT_ESTIMATE = 20
 const FEED_GAP_PX = 12
 const FEED_PADDING_PX = 12
+/** Where the arrow buttons put a change: below the header of its file, with a few lines above it. */
+const CHANGE_TOP_PX = 100
+/** The arrow buttons scroll through parts that are not drawn yet, at most this often per click. */
+const MAX_CHANGE_SEARCH_STEPS = 60
+const ACTION_CLASS =
+  'inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-control px-1.5 font-sans text-meta font-medium text-muted-foreground transition-colors duration-150 ease-out hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50'
+
+function canStageFile(file: WorkspaceFileChangeDto): boolean {
+  return file.kind !== 'nestedRepository' && file.status !== 'conflicted' && (file.unstaged || file.untracked)
+}
+
+/** Repositories inside this one and merge conflicts are never undone from here. */
+function canUndoFile(file: WorkspaceFileChangeDto): boolean {
+  return file.kind !== 'nestedRepository' && file.status !== 'conflicted' && (file.staged || file.unstaged || file.untracked)
+}
 
 /** False for files that show a short notice instead of lines. */
 function hasTextDiff(file: WorkspaceFileChangeDto): boolean {
@@ -100,6 +119,9 @@ export interface MultiFileDiffFeedProps {
   disabled?: boolean
   emptyText?: string
   onToggleStage?: (file: WorkspaceFileChangeDto, nextStaged: boolean) => void | Promise<void>
+  onStageAll?: (files: readonly WorkspaceFileChangeDto[]) => void | Promise<void>
+  /** Asks the user, then takes these files back to the last commit. */
+  onUndo?: (files: readonly WorkspaceFileChangeDto[]) => void
   onLoadFullDiff?: (path: string) => void | Promise<void>
   onActiveFileChange?: (path: string | null) => void
   /** Says why a file that was picked has no diff here, after the diffs were read again. */
@@ -120,6 +142,8 @@ export function MultiFileDiffFeed({
   disabled = false,
   emptyText = 'No changes yet',
   onToggleStage,
+  onStageAll,
+  onUndo,
   onLoadFullDiff,
   onActiveFileChange,
   explainMissing,
@@ -415,6 +439,37 @@ export function MultiFileDiffFeed({
     [handleStageToggle],
   )
 
+  const stageAll = async () => {
+    setStageErrorState({ viewKey, message: null })
+
+    try {
+      await onStageAll?.(effectiveFiles.filter(canStageFile))
+    } catch (error: unknown) {
+      setStageErrorState({ viewKey, message: apiErrorMessage(error, 'Could not stage the files.') })
+    }
+  }
+
+  const handleUndo = useCallback((file: WorkspaceFileChangeDto) => onUndo?.([file]), [onUndo])
+
+  /** Goes to the next change below, or the previous one above. Far away files are not drawn yet, so it scrolls until one shows up. */
+  const goToChange = (step: 1 | -1, tries = 0) => {
+    const area = scrollRef.current
+
+    if (!area || tries > MAX_CHANGE_SEARCH_STEPS) {
+      return
+    }
+
+    const top = area.getBoundingClientRect().top + CHANGE_TOP_PX
+    const distances = [...area.querySelectorAll('[data-change-start]')].map((row) => row.getBoundingClientRect().top - top)
+    const next = step > 0 ? distances.find((distance) => distance > 4) : distances.findLast((distance) => distance < -4)
+    const before = area.scrollTop
+    area.scrollTop += next ?? step * area.clientHeight * 0.8
+
+    if (next === undefined && area.scrollTop !== before) {
+      window.requestAnimationFrame(() => goToChange(step, tries + 1))
+    }
+  }
+
   const handleLoadFull = useCallback(
     (path: string) => {
       if (onLoadFullDiff) {
@@ -499,6 +554,37 @@ export function MultiFileDiffFeed({
 
   return (
     <div className={`flex min-h-0 flex-1 flex-col bg-surface ${className ?? ''}`}>
+      <div role="toolbar" aria-label="All changes" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-surface px-3 py-1">
+        <span className="flex items-center gap-0.5">
+          <Button variant="icon" aria-label="Previous change" title="Previous change" onClick={() => goToChange(-1)} className="size-6">
+            <ArrowUp aria-hidden="true" className="size-3.5" />
+          </Button>
+          <Button variant="icon" aria-label="Next change" title="Next change" onClick={() => goToChange(1)} className="size-6">
+            <ArrowDown aria-hidden="true" className="size-3.5" />
+          </Button>
+        </span>
+        <span className="text-meta text-foreground">
+          {fileCount} {fileCount === 1 ? 'file' : 'files'}
+        </span>
+        <ChangeCounts
+          additions={effectiveFiles.reduce((sum, file) => sum + file.additions, 0)}
+          deletions={effectiveFiles.reduce((sum, file) => sum + file.deletions, 0)}
+        />
+        <span className="ml-auto flex items-center gap-1">
+          {onStageAll && (
+            <button type="button" className={ACTION_CLASS} disabled={disabled || !effectiveFiles.some(canStageFile)} onClick={() => void stageAll()}>
+              <Plus aria-hidden="true" className="size-3.5" />
+              Stage all
+            </button>
+          )}
+          {onUndo && (
+            <button type="button" className={ACTION_CLASS} disabled={!effectiveFiles.some(canUndoFile)} onClick={() => onUndo(effectiveFiles.filter(canUndoFile))}>
+              <Undo2 aria-hidden="true" className="size-3.5" />
+              Undo all
+            </button>
+          )}
+        </span>
+      </div>
       {missingNotice}
       {stageError && (
         <div
@@ -559,6 +645,7 @@ export function MultiFileDiffFeed({
                   measureElement={virtualizer.measureElement}
                   onToggleCollapse={handleToggleCollapse}
                   onToggleStage={handleStageCard}
+                  onUndo={onUndo ? handleUndo : undefined}
                   onLoadFull={handleLoadFull}
                 />
               )
@@ -591,6 +678,7 @@ interface VirtualizedDiffItemProps {
   measureElement: (node: HTMLDivElement | null) => void
   onToggleCollapse: (path: string) => void
   onToggleStage: (file: WorkspaceFileChangeDto, nextStaged: boolean) => void
+  onUndo?: (file: WorkspaceFileChangeDto) => void
   onLoadFull: (path: string) => void
 }
 
@@ -609,6 +697,7 @@ const VirtualizedDiffItem = memo(function VirtualizedDiffItem({
   measureElement,
   onToggleCollapse,
   onToggleStage,
+  onUndo,
   onLoadFull,
 }: VirtualizedDiffItemProps) {
   const itemRef = useRef<HTMLDivElement | null>(null)
@@ -640,6 +729,7 @@ const VirtualizedDiffItem = memo(function VirtualizedDiffItem({
         loadingFull={loadingFull}
         onToggleCollapse={onToggleCollapse}
         onToggleStage={onToggleStage}
+        onUndo={onUndo}
         onLoadFull={onLoadFull}
       />
     </div>
@@ -658,6 +748,7 @@ interface DiffFileCardProps {
   loadingFull: boolean
   onToggleCollapse: (path: string) => void
   onToggleStage: (file: WorkspaceFileChangeDto, nextStaged: boolean) => void
+  onUndo?: (file: WorkspaceFileChangeDto) => void
   onLoadFull: (path: string) => void
 }
 
@@ -673,6 +764,7 @@ const DiffFileCard = memo(function DiffFileCard({
   loadingFull,
   onToggleCollapse,
   onToggleStage,
+  onUndo,
   onLoadFull,
 }: DiffFileCardProps) {
   const [copied, setCopied] = useState(false)
@@ -717,13 +809,9 @@ const DiffFileCard = memo(function DiffFileCard({
   }, [])
 
   const pathLabel = file.oldPath && file.status === 'renamed' ? `${file.oldPath} → ${file.path}` : file.path
-  const stageDisabled =
-    disabled ||
-    staging ||
-    !canStage ||
-    file.kind === 'nestedRepository' ||
-    file.status === 'conflicted' ||
-    !(file.staged || file.unstaged || file.untracked)
+  const computed = useFileDiff(file, collapsed)
+  const toStage = file.unstaged || file.untracked
+  const stageLabel = `${toStage ? 'Stage' : 'Unstage'} ${file.path}`
 
   const headerToneClass =
     file.status === 'deleted'
@@ -760,7 +848,7 @@ const DiffFileCard = memo(function DiffFileCard({
         <FileTypeIcon path={file.path} />
 
         <span className={`min-w-0 flex-1 truncate ${headerToneClass}`} title={pathLabel}>
-          {pathLabel}
+          {pathLabel === file.path ? <PathLabel path={file.path} /> : pathLabel}
         </span>
 
         <button
@@ -780,33 +868,41 @@ const DiffFileCard = memo(function DiffFileCard({
         {file.binary ? (
           <span className="shrink-0 font-mono text-code text-muted-foreground">binary</span>
         ) : (
-          <span className="flex shrink-0 items-center gap-1 font-mono text-code tabular-nums">
-            <span className="text-success">+{file.additions}</span>
-            <span className="text-danger">-{file.deletions}</span>
-          </span>
+          <ChangeCounts changes={computed?.changeCount} additions={file.additions} deletions={file.deletions} />
         )}
 
-        <label className="inline-flex shrink-0 cursor-pointer items-center">
-          <input
-            type="checkbox"
-            checked={file.staged}
-            disabled={stageDisabled}
-            aria-label={file.staged ? `Unstage ${file.path}` : `Stage ${file.path}`}
-            title={
-              file.kind === 'nestedRepository'
-                ? 'Cannot stage a nested Git repository from this workspace.'
-                : file.staged
-                  ? `Unstage ${file.path}`
-                  : `Stage ${file.path}`
-            }
-            onChange={(event) => onToggleStage(file, event.target.checked)}
-          />
-        </label>
+        {canStage && (
+          <button
+            type="button"
+            className={ACTION_CLASS}
+            disabled={disabled || staging || !(canStageFile(file) || file.staged)}
+            aria-label={stageLabel}
+            title={file.kind === 'nestedRepository' ? 'Cannot stage a nested Git repository from this workspace.' : stageLabel}
+            onClick={() => onToggleStage(file, toStage)}
+          >
+            {toStage ? <Plus aria-hidden="true" className="size-3.5" /> : <Minus aria-hidden="true" className="size-3.5" />}
+            {toStage ? 'Stage' : 'Unstage'}
+          </button>
+        )}
+        {onUndo && (
+          <button
+            type="button"
+            className={ACTION_CLASS}
+            disabled={!canUndoFile(file)}
+            aria-label={`Undo changes in ${file.path}`}
+            title={canUndoFile(file) ? `Undo changes in ${file.path}` : 'This file cannot be undone from here.'}
+            onClick={() => onUndo(file)}
+          >
+            <Undo2 aria-hidden="true" className="size-3.5" />
+            Undo
+          </button>
+        )}
       </header>
 
       {!collapsed && (
         <DiffFileCardBody
           file={file}
+          computed={computed}
           viewMode={viewMode}
           wrapText={wrapText}
           expandedGapIds={expandedGapIds}
@@ -823,17 +919,20 @@ const DiffFileCard = memo(function DiffFileCard({
 /** Diffs that were drawn before, so scrolling back to a file does not compute it again. */
 const knownDiffs = new WeakMap<WorkspaceFileChangeDto, ComputedFileDiff>()
 
-/** The diff of a file, or null when it has no text to compare. Long files appear at once and get their colors a moment later. */
-function useFileDiff(file: WorkspaceFileChangeDto): ComputedFileDiff | null {
+/**
+ * The diff of a file, or null when it has no text to compare. Long files appear at once and get their colors a moment later.
+ * A collapsed file is not compared until it opens.
+ */
+function useFileDiff(file: WorkspaceFileChangeDto, collapsed: boolean): ComputedFileDiff | null {
   const latest = useMemo(() => {
-    if (!hasTextDiff(file)) {
+    if (!hasTextDiff(file) || (collapsed && !knownDiffs.has(file))) {
       return null
     }
 
     const diff = knownDiffs.get(file) ?? computeFileDiff(file)
     knownDiffs.set(file, diff)
     return diff
-  }, [file])
+  }, [file, collapsed])
   const [colored, setColored] = useState(() => (latest && !latest.colorsPending ? { from: latest, diff: latest } : null))
 
   useEffect(() => {
@@ -856,6 +955,7 @@ function useFileDiff(file: WorkspaceFileChangeDto): ComputedFileDiff | null {
 
 function DiffFileCardBody({
   file,
+  computed,
   viewMode,
   wrapText,
   expandedGapIds,
@@ -865,6 +965,7 @@ function DiffFileCardBody({
   onLoadFull,
 }: {
   file: WorkspaceFileChangeDto
+  computed: ComputedFileDiff | null
   viewMode: DiffDisplayMode
   wrapText: boolean
   expandedGapIds: ReadonlySet<string>
@@ -873,8 +974,6 @@ function DiffFileCardBody({
   onExpandGap: (gapId: string) => void
   onLoadFull: () => void
 }) {
-  const computed = useFileDiff(file)
-
   const sections = useMemo(() => {
     if (!computed) {
       return []
@@ -953,7 +1052,13 @@ function DiffFileCardBody({
           section.type === 'gap' ? (
             <GapRow key={section.key} hiddenCount={section.gap.hiddenCount} onExpand={() => onExpandGap(section.gap.id)} />
           ) : (
-            <DiffBlock key={section.key} rows={section.rows} first={section.start < ROWS_PER_BLOCK} wrapText={wrapText} />
+            <DiffBlock
+              key={section.key}
+              rows={section.rows}
+              changeStarts={section.changeStarts}
+              first={section.start < ROWS_PER_BLOCK}
+              wrapText={wrapText}
+            />
           ),
         )}
       </div>
@@ -969,28 +1074,39 @@ interface DiffBlockSection {
   /** How many rows come before it in the file. */
   start: number
   rows: DiffLineRow[]
+  /** The rows where a change begins, for the arrow buttons. */
+  changeStarts: Set<string>
 }
+
+const isChanged = (row: DiffLineRow) => (row.type === 'line' ? row.kind !== 'ctx' : row.left?.kind === 'del' || row.right?.kind === 'add')
 
 /** Cuts the lines between two gaps into blocks. Gap rows stay outside, so Tab reaches them before the lines are drawn. */
 function splitIntoBlocks(rows: readonly (RenderedUnifiedRow | RenderedSplitRow)[]): (DiffBlockSection | RenderedGapBar)[] {
   const sections: (DiffBlockSection | RenderedGapBar)[] = []
   let blocks = 0
   let start = 0
+  let inChange = false
 
   for (const row of rows) {
     if (row.type === 'gap') {
       sections.push(row)
+      inChange = false
       continue
     }
 
     let block = sections.at(-1)
 
     if (block?.type !== 'block' || block.rows.length === ROWS_PER_BLOCK) {
-      block = { type: 'block', key: `block-${blocks}`, start, rows: [] }
+      block = { type: 'block', key: `block-${blocks}`, start, rows: [], changeStarts: new Set() }
       sections.push(block)
       blocks += 1
     }
 
+    if (isChanged(row) && !inChange) {
+      block.changeStarts.add(row.key)
+    }
+
+    inChange = isChanged(row)
     block.rows.push(row)
     start += 1
   }
@@ -1001,10 +1117,12 @@ function splitIntoBlocks(rows: readonly (RenderedUnifiedRow | RenderedSplitRow)[
 /** Rows far from the viewport only keep their place, and are drawn once they come near. */
 const DiffBlock = memo(function DiffBlock({
   rows,
+  changeStarts,
   first,
   wrapText,
 }: {
   rows: readonly DiffLineRow[]
+  changeStarts: ReadonlySet<string>
   first: boolean
   wrapText: boolean
 }) {
@@ -1042,10 +1160,11 @@ const DiffBlock = memo(function DiffBlock({
 
   return rows.map((row) =>
     row.type === 'line' ? (
-      <UnifiedRow key={row.key} row={row} wrapClass={wrapClass} />
+      <UnifiedRow key={row.key} row={row} wrapClass={wrapClass} changeStart={changeStarts.has(row.key)} />
     ) : (
       <div
         key={row.key}
+        data-change-start={changeStarts.has(row.key) || undefined}
         className={
           wrapText
             ? 'grid grid-cols-2 divide-x divide-border'
@@ -1058,45 +1177,6 @@ const DiffBlock = memo(function DiffBlock({
     ),
   )
 })
-
-function UnifiedRow({ row, wrapClass }: { row: RenderedUnifiedLine; wrapClass: string }) {
-  const rowBg =
-    row.kind === 'add'
-      ? 'bg-[var(--diff-add-bg)]'
-      : row.kind === 'del'
-        ? 'bg-[var(--diff-del-bg)]'
-        : 'bg-background'
-  const gutterBg =
-    row.kind === 'add'
-      ? 'bg-[var(--diff-add-gutter)] text-success'
-      : row.kind === 'del'
-        ? 'bg-[var(--diff-del-gutter)] text-danger'
-        : 'bg-surface/60 text-muted-foreground'
-  const marker = row.kind === 'add' ? '+' : row.kind === 'del' ? '−' : ' '
-  const markerTone =
-    row.kind === 'add'
-      ? 'text-success font-semibold'
-      : row.kind === 'del'
-        ? 'text-danger font-semibold'
-        : 'text-muted-foreground'
-
-  return (
-    <div data-diff-line={row.kind} className={`flex min-w-0 ${rowBg}`}>
-      <span className={`w-10 shrink-0 select-none pr-2 text-right tabular-nums ${gutterBg}`}>
-        {row.oldNo ?? ''}
-      </span>
-      <span className={`w-10 shrink-0 select-none border-r border-border/60 pr-2 text-right tabular-nums ${gutterBg}`}>
-        {row.newNo ?? ''}
-      </span>
-      <span aria-hidden="true" className={`w-5 shrink-0 select-none text-center ${markerTone}`}>
-        {marker}
-      </span>
-      <span className={`min-w-0 flex-1 pr-3 ${wrapClass}`}>
-        <HighlightedCodeSpans spans={row.spans} kind={row.kind} />
-      </span>
-    </div>
-  )
-}
 
 function GapRow({ hiddenCount, onExpand }: { hiddenCount: number; onExpand: () => void }) {
   return (
@@ -1112,77 +1192,5 @@ function GapRow({ hiddenCount, onExpand }: { hiddenCount: number; onExpand: () =
         </span>
       </button>
     </div>
-  )
-}
-
-function SplitCell({ side, wrapClass }: { side: RenderedSplitSide | null; wrapClass: string }) {
-  if (!side) {
-    return <div className="min-h-[20px] bg-surface/55" />
-  }
-
-  const rowBg =
-    side.kind === 'add'
-      ? 'bg-[var(--diff-add-bg)]'
-      : side.kind === 'del'
-        ? 'bg-[var(--diff-del-bg)]'
-        : 'bg-background'
-  const gutterBg =
-    side.kind === 'add'
-      ? 'bg-[var(--diff-add-gutter)] text-success'
-      : side.kind === 'del'
-        ? 'bg-[var(--diff-del-gutter)] text-danger'
-        : 'bg-surface/60 text-muted-foreground'
-  const marker = side.kind === 'add' ? '+' : side.kind === 'del' ? '−' : ' '
-  const markerTone =
-    side.kind === 'add'
-      ? 'text-success font-semibold'
-      : side.kind === 'del'
-        ? 'text-danger font-semibold'
-        : 'text-muted-foreground'
-
-  return (
-    <div data-diff-line={side.kind} className={`flex min-w-0 ${rowBg}`}>
-      <span className={`w-10 shrink-0 select-none border-r border-border/60 pr-2 text-right tabular-nums ${gutterBg}`}>
-        {side.lineNo ?? ''}
-      </span>
-      <span aria-hidden="true" className={`w-5 shrink-0 select-none text-center ${markerTone}`}>
-        {marker}
-      </span>
-      <span className={`min-w-0 flex-1 pr-2 ${wrapClass}`}>
-        <HighlightedCodeSpans spans={side.spans} kind={side.kind} />
-      </span>
-    </div>
-  )
-}
-
-function HighlightedCodeSpans({
-  spans,
-  kind,
-}: {
-  spans: readonly StyledDiffSpan[]
-  kind: 'ctx' | 'del' | 'add'
-}) {
-  if (spans.length === 0) {
-    return <>&nbsp;</>
-  }
-
-  const wordClass = kind === 'add' ? WORD_DIFF_ADD_CLASS : kind === 'del' ? WORD_DIFF_DEL_CLASS : ''
-
-  return (
-    <>
-      {spans.map((span, idx) => {
-        const classes = [span.syntaxClass ?? '', span.changed ? wordClass : ''].filter(Boolean).join(' ')
-
-        if (!classes) {
-          return <span key={idx}>{span.text}</span>
-        }
-
-        return (
-          <span key={idx} className={classes}>
-            {span.text}
-          </span>
-        )
-      })}
-    </>
   )
 }

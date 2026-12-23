@@ -55,7 +55,7 @@ describe('TicketWorkspaceOverlay', () => {
     expect(screen.queryByText('Changes body')).not.toBeInTheDocument()
   })
 
-  it('opens the full-viewport workspace with Plan, Changes, Terminal and Ticket tabs, theme toggle, Escape close, and focus restoration', () => {
+  it('opens the full-viewport workspace with Plan, Changes, Ticket and Terminal tabs, theme toggle, Escape close, and focus restoration', () => {
     const onOpenCustomTerminalDialog = vi.fn()
     const onOpenAgentCli = vi.fn()
     const onThemeChange = vi.fn()
@@ -103,7 +103,7 @@ describe('TicketWorkspaceOverlay', () => {
 
     // A ticket without a plan opens on its Ticket tab.
     const tabs = within(within(dialog).getByRole('tablist', { name: 'Ticket workspace' })).getAllByRole('tab')
-    expect(tabs.map((tab) => tab.textContent)).toEqual(['Plan', 'Changes', 'Terminal', 'Ticket'])
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['Plan', 'Changes', 'Ticket', 'Terminal'])
     expect(within(dialog).getByRole('tab', { name: 'Ticket' })).toHaveAttribute('aria-selected', 'true')
     expect(within(dialog).getByTestId('info-pane')).toBeInTheDocument()
 

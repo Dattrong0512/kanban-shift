@@ -318,20 +318,20 @@ try {
     await page.screenshot({ path: process.env.KANBANSHIFT_E2E_WORKSPACE_SCREENSHOT })
   }
 
-  // The checkout picker shows only the folder name, and Discard asks before it does anything.
+  // The checkout picker shows only the folder name, and Undo asks before it does anything.
   const gitCard = doneSidebar.getByRole('region', { name: 'Git changes' })
   await gitCard.getByRole('button', { name: /^Checkout: / }).click()
   await gitCard.getByRole('listbox', { name: 'Checkout' }).getByRole('option', { selected: true }).getByText(/PROJ-2 · /).waitFor()
   await page.keyboard.press('Escape')
   await gitCard.getByRole('listbox', { name: 'Checkout' }).waitFor({ state: 'detached' })
-  await gitCard.getByRole('button', { name: 'Discard changes in login.txt' }).click()
-  const discard = page.getByRole('alertdialog', { name: 'Discard the changes in this file?' })
-  await discard.getByText('1 new file will move to the Recycle Bin.').waitFor()
-  await discard.getByRole('button', { name: 'Cancel' }).press('Enter')
+  await gitCard.getByRole('button', { name: 'Undo changes in login.txt' }).click()
+  const undo = page.getByRole('alertdialog', { name: 'Undo the changes in this file?' })
+  await undo.getByText('1 new file will move to the Recycle Bin.').waitFor()
+  await undo.getByRole('button', { name: 'Cancel' }).press('Enter')
 
-  // Stage login.txt in MultiFileDiffFeed, fill commit message, and commit via Git changes without pushing.
-  await changes.getByRole('checkbox', { name: 'Stage login.txt' }).click()
-  await changes.getByRole('checkbox', { name: 'Unstage login.txt' }).waitFor()
+  // Stage login.txt from its diff, fill commit message, and commit via Git changes without pushing.
+  await changes.getByRole('button', { name: 'Stage login.txt' }).click()
+  await changes.getByRole('button', { name: 'Unstage login.txt' }).waitFor()
   await gitCard.getByRole('button', { name: 'Switch branch' }).click()
   const filter = gitCard.getByRole('textbox', { name: 'Filter branches' })
   await filter.fill('no-such-branch')
@@ -414,7 +414,7 @@ try {
     }
   }
   await tab(/Changes/).click()
-  await button(/README\.md/).click()
+  await button(/^README\.md, /).click()
   await page.getByText('Changed in the project repository.', { exact: true }).waitFor()
   // Git still reports the same M status after editing an already modified tracked file.
   appendFileSync(join(projectRoot, 'README.md'), 'Changed again without staging.\n')

@@ -89,6 +89,17 @@ const themeTokens = extractBlock(css, '@theme inline')
 const SURFACES = ['--background', '--surface', '--card', '--muted'] as const
 const INPUT_SURFACES = ['--card', '--background', '--surface', '--muted'] as const
 const DIFF_SURFACES = ['--diff-add-bg', '--diff-del-bg'] as const
+const CODE_SURFACES = ['--background', '--card', ...DIFF_SURFACES, '--diff-add-word', '--diff-del-word'] as const
+const CODE_TOKENS = [
+  '--code-keyword',
+  '--code-type',
+  '--code-method',
+  '--code-string',
+  '--code-comment',
+  '--code-number',
+  '--code-name',
+  '--code-tag',
+] as const
 const STATUS_TOKENS = ['--status-success', '--status-danger', '--status-warning', '--status-running', '--column-explain', '--column-plan'] as const
 
 const THEMES = [
@@ -117,6 +128,15 @@ describe('WCAG 2.x design token contrast', () => {
             const bgHex = token(tokens, bg)
             const ratio = contrastRatio(fgHex, bgHex)
             expect(ratio, `${name}: ${fg} (${fgHex}) on ${bg} (${bgHex}) = ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5)
+          }
+        }
+      })
+
+      it('meets >= 4.5:1 for every code color on plain, changed and highlighted lines', () => {
+        for (const bg of CODE_SURFACES) {
+          for (const fg of CODE_TOKENS) {
+            const ratio = contrastRatio(token(tokens, fg), token(tokens, bg))
+            expect(ratio, `${name}: ${fg} on ${bg} = ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5)
           }
         }
       })
@@ -209,7 +229,7 @@ describe('WCAG 2.x design token contrast', () => {
     expect(lightTokens['--diff-add-word']).toBe('#A7F3C4')
     expect(lightTokens['--diff-del-bg']).toBe('#FEE2E2')
     expect(lightTokens['--diff-del-gutter']).toBe('#FAD1D1')
-    expect(lightTokens['--diff-del-word']).toBe('#FCA5A5')
+    expect(lightTokens['--diff-del-word']).toBe('#FBC9C9')
 
     expect(darkTokens['--background']).toBe('#1E1E1E')
     expect(darkTokens['--surface']).toBe('#181818')
@@ -218,12 +238,12 @@ describe('WCAG 2.x design token contrast', () => {
     expect(darkTokens['--border']).toBe('#333333')
     expect(darkTokens['--foreground']).toBe('#F5F5F4')
     expect(darkTokens['--text-normal']).toBe('#D4D3CE')
-    expect(darkTokens['--diff-add-bg']).toBe('#152E20')
-    expect(darkTokens['--diff-add-gutter']).toBe('#12261B')
-    expect(darkTokens['--diff-add-word']).toBe('#1E4D33')
-    expect(darkTokens['--diff-del-bg']).toBe('#361A1A')
-    expect(darkTokens['--diff-del-gutter']).toBe('#2D1515')
-    expect(darkTokens['--diff-del-word']).toBe('#5C2626')
+    expect(darkTokens['--diff-add-bg']).toBe('#163021')
+    expect(darkTokens['--diff-add-gutter']).toBe('#1D4029')
+    expect(darkTokens['--diff-add-word']).toBe('#224C36')
+    expect(darkTokens['--diff-del-bg']).toBe('#4A1F21')
+    expect(darkTokens['--diff-del-gutter']).toBe('#582528')
+    expect(darkTokens['--diff-del-word']).toBe('#732C30')
 
     expect(lightTokens['--layout-topbar']).toBe('52px')
     expect(lightTokens['--layout-rail']).toBe('64px')
@@ -242,7 +262,7 @@ describe('WCAG 2.x design token contrast', () => {
     expect(lightTokens['--shadow-card-drag']).toBe('0 8px 24px rgb(28 27 24 / 0.10)')
   })
 
-  it('defines CSP-safe GitHub Light and GitHub Dark hljs syntax highlighting rules', () => {
+  it('defines CSP-safe hljs syntax highlighting rules that take their colors from both themes', () => {
     const requiredClasses = [
       'hljs-keyword',
       'hljs-title',
@@ -266,8 +286,12 @@ describe('WCAG 2.x design token contrast', () => {
     ]
 
     for (const cls of requiredClasses) {
-      expect(css, `Missing light rule :root .${cls}`).toContain(`:root .${cls}`)
-      expect(css, `Missing dark rule .dark .${cls}`).toContain(`.dark .${cls}`)
+      expect(css, `Missing rule .${cls}`).toMatch(new RegExp(`^\\.${cls.replace('.', '\\.')}(?: \\{|,)$`, 'm'))
+    }
+
+    for (const name of CODE_TOKENS) {
+      expect(css).toContain(`color: var(${name})`)
+      expect(lightTokens[name]).not.toBe(darkTokens[name])
     }
   })
 })

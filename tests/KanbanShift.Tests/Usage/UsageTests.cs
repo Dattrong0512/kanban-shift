@@ -987,6 +987,34 @@ public sealed class UsageTests
     }
 
     [Fact]
+    public async Task GetUsage_for_the_last_24_hours_leaves_out_everything_older_and_has_one_cell_per_hour()
+    {
+        await using var env = await CreateEnvAsync();
+        var ticketId = await env.InsertTicketAsync("t-24h", "SHOP-8060", "Last day");
+        foreach (var (id, hoursAgo) in new[] { ("s-old", 25), ("s-first", 23), ("s-last", 1) })
+        {
+            await env.InsertSessionAsync(id, ticketId, "claudeCode", "claude-sonnet-4-6", "completed", null,
+                """{"usage":{"input_tokens":800,"output_tokens":200}}""", FixedNow.AddHours(-hoursAgo));
+        }
+
+        // UTC+5:30: the period starts at 17:30 local time, so the first cell is 17:00.
+        var usage = await env.GetUsageAsync("?period=24h&days=1&tzOffsetMinutes=330");
+
+        Assert.Equal(1, usage.GetProperty("days").GetInt32());
+        var overview = usage.GetProperty("overview");
+        Assert.Equal(FixedNow.AddHours(-24).ToUnixTimeMilliseconds(), overview.GetProperty("periodStartMs").GetInt64());
+        Assert.Equal(FixedNow.ToUnixTimeMilliseconds(), overview.GetProperty("periodEndMs").GetInt64());
+        Assert.Equal(2, overview.GetProperty("requestCount").GetInt32());
+        Assert.Equal(2000, overview.GetProperty("totalTokens").GetInt64());
+        Assert.Equal(2000, Assert.Single(usage.GetProperty("byTicket").EnumerateArray()).GetProperty("totalTokens").GetInt64());
+
+        var cells = usage.GetProperty("heatmap").EnumerateArray().ToList();
+        Assert.Equal(25, cells.Count);
+        Assert.Equal("12/17 17:00", cells[0].GetProperty("label").GetString());
+        Assert.Equal([1, 23], cells.Select((cell, i) => (cell, i)).Where(x => x.cell.GetProperty("requests").GetInt32() > 0).Select(x => x.i));
+    }
+
+    [Fact]
     public async Task Codex_rollout_rate_limits_populate_quota_passively_and_via_quota_refresh_endpoint()
     {
         await using var env = await CreateEnvAsync();

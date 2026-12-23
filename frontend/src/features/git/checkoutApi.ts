@@ -93,8 +93,9 @@ export const unstagePaths = (projectId: string, checkoutId: string, paths: strin
   post<CheckoutState>(projectId, checkoutId, 'unstage', { paths })
 
 /** Restores tracked files from the index and moves new files to the Recycle Bin. */
-export const discardPaths = (projectId: string, checkoutId: string, paths: string[]) =>
-  post<CheckoutState>(projectId, checkoutId, 'discard', { paths })
+/** `includeStaged` takes the files back to the last commit; otherwise staged changes stay. */
+export const discardPaths = (projectId: string, checkoutId: string, paths: string[], includeStaged: boolean) =>
+  post<CheckoutState>(projectId, checkoutId, 'discard', { paths, includeStaged })
 
 /** The index.lock of a checkout. */
 export interface IndexLock {

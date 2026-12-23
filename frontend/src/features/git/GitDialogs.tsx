@@ -6,6 +6,7 @@ import { CalmError } from '../../shared/ui/CalmError'
 import { FIELD_INPUT_CLASS, Field } from '../../shared/ui/Field'
 import { useModalFocus } from '../../shared/ui/useModalFocus'
 import type { GitCheckout, QuickMergePreview, SyncPreview } from './checkoutApi'
+import { undoChanges, useCheckoutEntry, type UndoRequest } from './checkoutStore'
 import { gitBranches, gitListCommits, type CommitInfo, type PublishPreview, type RemoteBranchInfo } from './gitApi'
 
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
@@ -309,27 +310,35 @@ export function TrackDialog({
   )
 }
 
-export function DiscardDialog({
-  checkout,
-  tracked,
-  untracked,
-  onConfirm,
-  onClose,
-}: {
+/** Asks before it undoes edits, and stays open with the reason when Git refuses. */
+export function UndoDialog({ projectId, checkout, request, onClose }: {
+  projectId: string
   checkout: GitCheckout
-  tracked: readonly string[]
-  untracked: readonly string[]
-  onConfirm: () => void
+  request: UndoRequest
   onClose: () => void
 }) {
-  const files = [...tracked, ...untracked]
+  const { working, failure } = useCheckoutEntry(projectId, checkout.id)
+  const [failed, setFailed] = useState(false)
+  const { tracked, created, includeStaged } = request
+  const files = [...tracked, ...created]
+
+  const undo = async () => {
+    setFailed(false)
+
+    if (await undoChanges(projectId, checkout, request)) {
+      onClose()
+    } else {
+      setFailed(true)
+    }
+  }
 
   return (
     <GitDialog
-      title={files.length === 1 ? 'Discard the changes in this file?' : `Discard the changes in ${files.length} files?`}
+      title={files.length === 1 ? 'Undo the changes in this file?' : `Undo the changes in ${files.length} files?`}
       icon={Undo2}
-      confirmLabel="Discard changes"
-      onConfirm={onConfirm}
+      confirmLabel="Undo changes"
+      confirmDisabled={working !== null}
+      onConfirm={() => void undo()}
       onClose={onClose}
     >
       <p>
@@ -338,10 +347,15 @@ export function DiscardDialog({
       <FileNames files={files} />
       {tracked.length > 0 && (
         <Warning>
-          <p>Unstaged edits in {count(tracked.length, 'tracked file')} are lost. This cannot be undone. Staged changes stay.</p>
+          <p>
+            {includeStaged ? 'All edits' : 'Unstaged edits'} in {count(tracked.length, 'tracked file')} are lost. This cannot be undone.{' '}
+            {includeStaged ? 'Staged changes go too.' : 'Staged changes stay.'}
+          </p>
         </Warning>
       )}
-      {untracked.length > 0 && <p>{count(untracked.length, 'new file')} will move to the Recycle Bin.</p>}
+      {created.length > 0 && <p>{count(created.length, 'new file')} will move to the Recycle Bin.</p>}
+      {checkout.busy && <p>{checkout.busy} It can write these files again.</p>}
+      {failed && failure && <CalmError message={failure.message} detail={failure.detail} />}
     </GitDialog>
   )
 }

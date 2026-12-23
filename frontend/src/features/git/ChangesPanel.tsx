@@ -3,10 +3,7 @@ import {
   AlertTriangle,
   ArrowUp,
   CheckCircle2,
-  ChevronDown,
-  ChevronRight,
   ClipboardCopy,
-  Folder,
   GitBranch,
   GitCommitHorizontal,
   GitMerge,
@@ -14,6 +11,7 @@ import {
   RefreshCw,
   RotateCw,
   Sparkles,
+  Undo2,
   Upload,
 } from 'lucide-react'
 import { Button } from '../../shared/ui/Button'
@@ -45,9 +43,14 @@ import { Disclosure } from '../../shared/ui/Disclosure'
 import { CalmError } from '../../shared/ui/CalmError'
 import { BaseBranchCombobox } from './BaseBranchCombobox'
 import { BranchMenu } from './BranchMenu'
+import { listCheckouts, type GitCheckout } from './checkoutApi'
+import type { UndoRequest } from './checkoutStore'
+import { sortDiffs } from './diffFiles'
 import { DiffView } from './DiffView'
+import { statusLetterTone } from './fileStatus'
+import { UndoDialog } from './GitDialogs'
+import { GitFileList } from './GitFileList'
 import { MergeBranchDialog } from './MergeBranchDialog'
-import { buildUntrackedTree, type UntrackedTreeNode } from './untrackedTree'
 import { useGitStatus, type GitStatusState } from './useGitStatus'
 import { useOpenFileDiff } from './useOpenFileDiff'
 
@@ -58,6 +61,8 @@ interface Props {
   running?: boolean
   git: GitStatusState
   realtime?: Realtime | null
+  /** The project folder, shown as the root of the file tree. */
+  rootPath?: string
 }
 
 interface Failure {
@@ -65,8 +70,6 @@ interface Failure {
   detail?: string | null
   retry?: () => void
 }
-
-const NESTED_REPO_STAGE_TOOLTIP = 'Cannot stage a nested Git repository from this workspace.'
 
 function isNestedRepositoryEntry(file: FileChange, discoveredNested: ReadonlySet<string>): boolean {
   if (file.isNestedRepository) {
@@ -80,26 +83,6 @@ function isNestedRepositoryEntry(file: FileChange, discoveredNested: ReadonlySet
   return discoveredNested.has(normalizeRepoPathKey(file.path))
 }
 
-function statusLetterTone(kind: FileChange['kind'], letter: string): string {
-  if (kind === 'conflicted' || letter === 'D') {
-    return 'text-danger'
-  }
-
-  if (kind === 'untracked') {
-    return 'text-running'
-  }
-
-  if (letter === 'A') {
-    return 'text-success'
-  }
-
-  if (letter === 'M' || letter === 'R') {
-    return 'text-warning'
-  }
-
-  return 'text-muted-foreground'
-}
-
 function toFailure(e: unknown, fallback: string, retry?: () => void): Failure {
   if (e instanceof ApiError) {
     return { message: e.message, detail: e.detail, retry }
@@ -109,24 +92,6 @@ function toFailure(e: unknown, fallback: string, retry?: () => void): Failure {
 }
 
 export const BASE_REF_DEBOUNCE_MS = 400
-
-function flattenVisibleUntracked(nodes: readonly UntrackedTreeNode[], collapsedFolders: ReadonlySet<string>): string[] {
-  const out: string[] = []
-
-  for (const node of nodes) {
-    if (node.kind === 'folder') {
-      if (!collapsedFolders.has(node.path)) {
-        out.push(...flattenVisibleUntracked(node.children, collapsedFolders))
-      }
-
-      continue
-    }
-
-    out.push(node.path)
-  }
-
-  return out
-}
 
 function isInteractiveInputTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) {
@@ -175,7 +140,7 @@ export function TicketChanges({
   return <ChangesPanel projectId={projectId} ticketId={ticketId} branch={branch} git={git} running={running} realtime={activeRealtime} />
 }
 
-export function ChangesPanel({ projectId, git, ticketId, branch, running, realtime }: Props) {
+export function ChangesPanel({ projectId, git, ticketId, branch, running, realtime, rootPath = 'Repository' }: Props) {
   const contextRealtime = useRealtime()
   const activeRealtime = realtime !== undefined ? realtime : contextRealtime
   const { status, error: statusError, version, refresh, setStatus } = git
@@ -187,7 +152,7 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running, realti
   const [summary, setSummary] = useState<DiffSummary | null>(null)
   // undefined = untouched (auto-select first changed file); null = explicitly unselected/cancelled; string = chosen path.
   const [selectedFile, setSelectedFile] = useState<string | null | undefined>(undefined)
-  const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set())
+  const [undo, setUndo] = useState<{ checkout: GitCheckout; request: UndoRequest } | null>(null)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState<'stage' | 'generate' | 'commit' | 'preview' | 'push' | null>(null)
   const [failure, setFailure] = useState<Failure | null>(null)
@@ -202,12 +167,7 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running, realti
   const fileListRef = useRef<HTMLDivElement>(null)
 
   const paths = useMemo(() => (status ? changedPaths(status) : []), [status])
-  const stagedFiles = useMemo(() => (status ? status.files.filter((f) => f.kind === 'staged') : []), [status])
-  const unstagedFiles = useMemo(() => (status ? status.files.filter((f) => f.kind === 'unstaged') : []), [status])
-  const untrackedFiles = useMemo(() => (status ? status.files.filter((f) => f.kind === 'untracked') : []), [status])
-  const conflictedFiles = useMemo(() => (status ? status.files.filter((f) => f.kind === 'conflicted') : []), [status])
-  const untrackedTree = useMemo(() => buildUntrackedTree(untrackedFiles), [untrackedFiles])
-  const stagedCount = stagedFiles.length
+  const stagedCount = useMemo(() => (status ? status.files.filter((f) => f.kind === 'staged').length : 0), [status])
 
   const basePaths = useMemo(() => {
     if (!summary) {
@@ -239,33 +199,11 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running, realti
       return basePaths
     }
 
-    const seen = new Set<string>()
-    const result: string[] = []
-    const add = (p: string) => {
-      if (!seen.has(p)) {
-        seen.add(p)
-        result.push(p)
-      }
-    }
-
-    for (const f of conflictedFiles) {
-      add(f.path)
-    }
-
-    for (const f of stagedFiles) {
-      add(f.path)
-    }
-
-    for (const f of unstagedFiles) {
-      add(f.path)
-    }
-
-    for (const p of flattenVisibleUntracked(untrackedTree, collapsedFolders)) {
-      add(p)
-    }
-
-    return result
-  }, [mode, basePaths, conflictedFiles, stagedFiles, unstagedFiles, untrackedTree, collapsedFolders])
+    // The same order as the sections of the file list.
+    const groups: FileChange['kind'][][] = [['conflicted'], ['staged'], ['unstaged', 'untracked']]
+    const files = groups.flatMap((kinds) => sortDiffs(status?.files.filter((f) => kinds.includes(f.kind)) ?? []))
+    return [...new Set(files.map((f) => f.path))]
+  }, [mode, basePaths, status])
 
   // Auto-select the first changed file on open (unless the user explicitly cancelled selection),
   // and drop a file that leaves the working-tree list after commit or revert.
@@ -380,6 +318,11 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running, realti
     }
   }, [projectId, ticketId, mode, committedBaseRef, version, retryTick])
 
+  const listedFiles = useMemo(
+    () => status?.files.map((f) => (isNestedRepositoryEntry(f, discoveredNested) ? { ...f, isNestedRepository: true } : f)) ?? [],
+    [status, discoveredNested],
+  )
+
   const handlePanelKeyDown = useCallback(
     (e: KeyboardEvent<HTMLDivElement>) => {
       if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') {
@@ -462,19 +405,26 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running, realti
     }
   }
 
-  const toggleFolder = (folderPath: string) => {
-    setCollapsedFolders((prev) => {
-      const next = new Set(prev)
+  const askUndo = async (request: UndoRequest) => {
+    setFailure(null)
+    setNotice(null)
 
-      if (next.has(folderPath)) {
-        next.delete(folderPath)
-      } else {
-        next.add(folderPath)
+    try {
+      const checkout = (await listCheckouts(projectId)).find((c) => (ticketId ? c.ticketId === ticketId : c.primary))
+
+      if (!checkout) {
+        setFailure({ message: 'Git does not list this checkout any more.' })
+        return
       }
 
-      return next
-    })
+      setUndo({ checkout, request })
+    } catch (e) {
+      setFailure(toFailure(e, 'Could not read the checkout.', () => void askUndo(request)))
+    }
   }
+
+  const stageBlocked = running ? 'Wait for the running step.' : busy !== null ? 'Wait for the current operation.' : null
+  const openChange = mode === 'current' && openFile !== null ? listedFiles.filter((f) => f.path === openFile) : []
 
   const generateMessage = async () => {
     if (running || busy !== null || paths.length === 0) {
@@ -731,25 +681,29 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running, realti
           <div
             ref={fileListRef}
             tabIndex={0}
-            aria-label="Changed files"
             className="min-h-24 flex-1 overflow-y-auto outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
           >
             {mode === 'current' ? (
-              <WorkingTreeGroups
-                conflicted={conflictedFiles}
-                staged={stagedFiles}
-                unstaged={unstagedFiles}
-                untrackedCount={untrackedFiles.length}
-                untrackedTree={untrackedTree}
-                collapsedFolders={collapsedFolders}
-                selectedFile={openFile}
-                discoveredNested={discoveredNested}
-                disabled={Boolean(running) || busy !== null}
-                onStage={(p) => void stagePaths([p])}
-                onUnstage={(p) => void unstagePaths([p])}
-                onToggleFolder={toggleFolder}
-                onOpen={setSelectedFile}
-              />
+              status.files.length === 0 ? (
+                <p className="flex items-center gap-2 p-3 text-ui text-muted-foreground">
+                  <CheckCircle2 aria-hidden="true" className="size-4 shrink-0 text-success" />
+                  <span>Working tree is clean.</span>
+                </p>
+              ) : (
+                <GitFileList
+                  rootPath={rootPath}
+                  files={listedFiles}
+                  branchFiles={null}
+                  baseRef={null}
+                  activePath={openFile}
+                  ownArrowKeys={false}
+                  stageBlocked={stageBlocked}
+                  onStage={(files, stage) => void (stage ? stagePaths(files) : unstagePaths(files))}
+                  undoBlocked={busy !== null ? 'Wait for the current operation.' : null}
+                  onUndo={(request) => void askUndo(request)}
+                  onOpen={setSelectedFile}
+                />
+              )
             ) : (
               <BaseList summary={summary} selectedFile={openFile} onOpen={setSelectedFile} />
             )}
@@ -939,10 +893,46 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running, realti
               />
             </div>
           ) : (
-            <DiffView diff={effectiveDiffState.diff} onLoadAnyway={handleLoadAnyway} loadingAnyway={loadingAnyway} />
+            <DiffView
+              key={effectiveDiffState.diff.path}
+              diff={effectiveDiffState.diff}
+              onLoadAnyway={handleLoadAnyway}
+              loadingAnyway={loadingAnyway}
+              actions={
+                openChange.length > 0 &&
+                openFile !== null &&
+                !openChange.some((f) => f.isNestedRepository || f.kind === 'conflicted') && (
+                  <Button
+                    variant="ghost"
+                    aria-label={`Undo all changes in ${openFile}`}
+                    title="Back to the last commit"
+                    onClick={() => {
+                      const created = openChange.some((f) => f.kind === 'untracked' || f.indexStatus === 'A')
+                      void askUndo({ tracked: created ? [] : [openFile], created: created ? [openFile] : [], includeStaged: true })
+                    }}
+                    className="h-6 gap-1 px-1.5 text-meta"
+                  >
+                    <Undo2 aria-hidden="true" className="size-3.5" />
+                    Undo
+                  </Button>
+                )
+              }
+            />
           )}
         </div>
       </div>
+
+      {undo && (
+        <UndoDialog
+          projectId={projectId}
+          checkout={undo.checkout}
+          request={undo.request}
+          onClose={() => {
+            setUndo(null)
+            refresh()
+          }}
+        />
+      )}
 
       <MergeBranchDialog
         open={mergeOpen}
@@ -954,307 +944,6 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running, realti
         onMerged={handleMerged}
       />
     </div>
-  )
-}
-
-function WorkingTreeGroups(props: {
-  conflicted: FileChange[]
-  staged: FileChange[]
-  unstaged: FileChange[]
-  untrackedCount: number
-  untrackedTree: UntrackedTreeNode[]
-  collapsedFolders: Set<string>
-  selectedFile: string | null
-  discoveredNested: ReadonlySet<string>
-  disabled: boolean
-  onStage: (path: string) => void
-  onUnstage: (path: string) => void
-  onToggleFolder: (folderPath: string) => void
-  onOpen: (path: string) => void
-}) {
-  const {
-    conflicted,
-    staged,
-    unstaged,
-    untrackedCount,
-    untrackedTree,
-    collapsedFolders,
-    selectedFile,
-    discoveredNested,
-    disabled,
-    onStage,
-    onUnstage,
-    onToggleFolder,
-    onOpen,
-  } = props
-
-  if (conflicted.length === 0 && staged.length === 0 && unstaged.length === 0 && untrackedCount === 0) {
-    return (
-      <p className="flex items-center gap-2 p-3 text-ui text-muted-foreground">
-        <CheckCircle2 aria-hidden="true" className="size-4 shrink-0 text-success" />
-        <span>Working tree is clean.</span>
-      </p>
-    )
-  }
-
-  return (
-    <div className="flex flex-col gap-1 py-1">
-      {conflicted.length > 0 && (
-        <section aria-label="Conflicts" className="px-3 py-1">
-          <h3 className="flex items-center justify-between py-1 text-ui font-semibold text-danger">
-            <span>Conflicts</span>
-            <span className="font-mono text-code">{conflicted.length}</span>
-          </h3>
-          <ul>
-            {conflicted.map((f) => {
-              const isSelected = selectedFile === f.path
-              return (
-                <li
-                  key={`conflicted:${f.path}`}
-                  className={`flex items-center gap-2 rounded-[8px] px-1 transition-colors duration-150 ease-out hover:bg-muted/60 ${
-                    isSelected ? 'bg-muted' : ''
-                  }`}
-                >
-                  <button
-                    type="button"
-                    data-file-path={f.path}
-                    onClick={() => onOpen(f.path)}
-                    aria-current={isSelected ? 'true' : undefined}
-                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-1 text-left"
-                  >
-                    <span className="w-4 shrink-0 font-mono text-code font-semibold text-danger">U</span>
-                    <span className="truncate font-mono text-code text-foreground" title={f.path}>
-                      {f.path}
-                    </span>
-                  </button>
-                </li>
-              )
-            })}
-          </ul>
-        </section>
-      )}
-
-      {staged.length > 0 && (
-        <section aria-label="Staged changes" className="px-3 py-1">
-          <h3 className="flex items-center justify-between py-1 text-ui font-semibold text-muted-foreground">
-            <span>Staged changes</span>
-            <span className="font-mono text-code">{staged.length}</span>
-          </h3>
-          <ul>
-            {staged.map((f) => {
-              const letter = f.indexStatus
-              const isSelected = selectedFile === f.path
-              return (
-                <li
-                  key={`staged:${f.path}`}
-                  className={`flex items-center gap-2 rounded-[8px] px-1 transition-colors duration-150 ease-out hover:bg-muted/60 ${
-                    isSelected ? 'bg-muted' : ''
-                  }`}
-                >
-                  <input
-                    type="checkbox"
-                    checked
-                    disabled={disabled}
-                    aria-label={`Unstage ${f.path}`}
-                    onChange={() => onUnstage(f.path)}
-                  />
-                  <button
-                    type="button"
-                    data-file-path={f.path}
-                    onClick={() => onOpen(f.path)}
-                    aria-current={isSelected ? 'true' : undefined}
-                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-1 text-left"
-                  >
-                    <span className={`w-4 shrink-0 font-mono text-code font-semibold ${statusLetterTone('staged', letter)}`}>{letter}</span>
-                    <span
-                      className={`truncate font-mono text-code ${isSelected ? 'font-medium text-foreground' : 'text-foreground'}`}
-                      title={f.originalPath ? `${f.originalPath} → ${f.path}` : f.path}
-                    >
-                      {f.path}
-                    </span>
-                  </button>
-                </li>
-              )
-            })}
-          </ul>
-        </section>
-      )}
-
-      {unstaged.length > 0 && (
-        <section aria-label="Changes" className="px-3 py-1">
-          <h3 className="flex items-center justify-between py-1 text-ui font-semibold text-muted-foreground">
-            <span>Changes</span>
-            <span className="font-mono text-code">{unstaged.length}</span>
-          </h3>
-          <ul>
-            {unstaged.map((f) => {
-              const letter = f.worktreeStatus
-              const isSelected = selectedFile === f.path
-              const isNestedRepo = isNestedRepositoryEntry(f, discoveredNested)
-              return (
-                <li
-                  key={`unstaged:${f.path}`}
-                  className={`flex items-center gap-2 rounded-[8px] px-1 transition-colors duration-150 ease-out hover:bg-muted/60 ${
-                    isSelected ? 'bg-muted' : ''
-                  }`}
-                >
-                  <span title={isNestedRepo ? NESTED_REPO_STAGE_TOOLTIP : undefined} className="inline-flex items-center">
-                    <input
-                      type="checkbox"
-                      checked={false}
-                      disabled={disabled || isNestedRepo}
-                      title={isNestedRepo ? NESTED_REPO_STAGE_TOOLTIP : undefined}
-                      aria-label={`Stage ${f.path}`}
-                      onChange={() => onStage(f.path)}
-                    />
-                  </span>
-                  <button
-                    type="button"
-                    data-file-path={f.path}
-                    onClick={() => onOpen(f.path)}
-                    aria-current={isSelected ? 'true' : undefined}
-                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-1 text-left"
-                  >
-                    <span className={`w-4 shrink-0 font-mono text-code font-semibold ${statusLetterTone('unstaged', letter)}`}>{letter}</span>
-                    <span
-                      className={`truncate font-mono text-code ${isSelected ? 'font-medium text-foreground' : 'text-foreground'}`}
-                      title={f.originalPath ? `${f.originalPath} → ${f.path}` : f.path}
-                    >
-                      {f.path}
-                    </span>
-                  </button>
-                </li>
-              )
-            })}
-          </ul>
-        </section>
-      )}
-
-      {untrackedCount > 0 && (
-        <section aria-label="Untracked" className="px-3 py-1">
-          <h3 className="flex items-center justify-between py-1 text-ui font-semibold text-muted-foreground">
-            <span>Untracked</span>
-            <span className="font-mono text-code">{untrackedCount}</span>
-          </h3>
-          <UntrackedNodeList
-            nodes={untrackedTree}
-            depth={0}
-            collapsedFolders={collapsedFolders}
-            selectedFile={selectedFile}
-            discoveredNested={discoveredNested}
-            disabled={disabled}
-            onStage={onStage}
-            onToggleFolder={onToggleFolder}
-            onOpen={onOpen}
-          />
-        </section>
-      )}
-    </div>
-  )
-}
-
-function UntrackedNodeList(props: {
-  nodes: readonly UntrackedTreeNode[]
-  depth: number
-  collapsedFolders: Set<string>
-  selectedFile: string | null
-  discoveredNested: ReadonlySet<string>
-  disabled: boolean
-  onStage: (path: string) => void
-  onToggleFolder: (folderPath: string) => void
-  onOpen: (path: string) => void
-}) {
-  const { nodes, depth, collapsedFolders, selectedFile, discoveredNested, disabled, onStage, onToggleFolder, onOpen } = props
-
-  return (
-    <ul className={depth > 0 ? 'pl-5' : undefined}>
-      {nodes.map((node) => {
-        if (node.kind === 'folder') {
-          const expanded = !collapsedFolders.has(node.path)
-          return (
-            <li key={`folder:${node.path}`}>
-              <div className="flex items-center gap-2 rounded-[8px] px-1 transition-colors duration-150 ease-out hover:bg-muted/60">
-                <input
-                  type="checkbox"
-                  checked={false}
-                  disabled={disabled}
-                  aria-label={`Stage folder ${node.path}/`}
-                  onChange={() => onStage(node.path)}
-                />
-                <button
-                  type="button"
-                  aria-expanded={expanded}
-                  aria-label={`Toggle folder ${node.path}/`}
-                  onClick={() => onToggleFolder(node.path)}
-                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 py-1 text-left"
-                >
-                  <span className="w-4 shrink-0 font-mono text-code font-semibold text-running">U</span>
-                  <Folder aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-                  <span className="min-w-0 truncate font-mono text-code text-foreground" title={`${node.path}/ (${node.fileCount} files)`}>
-                    {node.name}/
-                  </span>
-                  {expanded ? (
-                    <ChevronDown aria-hidden="true" className="ml-auto size-3.5 shrink-0 text-muted-foreground" />
-                  ) : (
-                    <ChevronRight aria-hidden="true" className="ml-auto size-3.5 shrink-0 text-muted-foreground" />
-                  )}
-                </button>
-              </div>
-              {expanded && (
-                <UntrackedNodeList
-                  nodes={node.children}
-                  depth={depth + 1}
-                  collapsedFolders={collapsedFolders}
-                  selectedFile={selectedFile}
-                  discoveredNested={discoveredNested}
-                  disabled={disabled}
-                  onStage={onStage}
-                  onToggleFolder={onToggleFolder}
-                  onOpen={onOpen}
-                />
-              )}
-            </li>
-          )
-        }
-
-        const isSelected = selectedFile === node.path
-        const isNestedRepo = isNestedRepositoryEntry(node.file, discoveredNested)
-        return (
-          <li
-            key={`untracked:${node.path}`}
-            className={`flex items-center gap-2 rounded-[8px] px-1 transition-colors duration-150 ease-out hover:bg-muted/60 ${
-              isSelected ? 'bg-muted' : ''
-            }`}
-          >
-            <span title={isNestedRepo ? NESTED_REPO_STAGE_TOOLTIP : undefined} className="inline-flex items-center">
-              <input
-                type="checkbox"
-                checked={false}
-                disabled={disabled || isNestedRepo}
-                title={isNestedRepo ? NESTED_REPO_STAGE_TOOLTIP : undefined}
-                aria-label={`Stage ${node.path}`}
-                onChange={() => onStage(node.path)}
-              />
-            </span>
-            <button
-              type="button"
-              data-file-path={node.path}
-              onClick={() => onOpen(node.path)}
-              aria-current={isSelected ? 'true' : undefined}
-              className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-1 text-left"
-            >
-              <span className="w-4 shrink-0 font-mono text-code font-semibold text-running">U</span>
-              <span
-                className={`truncate font-mono text-code ${isSelected ? 'font-medium text-foreground' : 'text-foreground'}`}
-                title={node.path}
-              >
-                {node.name}
-              </span>
-            </button>
-          </li>
-        )
-      })}
-    </ul>
   )
 }
 

@@ -98,6 +98,12 @@ internal sealed partial class SessionManager(
         public string? WorkflowStep { get; init; }
         public ApprovalMode ApprovalMode { get; set; } = ApprovalMode.Ask;
         public ApprovalMode? PendingApprovalMode { get; set; }
+
+        /// <summary>
+        /// The level the CLI itself runs with. It can lag behind <see cref="ApprovalMode"/> during a turn: a stricter CLI asks the host,
+        /// and the host answers with the current level.
+        /// </summary>
+        public ApprovalMode CliApprovalMode { get; set; } = ApprovalMode.Ask;
         public PendingApprovalDto? PendingApproval { get; set; }
         public bool HoldsWorkspaceLease { get; set; }
         public bool WaitingForLease { get; set; }
@@ -937,8 +943,15 @@ internal sealed partial class SessionManager(
                 await CheckChatWriteAsync(ticketId, ct).ConfigureAwait(false);
             }
 
+            var intoStep = row.Workflow_Step is not null && delivery == MessageDelivery.Now;
             if (_live.TryGetValue(sessionId, out var live) && !live.Finished)
             {
+                if (intoStep && (live.StopStatus is not null || (live.Agent is not null && !live.TurnActive)))
+                {
+                    // The workflow is closing this session: a message accepted now would be lost with it.
+                    throw StepFinished();
+                }
+
                 if (live.NeedsRestartForSettings && !live.TurnActive && live.Status == SessionStatus.Idle)
                 {
                     var queuedId = Ulid.NewUlid(time.GetUtcNow());
@@ -964,10 +977,15 @@ internal sealed partial class SessionManager(
             }
             else if (row.Status == "queued")
             {
-                await AddQueuedMessageAsync(row, text, ct).ConfigureAwait(false);
+                await AddQueuedMessageAsync(row, text, intoStep, ct).ConfigureAwait(false);
             }
             else if (IsTerminal(row.Status))
             {
+                if (intoStep)
+                {
+                    throw StepFinished();
+                }
+
                 await RequeueAsync(row, text, ct).ConfigureAwait(false);
                 pump = true;
             }
@@ -994,6 +1012,29 @@ internal sealed partial class SessionManager(
         }
 
         return (await GetAsync(sessionId, ct).ConfigureAwait(false))!;
+    }
+
+    private static SessionException StepFinished() => new("step_finished", "That step just finished. Send the message again.");
+
+    /// <summary>What the user sent into the steps of a ticket while they ran, for the chat history.</summary>
+    public async Task<IReadOnlyList<StepMessageDto>> ListStepMessagesAsync(string ticketId, CancellationToken ct = default)
+    {
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        var rows = await c.QueryAsync<(string SessionId, string Step, string Payload, long At)>(new CommandDefinition(
+            """
+            SELECT s.id, s.workflow_step, e.payload_json, e.at
+            FROM agent_sessions s JOIN session_events e ON e.session_id = s.id
+            WHERE s.ticket_id = @ticketId AND s.workflow_step IS NOT NULL AND e.type = 'userMessage'
+            ORDER BY e.at, e.seq
+            """, new
+            {
+                ticketId,
+            }, cancellationToken: ct)).ConfigureAwait(false);
+        return [.. rows.Select(r =>
+        {
+            var payload = JsonElement.Parse(r.Payload);
+            return new StepMessageDto(payload.GetProperty("messageId").GetString()!, r.SessionId, r.Step, payload.GetProperty("text").GetString()!, r.At);
+        })];
     }
 
     /// <summary>
@@ -1142,9 +1183,9 @@ internal sealed partial class SessionManager(
     }
 
     /// <summary>
-    /// Updates the session's approval level. When a turn is active, the change is queued for the next turn without
-    /// restarting or interrupting the running turn; when idle, it is applied immediately to the running CLI.
-    /// Read-only sessions (Ask / Review) always stay read-only.
+    /// Updates the session's approval level. A level that asks less than the CLI does applies at once, also in the middle of a turn:
+    /// the host answers the CLI's questions, including the one the user is looking at. A level stricter than the CLI's own waits for
+    /// the next turn, because the CLI no longer asks. Read-only sessions (Ask / Review) always stay read-only.
     /// </summary>
     public async Task<SessionDto> SetApprovalModeAsync(string sessionId, ApprovalMode mode, bool confirmFullAccess = false, CancellationToken ct = default)
     {
@@ -1202,15 +1243,16 @@ internal sealed partial class SessionManager(
                             throw new SessionException(ex.Code, ex.Message);
                         }
 
-                        await PersistApprovalModeAsync(sessionId, mode, ct).ConfigureAwait(false);
-                        live.ApprovalMode = mode;
-                        live.PendingApprovalMode = null;
-                        await EmitAsync(live, "approvalModeChanged", new
-                        {
-                            approvalMode = ApprovalPreferences.ModeDb(mode),
-                            pendingApprovalMode = (string?)null,
-                            pending = false,
-                        }, persist: true, ct).ConfigureAwait(false);
+                        live.CliApprovalMode = mode;
+                        await UseApprovalModeAsync(live, mode, ct).ConfigureAwait(false);
+                    }
+                }
+                else if (AsksAtLeastAsMuch(live.CliApprovalMode, mode))
+                {
+                    if (live.ApprovalMode != mode || live.PendingApprovalMode is not null)
+                    {
+                        await UseApprovalModeAsync(live, mode, ct).ConfigureAwait(false);
+                        await AnswerPendingApprovalsByPolicyAsync(live, ct).ConfigureAwait(false);
                     }
                 }
                 else
@@ -1271,8 +1313,129 @@ internal sealed partial class SessionManager(
             return requested;
         }
 
-        var projectDefault = await approvalPreferences.GetDefaultAsync(projectId, request.Provider, ct).ConfigureAwait(false);
-        return caps.SupportedApprovalModes.Contains(projectDefault) ? projectDefault : ApprovalMode.Ask;
+        var chosen = await approvalPreferences.GetForTicketAsync(request.TicketId, projectId, request.Provider, ct).ConfigureAwait(false);
+        return caps.SupportedApprovalModes.Contains(chosen) ? chosen : ApprovalMode.Ask;
+    }
+
+    /// <summary>
+    /// D15: the user picks one level for the whole ticket. It is saved for the ticket's later write steps and chats, and every write
+    /// session that is open now switches too.
+    /// </summary>
+    public async Task<TicketApprovalModeDto> SetTicketApprovalModeAsync(string ticketId, ProviderKind provider, ApprovalMode mode, bool confirmFullAccess,
+        CancellationToken ct = default)
+    {
+        var ticket = await tickets.GetAsync(ticketId, ct).ConfigureAwait(false)
+                     ?? throw new SessionException("not_found", "Ticket not found.");
+        await approvalPreferences.SetForTicketAsync(ticket.Id, ticket.ProjectId, provider, mode, confirmFullAccess, ct).ConfigureAwait(false);
+        foreach (var session in await ListForTicketAsync(ticket.Id, ct).ConfigureAwait(false))
+        {
+            if (session.Mode != AgentMode.Write || !ActiveStatuses.Contains(StatusDb(session.Status))
+                || !launcher.CapabilitiesOf(session.Provider).SupportedApprovalModes.Contains(mode))
+            {
+                continue;
+            }
+
+            await SetApprovalModeAsync(session.Id, mode, confirmFullAccess, ct).ConfigureAwait(false);
+        }
+
+        return new TicketApprovalModeDto(mode);
+    }
+
+    /// <summary>True when a CLI running with <paramref name="cli"/> still asks the host about everything <paramref name="wanted"/> would ask.</summary>
+    private static bool AsksAtLeastAsMuch(ApprovalMode cli, ApprovalMode wanted) =>
+        wanted != ApprovalMode.ReadOnly && Freedom(cli) <= Freedom(wanted);
+
+    private static int Freedom(ApprovalMode mode) => mode switch
+    {
+        ApprovalMode.FullAccess => 3,
+        ApprovalMode.AutoEdits => 2,
+        ApprovalMode.Ask => 1,
+        _ => 0,
+    };
+
+    private async Task UseApprovalModeAsync(Live live, ApprovalMode mode, CancellationToken ct)
+    {
+        await PersistApprovalModeAsync(live.Id, mode, ct).ConfigureAwait(false);
+        live.ApprovalMode = mode;
+        live.PendingApprovalMode = null;
+        await EmitAsync(live, "approvalModeChanged", new
+        {
+            approvalMode = ApprovalPreferences.ModeDb(mode),
+            pendingApprovalMode = (string?)null,
+            pending = false,
+        }, persist: true, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Answers the questions already on screen with the level that was just chosen; what it does not settle stays open.</summary>
+    private async Task AnswerPendingApprovalsByPolicyAsync(Live live, CancellationToken ct)
+    {
+        if (live.Agent is not { } agent || live.PendingApproval is null)
+        {
+            return;
+        }
+
+        List<(string RequestId, string? Tool, string Payload)> pending;
+        await using (var c = await db.OpenReadAsync(ct).ConfigureAwait(false))
+        {
+            pending = [.. await c.QueryAsync<(string RequestId, string? Tool, string Payload)>(new CommandDefinition(
+                "SELECT request_id, tool_name, payload_json FROM approval_requests WHERE session_id = @id AND status = 'pending' ORDER BY created_at, id", new
+                {
+                    id = live.Id,
+                }, cancellationToken: ct)).ConfigureAwait(false)];
+        }
+
+        var context = await PolicyContextAsync(live, ct).ConfigureAwait(false);
+        var open = pending.Count;
+        foreach (var (requestId, tool, payload) in pending)
+        {
+            var policy = PermissionPolicy.Evaluate(tool, JsonNode.Parse(payload), context);
+            if (policy.Verdict == PolicyVerdict.Ask)
+            {
+                continue;
+            }
+
+            var allow = policy.Verdict == PolicyVerdict.Allow;
+            try
+            {
+                await agent.ResolveApprovalAsync(requestId, allow ? ApprovalDecision.Allow : ApprovalDecision.Deny,
+                    allow ? null : "KanbanShift permission policy: " + policy.Reason, ct).ConfigureAwait(false);
+            }
+            catch (AgentStartException ex)
+            {
+                log.LogWarning("Could not answer a permission request of session {Session}: {Message}", live.Id, ex.Message);
+                continue;
+            }
+
+            await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+                """
+                UPDATE approval_requests SET status = @status, decided_by = 'policy', policy_reason = @reason, resolved_at = @now
+                WHERE session_id = @id AND request_id = @requestId AND status = 'pending'
+                """, new
+                {
+                    id = live.Id,
+                    requestId,
+                    status = allow ? "allowed" : "denied",
+                    reason = policy.Reason,
+                    now = Now(),
+                }, tx, cancellationToken: ct)), ct).ConfigureAwait(false);
+            open--;
+            await EmitAsync(live, "approvalResolved", new
+            {
+                requestId,
+                decision = allow ? "allow" : "deny",
+                scope = (string?)null,
+                decidedBy = "policy",
+            }, persist: true, ct).ConfigureAwait(false);
+            summaryTracker.OnApprovalResolved(live.Id, live.ProjectId, live.TicketId, live.Kind, live.Model, live.Effort, live.Mode, live.WorkflowStep, allow);
+        }
+
+        if (open > 0)
+        {
+            return;
+        }
+
+        live.PendingApproval = null;
+        await SetLiveStatusAsync(live, live.TurnActive ? SessionStatus.Running : SessionStatus.Idle, null, null, ct).ConfigureAwait(false);
     }
 
     private Task<int> PersistApprovalModeAsync(string sessionId, ApprovalMode mode, CancellationToken ct) =>
@@ -1285,13 +1448,13 @@ internal sealed partial class SessionManager(
 
     private async Task<bool> ApplyPendingApprovalModeAsync(Live live, CancellationToken ct)
     {
-        if (live.Mode != AgentMode.Write || live.PendingApprovalMode is not { } pending || live.Agent is not { } agent
-            || live.Finished || live.StopStatus is not null)
+        if (live.Mode != AgentMode.Write || live.Agent is not { } agent || live.Finished || live.StopStatus is not null)
         {
             return true;
         }
 
-        if (live.ApprovalMode == pending)
+        var pending = live.PendingApprovalMode ?? live.ApprovalMode;
+        if (live.CliApprovalMode == pending && live.ApprovalMode == pending)
         {
             live.PendingApprovalMode = null;
             return true;
@@ -1299,16 +1462,17 @@ internal sealed partial class SessionManager(
 
         try
         {
-            await agent.SetApprovalModeAsync(pending, ct).ConfigureAwait(false);
-            await PersistApprovalModeAsync(live.Id, pending, ct).ConfigureAwait(false);
-            live.ApprovalMode = pending;
-            live.PendingApprovalMode = null;
-            await EmitAsync(live, "approvalModeChanged", new
+            if (live.CliApprovalMode != pending)
             {
-                approvalMode = ApprovalPreferences.ModeDb(pending),
-                pendingApprovalMode = (string?)null,
-                pending = false,
-            }, persist: true, ct).ConfigureAwait(false);
+                await agent.SetApprovalModeAsync(pending, ct).ConfigureAwait(false);
+                live.CliApprovalMode = pending;
+            }
+
+            if (live.ApprovalMode != pending || live.PendingApprovalMode is not null)
+            {
+                await UseApprovalModeAsync(live, pending, ct).ConfigureAwait(false);
+            }
+
             return true;
         }
         catch (AgentStartException ex)

@@ -87,6 +87,11 @@ internal sealed partial class WorkflowEngine : ICheckoutTickets
             var terminals = services?.GetService(typeof(ITerminalsModule)) as ITerminalsModule;
             foreach (var folder in folders.DistinctBy(f => f.Path, StringComparer.OrdinalIgnoreCase))
             {
+                if (folder.Work == CheckoutWork.UndoEdits)
+                {
+                    continue;
+                }
+
                 foreach (var row in rows.Where(r => MatchesCheckout(r, folder.Path)))
                 {
                     await LockAsync(row.Ticket_Id).ConfigureAwait(false);

@@ -56,7 +56,7 @@ export interface RightSidebarGitCardProps {
 }
 
 /**
- * Zone 4 `Git` accordion body (`vibe-kanban` aesthetic):
+ * Zone 4 `Git` accordion body:
  * 1. Crisp white Repo card (repo name, read-only base branch metadata, ↑ahead / ↓behind, Commit / Push / Merge / Copy PR / Sync / Revert actions).
  * 2. Crisp white Working Branch card (branch name, copy button, and explicit worktree/branch cleanup confirmation).
  */

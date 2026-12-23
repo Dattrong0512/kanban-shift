@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { refreshWorkflowCards } from '../features/board/useWorkflowCards'
 import type { CheckoutState, GitCheckout, IndexLock } from '../features/git/checkoutApi'
 import { resetCheckoutStore, selectCheckout } from '../features/git/checkoutStore'
@@ -183,6 +183,11 @@ async function openWorkspace() {
 
 const row = (panel: HTMLElement, path: string, word: RegExp) =>
   within(panel).findByRole('button', { name: new RegExp(`^${path}, ${word.source}`) })
+
+// The lazy parts load here, so the first test does not pay for them.
+beforeAll(async () => {
+  await Promise.all([import('../features/agents/TerminalTabPanel'), import('../features/git/MultiFileDiffFeed')])
+}, 15000)
 
 beforeEach(() => {
   localStorage.clear()
@@ -386,12 +391,13 @@ describe('a locked index', () => {
   })
 })
 
-describe('discarding changes', () => {
+describe('undoing changes', () => {
   it('asks first, starts on Cancel and sends only the file of that row', async () => {
     const panel = await openWorkspace()
-    fireEvent.click(await within(panel).findByRole('button', { name: 'Discard changes in both.txt' }))
+    const section = await within(panel).findByRole('region', { name: 'Changes' })
+    fireEvent.click(within(section).getByRole('button', { name: 'Undo changes in both.txt' }))
 
-    const dialog = screen.getByRole('alertdialog', { name: 'Discard the changes in this file?' })
+    const dialog = screen.getByRole('alertdialog', { name: 'Undo the changes in this file?' })
     expect(dialog).toHaveTextContent('1 file in shop:')
     expect(dialog).toHaveTextContent('both.txt')
     expect(dialog).toHaveTextContent('This cannot be undone. Staged changes stay.')
@@ -399,35 +405,62 @@ describe('discarding changes', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
     expect(server.posts).toEqual([])
 
-    fireEvent.click(within(panel).getByRole('button', { name: 'Discard changes in both.txt' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }))
-    expect(await within(panel).findByText('Discarded the changes in both.txt.')).toBeInTheDocument()
-    expect(server.posts).toEqual([{ action: 'discard', body: { paths: ['both.txt'] } }])
+    fireEvent.click(within(section).getByRole('button', { name: 'Undo changes in both.txt' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Undo changes' }))
+    expect(await within(panel).findByText('Undid the changes in both.txt.')).toBeInTheDocument()
+    expect(server.posts).toEqual([{ action: 'discard', body: { paths: ['both.txt'], includeStaged: false } }])
   })
 
   it('discards every unstaged and new file except nested repositories', async () => {
     const panel = await openWorkspace()
-    expect(await within(panel).findByRole('button', { name: 'Discard changes in nested/' })).toHaveAttribute('aria-disabled', 'true')
-    expect(within(panel).queryByRole('button', { name: 'Discard changes in staged.txt' })).not.toBeInTheDocument()
-
-    fireEvent.click(within(panel).getByRole('button', { name: 'Discard all changes' }))
-    const dialog = screen.getByRole('alertdialog', { name: 'Discard the changes in 2 files?' })
+    expect(await within(panel).findByRole('button', { name: 'Undo changes in nested/' })).toHaveAttribute('aria-disabled', 'true')
+    const section = within(panel).getByRole('region', { name: 'Changes' })
+    fireEvent.click(within(section).getByRole('button', { name: 'Undo all changes' }))
+    const dialog = screen.getByRole('alertdialog', { name: 'Undo the changes in 2 files?' })
     expect(dialog).toHaveTextContent('2 files in shop:')
     expect(dialog).toHaveTextContent('1 new file will move to the Recycle Bin.')
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Discard changes' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Undo changes' }))
 
     await waitFor(() => expect(server.posts).toHaveLength(1))
     expect([...(server.posts[0]!.body.paths as string[])].sort()).toEqual(['both.txt', 'folder/new.txt'])
   })
 
-  it('is off while an agent works in the checkout', async () => {
+  it('takes staged files back to the last commit', async () => {
     const panel = await openWorkspace()
+    const section = await within(panel).findByRole('region', { name: 'Staged changes' })
+    fireEvent.click(within(section).getByRole('button', { name: 'Undo changes in staged.txt' }))
+    const dialog = screen.getByRole('alertdialog', { name: 'Undo the changes in this file?' })
+    expect(dialog).toHaveTextContent('Staged changes go too.')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Undo changes' }))
+
+    await waitFor(() => expect(server.posts).toEqual([{ action: 'discard', body: { paths: ['staged.txt'], includeStaged: true } }]))
+  })
+
+  it('stays available while an agent works in the checkout, and says that the agent can write again', async () => {
+    await openWorkspace()
     act(() => selectCheckout('t1', linked.id))
 
-    const discard = await screen.findByRole('button', { name: 'Discard all changes' })
-    expect(discard).toHaveAttribute('aria-disabled', 'true')
-    fireEvent.click(discard)
-    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
-    expect(panel).not.toBeInTheDocument()
+    await screen.findByText('A session is working here.')
+    const section = await screen.findByRole('region', { name: 'Changes' })
+    const undo = within(section).getByRole('button', { name: 'Undo all changes' })
+    expect(undo).not.toHaveAttribute('aria-disabled')
+    expect(within(section).getByRole('button', { name: 'Stage all' })).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.click(undo)
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('A session is working here. It can write these files again.')
+  })
+
+  it('undoes one file or every file from the diff itself', async () => {
+    await openWorkspace()
+    fireEvent.click(screen.getByRole('tab', { name: /^Changes/ }))
+    const feed = await screen.findByRole('toolbar', { name: 'All changes' })
+    fireEvent.click(within(feed).getByRole('button', { name: 'Undo all' }))
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('Staged changes go too.')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+    const card = screen.getAllByRole('region', { name: /^Diff of / })[0]!
+    fireEvent.click(within(card).getByRole('button', { name: /^Undo changes in / }))
+    fireEvent.click(within(screen.getByRole('alertdialog', { name: 'Undo the changes in this file?' })).getByRole('button', { name: 'Undo changes' }))
+    await waitFor(() => expect(server.posts).toHaveLength(1))
+    expect(server.posts[0]!.body.includeStaged).toBe(true)
   })
 })

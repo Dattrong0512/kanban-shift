@@ -136,6 +136,18 @@ public sealed class BrowserWorkflowTest
         Assert.True(errors is null, errors);
     }
 
+    [Fact]
+    public async Task Interactive_demo_works_offline()
+    {
+        if (Environment.GetEnvironmentVariable("KANBANSHIFT_E2E") != "1")
+        {
+            Assert.Skip("Set KANBANSHIFT_E2E=1 after installing Playwright Chromium.");
+        }
+
+        var errors = await RunNodeAsync("e2e/demo.mjs", new { ready = true });
+        Assert.True(errors is null, errors);
+    }
+
     /// <summary>Runs a Playwright script from frontend/ with a JSON line on stdin; returns its stderr when it fails, otherwise null.</summary>
     private static async Task<string?> RunNodeAsync(string script, object input)
     {

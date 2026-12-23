@@ -7,7 +7,8 @@ using KanbanShift.Modules.Sessions.Contracts;
 namespace KanbanShift.Modules.Sessions;
 
 /// <summary>
-/// Store for per-project provider default approval levels (<c>project_provider_approvals</c>, owned by Sessions).
+/// Store for per-project provider default approval levels (<c>project_provider_approvals</c>) and the level chosen for a ticket
+/// (<c>ticket_approval_modes</c>), both owned by Sessions.
 /// Enforces live provider capabilities (only offering levels the CLI can enforce) and per-project Full access confirmation.
 /// </summary>
 internal sealed class ApprovalPreferences(SqliteDatabase db, OutboxSignal outbox, IAgentLauncher launcher, TimeProvider time) : IApprovalPreferences
@@ -86,6 +87,56 @@ internal sealed class ApprovalPreferences(SqliteDatabase db, OutboxSignal outbox
 
         var parsed = ModeOf(stored);
         return supported.Contains(parsed) ? parsed : DefaultModeFor(supported);
+    }
+
+    public async Task<ApprovalMode?> FindForTicketAsync(string ticketId, CancellationToken ct = default)
+    {
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        var stored = await c.ExecuteScalarAsync<string?>(new CommandDefinition(
+            "SELECT approval_mode FROM ticket_approval_modes WHERE ticket_id = @ticketId", new
+            {
+                ticketId,
+            }, cancellationToken: ct)).ConfigureAwait(false);
+        return stored is null ? null : ModeOf(stored);
+    }
+
+    public async Task<ApprovalMode> GetForTicketAsync(string ticketId, string projectId, ProviderKind provider, CancellationToken ct = default) =>
+        await FindForTicketAsync(ticketId, ct).ConfigureAwait(false) is { } chosen && SupportedModesOf(provider).Contains(chosen)
+            ? chosen
+            : await GetDefaultAsync(projectId, provider, ct).ConfigureAwait(false);
+
+    public async Task SetForTicketAsync(string ticketId, string projectId, ProviderKind provider, ApprovalMode mode, bool confirmFullAccess,
+        CancellationToken ct = default)
+    {
+        ValidateProvider(provider);
+        var supported = SupportedModesOf(provider);
+        if (mode == ApprovalMode.ReadOnly || !supported.Contains(mode))
+        {
+            throw new SessionException("unsupported_approval_mode",
+                $"{DisplayName(provider)} does not support '{ModeDb(mode)}'. Supported levels: {string.Join(", ", supported.Select(ModeDb))}.");
+        }
+
+        if (mode == ApprovalMode.FullAccess && !await IsFullAccessConfirmedAsync(projectId, ct).ConfigureAwait(false))
+        {
+            if (!confirmFullAccess)
+            {
+                throw new SessionException("full_access_confirmation_required",
+                    "Confirm the Full access risk dialog before enabling it for this project.");
+            }
+
+            await ConfirmFullAccessAsync(projectId, provider, ct).ConfigureAwait(false);
+        }
+
+        await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+            """
+            INSERT INTO ticket_approval_modes(ticket_id, approval_mode, updated_at) VALUES (@ticketId, @mode, @now)
+            ON CONFLICT(ticket_id) DO UPDATE SET approval_mode = excluded.approval_mode, updated_at = excluded.updated_at
+            """, new
+            {
+                ticketId,
+                mode = ModeDb(mode),
+                now = time.GetUtcNow().ToUnixTimeMilliseconds(),
+            }, tx, cancellationToken: ct)), ct).ConfigureAwait(false);
     }
 
     public async Task<bool> IsFullAccessConfirmedAsync(string projectId, CancellationToken ct = default)

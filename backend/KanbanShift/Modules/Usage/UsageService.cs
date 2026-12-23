@@ -363,6 +363,12 @@ internal sealed partial class UsageService(
         IReadOnlyList<ProviderQuotaSummaryDto> providerQuotas)
     {
         var period = query.Period?.Trim().ToLowerInvariant();
+        if (string.Equals(period, "24h", StringComparison.Ordinal))
+        {
+            var lastDayStartMs = nowMs - (long)TimeSpan.FromHours(24).TotalMilliseconds;
+            return (1, lastDayStartMs, nowMs, null, DateTimeOffset.FromUnixTimeMilliseconds(lastDayStartMs).ToOffset(tzOffset).Date);
+        }
+
         var clampedDays = period switch
         {
             "weekly" or "7d" => 7,
@@ -521,7 +527,7 @@ internal sealed partial class UsageService(
                 previous7DaysTokens += totalTokens;
             }
 
-            if (sampleDate >= dailyStartDate && sampleDate <= todayLocalDate && countsForLegacyTurn)
+            if (sampleDate >= dailyStartDate && row.Started_At >= periodStartMs && countsForLegacyTurn)
             {
                 var dayStr = sampleDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
                 var dailyKey = (dayStr, provider, row.Model);
@@ -1248,14 +1254,16 @@ internal sealed partial class UsageService(
             _ => 24,
         };
 
+        // Start on a full local hour, so that a period that starts at 14:37 has a cell "14:00".
         var bucketMs = bucketHours * 3_600_000L;
-        var spanMs = Math.Max(bucketMs, periodEndMs - periodStartMs);
+        var alignedStartMs = periodStartMs - ((periodStartMs + (long)tzOffset.TotalMilliseconds) % 3_600_000L);
+        var spanMs = Math.Max(bucketMs, periodEndMs - alignedStartMs);
         var count = (int)Math.Clamp((spanMs + bucketMs - 1) / bucketMs, 1, 366);
         var buckets = new HeatmapAccum[count];
 
         for (var i = 0; i < count; i++)
         {
-            var startMs = periodStartMs + i * bucketMs;
+            var startMs = alignedStartMs + i * bucketMs;
             var local = DateTimeOffset.FromUnixTimeMilliseconds(startMs).ToOffset(tzOffset);
             var label = bucketHours >= 24
                 ? local.ToString("MM/dd", CultureInfo.InvariantCulture)
@@ -1263,7 +1271,7 @@ internal sealed partial class UsageService(
             buckets[i] = new HeatmapAccum(startMs, label);
         }
 
-        return (buckets, bucketMs, periodStartMs);
+        return (buckets, bucketMs, alignedStartMs);
     }
 
     private async Task<Dictionary<string, TicketLookup>> LoadTicketsByIdAsync(IReadOnlyList<ProjectDto> projectList, CancellationToken ct)

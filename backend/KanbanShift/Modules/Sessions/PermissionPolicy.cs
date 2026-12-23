@@ -30,6 +30,7 @@ internal sealed record PolicyContext(
 /// 2. deny rules of the project/ticket;
 /// 3. allowed automatically (reads, writes inside the ticket workspace, read-only shell commands, approved verification
 ///    commands, default build/test commands, allow rules); everything else asks the user.
+/// Under Full access nothing asks: what cannot be checked against the deny rules is refused with a reason the agent can act on.
 /// Pure: no I/O, so it is unit tested exhaustively.
 /// </summary>
 internal static partial class PermissionPolicy
@@ -199,9 +200,12 @@ internal static partial class PermissionPolicy
             var command = ShellCommand.FromInput(input?["command"]);
             if (command is null)
             {
-                return context.ApprovalMode == ApprovalMode.ReadOnly
-                    ? new PolicyDecision(PolicyVerdict.Deny, "Read-only sessions may not run unreadable commands.")
-                    : new PolicyDecision(PolicyVerdict.Ask, "The command could not be read.");
+                return context.ApprovalMode switch
+                {
+                    ApprovalMode.ReadOnly => new PolicyDecision(PolicyVerdict.Deny, "Read-only sessions may not run unreadable commands."),
+                    ApprovalMode.FullAccess => new PolicyDecision(PolicyVerdict.Deny, "The command could not be read. Send it as a plain command line."),
+                    _ => new PolicyDecision(PolicyVerdict.Ask, "The command could not be read."),
+                };
             }
 
             return EvaluateCommand(command, context);
@@ -246,7 +250,9 @@ internal static partial class PermissionPolicy
                 return new PolicyDecision(PolicyVerdict.Deny, "Read-only sessions may not read outside the ticket workspace.");
             }
 
-            return ToolRules(tool, context) ?? new PolicyDecision(PolicyVerdict.Ask, "Reading outside the ticket workspace needs your approval.");
+            return ToolRules(tool, context) ?? (context.ApprovalMode == ApprovalMode.FullAccess
+                ? new PolicyDecision(PolicyVerdict.Allow, "Allowed under Full access.")
+                : new PolicyDecision(PolicyVerdict.Ask, "Reading outside the ticket workspace needs your approval."));
         }
 
         if (context.ApprovalMode == ApprovalMode.ReadOnly)
@@ -277,9 +283,24 @@ internal static partial class PermissionPolicy
         var rawSegments = ShellCommand.Segments(whole);
         if (ShellCommand.HasUnclosedQuote(whole) || rawSegments.Any(ShellCommand.HasUnclosedQuote))
         {
-            return context.ApprovalMode == ApprovalMode.ReadOnly
-                ? new PolicyDecision(PolicyVerdict.Deny, "Read-only sessions may not run commands with unclosed quotes.")
-                : new PolicyDecision(PolicyVerdict.Ask, "The command has unclosed quotes and needs your approval.");
+            if (context.ApprovalMode == ApprovalMode.ReadOnly)
+            {
+                return new PolicyDecision(PolicyVerdict.Deny, "Read-only sessions may not run commands with unclosed quotes.");
+            }
+
+            if (context.ApprovalMode != ApprovalMode.FullAccess)
+            {
+                return new PolicyDecision(PolicyVerdict.Ask, "The command has unclosed quotes and needs your approval.");
+            }
+
+            // The quotes cannot be trusted to hide text (an apostrophe in a here-string leaves one open): check every word as if there were none.
+            whole = whole.Replace('"', ' ').Replace('\'', ' ');
+            if (Forbidden(whole, context.Workspace, context.DisabledBuiltInRules) is { } hidden)
+            {
+                return new PolicyDecision(PolicyVerdict.Deny, hidden);
+            }
+
+            rawSegments = ShellCommand.Segments(whole);
         }
 
         var pairs = rawSegments
@@ -315,7 +336,7 @@ internal static partial class PermissionPolicy
         if (context.ApprovalMode == ApprovalMode.FullAccess)
         {
             return segments.Count == 0
-                ? new PolicyDecision(PolicyVerdict.Ask, "Empty command.")
+                ? new PolicyDecision(PolicyVerdict.Deny, "Empty command.")
                 : new PolicyDecision(PolicyVerdict.Allow, "Allowed under Full access inside the ticket workspace.");
         }
 
@@ -414,7 +435,8 @@ internal static partial class PermissionPolicy
         var paths = WritePaths(input).ToList();
         if (paths.Count == 0)
         {
-            return new PolicyDecision(PolicyVerdict.Ask, $"{tool} did not say which file it changes.");
+            return new PolicyDecision(context.ApprovalMode == ApprovalMode.FullAccess ? PolicyVerdict.Deny : PolicyVerdict.Ask,
+                $"{tool} did not say which file it changes.");
         }
 
         if (IsBuiltInEnabled(context, BuiltInPermissionRuleIds.DenyCredentials) && paths.Any(IsCredentialPath))

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { ChevronDown, FolderGit2, GitBranch, Plus } from 'lucide-react'
 import { checkoutBranches, listStashes, type CheckoutState, type GitCheckout, type StashEntry } from './checkoutApi'
 import type { BranchList } from './gitApi'
-import { OptionPicker, PICKER_BUTTON_CLASS as button } from './OptionPicker'
+import { OptionPicker, PICKER_BUTTON_CLASS as button } from '../../shared/ui/OptionPicker'
 
 const input = 'min-w-0 flex-1 rounded-control border border-input bg-background px-1.5 py-1 text-meta text-foreground'
 

@@ -40,15 +40,16 @@ export function FullAccessConfirmDialog({ open, projectName = null, busy = false
             </h2>
             <div id="full-access-dialog-body" className="flex flex-col gap-2 text-ui leading-relaxed text-muted-foreground">
               <p>
-                In Full access, the agent can edit files and run shell commands inside the ticket workspace without prompting for approval on each step.
+                In Full access, the agent edits files and runs commands without asking. It applies to this ticket right away, also to a step that is
+                running now. A command that the agent&apos;s own sandbox cannot run is run outside it.
               </p>
               <p>
-                Direct CLI deny rules and workspace sandbox boundaries still block{' '}
+                These stay blocked:{' '}
                 <span className="font-mono text-code text-foreground">git commit</span>,{' '}
                 <span className="font-mono text-code text-foreground">git push</span>,{' '}
                 <span className="font-mono text-code text-foreground">git merge</span>,{' '}
-                <span className="font-mono text-code text-foreground">git reset --hard</span>, branch changes, credential stores, and writes outside the
-                ticket workspace. Use Ask every time or Auto-approve edits for host-level approval checks on wrapped shell commands.
+                <span className="font-mono text-code text-foreground">git reset --hard</span>, branch changes, credential stores, and edits outside the
+                ticket workspace.
               </p>
             </div>
           </div>

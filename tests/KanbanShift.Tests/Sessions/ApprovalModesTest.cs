@@ -105,7 +105,7 @@ public sealed class ApprovalModesTest
     [Theory]
     [InlineData(ApprovalMode.Ask, "untrusted")]
     [InlineData(ApprovalMode.AutoEdits, "untrusted")]
-    [InlineData(ApprovalMode.FullAccess, "never")]
+    [InlineData(ApprovalMode.FullAccess, "on-request")]
     public void Codex_write_params_map_each_approval_level_with_user_reviewer_and_workspace_write_sandbox(ApprovalMode mode, string expectedPolicy)
     {
         var spec = new AgentSessionSpec("s1", Workspace, AgentMode.Write, Profile(ProviderKind.Codex), "gpt-6.2-sol", null, null, null, null, null, mode);
@@ -294,6 +294,23 @@ public sealed class ApprovalModesTest
         Assert.Equal(PolicyVerdict.Deny, PermissionPolicy.Evaluate("Edit", editInWorkspace, Context(ApprovalMode.ReadOnly)).Verdict);
         Assert.Equal(PolicyVerdict.Deny, PermissionPolicy.Evaluate("Bash", unapprovedCmd, Context(ApprovalMode.ReadOnly)).Verdict);
         Assert.Equal(PolicyVerdict.Allow, PermissionPolicy.Evaluate("Bash", readOnlyCmd, Context(ApprovalMode.ReadOnly)).Verdict);
+    }
+
+    [Fact]
+    public void Full_access_never_asks_and_still_applies_the_deny_rules_to_text_it_cannot_parse()
+    {
+        var context = Context(ApprovalMode.FullAccess);
+        PolicyVerdict Run(string command) => PermissionPolicy.Evaluate("Bash", new JsonObject { ["command"] = command }, context).Verdict;
+
+        Assert.Equal(PolicyVerdict.Allow, PermissionPolicy.Evaluate("Read", new JsonObject { ["file_path"] = @"C:\other\notes.txt" }, context).Verdict);
+        Assert.Equal(PolicyVerdict.Allow, Run("$t = @'\nit's done\n'@; Set-Content notes.txt $t"));
+        Assert.Equal(PolicyVerdict.Deny, Run("echo \"it's open ; git push"));
+        Assert.Equal(PolicyVerdict.Deny, Run(@"echo ""open > C:\Windows\Temp\escape.txt"));
+
+        // Nothing to check against the deny rules: refused with a reason, not asked.
+        Assert.Equal(PolicyVerdict.Deny, PermissionPolicy.Evaluate("Bash", new JsonObject(), context).Verdict);
+        Assert.Equal(PolicyVerdict.Deny, PermissionPolicy.Evaluate("Edit", new JsonObject(), context).Verdict);
+        Assert.Equal(PolicyVerdict.Ask, PermissionPolicy.Evaluate("Edit", new JsonObject(), Context(ApprovalMode.AutoEdits)).Verdict);
     }
 
     // ================================================================ integration: REST API, FakeClaude, FakeCodex, Workflow
@@ -493,8 +510,8 @@ public sealed class ApprovalModesTest
     [Theory]
     [InlineData("claudeCode", "autoEdits", "mode=acceptEdits")]
     [InlineData("claudeCode", "fullAccess", "mode=bypassPermissions")]
-    [InlineData("codex", "fullAccess", "policy=never;reviewer=user;sandbox=workspace-write")]
-    public async Task Mid_session_approval_mode_switch_applies_on_next_turn_without_restarting_running_turn(
+    [InlineData("codex", "fullAccess", "policy=on-request;reviewer=user;sandbox=workspace-write")]
+    public async Task A_looser_level_applies_at_once_and_reaches_the_CLI_with_the_next_turn_without_a_restart(
         string provider,
         string targetMode,
         string expectedModeCheck)
@@ -519,10 +536,9 @@ public sealed class ApprovalModesTest
             approvalMode = targetMode,
             confirmFullAccess = targetMode == "fullAccess",
         });
-        Assert.Equal("ask", patched.GetProperty("approvalMode").GetString());
-        Assert.Equal(targetMode, patched.GetProperty("pendingApprovalMode").GetString());
+        Assert.Equal(targetMode, patched.GetProperty("approvalMode").GetString());
+        Assert.Equal(JsonValueKind.Null, patched.GetProperty("pendingApprovalMode").ValueKind);
 
-        // Turn 1 finishes normally, then pending approval mode is applied cleanly.
         var afterTurn1 = await WaitAsync(env, sessionId, d => Status(d) == "idle"
             && d.GetProperty("session").GetProperty("approvalMode").GetString() == targetMode, "idle with new approval mode applied");
         Assert.Equal(JsonValueKind.Null, afterTurn1.GetProperty("session").GetProperty("pendingApprovalMode").ValueKind);
@@ -538,6 +554,83 @@ public sealed class ApprovalModesTest
         Assert.Equal(spawnsBefore, spawnsAfter);
 
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{sessionId}/stop");
+    }
+
+    [Theory]
+    [InlineData("claudeCode")]
+    [InlineData("codex")]
+    public async Task Choosing_full_access_for_the_ticket_answers_the_open_question_in_the_running_turn(string provider)
+    {
+        await using var env = await SessionsTests.SetupAsync();
+        var ticket = env.Tickets[0];
+        var id = (await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{ticket}/sessions", new
+        {
+            provider,
+            mode = "write",
+            approvalMode = "ask",
+            text = "Run [approval:make deploy]",
+        })).GetProperty("id").GetString()!;
+        await WaitAsync(env, id, d => Status(d) == "awaitingApproval", "a question on screen");
+
+        var unconfirmed = await env.Ctx.JsonAsync(HttpMethod.Put, $"/api/tickets/{ticket}/approval-mode", new
+        {
+            provider,
+            approvalMode = "fullAccess",
+        }, HttpStatusCode.Conflict);
+        Assert.Equal("full_access_confirmation_required", unconfirmed.GetProperty("code").GetString());
+
+        var chosen = await env.Ctx.JsonAsync(HttpMethod.Put, $"/api/tickets/{ticket}/approval-mode", new
+        {
+            provider,
+            approvalMode = "fullAccess",
+            confirmFullAccess = true,
+        });
+        Assert.Equal("fullAccess", chosen.GetProperty("approvalMode").GetString());
+
+        var done = await WaitAsync(env, id, d => Status(d) == "idle" && Assistant(d).Any(), "the same turn went on");
+        Assert.Contains(Assistant(done), m => m.Contains("ran make deploy", StringComparison.Ordinal));
+        Assert.Single(Events(done, "turnCompleted"));
+        var answer = Assert.Single(Events(done, "approvalResolved")).GetProperty("data");
+        Assert.Equal("allow", answer.GetProperty("decision").GetString());
+        Assert.Equal("policy", answer.GetProperty("decidedBy").GetString());
+
+        // A command the sandbox could not run is answered by the host as well; the built-in denials still hold.
+        if (provider == "codex")
+        {
+            await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/messages", new { text = "[escalate:make outside]" });
+            done = await WaitAsync(env, id, d => Status(d) == "idle" && Events(d, "turnCompleted").Count() == 2, "escalation answered");
+            Assert.Contains(Assistant(done), m => m.Contains("ran outside make outside", StringComparison.Ordinal));
+            await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/messages", new { text = "[escalate:git push origin main]" });
+            done = await WaitAsync(env, id, d => Status(d) == "idle" && Events(d, "turnCompleted").Count() == 3, "denied escalation answered");
+            Assert.Contains(Assistant(done), m => m.Contains("denied git push origin main", StringComparison.Ordinal));
+        }
+
+        Assert.Single(Events(done, "approvalRequested"));
+        Assert.Equal("fullAccess", (await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{ticket}/approval-mode")).GetProperty("approvalMode").GetString());
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/stop");
+    }
+
+    [Fact]
+    public async Task A_stricter_level_than_the_running_CLI_waits_for_the_next_turn()
+    {
+        await using var env = await SessionsTests.SetupAsync();
+        var id = (await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/sessions", new
+        {
+            provider = "claudeCode",
+            mode = "write",
+            approvalMode = "fullAccess",
+            confirmFullAccess = true,
+            text = "[slow] First turn running",
+        })).GetProperty("id").GetString()!;
+        await WaitAsync(env, id, d => Status(d) == "running" && Events(d, "started").Any(), "turn 1 running");
+
+        var patched = await env.Ctx.JsonAsync(HttpMethod.Patch, $"/api/sessions/{id}/approval-mode", new { approvalMode = "ask" });
+        Assert.Equal("fullAccess", patched.GetProperty("approvalMode").GetString());
+        Assert.Equal("ask", patched.GetProperty("pendingApprovalMode").GetString());
+
+        await WaitAsync(env, id, d => Status(d) == "idle"
+            && d.GetProperty("session").GetProperty("approvalMode").GetString() == "ask", "the stricter level applied after the turn");
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/stop");
     }
 
     [Fact]

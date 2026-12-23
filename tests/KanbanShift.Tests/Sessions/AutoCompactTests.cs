@@ -65,7 +65,7 @@ public sealed class AutoCompactTests
         }
 
         await SaveAsync(env, 300_000);
-        foreach (var invalid in new object[] { 0, -100_000, 99_999, 250_000, 2_000_000, 200_000.5, "200000", true })
+        foreach (var invalid in new object[] { 0, -100_000, 99_999, 260_000, 2_000_000, 200_000.5, "200000", true })
         {
             var error = await SaveAsync(env, invalid, HttpStatusCode.BadRequest);
             Assert.Equal("invalid_auto_compact", error.GetProperty("code").GetString());
@@ -280,7 +280,7 @@ public sealed class AutoCompactTests
         var detail = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/sessions/{running}");
         Assert.NotEqual("completed", detail.GetProperty("session").GetProperty("status").GetString());
 
-        foreach (var (at, summary, reopen) in new[] { (150_000, true, false), (200_000, false, false), (200_000, true, true) })
+        foreach (var (at, summary, reopen) in new[] { (160_000, true, false), (200_000, false, false), (200_000, true, true) })
         {
             var error = await StartAsync(env, new
             {

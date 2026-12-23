@@ -40,6 +40,8 @@ export interface ChatComposerProps {
   effort: string | null
   approvalMode: ApprovalMode
   planning?: boolean
+  /** The running workflow step that gets the next message. */
+  messageStep?: string | null
   intent: ChatIntent
   diffStats: TicketDiffStats
   tokenUsage: AgentTokenUsage | null
@@ -241,7 +243,7 @@ function DefaultCompactStatsPill({
  * Unified 2-tier bordered composer card (`rounded-lg border border-border bg-surface`):
  * - Tier 1: clickable diff summary (`2 files changed +61 -3` / `No changes`), SessionStatsTrigger slot, compact Open in CLI icon.
  * - Tier 2: borderless auto-growing textarea (`Continue working on this task...`), left `+` / Model+Effort / Permission controls,
- *   and right crisp rectangular Send / Queue / Stop button.
+ *   and right crisp rectangular Send / Stop button.
  */
 export function ChatComposer({
   ticketId,
@@ -253,6 +255,7 @@ export function ChatComposer({
   effort,
   approvalMode,
   planning,
+  messageStep = null,
   intent,
   diffStats,
   tokenUsage,
@@ -387,6 +390,8 @@ export function ChatComposer({
   const placeholder =
     disabled && disabledHint
       ? disabledHint
+      : messageStep
+      ? `Message ${messageStep} while it runs...`
       : intent === 'ask'
         ? planning ? 'Ask about the plan (read-only)...' : 'Ask about this ticket (read-only)...'
         : intent === 'changeScope'
@@ -605,7 +610,7 @@ export function ChatComposer({
                   )}
                 </div>
 
-                {planning && intent === 'ask' ? <span className="text-meta text-muted-foreground">Ask · Read only</span> : intent !== 'changeCode' && (
+                {planning && intent === 'ask' ? <span className="text-meta text-muted-foreground">{messageStep ? `To ${messageStep}` : 'Ask · Read only'}</span> : intent !== 'changeCode' && (
                   <button
                     type="button"
                     onClick={() => onIntentChange(planning ? 'ask' : 'changeCode')}
@@ -659,11 +664,11 @@ export function ChatComposer({
                     type="button"
                     disabled={disabled || busy || !hasText}
                     onClick={submit}
-                    aria-label={streaming ? 'Queue follow-up message' : 'Send message'}
-                    title={streaming ? 'Queue follow-up (Enter)' : 'Send message (Enter)'}
+                    aria-label="Send message"
+                    title={streaming || messageStep ? 'Send now (Enter). The agent reads it right away.' : 'Send message (Enter)'}
                     className="inline-flex h-7 cursor-pointer items-center justify-center rounded-md bg-primary px-3 text-meta font-medium text-primary-foreground transition-opacity duration-150 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
                   >
-                    <span>{streaming ? 'Queue' : 'Send'}</span>
+                    <span>Send</span>
                   </button>
                 )}
               </div>

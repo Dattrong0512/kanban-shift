@@ -28,7 +28,7 @@ function triggerLabelFor(mode: ApprovalMode, readOnlyLocked: boolean): string {
 }
 
 /**
- * Claude-Desktop-inspired Permission mode popover (`Manual` / `Auto`, plus optional `Full access` behind D15 confirmation).
+ * Permission mode popover (`Manual` / `Auto`, plus optional `Full access` behind D15 confirmation).
  * Maps cleanly to KanbanShift backend ApprovalMode: Manual -> `ask`, Auto -> `autoEdits`, Full access -> `fullAccess`.
  */
 export function PermissionModePopover({

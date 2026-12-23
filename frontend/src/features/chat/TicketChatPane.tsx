@@ -177,7 +177,10 @@ export const TicketChatPane = memo(function TicketChatPane({
     })
   }, [pending, ticketId, planning, intent, workflow, sendMessage, setDraft])
 
-  const timeline = useMemo(() => withWorkflowMilestones(chat.timeline, chat.workflow), [chat.timeline, chat.workflow])
+  const timeline = useMemo(
+    () => withWorkflowMilestones(chat.timeline, chat.workflow, chat.stepMessages),
+    [chat.timeline, chat.workflow, chat.stepMessages],
+  )
 
   const hasActiveTerminal = Boolean(
     activeTerminal &&
@@ -338,6 +341,7 @@ export const TicketChatPane = memo(function TicketChatPane({
       )}
       <ChatComposer
         planning={planning}
+        messageStep={chat.messageStep}
         ticketId={ticketId}
         sessionId={chat.session?.id ?? summary?.sessionId ?? null}
         provider={chat.provider}
@@ -362,7 +366,8 @@ export const TicketChatPane = memo(function TicketChatPane({
         onDraftChange={setDraft}
         onSend={async (text) => {
           const submittedTicketId = ticketId
-          if (planning && chat.intent === 'ask' && chat.workflow?.substate === 'running') {
+          // The step is between two agents, so nothing can take the question yet.
+          if (planning && chat.intent === 'ask' && chat.workflow?.substate === 'running' && !chat.messageStep) {
             setPending((old) => ({ ticketId, revision: chat.workflow?.revision ?? 0, text: [old?.ticketId === ticketId ? old.text : '', text].filter(Boolean).join('\n') }))
             return true
           }

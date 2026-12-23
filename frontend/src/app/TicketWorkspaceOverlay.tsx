@@ -38,9 +38,17 @@ import {
   useWorkspaceDiffStats,
 } from '../features/git/diffStore'
 import type { MultiFileDiffFeedHandle } from '../features/git/MultiFileDiffFeed'
-import { changeStage, explainMissingDiff, setCheckoutDiffMode, useCheckoutView, useSyncCheckouts } from '../features/git/checkoutStore'
+import {
+  changeStage,
+  explainMissingDiff,
+  setCheckoutDiffMode,
+  useCheckoutView,
+  useSyncCheckouts,
+  type UndoRequest,
+} from '../features/git/checkoutStore'
+import { UndoDialog } from '../features/git/GitDialogs'
 import { pathsOf } from '../features/git/GitFileList'
-import type { DiffMode, TicketDiffStats } from '../features/git/gitApi'
+import type { DiffMode, TicketDiffStats, WorkspaceFileChangeDto } from '../features/git/gitApi'
 import { useTicketDiffStats } from '../features/git/useGitStatus'
 import {
   defaultTabFor,
@@ -139,7 +147,7 @@ function findCardTrigger(ticketId: string): HTMLElement | null {
 }
 
 /**
- * Full-viewport (`fixed inset-0 z-40`) 4-zone `vibe-kanban` Ticket Workspace:
+ * Full-viewport (`fixed inset-0 z-40`) 4-zone Ticket Workspace:
  * - Zone 0: `WorkspaceNavbar` (← Board, key, status, branch, diff controls, 4 pane toggles, theme, `⋯`)
  * - Zone 1: Collapsible `WorkspaceLeftSidebar` (260px Workspaces list)
  * - Zone 2: Center-Left Claude Chat (`TicketChatPane` on pure `#FFFFFF`)
@@ -610,6 +618,26 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
     [projectId, shownCheckout],
   )
 
+  const [undo, setUndo] = useState<UndoRequest | null>(null)
+  const handleUndo = useCallback((files: readonly WorkspaceFileChangeDto[]) => {
+    // The diff compares with the last commit, so Undo goes back to it.
+    const request: UndoRequest = { tracked: [], created: [], includeStaged: true }
+
+    for (const file of files) {
+      // Git only knows a rename once it is staged. Before that it is a missing file and a new one.
+      const renamed = file.status === 'renamed' && !file.staged && file.oldPath
+
+      if (renamed) {
+        request.tracked.push(renamed)
+      }
+
+      const list = renamed || file.untracked || file.status === 'added' ? request.created : request.tracked
+      list.push(file.path)
+    }
+
+    setUndo(request)
+  }, [])
+
   const handleSplitDragStart = useCallback(() => {
     if (centerSplitRef.current) {
       centerSplitRef.current.dataset.dockResizing = 'true'
@@ -689,6 +717,10 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
             onToggleStage={checkoutView.checkout && checkoutView.mode === 'current'
               ? (file, stage) => changeStage(projectId, checkoutView.checkout!, pathsOf(file), stage)
               : undefined}
+            onStageAll={checkoutView.checkout && checkoutView.mode === 'current'
+              ? (files) => changeStage(projectId, checkoutView.checkout!, files.flatMap(pathsOf), true)
+              : undefined}
+            onUndo={checkoutView.checkout && checkoutView.mode === 'current' ? handleUndo : undefined}
             viewMode={diffViewMode}
             wrapText={diffViewPrefs.wrapText}
             disabled={workflow?.substate === 'running'}
@@ -768,7 +800,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
         </div>
       )}
 
-      {/* 4-Zone Workspace Body: Left Sidebar | Chat | Main pane (Plan / Changes / Terminal / Ticket) | Right Sidebar */}
+      {/* 4-Zone Workspace Body: Left Sidebar | Chat | Main pane (Plan / Changes / Ticket / Terminal) | Right Sidebar */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Zone 1: Collapsible Workspaces Left Sidebar */}
         {leftSidebarOpen && (
@@ -824,8 +856,8 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
                 items={[
                   { id: 'plan', label: 'Plan' },
                   { id: 'changes', label: 'Changes', badge: diffStats.filesChanged > 0 ? diffStats.filesChanged : undefined },
-                  { id: 'terminal', label: 'Terminal', badge: activeTerminalCount > 0 ? activeTerminalCount : undefined },
                   { id: 'ticket', label: 'Ticket' },
+                  { id: 'terminal', label: 'Terminal', badge: activeTerminalCount > 0 ? activeTerminalCount : undefined },
                 ]}
               />
 
@@ -863,6 +895,9 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
                 <section aria-label="Workspace changes" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-surface">
                   {resolvedChangesPane}
                 </section>
+                {undo && shownCheckout && (
+                  <UndoDialog projectId={projectId} checkout={shownCheckout} request={undo} onClose={() => setUndo(null)} />
+                )}
               </TabPanel>
 
               <TabPanel idPrefix={tabsId} tabId="terminal" active={mode === 'terminal'} className="flex min-h-0 flex-1 flex-col">

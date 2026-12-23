@@ -9,7 +9,7 @@ public class GitDiffTests
     public async Task Live_stats_do_not_count_a_nested_repository_as_a_changed_file()
     {
         using var repo = await GitTestRepo.CreateAsync(withRemote: false);
-        var nested = Path.Combine(repo.Path, "gstack");
+        var nested = Path.Combine(repo.Path, "extras");
         Directory.CreateDirectory(nested);
         await GitTestRepo.RunAsync(nested, "init", "-q", "-b", "main");
         await GitTestRepo.ConfigureIdentityAsync(nested);
@@ -125,7 +125,7 @@ public class GitDiffTests
     public async Task Nested_git_repository_returns_nested_repository_kind_even_with_trailing_slash()
     {
         using var repo = await GitTestRepo.CreateAsync(withRemote: false);
-        var nested = Path.Combine(repo.Path, "gstack");
+        var nested = Path.Combine(repo.Path, "extras");
         Directory.CreateDirectory(nested);
         await GitTestRepo.RunAsync(nested, "init", "-q", "-b", "main");
         await GitTestRepo.ConfigureIdentityAsync(nested);
@@ -134,15 +134,15 @@ public class GitDiffTests
         await GitTestRepo.RunAsync(nested, "commit", "-q", "-m", "nested init");
 
         var diff = new GitDiffService();
-        var withSlash = await diff.GetFileDiffAsync(repo.Path, DiffMode.Current, null, "gstack/");
+        var withSlash = await diff.GetFileDiffAsync(repo.Path, DiffMode.Current, null, "extras/");
         Assert.Equal(FileDiffKind.NestedRepository, withSlash.Kind);
-        Assert.Equal("gstack", withSlash.Path);
+        Assert.Equal("extras", withSlash.Path);
         Assert.True(withSlash.Untracked);
         Assert.Equal("", withSlash.Patch);
 
-        var withoutSlash = await diff.GetFileDiffAsync(repo.Path, DiffMode.Current, null, "gstack");
+        var withoutSlash = await diff.GetFileDiffAsync(repo.Path, DiffMode.Current, null, "extras");
         Assert.Equal(FileDiffKind.NestedRepository, withoutSlash.Kind);
-        Assert.Equal("gstack", withoutSlash.Path);
+        Assert.Equal("extras", withoutSlash.Path);
     }
 }
 

@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BASE_REF_DEBOUNCE_MS, ChangesPanel } from './ChangesPanel'
 import { DiffView, parsePatch } from './DiffView'
 import { MergeBranchDialog } from './MergeBranchDialog'
-import { buildUntrackedTree } from './untrackedTree'
 import { statusSignature, useGitStatus, type GitStatusState } from './useGitStatus'
 import { changedPaths, type WorkingTreeStatus } from './gitApi'
 import { Realtime, type EventEnvelope } from '../../lib/realtime'
@@ -24,9 +23,9 @@ const status: WorkingTreeStatus = {
     { path: 'src/a.ts', originalPath: null, indexStatus: 'M', worktreeStatus: '.', kind: 'staged' },
     { path: 'src/a.ts', originalPath: null, indexStatus: 'M', worktreeStatus: 'M', kind: 'unstaged' },
     { path: 'src/b.ts', originalPath: null, indexStatus: '.', worktreeStatus: 'D', kind: 'unstaged' },
-    { path: 'gstack/SKILL.md', originalPath: null, indexStatus: '?', worktreeStatus: '?', kind: 'untracked' },
-    { path: 'gstack/README.md', originalPath: null, indexStatus: '?', worktreeStatus: '?', kind: 'untracked' },
-    { path: 'gstack/config.json', originalPath: null, indexStatus: '?', worktreeStatus: '?', kind: 'untracked' },
+    { path: 'extras/SKILL.md', originalPath: null, indexStatus: '?', worktreeStatus: '?', kind: 'untracked' },
+    { path: 'extras/README.md', originalPath: null, indexStatus: '?', worktreeStatus: '?', kind: 'untracked' },
+    { path: 'extras/config.json', originalPath: null, indexStatus: '?', worktreeStatus: '?', kind: 'untracked' },
     { path: 'new.txt', originalPath: null, indexStatus: '?', worktreeStatus: '?', kind: 'untracked' },
   ],
 }
@@ -92,25 +91,11 @@ describe('changedPaths', () => {
     expect(changedPaths(status)).toEqual([
       'src/a.ts',
       'src/b.ts',
-      'gstack/SKILL.md',
-      'gstack/README.md',
-      'gstack/config.json',
+      'extras/SKILL.md',
+      'extras/README.md',
+      'extras/config.json',
       'new.txt',
     ])
-  })
-})
-
-describe('buildUntrackedTree', () => {
-  it('groups nested untracked paths into folders sorted ahead of files', () => {
-    const untracked = status.files.filter((f) => f.kind === 'untracked')
-    const tree = buildUntrackedTree(untracked)
-
-    expect(tree).toHaveLength(2)
-    expect(tree[0]).toMatchObject({ kind: 'folder', name: 'gstack', path: 'gstack', fileCount: 3 })
-    if (tree[0]?.kind === 'folder') {
-      expect(tree[0].children.map((c) => c.name)).toEqual(['config.json', 'README.md', 'SKILL.md'])
-    }
-    expect(tree[1]).toMatchObject({ kind: 'file', name: 'new.txt', path: 'new.txt' })
   })
 })
 
@@ -178,20 +163,29 @@ describe('DiffView', () => {
       />,
     )
 
-    expect(screen.getByText('--counter')).toBeInTheDocument()
-    expect(screen.getByText('++counter')).toBeInTheDocument()
+    const text = screen.getByLabelText('Diff of counter.ts').textContent
+    expect(text).toContain('--counter')
+    expect(text).toContain('++counter')
     expect(screen.queryByText(/--- a\/counter\.ts/)).not.toBeInTheDocument()
     expect(screen.queryByText(/\+\+\+ b\/counter\.ts/)).not.toBeInTheDocument()
   })
 })
 
 describe('ChangesPanel', () => {
-  it('renders Staged changes, Changes, and expandable Untracked folder tree with stage and unstage actions', async () => {
+  it('shows staged and other changes as folder trees with stage, unstage and undo actions', async () => {
     const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (input) => {
       const url = String(input)
 
       if (url.endsWith('/git/stage') || url.endsWith('/git/unstage')) {
         return json(status)
+      }
+
+      if (url.endsWith('/git/checkouts')) {
+        return json([{ id: 'c1', name: 'shop', path: 'C:\\code\\shop', primary: true, busy: null }])
+      }
+
+      if (url.endsWith('/git/checkouts/c1/discard')) {
+        return json({ error: 'Git refused.', code: 'discard_failed' }, 409)
       }
 
       if (url.includes('/git/diff/file')) {
@@ -202,55 +196,47 @@ describe('ChangesPanel', () => {
     })
     vi.stubGlobal('fetch', fetchMock)
     const state = gitState()
-    render(<ChangesPanel projectId="p1" git={state} />)
+    render(<ChangesPanel projectId="p1" rootPath="C:\code\shop" git={state} />)
 
-    const stagedSection = screen.getByRole('region', { name: 'Staged changes' })
-    const changesSection = screen.getByRole('region', { name: 'Changes' })
-    const untrackedSection = screen.getByRole('region', { name: 'Untracked' })
+    const staged = screen.getByRole('region', { name: 'Staged changes' })
+    const changes = screen.getByRole('region', { name: 'Changes' })
+    const names = (section: HTMLElement) =>
+      [...section.querySelectorAll('button[data-tree-row]')].map((row) => row.querySelector('.truncate')?.textContent)
+    expect(names(staged)).toEqual(['C:\\code\\shop', 'src', 'a.ts'])
+    expect(names(changes)).toEqual(['C:\\code\\shop', 'extras', 'config.json', 'README.md', 'SKILL.md', 'src', 'a.ts', 'b.ts', 'new.txt'])
 
-    expect(within(stagedSection).getByText('src/a.ts')).toBeInTheDocument()
-    expect(within(changesSection).getByText('src/b.ts')).toBeInTheDocument()
-    expect(within(untrackedSection).getByText('gstack/')).toBeInTheDocument()
-    expect(within(untrackedSection).getByText('SKILL.md')).toBeInTheDocument()
-    expect(within(untrackedSection).getByText('README.md')).toBeInTheDocument()
-    expect(within(untrackedSection).getByText('config.json')).toBeInTheDocument()
+    // Close and open a folder.
+    const folder = within(changes).getByRole('button', { name: 'extras' })
+    fireEvent.click(folder)
+    expect(folder).toHaveAttribute('aria-expanded', 'false')
+    expect(within(changes).queryByText('SKILL.md')).not.toBeInTheDocument()
+    fireEvent.click(folder)
+    expect(within(changes).getByText('SKILL.md')).toBeInTheDocument()
 
-    // Collapse and re-expand the untracked folder.
-    const toggleBtn = within(untrackedSection).getByRole('button', { name: 'Toggle folder gstack/' })
-    expect(toggleBtn).toHaveAttribute('aria-expanded', 'true')
-    fireEvent.click(toggleBtn)
-    expect(toggleBtn).toHaveAttribute('aria-expanded', 'false')
-    expect(within(untrackedSection).queryByText('SKILL.md')).not.toBeInTheDocument()
-    fireEvent.click(toggleBtn)
-    expect(within(untrackedSection).getByText('SKILL.md')).toBeInTheDocument()
+    const calls = (action: string) =>
+      fetchMock.mock.calls.filter(([url]) => String(url).endsWith(action)).map(([, init]) => JSON.parse(String(init?.body)) as unknown)
+    const idle = () => waitFor(() => expect(within(changes).getByRole('button', { name: 'Stage src/b.ts' })).not.toHaveAttribute('aria-disabled'))
 
-    // Stage the entire untracked folder.
-    const stageFileBox = within(changesSection).getByLabelText('Stage src/b.ts')
-    const unstageFileBox = within(stagedSection).getByLabelText('Unstage src/a.ts')
-
-    fireEvent.click(within(untrackedSection).getByLabelText('Stage folder gstack/'))
-    await waitFor(() => {
-      expect(state.setStatus).toHaveBeenCalledTimes(1)
-      expect(stageFileBox).toBeEnabled()
-    })
-
-    const stageCalls = () => fetchMock.mock.calls.filter(([u]) => String(u).endsWith('/git/stage') || String(u).endsWith('/git/unstage'))
-    expect(stageCalls()[0]?.[0]).toBe('/api/projects/p1/git/stage')
-    expect(JSON.parse(String(stageCalls()[0]?.[1]?.body))).toEqual({ paths: ['gstack'] })
-
-    // Stage an unstaged file.
-    fireEvent.click(stageFileBox)
-    await waitFor(() => {
-      expect(state.setStatus).toHaveBeenCalledTimes(2)
-      expect(unstageFileBox).toBeEnabled()
-    })
-    expect(JSON.parse(String(stageCalls()[1]?.[1]?.body))).toEqual({ paths: ['src/b.ts'] })
-
-    // Unstage a staged file.
-    fireEvent.click(unstageFileBox)
+    fireEvent.click(within(changes).getByRole('button', { name: 'Stage extras/' }))
+    await waitFor(() => expect(state.setStatus).toHaveBeenCalledTimes(1))
+    await idle()
+    fireEvent.click(within(changes).getByRole('button', { name: 'Stage src/b.ts' }))
+    await waitFor(() => expect(state.setStatus).toHaveBeenCalledTimes(2))
+    await idle()
+    fireEvent.click(within(staged).getByRole('button', { name: 'Unstage src/a.ts' }))
     await waitFor(() => expect(state.setStatus).toHaveBeenCalledTimes(3))
-    expect(stageCalls()[2]?.[0]).toBe('/api/projects/p1/git/unstage')
-    expect(JSON.parse(String(stageCalls()[2]?.[1]?.body))).toEqual({ paths: ['src/a.ts'] })
+    expect(calls('/git/stage')).toEqual([{ paths: ['extras/config.json', 'extras/README.md', 'extras/SKILL.md'] }, { paths: ['src/b.ts'] }])
+    expect(calls('/git/unstage')).toEqual([{ paths: ['src/a.ts'] }])
+
+    // Undo asks first, and a refusal stays visible in the dialog.
+    await idle()
+    fireEvent.click(within(staged).getByRole('button', { name: 'Undo changes in src/a.ts' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Undo the changes in this file?' })
+    expect(dialog).toHaveTextContent('Staged changes go too.')
+    expect(calls('/discard')).toEqual([])
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Undo changes' }))
+    expect(await within(dialog).findByText('Git refused.')).toBeInTheDocument()
+    expect(calls('/discard')).toEqual([{ paths: ['src/a.ts'], includeStaged: true }])
   })
 
   it('auto-selects the first changed file on open and supports ArrowDown / ArrowUp keyboard navigation', async () => {
@@ -270,25 +256,29 @@ describe('ChangesPanel', () => {
     // First changed file (src/a.ts) is auto-selected immediately and its diff loads.
     await waitFor(() => expect(screen.getByLabelText('Diff of src/a.ts')).toBeInTheDocument())
     const fileList = screen.getByLabelText('Changed files')
-    expect(within(fileList).getAllByRole('button', { name: /src\/a\.ts/ })[0]).toHaveAttribute('aria-current', 'true')
+    expect(within(fileList).getAllByRole('button', { name: /^src\/a\.ts/ })[0]).toHaveAttribute('aria-current', 'true')
 
-    // ArrowDown moves to src/b.ts.
+    // ArrowDown follows the tree: the files of extras come first, then src/b.ts.
     fireEvent.keyDown(fileList, { key: 'ArrowDown' })
+    await waitFor(() => expect(screen.getByLabelText('Diff of extras/config.json')).toBeInTheDocument())
+
+    for (let i = 0; i < 3; i += 1) {
+      fireEvent.keyDown(fileList, { key: 'ArrowDown' })
+    }
+
     await waitFor(() => expect(screen.getByLabelText('Diff of src/b.ts')).toBeInTheDocument())
-    expect(within(fileList).getByRole('button', { name: /src\/b\.ts/ })).toHaveAttribute('aria-current', 'true')
+    expect(within(fileList).getByRole('button', { name: /^src\/b\.ts/ })).toHaveAttribute('aria-current', 'true')
 
-    // ArrowDown moves to first visible untracked file (gstack/config.json).
-    fireEvent.keyDown(fileList, { key: 'ArrowDown' })
-    await waitFor(() => expect(screen.getByLabelText('Diff of gstack/config.json')).toBeInTheDocument())
-
-    // ArrowUp moves back to src/b.ts.
+    // ArrowUp moves back.
     fireEvent.keyDown(fileList, { key: 'ArrowUp' })
+    await waitFor(() => expect(screen.getByLabelText('Diff of extras/SKILL.md')).toBeInTheDocument())
+    fireEvent.keyDown(fileList, { key: 'ArrowDown' })
     await waitFor(() => expect(screen.getByLabelText('Diff of src/b.ts')).toBeInTheDocument())
 
     // ArrowDown inside commit textarea must not change file selection.
     const textarea = screen.getByLabelText('Commit message')
     fireEvent.keyDown(textarea, { key: 'ArrowDown' })
-    expect(within(fileList).getByRole('button', { name: /src\/b\.ts/ })).toHaveAttribute('aria-current', 'true')
+    expect(within(fileList).getByRole('button', { name: /^src\/b\.ts/ })).toHaveAttribute('aria-current', 'true')
   })
 
   it('aborts prior file diff requests via AbortSignal when switching files rapidly', async () => {
@@ -312,13 +302,13 @@ describe('ChangesPanel', () => {
     expect(requests[0]?.signal?.aborted).toBe(false)
 
     // Rapidly switch to src/b.ts then new.txt before earlier responses resolve.
-    fireEvent.click(screen.getByRole('button', { name: /src\/b\.ts/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^src\/b\.ts/ }))
     await waitFor(() => expect(requests).toHaveLength(2))
     expect(requests[0]?.signal?.aborted).toBe(true)
     expect(requests[1]?.path).toBe('src/b.ts')
     expect(requests[1]?.signal?.aborted).toBe(false)
 
-    fireEvent.click(screen.getByRole('button', { name: /new\.txt/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^new\.txt/ }))
     await waitFor(() => expect(requests).toHaveLength(3))
     expect(requests[1]?.signal?.aborted).toBe(true)
     expect(requests[2]?.path).toBe('new.txt')
@@ -692,12 +682,12 @@ describe('ChangesPanel', () => {
     expect(JSON.parse(String(pushCall?.[1]?.body))).toEqual({ remote: null, acknowledgeSecrets: true })
   })
 
-  it('renders nested repository message without sticking on Loading diff and disables its stage checkbox (B01, B20)', async () => {
+  it('renders nested repository message without sticking on Loading diff and disables its stage and undo buttons (B01, B20)', async () => {
     const nestedStatus: WorkingTreeStatus = {
       ...status,
       files: [
         {
-          path: 'gstack/',
+          path: 'extras/',
           originalPath: null,
           indexStatus: '?',
           worktreeStatus: '?',
@@ -714,9 +704,9 @@ describe('ChangesPanel', () => {
         const url = String(input)
 
         if (url.includes('/git/diff/file')) {
-          // Server strips trailing slash ("gstack") while status listed "gstack/".
+          // Server strips trailing slash ("extras") while status listed "extras/".
           return json({
-            path: 'gstack',
+            path: 'extras',
             oldPath: null,
             binary: false,
             tooLarge: false,
@@ -733,11 +723,13 @@ describe('ChangesPanel', () => {
 
     render(<ChangesPanel projectId="p1" git={gitState({ status: nestedStatus })} />)
 
-    const checkbox = screen.getByLabelText('Stage gstack/')
-    expect(checkbox).toBeDisabled()
-    expect(checkbox).toHaveAttribute('title', expect.stringMatching(/nested Git repository/i))
+    for (const name of ['Stage extras/', 'Undo changes in extras/']) {
+      const button = screen.getByRole('button', { name })
+      expect(button).toHaveAttribute('aria-disabled', 'true')
+      expect(button).toHaveAttribute('title', expect.stringMatching(/nested Git repository/i))
+    }
 
-    fireEvent.click(screen.getByRole('button', { name: /gstack/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^extras\// }))
 
     expect(
       await screen.findByText(/is a separate Git repository inside this workspace, so its files are not shown here\./),
@@ -781,7 +773,7 @@ describe('ChangesPanel', () => {
 
     render(<ChangesPanel projectId="p1" git={gitState()} />)
 
-    fireEvent.click(screen.getByRole('button', { name: /src\/b\.ts/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^src\/b\.ts/ }))
 
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('Git diff crashed on server.')
@@ -810,7 +802,7 @@ describe('ChangesPanel', () => {
 
       render(<ChangesPanel projectId="p1" git={gitState()} />)
 
-      fireEvent.click(screen.getByRole('button', { name: /src\/b\.ts/ }))
+      fireEvent.click(screen.getByRole('button', { name: /^src\/b\.ts/ }))
       expect(screen.getByText('Loading diff…')).toBeInTheDocument()
 
       act(() => {

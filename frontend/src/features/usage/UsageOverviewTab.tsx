@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -12,6 +12,7 @@ import {
 import { Card } from '../../shared/ui/Card'
 import {
   formatAgentLabel,
+  formatBucketRange,
   formatCompactTokens,
   formatPercent,
   formatProviderName,
@@ -25,7 +26,7 @@ import {
   type UsageHeatmapBucket,
   type UsageOverview,
 } from './usageApi'
-import { DistributionDonut, MiniSparkline, ProgressTrack, type DonutSlice } from './UsageCharts'
+import { ChartTip, DistributionDonut, MiniSparkline, ProgressTrack, type DonutSlice } from './UsageCharts'
 
 type MetricMode = 'tokens' | 'requests' | 'cost'
 
@@ -157,6 +158,52 @@ function downsampleHealthBuckets(buckets: readonly ModelHealthBucket[]): ModelHe
   return result
 }
 
+/** Requests per interval for one model. Each bar is its own target and shows its counts. */
+function HealthBars({ model, buckets }: { model: string; buckets: readonly ModelHealthBucket[] }) {
+  const [active, setActive] = useState<number | null>(null)
+  const peak = Math.max(1, ...buckets.map((bucket) => bucket.okCount + bucket.errorCount + bucket.rateLimitCount))
+  const shown = active === null ? null : (buckets[active] ?? null)
+  const step = (buckets[1]?.bucketStartMs ?? 0) - (buckets[0]?.bucketStartMs ?? 0)
+
+  return (
+    <div className="relative min-w-0 flex-1">
+      <div role="list" aria-label={`${model} health buckets`} className="flex items-center overflow-hidden">
+        {buckets.map((bucket, idx) => {
+          const requests = bucket.okCount + bucket.errorCount + bucket.rateLimitCount
+          const height = requests ? Math.max(4, Math.round(40 * requests / peak)) : 1
+          const { className, status } = healthBucketTone(bucket)
+
+          return (
+            <span
+              key={`${bucket.bucketStartMs}:${idx}`}
+              role="listitem"
+              aria-label={`${model} ${formatShortDateTime(bucket.bucketStartMs)}: ${status} (${bucket.okCount} ok, ${bucket.errorCount} error, ${bucket.rateLimitCount} rate-limited)`}
+              onPointerEnter={() => setActive(idx)}
+              onPointerLeave={() => setActive(null)}
+              className={`min-w-0 flex-1 rounded-[2px] px-[1.5px] ${active === idx ? 'bg-muted' : ''}`}
+            >
+              <svg aria-hidden="true" viewBox="0 0 10 40" preserveAspectRatio="none" className="h-10 w-full">
+                <rect x="0" y={40 - height} width="10" height={height} rx="1" fill="currentColor" className={className} />
+              </svg>
+            </span>
+          )
+        })}
+      </div>
+      {shown && active !== null && (
+        <ChartTip xPercent={((active + 0.5) / buckets.length) * 100}>
+          <span className="font-semibold text-foreground">
+            {healthBucketTone(shown).status}: {(shown.okCount + shown.errorCount + shown.rateLimitCount).toLocaleString()} requests
+          </span>
+          <span className="tabular-nums">{shown.okCount} ok · {shown.errorCount} error · {shown.rateLimitCount} rate-limited</span>
+          <span className="tabular-nums">
+            {step > 0 ? formatBucketRange(shown.bucketStartMs, shown.bucketStartMs + step) : formatShortDateTime(shown.bucketStartMs)}
+          </span>
+        </ChartTip>
+      )}
+    </div>
+  )
+}
+
 function HealthDates({ buckets }: { buckets: readonly ModelHealthBucket[] }) {
   const first = buckets[0]
   const last = buckets.at(-1)
@@ -232,7 +279,8 @@ export function UsageOverviewTab({
   onSelectProject,
 }: UsageOverviewTabProps) {
   const [heatmapMetric, setHeatmapMetric] = useState<MetricMode>('tokens')
-  const [hoveredCellIndex, setHoveredCellIndex] = useState<number | null>(null)
+  const heatmapRef = useRef<HTMLDivElement>(null)
+  const [inspectedCell, setInspectedCell] = useState<{ index: number; xPercent: number; topPx: number } | null>(null)
   const [breakdownMetric, setBreakdownMetric] = useState<MetricMode>('tokens')
 
   const maxHeatmapValue = useMemo(() => {
@@ -377,7 +425,23 @@ export function UsageOverviewTab({
     })
   }, [byTicket, breakdownMetric])
 
-  const inspectedBucket = hoveredCellIndex !== null ? heatmap[hoveredCellIndex] ?? null : null
+  const inspectedBucket = inspectedCell !== null ? (heatmap[inspectedCell.index] ?? null) : null
+  const periodText = days === 1 ? 'last 24 hours' : `last ${days} days`
+
+  const inspectCell = (index: number, cell: HTMLElement) => {
+    const box = heatmapRef.current?.getBoundingClientRect()
+    const at = cell.getBoundingClientRect()
+
+    if (box) {
+      setInspectedCell({
+        index,
+        xPercent: box.width > 0 ? ((at.left + at.width / 2 - box.left) / box.width) * 100 : 0,
+        topPx: at.top - box.top,
+      })
+    }
+  }
+
+  const sparkline = { startMs: overview.periodStartMs, endMs: overview.periodEndMs }
 
   return (
     <div className="flex flex-col gap-4">
@@ -410,7 +474,7 @@ export function UsageOverviewTab({
             </span>
           </div>
 
-          <MiniSparkline values={overview.requestSparkline} label="Request count trend" />
+          <MiniSparkline {...sparkline} values={overview.requestSparkline} label="Request count trend" format={(v) => formatMetricValue(v, 'requests')} />
         </Card>
 
         <Card className="flex flex-col justify-between gap-3 p-4">
@@ -446,7 +510,7 @@ export function UsageOverviewTab({
             </div>
           </div>
 
-          <MiniSparkline values={overview.tokenSparkline} label="Total tokens trend" />
+          <MiniSparkline {...sparkline} values={overview.tokenSparkline} label="Total tokens trend" format={(v) => formatMetricValue(v, 'tokens')} />
         </Card>
 
         <Card className="flex flex-col justify-between gap-3 p-4">
@@ -470,21 +534,14 @@ export function UsageOverviewTab({
             Priced {overview.pricedRequests.toLocaleString()} / {overview.totalRequests.toLocaleString()} requests
           </div>
 
-          <MiniSparkline values={overview.costSparkline} label="Cost trend" />
+          <MiniSparkline {...sparkline} values={overview.costSparkline} label="Cost trend" format={formatUsd} />
         </Card>
       </section>
 
       {/* Usage heatmap */}
       <Card as="section" aria-label="Usage heatmap" className="flex flex-col gap-3 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-3">
-            <h2 className="m-0 text-ui font-semibold text-foreground">Usage heatmap</h2>
-            {inspectedBucket && (
-              <span className="rounded-pill border border-border bg-surface px-2.5 py-0.5 font-mono text-code tabular-nums text-muted-foreground">
-                {inspectedBucket.label}: {formatMetricValue(metricValue(inspectedBucket, heatmapMetric), heatmapMetric)}
-              </span>
-            )}
-          </div>
+          <h2 className="m-0 text-ui font-semibold text-foreground">Usage heatmap</h2>
           <MetricToggle
             value={heatmapMetric}
             onChange={setHeatmapMetric}
@@ -497,51 +554,65 @@ export function UsageOverviewTab({
             No activity recorded in the selected period.
           </div>
         ) : (
-          <div className="overflow-x-auto pb-1">
-            <div className="inline-flex flex-col gap-2">
-              <div
-                role="grid"
-                aria-label={`Usage heatmap by ${heatmapMetric}`}
-                className={
-                  isDenseMatrix
-                    ? 'inline-grid w-fit auto-cols-max grid-flow-col grid-rows-7 gap-[3px]'
-                    : 'inline-grid w-fit auto-cols-max grid-flow-col gap-1.5'
-                }
-              >
-                {heatmap.map((bucket, idx) => {
-                  const value = metricValue(bucket, heatmapMetric)
-                  const description = `${bucket.label} (${formatShortDateTime(bucket.bucketStartMs)}): ${formatCompactTokens(bucket.tokens)} tokens, ${bucket.requests} requests, ${formatUsd(bucket.costUsd)}`
-
-                  return (
-                    <button
-                      key={`${bucket.bucketStartMs}:${idx}`}
-                      type="button"
-                      title={description}
-                      aria-label={description}
-                      onMouseEnter={() => setHoveredCellIndex(idx)}
-                      onMouseLeave={() => setHoveredCellIndex(null)}
-                      onFocus={() => setHoveredCellIndex(idx)}
-                      onBlur={() => setHoveredCellIndex(null)}
-                      className={`cursor-pointer rounded-[3px] transition-opacity duration-150 hover:opacity-85 ${
-                        isDenseMatrix ? 'size-[14px]' : 'size-6'
-                      } ${intensityClass(value, maxHeatmapValue)}`}
-                    />
-                  )
-                })}
-              </div>
-
-              {axisLabels.length > 0 && (
+          <div ref={heatmapRef} className="relative">
+            {inspectedBucket && inspectedCell && (
+              <ChartTip xPercent={inspectedCell.xPercent} topPx={inspectedCell.topPx}>
+                <span className="font-mono text-code font-semibold tabular-nums text-foreground">
+                  {formatMetricValue(metricValue(inspectedBucket, heatmapMetric), heatmapMetric)}
+                </span>
+                <span className="tabular-nums">
+                  {METRIC_OPTIONS.filter((option) => option.id !== heatmapMetric)
+                    .map((option) => formatMetricValue(metricValue(inspectedBucket, option.id), option.id))
+                    .join(' · ')}
+                </span>
+                <span className="tabular-nums">{inspectedBucket.label}</span>
+              </ChartTip>
+            )}
+            <div className="overflow-x-auto pb-1">
+              <div className="inline-flex flex-col gap-2">
                 <div
-                  aria-hidden="true"
-                  className="flex items-center justify-between gap-3 font-mono text-code tabular-nums text-muted-foreground"
+                  role="grid"
+                  aria-label={`Usage heatmap by ${heatmapMetric}`}
+                  className={
+                    isDenseMatrix
+                      ? 'inline-grid w-fit auto-cols-max grid-flow-col grid-rows-7 gap-[3px]'
+                      : 'inline-grid w-fit auto-cols-max grid-flow-col gap-1.5'
+                  }
                 >
-                  {axisLabels.map((item) => (
-                    <span key={item.key} className="whitespace-nowrap">
-                      {item.label}
-                    </span>
-                  ))}
+                  {heatmap.map((bucket, idx) => {
+                    const value = metricValue(bucket, heatmapMetric)
+                    const description = `${bucket.label} (${formatShortDateTime(bucket.bucketStartMs)}): ${formatCompactTokens(bucket.tokens)} tokens, ${bucket.requests} requests, ${formatUsd(bucket.costUsd)}`
+
+                    return (
+                      <button
+                        key={`${bucket.bucketStartMs}:${idx}`}
+                        type="button"
+                        aria-label={description}
+                        onPointerEnter={(event) => inspectCell(idx, event.currentTarget)}
+                        onPointerLeave={() => setInspectedCell(null)}
+                        onFocus={(event) => inspectCell(idx, event.currentTarget)}
+                        onBlur={() => setInspectedCell(null)}
+                        className={`cursor-pointer rounded-[3px] hover:outline-2 hover:outline-foreground/60 ${
+                          isDenseMatrix ? 'size-[14px]' : 'size-6'
+                        } ${intensityClass(value, maxHeatmapValue)}`}
+                      />
+                    )
+                  })}
                 </div>
-              )}
+
+                {axisLabels.length > 0 && (
+                  <div
+                    aria-hidden="true"
+                    className="flex items-center justify-between gap-3 font-mono text-code tabular-nums text-muted-foreground"
+                  >
+                    {axisLabels.map((item) => (
+                      <span key={item.key} className="whitespace-nowrap">
+                        {item.label}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         )}
@@ -571,8 +642,6 @@ export function UsageOverviewTab({
             <div className="flex flex-col gap-2.5">
               <HealthDates buckets={downsampleHealthBuckets(modelHealth[0]?.buckets ?? [])} />
               {modelHealth.map((row) => {
-                const buckets = downsampleHealthBuckets(row.buckets)
-                const peak = Math.max(1, ...buckets.map((bucket) => bucket.okCount + bucket.errorCount + bucket.rateLimitCount))
                 const rowKey = `${row.provider}:${row.model}`
 
                 return (
@@ -583,32 +652,7 @@ export function UsageOverviewTab({
                     >
                       {row.model}
                     </span>
-                    <div
-                      role="list"
-                      aria-label={`${row.model} health buckets`}
-                      className="flex flex-1 items-center gap-[3px] overflow-hidden"
-                    >
-                      {buckets.map((bucket, idx) => {
-                        const requests = bucket.okCount + bucket.errorCount + bucket.rateLimitCount
-                        const height = requests ? Math.max(4, Math.round(40 * requests / peak)) : 1
-                        const { className, status } = healthBucketTone(bucket)
-                        const summary = `${row.model} ${formatShortDateTime(bucket.bucketStartMs)}: ${status} (${bucket.okCount} ok, ${bucket.errorCount} error, ${bucket.rateLimitCount} rate-limited)`
-
-                        return (
-                          <span
-                            key={`${bucket.bucketStartMs}:${idx}`}
-                            role="listitem"
-                            title={summary}
-                            aria-label={summary}
-                            className="min-w-0 flex-1"
-                          >
-                            <svg aria-hidden="true" viewBox="0 0 10 40" preserveAspectRatio="none" className="h-10 w-full">
-                              <rect x="0" y={40 - height} width="10" height={height} rx="1" fill="currentColor" className={className} />
-                            </svg>
-                          </span>
-                        )
-                      })}
-                    </div>
+                    <HealthBars model={row.model} buckets={downsampleHealthBuckets(row.buckets)} />
                     <span className="w-[46px] shrink-0 text-right font-mono text-code font-medium tabular-nums text-foreground">
                       {row.successRate !== null ? `${Math.round(row.successRate)}%` : '—'}
                     </span>
@@ -735,12 +779,12 @@ export function UsageOverviewTab({
 
         <div aria-label="Usage by ticket" className="flex flex-col gap-2.5">
           <h3 className="m-0 text-meta font-semibold text-muted-foreground">
-            By ticket ({days === 1 ? '1 day' : `${days} days`})
+            By ticket ({periodText})
           </h3>
 
           {sortedTickets.length === 0 ? (
             <p className="m-0 text-ui text-muted-foreground">
-              No ticket usage recorded in the last {days} days.
+              No ticket usage recorded in the {periodText}.
             </p>
           ) : (
             <div className="overflow-x-auto">

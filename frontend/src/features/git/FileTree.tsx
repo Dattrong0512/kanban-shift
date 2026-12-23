@@ -18,29 +18,13 @@ import {
 } from './fileTreeModel'
 import { FileTypeIcon } from './fileTypeIcon'
 import type { WorkspaceFileChangeDto } from './gitApi'
+import { depthPaddingClass } from './treeIndent'
 
 export interface FileTreeProps {
   files: readonly WorkspaceFileChangeDto[]
   activeFilePath?: string | null
   onSelectFile: (path: string) => void
   className?: string
-}
-
-const DEPTH_PADDING_CLASSES = [
-  'pl-1.5',
-  'pl-4',
-  'pl-7',
-  'pl-10',
-  'pl-13',
-  'pl-16',
-  'pl-19',
-  'pl-22',
-  'pl-25',
-] as const
-
-function depthPaddingClass(depth: number): string {
-  const clamped = Math.max(0, Math.min(DEPTH_PADDING_CLASSES.length - 1, depth))
-  return DEPTH_PADDING_CLASSES[clamped]!
 }
 
 function fileNameToneClass(file: WorkspaceFileChangeDto): string {

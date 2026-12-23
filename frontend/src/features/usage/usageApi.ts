@@ -1,7 +1,7 @@
 import { api } from '../../lib/api'
 import type { ProviderKind, ProviderQuota } from '../providers/providerApi'
 
-export type UsagePeriod = 'weekly' | '7d' | '14d' | '30d'
+export type UsagePeriod = '24h' | 'weekly' | '7d' | '14d' | '30d'
 export type CostSource = 'reported' | 'estimated' | 'mixed' | 'none'
 export type TurnStatus = 'ok' | 'error' | 'rate_limited' | 'interrupted'
 export type StreamMode = 'stream' | 'terminal' | 'idle'
@@ -385,6 +385,13 @@ export function formatShortDateTime(ms: number | null | undefined): string {
   const hours = String(date.getHours()).padStart(2, '0')
   const minutes = String(date.getMinutes()).padStart(2, '0')
   return `${month}/${day}, ${hours}:${minutes}`
+}
+
+/** The time one point of a chart covers: "12/23, 14:00 – 15:00", with a second date when it ends on another day. */
+export function formatBucketRange(startMs: number, endMs: number): string {
+  const end = formatShortDateTime(endMs)
+  const sameDay = new Date(startMs).toDateString() === new Date(endMs).toDateString()
+  return `${formatShortDateTime(startMs)} – ${sameDay ? end.slice(end.indexOf(' ') + 1) : end}`
 }
 
 export function formatPeriodRange(

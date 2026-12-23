@@ -9,7 +9,7 @@ disable-model-invocation: true
 Run only when the user asked for it in this session. Confirm the target version with the user first.
 
 1. Make sure the working tree holds only the intended change. Run the `verify` skill with `-E2E`.
-2. Bump the version and update `CHANGELOG.md` (and `FEATURES.md` when user-facing).
+2. Bump the version and update `CHANGELOG.md`. Update `FEATURES.md` only when what the app can do has changed.
 3. Commit and push to `main`. A pull request is not required.
 4. Wait for the `ci` run of that commit. Fix failures at the cause and push again. Everyday pushes do not wait for CI, a release does.
 5. Follow [`docs/release/checklist.md`](../../../docs/release/checklist.md): tag the green commit on `main` as `vX.Y.Z` to trigger the release workflow.

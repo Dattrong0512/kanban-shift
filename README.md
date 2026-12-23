@@ -18,6 +18,12 @@
 - **Verified before Done.** Approved tests and code review must pass on the exact current workspace fingerprint.
 - **Your agent, your machine.** Runs Claude Code, Codex, or Gemini CLI on your machine and imports Jira tickets read-only.
 
+## Try it in the browser
+
+[**Open the interactive demo**](https://dattrong0512.github.io/kanban-shift/demo.html): drag cards, open a ticket, change the permission level, undo a file and read the usage chart. It is [one HTML file](docs/demo.html) with sample data. Nothing to install.
+
+[![KanbanShift demo: a ticket with its chat, a side-by-side diff with code colors, and the tree of changed files](docs/media/demo-preview.png)](https://dattrong0512.github.io/kanban-shift/demo.html)
+
 ## Quick start
 
 Requires **Windows 10/11 x64**, Git, and one signed-in CLI. Node.js 18+ is needed only for `npx`.
@@ -33,13 +39,13 @@ Data lives under `%LOCALAPPDATA%\KanbanShift` (override with `KANBANSHIFT_HOME`)
 ## How it works
 
 1. **Import from Jira:** connect read-only via OAuth 2.1 or API token, pick your **Site**, choose a project or paste a board/issue link, then **Load** and **Import** tickets into Backlog.
-2. **Choose live CLI modes:** workflow steps run over structured stdio/`--acp` with D15 guardrails; interactive Claude Code and Codex tabs open native Windows ConPTY terminals with the CLI's own prompts.
+2. **Let the agent work.** Each step runs your CLI with the permission level you choose, and you can send it a message at any time. Claude Code, Codex and PowerShell also open as interactive terminals.
 3. **Discuss the plan.** Click a ticket once for a preview on the right or double-click to open its chat workspace. Ask follow-up questions in read-only chat. Click a paragraph to edit it. When Plan Review needs a decision, choose **Answer & implement** to authorize implementation once the revised plan passes review.
 4. **Verify and deliver.** Review the current diff in **Changes**. In **Git changes**, select the ticket worktree or **Main** before staging and committing. Push and quick merge are separate actions. No pull request is required.
 
-For Jira updates, open **Ticket → Advanced → Jira watcher**. **Manual** only notifies you. **Auto change code** lets an eligible update proceed through planning, review and implementation. It never commits, pushes or merges. Older auto-plan settings still stop for approval. Ticket history compares requirements. Use Git for code history.
+For Jira updates, open **Ticket → Advanced → Jira watcher**. **Manual** only notifies you. **Auto change code** lets an eligible update proceed through planning, review and implementation. It never commits, pushes or merges.
 
-Open the [diagram chooser](https://dattrong0512.github.io/kanban-shift/) to view either interactive diagram in a new tab.
+Both diagrams below are interactive. Click one to open it.
 
 ### Ticket workflow
 
@@ -55,4 +61,8 @@ Open the [diagram chooser](https://dattrong0512.github.io/kanban-shift/) to view
 - [Jira setup](docs/jira.md) — OAuth/API token, board views, link paste, and custom JQL.
 - [Features](FEATURES.md) · [Changelog](CHANGELOG.md) · [Decisions](docs/decisions.md) · [Automation](docs/automation.md)
 
-[Apache-2.0](LICENSE) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
+## Contributing
+
+Issues and pull requests are welcome. [Contributing](CONTRIBUTING.md) explains the setup and the checks. Tests need no account and no subscription.
+
+[Apache-2.0](LICENSE) · [Security](SECURITY.md)

@@ -14,7 +14,8 @@ import type { ProviderKind } from '../providers/providerApi'
 
 export type ChatIntent = 'ask' | 'changeCode' | 'changeScope'
 
-export type MessageDelivery = 'queue' | 'steer' | 'interrupt'
+/** `now` reaches the agent at once: the CLI takes the text into its running turn, or the turn is interrupted for it. */
+export type MessageDelivery = 'queue' | 'steer' | 'interrupt' | 'now'
 
 export interface StartChatSessionRequest {
   provider: ProviderKind
@@ -50,6 +51,15 @@ export interface UpdateSessionSettingsRequest {
 export interface SessionEventsReplay {
   events: SessionEvent[]
   truncated?: boolean
+}
+
+/** A message the user sent into a workflow step while its agent was working. */
+export interface StepMessage {
+  id: string
+  sessionId: string
+  step: string
+  text: string
+  at: number
 }
 
 export interface QueuedFollowUpMessage {
@@ -88,15 +98,30 @@ export function updateSessionSettings(sessionId: string, body: UpdateSessionSett
   })
 }
 
-export function updateSessionApprovalMode(
-  sessionId: string,
+/** What the user sent into the ticket's steps while they ran. */
+export async function listStepMessages(ticketId: string): Promise<StepMessage[]> {
+  const list = await api<unknown>(`/api/tickets/${encodeURIComponent(ticketId)}/sessions/step-messages`)
+  return Array.isArray(list) ? (list as StepMessage[]) : []
+}
+
+/** The level the user chose for this ticket, or null while it follows the project's defaults. */
+export async function getTicketApprovalMode(ticketId: string): Promise<ApprovalMode | null> {
+  const saved = await api<{ approvalMode?: ApprovalMode | null } | null>(`/api/tickets/${encodeURIComponent(ticketId)}/approval-mode`)
+  return saved?.approvalMode ?? null
+}
+
+/** Applies at once to the chat, the running step and every later step of the ticket (D15). */
+export function saveTicketApprovalMode(
+  ticketId: string,
+  provider: ProviderKind,
   approvalMode: ApprovalMode,
   confirmFullAccess = false,
-): Promise<Session> {
-  return api<Session>(`/api/sessions/${encodeURIComponent(sessionId)}/approval-mode`, {
-    method: 'PATCH',
+): Promise<void> {
+  return api<void>(`/api/tickets/${encodeURIComponent(ticketId)}/approval-mode`, {
+    method: 'PUT',
     keepalive: true,
     body: {
+      provider,
       approvalMode,
       confirmFullAccess,
     },

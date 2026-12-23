@@ -438,7 +438,7 @@ function estimateRowHeight(entry: ChatDisplayEntry): number {
 }
 
 /**
- * Claude-Desktop / vibe-kanban pure-canvas message & workflow stream (`#FFFFFF`, `max-w-[768px]`).
+ * Pure-canvas message & workflow stream (`#FFFFFF`, `max-w-[768px]`).
  * Uses a hybrid virtualizer (older rows virtualized via @tanstack/react-virtual, last 8/24 rows unvirtualized
  * so streaming prose never jitters), useLayoutEffect bottom-lock with 5px upward release, 250ms accordion freeze,
  * composer ResizeObserver scrollTop compensation, consecutive tool grouping, and calm inline AuthExpired UX.
@@ -500,7 +500,8 @@ export function ChatStream({
     let latestUser: string | null = null
 
     for (const entry of displayTimeline) {
-      if (entry.kind === 'user') {
+      // A caption marks what the user told the workflow; the answer below it belongs to the last chat message.
+      if (entry.kind === 'user' && !entry.caption) {
         latestUser = entry.text
       }
 

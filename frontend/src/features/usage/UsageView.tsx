@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Activity, AlertTriangle, RefreshCw } from 'lucide-react'
 import { Button } from '../../shared/ui/Button'
+import { OptionPicker } from '../../shared/ui/OptionPicker'
 import { apiErrorMessage } from '../../lib/api'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
 import type { Project } from '../../lib/types'
@@ -43,6 +44,7 @@ const TABS: ReadonlyArray<{ id: UsageTabId; label: string }> = [
 ]
 
 const PERIOD_OPTIONS: ReadonlyArray<{ id: UsagePeriod; label: string; days: number }> = [
+  { id: '24h', label: 'Last 24 hours', days: 1 },
   { id: 'weekly', label: 'Current weekly quota', days: 7 },
   { id: '7d', label: 'Last 7 days', days: 7 },
   { id: '14d', label: 'Last 14 days', days: 14 },
@@ -56,9 +58,16 @@ const PROVIDER_OPTIONS: ReadonlyArray<{ id: ProviderKind | 'all'; label: string 
   { id: 'geminiCli', label: 'Gemini CLI' },
 ]
 
+const FILTER_CLASS =
+  'h-9 cursor-pointer rounded-pill border bg-card px-3.5 text-ui font-medium text-foreground shadow-card hover:bg-muted'
+
 const REFRESH_EVENTS = ['SessionChanged', 'ProviderChanged', 'TerminalChanged'] as const
 
 function initialPeriodFromDays(initialDays: number | undefined): UsagePeriod {
+  if (initialDays === 1) {
+    return '24h'
+  }
+
   if (initialDays === 7) {
     return '7d'
   }
@@ -318,45 +327,33 @@ export function UsageView({ realtime = null, onOpenTicket, initialDays }: UsageV
             aria-label="Usage filters"
             className="flex flex-wrap items-center gap-2.5"
           >
-            <select
-              aria-label="Usage period"
+            <OptionPicker
+              id="usage-period"
+              name="Usage period"
+              floating
+              className={FILTER_CLASS}
+              options={PERIOD_OPTIONS}
               value={period}
-              onChange={(event) => setPeriod(event.target.value as UsagePeriod)}
-              className="h-9 cursor-pointer rounded-pill border bg-card px-3.5 text-ui font-medium text-foreground shadow-card"
-            >
-              {PERIOD_OPTIONS.map((option) => (
-                <option key={option.id} value={option.id}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-
-            <select
-              aria-label="Filter by provider"
+              onChoose={(next) => setPeriod(next as UsagePeriod)}
+            />
+            <OptionPicker
+              id="usage-provider"
+              name="Provider"
+              floating
+              className={FILTER_CLASS}
+              options={PROVIDER_OPTIONS}
               value={provider}
-              onChange={(event) => setProvider(event.target.value as ProviderKind | 'all')}
-              className="h-9 cursor-pointer rounded-pill border bg-card px-3.5 text-ui font-medium text-foreground shadow-card"
-            >
-              {PROVIDER_OPTIONS.map((option) => (
-                <option key={option.id} value={option.id}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-
-            <select
-              aria-label="Filter by project"
+              onChoose={(next) => setProvider(next as ProviderKind | 'all')}
+            />
+            <OptionPicker
+              id="usage-project"
+              name="Project"
+              floating
+              className={FILTER_CLASS}
+              options={[{ id: 'all', label: 'All projects' }, ...projectOptions.map((proj) => ({ id: proj.id, label: proj.name }))]}
               value={projectId}
-              onChange={(event) => setProjectId(event.target.value)}
-              className="h-9 cursor-pointer rounded-pill border bg-card px-3.5 text-ui font-medium text-foreground shadow-card"
-            >
-              <option value="all">All projects</option>
-              {projectOptions.map((proj) => (
-                <option key={proj.id} value={proj.id}>
-                  {proj.name}
-                </option>
-              ))}
-            </select>
+              onChoose={setProjectId}
+            />
 
             {periodRangeText && (
               <span className="ml-auto font-mono text-code tabular-nums text-muted-foreground">

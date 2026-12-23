@@ -133,7 +133,8 @@ internal sealed class CodexAgent : IAgentSession
         {
             ApprovalMode.Ask => "untrusted",
             ApprovalMode.AutoEdits => "untrusted",
-            ApprovalMode.FullAccess => "never",
+            // Not "never": when the sandbox cannot run a command, Codex may only ask the host to run it outside, and the host answers (D15).
+            ApprovalMode.FullAccess => "on-request",
             _ => throw new AgentStartException("unsupported_approval_mode", $"Approval mode '{approvalMode}' is not valid for a Codex write session."),
         };
     }

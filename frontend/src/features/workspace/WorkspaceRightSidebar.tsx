@@ -1,5 +1,5 @@
 import { setCheckoutDiffMode, type CheckoutView } from '../git/checkoutStore'
-import { OptionPicker, type PickerOption } from '../git/OptionPicker'
+import { OptionPicker, type PickerOption } from '../../shared/ui/OptionPicker'
 import { GitPanel } from '../git/GitPanel'
 import type { DiffMode } from '../git/gitApi'
 import { memo, useCallback, useRef } from 'react'

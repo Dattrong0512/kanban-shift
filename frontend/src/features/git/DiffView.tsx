@@ -1,9 +1,13 @@
 import { observeElementRect, useVirtualizer } from '@tanstack/react-virtual'
-import { Loader2 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type MouseEvent } from 'react'
+import { ArrowDown, ArrowUp, Loader2 } from 'lucide-react'
+import { memo, useEffect, useImperativeHandle, useMemo, useRef, useState, type ClipboardEvent, type MouseEvent, type ReactNode, type Ref } from 'react'
 import { Button } from '../../shared/ui/Button'
 import { InlineCodeText } from '../../shared/ui/InlineCodeText'
+import { highlightCodeLines, type HighlightedLine } from './diffHighlight'
+import { ChangeCounts, PathLabel, SplitCell, UnifiedRow } from './diffRows'
+import { getDiffViewPrefs, setDiffViewMode } from './diffStore'
 import type { FileDiff } from './gitApi'
+import { computeWordDiff, mergeSyntaxAndWordDiff, type StyledDiffSpan } from './wordDiff'
 
 type Kind = 'add' | 'del' | 'ctx' | 'hunk'
 
@@ -25,6 +29,8 @@ export interface DiffViewProps {
   highlightLine?: number
   onLoadAnyway?: () => void
   loadingAnyway?: boolean
+  /** Buttons for this file, such as Stage and Undo. */
+  actions?: ReactNode
 }
 
 export const VIRTUALIZE_LINE_THRESHOLD = 400
@@ -102,22 +108,65 @@ export function toSplit(lines: DiffLine[]): SplitRow[] {
   return rows
 }
 
-const TONE: Record<Kind, string> = {
-  add: 'bg-success/10 text-foreground',
-  del: 'bg-danger/10 text-foreground',
-  ctx: 'text-foreground',
-  hunk: 'bg-muted/70 text-muted-foreground',
+type Side = 'old' | 'new'
+
+/** The colored text of a line. Lines of both versions are colored as code, each version on its own. */
+type SpansOf = (line: DiffLine, side: Side) => readonly StyledDiffSpan[]
+
+function colorSide(path: string, lines: readonly DiffLine[], skipped: Kind, out: Map<DiffLine, HighlightedLine>): void {
+  let hunk: DiffLine[] = []
+
+  const flush = () => {
+    const colored = highlightCodeLines(path, hunk.map((line) => line.text))
+    hunk.forEach((line, i) => out.set(line, colored[i] ?? []))
+    hunk = []
+  }
+
+  for (const line of lines) {
+    if (line.kind === 'hunk') {
+      flush()
+    } else if (line.kind !== skipped) {
+      hunk.push(line)
+    }
+  }
+
+  flush()
 }
 
-const MARK_TONE: Record<Kind, string> = {
-  add: 'text-success font-semibold',
-  del: 'text-danger font-semibold',
-  ctx: 'text-muted-foreground',
-  hunk: 'text-muted-foreground',
+/** Colors a patch and marks the words that differ between a removed line and the line that replaced it. */
+function buildSpans(diff: FileDiff, lines: readonly DiffLine[]): SpansOf {
+  const colors: Record<Side, Map<DiffLine, HighlightedLine>> = { old: new Map(), new: new Map() }
+  colorSide(diff.oldPath ?? diff.path, lines, 'add', colors.old)
+  colorSide(diff.path, lines, 'del', colors.new)
+  const partners = new Map<DiffLine, DiffLine>()
+
+  for (const { left, right } of toSplit([...lines])) {
+    if (left?.kind === 'del' && right?.kind === 'add') {
+      partners.set(left, right)
+      partners.set(right, left)
+    }
+  }
+
+  return (line, side) => {
+    const tokens = colors[side].get(line) ?? []
+    const partner = partners.get(line)
+
+    if (!partner) {
+      return mergeSyntaxAndWordDiff(tokens, line.text ? [{ text: line.text, changed: false }] : [])
+    }
+
+    return line.kind === 'del'
+      ? mergeSyntaxAndWordDiff(tokens, computeWordDiff(line.text, partner.text, true).oldSegments)
+      : mergeSyntaxAndWordDiff(tokens, computeWordDiff(partner.text, line.text, true).newSegments)
+  }
 }
 
-const MARK: Record<Kind, string> = { add: '+', del: '−', ctx: ' ', hunk: '' }
-const num = 'w-10 shrink-0 select-none pr-2 text-right text-muted-foreground'
+const isChangedRow = (row: SplitRow) => row.hunk === undefined && (row.left?.kind === 'del' || row.right?.kind === 'add')
+
+/** The first row of every change, for the arrow buttons. */
+function findChanges(count: number, changed: (index: number) => boolean): number[] {
+  return Array.from({ length: count }, (_, i) => i).filter((i) => changed(i) && (i === 0 || !changed(i - 1)))
+}
 
 function findRowIndexFromNode(node: Node | null): number | null {
   let current: Node | null = node
@@ -152,11 +201,26 @@ function rowText(lines: readonly DiffLine[], splitRows: readonly SplitRow[], spl
   return (row.right ?? row.left)?.text ?? ''
 }
 
-/** Text-only diff (never HTML) with +/− marks, soft 10% status tints, and line numbers. Unified or side by side. */
-export function DiffView({ diff, highlightLine, onLoadAnyway, loadingAnyway = false }: DiffViewProps) {
-  const [split, setSplit] = useState(false)
+/** Text-only diff (never HTML) with code colors, full-width changed lines and line numbers. Unified or side by side. */
+export function DiffView({ diff, highlightLine, onLoadAnyway, loadingAnyway = false, actions }: DiffViewProps) {
+  const [split, setSplit] = useState(() => getDiffViewPrefs().mode === 'split')
   const lines = useMemo(() => (diff.patch ? parsePatch(diff.patch) : []), [diff.patch])
-  const splitRows = useMemo(() => (split ? toSplit(lines) : []), [split, lines])
+  const splitRows = useMemo(() => toSplit(lines), [lines])
+  const spansOf = useMemo(() => buildSpans(diff, lines), [diff, lines])
+  const changes = useMemo(
+    () =>
+      split
+        ? findChanges(splitRows.length, (i) => isChangedRow(splitRows[i]!))
+        : findChanges(lines.length, (i) => lines[i]!.kind === 'add' || lines[i]!.kind === 'del'),
+    [split, lines, splitRows],
+  )
+  const bodyRef = useRef<DiffBodyHandle>(null)
+  const changeRef = useRef(-1)
+
+  const goToChange = (step: 1 | -1) => {
+    changeRef.current = Math.max(0, Math.min(changes.length - 1, changeRef.current + step))
+    bodyRef.current?.showRow(changes[changeRef.current]!)
+  }
 
   if (diff.kind === 'nestedRepository') {
     const displayPath = diff.path.replace(/\/+$/, '')
@@ -216,20 +280,46 @@ export function DiffView({ diff, highlightLine, onLoadAnyway, loadingAnyway = fa
   }
 
   const shouldVirtualize = lines.length > VIRTUALIZE_LINE_THRESHOLD
+  const Body = shouldVirtualize ? VirtualizedDiffBody : PlainDiffBody
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-surface">
-      <div className="flex shrink-0 items-center gap-2 border-b border-border bg-surface px-3 py-1.5">
-        <span className="min-w-0 flex-1 truncate font-mono text-code text-muted-foreground" title={diff.path}>
-          {diff.path}
+      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-surface px-3 py-1.5">
+        <span className="flex shrink-0 items-center gap-0.5">
+          {([-1, 1] as const).map((step) => (
+            <Button
+              key={step}
+              variant="icon"
+              aria-label={step < 0 ? 'Previous change' : 'Next change'}
+              title={step < 0 ? 'Previous change' : 'Next change'}
+              disabled={changes.length === 0}
+              onClick={() => goToChange(step)}
+              className="size-6"
+            >
+              {step < 0 ? <ArrowUp aria-hidden="true" className="size-3.5" /> : <ArrowDown aria-hidden="true" className="size-3.5" />}
+            </Button>
+          ))}
         </span>
+        <span className="min-w-0 flex-1 font-mono text-code text-foreground" title={diff.path}>
+          <PathLabel path={diff.path} />
+        </span>
+        <ChangeCounts
+          changes={changes.length}
+          additions={lines.filter((line) => line.kind === 'add').length}
+          deletions={lines.filter((line) => line.kind === 'del').length}
+        />
+        {actions}
         <div role="group" aria-label="Diff layout" className="inline-flex shrink-0 items-center rounded-pill border border-border bg-muted p-0.5 text-meta">
           {[false, true].map((s) => (
             <button
               key={String(s)}
               type="button"
               aria-pressed={split === s}
-              onClick={() => setSplit(s)}
+              onClick={() => {
+                changeRef.current = -1
+                setSplit(s)
+                setDiffViewMode(s ? 'split' : 'unified')
+              }}
               className={`h-6 cursor-pointer rounded-pill border px-2.5 transition-colors duration-150 ease-out ${
                 split === s
                   ? 'border-primary bg-card font-semibold text-foreground shadow-card'
@@ -242,74 +332,72 @@ export function DiffView({ diff, highlightLine, onLoadAnyway, loadingAnyway = fa
         </div>
       </div>
 
-      {shouldVirtualize ? (
-        <VirtualizedDiffBody
-          path={diff.path}
-          lines={lines}
-          splitRows={splitRows}
-          split={split}
-          highlightLine={highlightLine}
-        />
-      ) : (
-        <PlainDiffBody
-          path={diff.path}
-          lines={lines}
-          splitRows={splitRows}
-          split={split}
-          highlightLine={highlightLine}
-        />
-      )}
+      <Body
+        ref={bodyRef}
+        path={diff.path}
+        lines={lines}
+        splitRows={splitRows}
+        split={split}
+        spansOf={spansOf}
+        highlightLine={highlightLine}
+      />
     </div>
   )
 }
 
-function PlainDiffBody({
-  path,
-  lines,
-  splitRows,
-  split,
-  highlightLine,
-}: {
+interface DiffBodyHandle {
+  showRow: (index: number) => void
+}
+
+interface DiffBodyProps {
+  ref: Ref<DiffBodyHandle>
   path: string
   lines: readonly DiffLine[]
   splitRows: readonly SplitRow[]
   split: boolean
+  spansOf: SpansOf
   highlightLine?: number
-}) {
+}
+
+function PlainDiffBody({ ref, path, lines, splitRows, split, spansOf, highlightLine }: DiffBodyProps) {
+  const scrollRef = useRef<HTMLDivElement>(null)
+  useImperativeHandle(ref, () => ({
+    showRow: (index) => scrollRef.current?.querySelector(`[data-diff-row="${index}"]`)?.scrollIntoView?.({ block: 'center' }),
+  }))
+
   return (
-    <div className="min-h-0 flex-1 overflow-auto">
+    <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto">
       <pre aria-label={`Diff of ${path}`} className="min-w-full font-mono text-code text-foreground">
         {split
-          ? splitRows.map((row, i) => <SplitDiffRow key={i} index={i} row={row} />)
-          : lines.map((line, i) => <UnifiedDiffRow key={i} index={i} line={line} highlightLine={highlightLine} autoScrollHighlight />)}
+          ? splitRows.map((row, i) => <SplitDiffRow key={i} index={i} row={row} spansOf={spansOf} />)
+          : lines.map((line, i) => (
+              <UnifiedDiffRow
+                key={i}
+                index={i}
+                line={line}
+                spansOf={spansOf}
+                highlighted={line.newNo !== null && line.newNo === highlightLine}
+                autoScrollHighlight
+              />
+            ))}
       </pre>
     </div>
   )
 }
 
-function VirtualizedDiffBody({
-  path,
-  lines,
-  splitRows,
-  split,
-  highlightLine,
-}: {
-  path: string
-  lines: readonly DiffLine[]
-  splitRows: readonly SplitRow[]
-  split: boolean
-  highlightLine?: number
-}) {
+function VirtualizedDiffBody({ ref, path, lines, splitRows, split, spansOf, highlightLine }: DiffBodyProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const dragStartRowRef = useRef<number | null>(null)
   const rowCount = split ? splitRows.length : lines.length
 
   // TanStack Virtual intentionally exposes an imperative virtualizer API bound to the scroll ref.
   // eslint-disable-next-line react-hooks/incompatible-library
-  const virtualizer = useVirtualizer({
+  const virtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement>({
     count: rowCount,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => DIFF_ROW_HEIGHT,
+    // Side by side, a long line wraps, so a row can be higher than one line.
+    measureElement: (row) => row.offsetHeight || DIFF_ROW_HEIGHT,
     overscan: 16,
     initialRect: { width: 800, height: 600 },
     observeElementRect: (instance, cb) =>
@@ -322,6 +410,10 @@ function VirtualizedDiffBody({
         cb(rect)
       }),
   })
+
+  useImperativeHandle(ref, () => ({
+    showRow: (index) => virtualizer.scrollToIndex(index, { align: 'center' }),
+  }))
 
   useEffect(() => {
     if (highlightLine === undefined) {
@@ -384,92 +476,88 @@ function VirtualizedDiffBody({
         className="min-w-full font-mono text-code text-foreground"
       >
         {paddingTop > 0 && <div aria-hidden="true" style={{ height: `${paddingTop}px` }} />}
-        {virtualItems.map((item) =>
-          split ? (
-            <SplitDiffRow key={item.index} index={item.index} row={splitRows[item.index]!} />
-          ) : (
-            <UnifiedDiffRow
-              key={item.index}
-              index={item.index}
-              line={lines[item.index]!}
-              highlightLine={highlightLine}
-              autoScrollHighlight={false}
-            />
-          ),
-        )}
+        {virtualItems.map((item) => (
+          <div key={item.index} data-index={item.index} ref={virtualizer.measureElement}>
+            {split ? (
+              <SplitDiffRow index={item.index} row={splitRows[item.index]!} spansOf={spansOf} />
+            ) : (
+              <UnifiedDiffRow
+                index={item.index}
+                line={lines[item.index]!}
+                spansOf={spansOf}
+                highlighted={lines[item.index]!.newNo !== null && lines[item.index]!.newNo === highlightLine}
+                autoScrollHighlight={false}
+              />
+            )}
+          </div>
+        ))}
         {paddingBottom > 0 && <div aria-hidden="true" style={{ height: `${paddingBottom}px` }} />}
       </pre>
     </div>
   )
 }
 
-function UnifiedDiffRow({
+function HunkRow({ index, text }: { index: number; text: string }) {
+  return (
+    <div data-diff-row={index} className="whitespace-pre border-y border-border/60 bg-muted/70 px-3 py-0.5 text-muted-foreground">
+      {text}
+    </div>
+  )
+}
+
+const UnifiedDiffRow = memo(function UnifiedDiffRow({
   index,
   line,
-  highlightLine,
+  spansOf,
+  highlighted,
   autoScrollHighlight,
 }: {
   index: number
   line: DiffLine
-  highlightLine?: number
+  spansOf: SpansOf
+  highlighted: boolean
   autoScrollHighlight: boolean
 }) {
   if (line.kind === 'hunk') {
-    return (
-      <div data-diff-row={index} className={`whitespace-pre px-3 py-0.5 ${TONE.hunk}`}>
-        {line.text}
-      </div>
-    )
+    return <HunkRow index={index} text={line.text} />
   }
 
-  const isHighlighted = line.newNo === highlightLine
   return (
     <div
       data-diff-row={index}
-      ref={autoScrollHighlight && isHighlighted ? (el) => el?.scrollIntoView?.({ block: 'center' }) : undefined}
-      aria-current={isHighlighted ? 'true' : undefined}
-      className={`flex whitespace-pre px-2 ${TONE[line.kind]} ${isHighlighted ? 'outline outline-1 outline-ring' : ''}`}
+      ref={autoScrollHighlight && highlighted ? (el) => el?.scrollIntoView?.({ block: 'center' }) : undefined}
+      aria-current={highlighted ? 'true' : undefined}
+      className={`flex ${highlighted ? 'outline outline-1 outline-ring' : ''}`}
     >
-      <span className={num}>{line.oldNo ?? ''}</span>
-      <span className={num}>{line.newNo ?? ''}</span>
-      <span aria-hidden="true" className={`w-4 shrink-0 select-none ${MARK_TONE[line.kind]}`}>
-        {MARK[line.kind]}
-      </span>
-      <span>{line.text}</span>
+      <UnifiedRow
+        row={{ kind: line.kind, oldNo: line.oldNo, newNo: line.newNo, spans: spansOf(line, line.kind === 'del' ? 'old' : 'new') }}
+        wrapClass="whitespace-pre"
+      />
     </div>
   )
-}
+})
 
-function SplitDiffRow({ index, row }: { index: number; row: SplitRow }) {
+const SplitDiffRow = memo(function SplitDiffRow({ index, row, spansOf }: { index: number; row: SplitRow; spansOf: SpansOf }) {
   if (row.hunk !== undefined) {
-    return (
-      <div data-diff-row={index} className={`whitespace-pre px-3 py-0.5 ${TONE.hunk}`}>
-        {row.hunk}
-      </div>
-    )
+    return <HunkRow index={index} text={row.hunk} />
   }
 
   return (
     <div data-diff-row={index} className="grid grid-cols-2 divide-x divide-border">
-      <Cell line={row.left} side="old" />
-      <Cell line={row.right} side="new" />
+      {(['old', 'new'] as const).map((side) => {
+        const line = side === 'old' ? row.left : row.right
+        return (
+          <SplitCell
+            key={side}
+            side={
+              line && line.kind !== 'hunk'
+                ? { kind: line.kind, lineNo: side === 'old' ? line.oldNo : line.newNo, spans: spansOf(line, side) }
+                : null
+            }
+            wrapClass="whitespace-pre-wrap wrap-anywhere"
+          />
+        )
+      })}
     </div>
   )
-}
-
-function Cell({ line, side }: { line: DiffLine | null; side: 'old' | 'new' }) {
-  if (!line) {
-    return <div className="bg-muted/35" />
-  }
-
-  const changed = line.kind !== 'ctx'
-  return (
-    <div className={`flex min-w-0 whitespace-pre px-1.5 ${changed ? TONE[line.kind] : 'text-foreground'}`}>
-      <span className={num}>{side === 'old' ? line.oldNo : line.newNo}</span>
-      <span aria-hidden="true" className={`w-4 shrink-0 select-none ${changed ? MARK_TONE[line.kind] : 'text-muted-foreground'}`}>
-        {changed ? MARK[line.kind] : ' '}
-      </span>
-      <span className="overflow-hidden">{line.text}</span>
-    </div>
-  )
-}
+})

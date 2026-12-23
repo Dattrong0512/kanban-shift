@@ -26,7 +26,7 @@ public sealed record UpdateConcurrencyLimitsRequest(
 /// <summary>Context sizes the user can pick for "Auto-compact at" (D8). No choice means the CLI decides.</summary>
 public static class AutoCompactChoices
 {
-    public static readonly IReadOnlyList<long> Tokens = [100_000, 200_000, 300_000, 400_000, 500_000, 750_000, 1_000_000];
+    public static readonly IReadOnlyList<long> Tokens = [100_000, 125_000, 150_000, 175_000, 200_000, 225_000, 250_000, 300_000, 400_000, 500_000, 750_000, 1_000_000];
 
     public static bool IsValid(long tokens) => Tokens.Contains(tokens);
 

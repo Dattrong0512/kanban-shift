@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { flushSync } from 'react-dom'
 import { Check, ChevronDown, type LucideIcon } from 'lucide-react'
 
-/** The quiet bordered look of every picker in Git Changes. */
+/** The quiet bordered look of the pickers in Git Changes. */
 export const PICKER_BUTTON_CLASS =
   'cursor-pointer rounded-control border border-input bg-card px-1.5 py-1 text-meta text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:text-muted-foreground'
 
@@ -11,6 +11,8 @@ export interface PickerOption {
   label: string
   /** Small muted facts below the label. */
   details?: readonly string[]
+  /** A muted remark at the right, for example what the choice does now. */
+  hint?: string
   title?: string
 }
 
@@ -19,14 +21,50 @@ interface Props {
   id: string
   /** What is chosen here, for example "Checkout". */
   name: string
-  icon: LucideIcon
+  icon?: LucideIcon
   options: readonly PickerOption[]
   value: string
   onChoose: (id: string) => void
+  /** Look and size of the button. */
+  className?: string
+  /** Id of a text that explains the choice. */
+  describedBy?: string
+  busy?: boolean
+  /** Puts the list on top of everything, next to the button. Use it where a scrolling box would cut the list off. */
+  floating?: boolean
 }
 
-/** Shows one name; the other options are in a small list. The nearest positioned ancestor sets the width of the list. */
-export function OptionPicker({ id, name, icon: Icon, options, value, onChoose }: Props) {
+const EDGE = 8
+const GAP = 4
+const MAX_FLOATING_HEIGHT = 380
+
+/** Below the button, or above it when there is more room. Set from script because the CSP forbids style attributes (D12). */
+function placeNextTo(list: HTMLElement, trigger: HTMLElement) {
+  const box = trigger.getBoundingClientRect()
+  list.style.minWidth = `${box.width}px`
+  list.style.maxHeight = `${MAX_FLOATING_HEIGHT}px`
+
+  const below = window.innerHeight - box.bottom - GAP - EDGE
+  const above = box.top - GAP - EDGE
+  const up = list.offsetHeight > below && above > below
+  list.style.maxHeight = `${Math.min(MAX_FLOATING_HEIGHT, up ? above : below)}px`
+  list.style.top = `${up ? box.top - GAP - list.offsetHeight : box.bottom + GAP}px`
+  list.style.left = `${Math.max(EDGE, Math.min(box.left, window.innerWidth - list.offsetWidth - EDGE))}px`
+}
+
+/** Shows one name; the other options are in a small list. Unless it floats, the nearest positioned ancestor sets the width of the list. */
+export function OptionPicker({
+  id,
+  name,
+  icon: Icon,
+  options,
+  value,
+  onChoose,
+  className = `${PICKER_BUTTON_CLASS} min-w-0 flex-1`,
+  describedBy,
+  busy,
+  floating = false,
+}: Props) {
   const [open, setOpen] = useState(false)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
@@ -38,6 +76,23 @@ export function OptionPicker({ id, name, icon: Icon, options, value, onChoose }:
     }
 
     const list = listRef.current
+    const place = () => {
+      if (floating && list && triggerRef.current) {
+        placeNextTo(list, triggerRef.current)
+      }
+    }
+
+    if (floating) {
+      if (list?.showPopover) {
+        list.popover = 'manual'
+        list.showPopover()
+      }
+
+      place()
+      window.addEventListener('scroll', place, true)
+      window.addEventListener('resize', place)
+    }
+
     const start = list?.querySelector<HTMLElement>('[aria-selected="true"]') ?? list?.querySelector<HTMLElement>('[role="option"]')
     start?.focus()
 
@@ -50,8 +105,12 @@ export function OptionPicker({ id, name, icon: Icon, options, value, onChoose }:
     }
 
     window.addEventListener('mousedown', onMouseDown)
-    return () => window.removeEventListener('mousedown', onMouseDown)
-  }, [open])
+    return () => {
+      window.removeEventListener('mousedown', onMouseDown)
+      window.removeEventListener('scroll', place, true)
+      window.removeEventListener('resize', place)
+    }
+  }, [open, floating])
 
   const choose = (next: string) => {
     flushSync(() => {
@@ -115,6 +174,8 @@ export function OptionPicker({ id, name, icon: Icon, options, value, onChoose }:
         aria-label={`${name}: ${current?.label ?? 'none'}`}
         aria-haspopup="listbox"
         aria-expanded={open}
+        aria-describedby={describedBy}
+        aria-busy={busy}
         title={current?.title}
         onClick={() => setOpen(!open)}
         onKeyDown={(event) => {
@@ -123,9 +184,9 @@ export function OptionPicker({ id, name, icon: Icon, options, value, onChoose }:
             setOpen(true)
           }
         }}
-        className={`${PICKER_BUTTON_CLASS} flex min-w-0 flex-1 items-center gap-1.5`}
+        className={`flex items-center gap-1.5 ${className}`}
       >
-        <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+        {Icon && <Icon aria-hidden="true" className="size-3.5 shrink-0" />}
         <span className="min-w-0 flex-1 text-left wrap-anywhere">{current?.label}</span>
         <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
       </button>
@@ -135,8 +196,11 @@ export function OptionPicker({ id, name, icon: Icon, options, value, onChoose }:
           ref={listRef}
           role="listbox"
           aria-label={name}
+
           onKeyDown={onListKeyDown}
-          className="absolute inset-x-0 top-full z-20 mt-1 max-h-72 overflow-y-auto rounded-control border border-border bg-card p-1 shadow-card-drag"
+          className={`overflow-y-auto rounded-control border border-border bg-card p-1 shadow-card-drag ${
+            floating ? 'fixed inset-auto m-0 w-max max-w-[min(360px,calc(100vw-16px))]' : 'absolute inset-x-0 top-full z-20 mt-1 max-h-72'
+          }`}
         >
           {options.map((option) => (
             <div
@@ -155,6 +219,7 @@ export function OptionPicker({ id, name, icon: Icon, options, value, onChoose }:
                   <span className="text-muted-foreground wrap-anywhere">{option.details.join(' · ')}</span>
                 )}
               </span>
+              {option.hint && <span className="shrink-0 pl-4 text-muted-foreground">{option.hint}</span>}
             </div>
           ))}
         </div>

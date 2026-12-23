@@ -285,9 +285,9 @@ internal sealed partial class WorkflowEngine : IEventHandler
             return;
         }
 
-        // D15: write workflow steps use the project's default approval level; read-only steps always stay ReadOnly.
+        // D15: write workflow steps use the level chosen for the ticket, else the project's default; read-only steps always stay ReadOnly.
         var approvalMode = spec.Mode == AgentMode.Write
-            ? await approvalPreferences.GetDefaultAsync(row.Project_Id, provider).ConfigureAwait(false)
+            ? await approvalPreferences.GetForTicketAsync(ticketId, row.Project_Id, provider).ConfigureAwait(false)
             : ApprovalMode.ReadOnly;
 
         var resume = await ResumableAsync(ticketId, ticket.IssueKey, row.Workspace_Path, step, revision, provider, profile, spec, sections, review, effort).ConfigureAwait(false);

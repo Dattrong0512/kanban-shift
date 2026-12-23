@@ -89,27 +89,27 @@ public sealed class Phase5SuiteTests
         using var repo = await GitTestRepo.CreateAsync();
         var git = Git();
         repo.Write("src/app.txt", "modified\n");
-        repo.Write("gstack/SKILL.md", "# Skill\n");
-        repo.Write("gstack/README.md", "# Readme\n");
-        repo.Write("gstack/nested/config.json", "{}\n");
+        repo.Write("extras/SKILL.md", "# Skill\n");
+        repo.Write("extras/README.md", "# Readme\n");
+        repo.Write("extras/nested/config.json", "{}\n");
 
         // Status lists every untracked file so the UI can build an expandable folder tree.
         var initial = await git.GetStatusAsync(repo.Path);
-        Assert.Contains(initial.Files, f => f.Path == "gstack/SKILL.md" && f.Kind == FileChangeKind.Untracked);
-        Assert.Contains(initial.Files, f => f.Path == "gstack/README.md" && f.Kind == FileChangeKind.Untracked);
-        Assert.Contains(initial.Files, f => f.Path == "gstack/nested/config.json" && f.Kind == FileChangeKind.Untracked);
+        Assert.Contains(initial.Files, f => f.Path == "extras/SKILL.md" && f.Kind == FileChangeKind.Untracked);
+        Assert.Contains(initial.Files, f => f.Path == "extras/README.md" && f.Kind == FileChangeKind.Untracked);
+        Assert.Contains(initial.Files, f => f.Path == "extras/nested/config.json" && f.Kind == FileChangeKind.Untracked);
 
         // Stage the entire untracked folder by directory path.
-        var afterFolderStage = await git.StageAsync(repo.Path, ["gstack"]);
-        Assert.Contains(afterFolderStage.Files, f => f.Path == "gstack/SKILL.md" && f.Kind == FileChangeKind.Staged);
-        Assert.Contains(afterFolderStage.Files, f => f.Path == "gstack/README.md" && f.Kind == FileChangeKind.Staged);
-        Assert.Contains(afterFolderStage.Files, f => f.Path == "gstack/nested/config.json" && f.Kind == FileChangeKind.Staged);
+        var afterFolderStage = await git.StageAsync(repo.Path, ["extras"]);
+        Assert.Contains(afterFolderStage.Files, f => f.Path == "extras/SKILL.md" && f.Kind == FileChangeKind.Staged);
+        Assert.Contains(afterFolderStage.Files, f => f.Path == "extras/README.md" && f.Kind == FileChangeKind.Staged);
+        Assert.Contains(afterFolderStage.Files, f => f.Path == "extras/nested/config.json" && f.Kind == FileChangeKind.Staged);
         Assert.DoesNotContain(afterFolderStage.Files, f => f.Kind == FileChangeKind.Untracked);
 
         // Unstage one file from the folder; it returns to Untracked while siblings stay Staged.
-        var afterSingleUnstage = await git.UnstageAsync(repo.Path, ["gstack/README.md"]);
-        Assert.Contains(afterSingleUnstage.Files, f => f.Path == "gstack/README.md" && f.Kind == FileChangeKind.Untracked);
-        Assert.Contains(afterSingleUnstage.Files, f => f.Path == "gstack/SKILL.md" && f.Kind == FileChangeKind.Staged);
+        var afterSingleUnstage = await git.UnstageAsync(repo.Path, ["extras/README.md"]);
+        Assert.Contains(afterSingleUnstage.Files, f => f.Path == "extras/README.md" && f.Kind == FileChangeKind.Untracked);
+        Assert.Contains(afterSingleUnstage.Files, f => f.Path == "extras/SKILL.md" && f.Kind == FileChangeKind.Staged);
 
         // Stage and unstage a tracked modification.
         var stagedTracked = await git.StageAsync(repo.Path, ["src/app.txt"]);
@@ -153,7 +153,7 @@ public sealed class Phase5SuiteTests
 
         var beforeCount = (await repo.GitAsync("rev-list", "--count", "HEAD")).Trim();
         repo.Write("src/app.txt", "changed line\n");
-        repo.Write("gstack/SKILL.md", "# Skill\n");
+        repo.Write("extras/SKILL.md", "# Skill\n");
 
         // Before staging anything, generator summarizes current working tree without committing.
         using var unstagedRes = await SendAsync(f, cookie, csrf, HttpMethod.Post, $"/api/projects/{id}/git/commit-message", new
@@ -170,7 +170,7 @@ public sealed class Phase5SuiteTests
         // Stage one file; generator now prefers staged files only and still never commits.
         using var stageRes = await SendAsync(f, cookie, csrf, HttpMethod.Post, $"/api/projects/{id}/git/stage", new
         {
-            paths = new[] { "gstack/SKILL.md" },
+            paths = new[] { "extras/SKILL.md" },
         });
         Assert.Equal(HttpStatusCode.OK, stageRes.StatusCode);
 

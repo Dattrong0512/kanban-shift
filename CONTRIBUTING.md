@@ -1,64 +1,45 @@
 # Contributing to KanbanShift
 
-Feature ideas, bug fixes, documentation improvements, and pull requests are welcome. Discuss larger architectural changes in an issue first. KanbanShift is Apache-2.0 licensed. AI coding agents should read [`AGENTS.md`](AGENTS.md).
+Bug reports, ideas, documentation and pull requests are welcome. Please open an issue before a large change. [`FEATURES.md`](FEATURES.md) ends with a short roadmap.
 
-## Before you start
+## Set up
 
-- Read [`docs/decisions.md`](docs/decisions.md) and, for UI work, [`docs/ui-guidelines.md`](docs/ui-guidelines.md).
-- **Clean-room rule:** never copy code, CSS, components, assets, prompt templates, or text from AGPL projects (especially `kdlbs/kandev`).
-
-## Setup (Windows x64)
-
-- .NET SDK 11.0.1xx (`global.json`), Node.js 22, and Git for Windows.
-- `pip install pre-commit; pre-commit install` to enable gitleaks secret scanning on commit.
-
-## Code style
-
-- **English only** for code, comments, UI text, errors, logs, tests, commits, and docs (Vietnamese fixtures live only in the diacritic-search allowlist).
-- **C#:** Allman braces, one statement per line, braces on every control block (see [`AGENTS.md`](AGENTS.md)). Run `dotnet format kanban-shift.slnx` before committing; CI treats style warnings as errors.
-- **TypeScript / React:** one statement per line, braces on every `if`, small typed components per [`docs/ui-guidelines.md`](docs/ui-guidelines.md).
-
-## Checks
+You need Windows x64, Git for Windows, the .NET SDK from [`global.json`](global.json) and Node.js 22.
 
 ```powershell
-dotnet format kanban-shift.slnx
-dotnet build kanban-shift.slnx
-dotnet test --solution kanban-shift.slnx
-cd frontend; npm ci; npx tsc --noEmit -p .; npm run lint; npm run test -- --run; npm run build
-```
-
-For UI changes, also run the browser workflow after building the web app:
-
-```powershell
-cd frontend
-npx playwright install --only-shell chromium
+git clone https://github.com/Dattrong0512/kanban-shift
+cd kanban-shift/frontend
+npm ci
+npx playwright install --only-shell chromium   # only for browser tests
 cd ..
-$env:KANBANSHIFT_E2E = '1'
-dotnet test --solution kanban-shift.slnx -c Release
+pip install pre-commit
+pre-commit install                             # secret scan before each commit
 ```
 
-Set `KANBANSHIFT_E2E_INSPECT_UNTIL` to a fresh absolute file path to keep visible Edge open on the sandbox Board after automated checks; create that file or close the browser to finish. Fixtures use a temporary repo, fake Jira, and fake agents.
+The tests use a temporary repository, a fake Jira and fake agents. You need no account and no subscription.
 
-## Build artifacts and cleanup
+## Before you write code
 
-Generated files live under git-ignored `.artifacts/` (`publish/`, `dist/`, `test-results/`, `perf.json`, `playwright/`).
+- Read the [decision index](docs/decisions.md), and the [UI guidelines](docs/ui-guidelines.md) for UI work. Coding agents read [`AGENTS.md`](AGENTS.md).
+- **Clean room:** never copy code, CSS, prompts, assets or text from AGPL projects ([D19](docs/decisions.md)).
+- **English only** in code, tests, UI and docs.
+- C# uses Allman braces, TypeScript one statement per line, and every `if` has braces. The build and ESLint check this.
+
+## Check your change
 
 ```powershell
-.\tools\clean.ps1                 # clean build, test, and release artifacts
-.\tools\clean.ps1 -NodeModules    # also remove node_modules directories
-.\tools\clean.ps1 -WhatIf         # preview deletions
+.\tools\verify.ps1         # format, lint, types, unit tests, builds, .NET tests
+.\tools\verify.ps1 -E2E    # also the browser tests, for UI and workflow changes
 ```
 
-`tools/clean.ps1` verifies targets with `git ls-files` and never deletes tracked files.
+`-Scope web` or `-Scope dotnet` runs one half. `.\tools\clean.ps1` removes build output and never touches tracked files.
 
-## Pull requests and `FEATURES.md`
+## Open a pull request
 
-- Include relevant tests with behavior changes.
-- Add user-visible changes under the current release or upcoming section in [`FEATURES.md`](FEATURES.md).
-- Pin exact dependency versions (`Directory.Packages.props`, `frontend/package-lock.json`), use Apache-2.0-compatible licenses, and update [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
-- Never commit credentials, tokens, `.env` files, databases, logs, or generated binaries.
+1. Fork the repository and branch from `main`.
+2. Add a test for changed behavior. Never skip a test or raise a timeout to make it pass.
+3. Add one line to [`CHANGELOG.md`](CHANGELOG.md) when users can see the change.
+4. A new dependency needs an Apache-2.0-compatible license, an exact version and an entry in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+5. Never commit credentials, `.env` files, databases, logs or binaries.
 
-## Release process
-
-1. Add or finalize the `## vX.Y.Z (YYYY-MM-DD)` section at the top of [`FEATURES.md`](FEATURES.md) and update [`CHANGELOG.md`](CHANGELOG.md).
-2. Follow [`docs/release/checklist.md`](docs/release/checklist.md) to verify and tag the release.
+A maintainer reviews every pull request ([`CODEOWNERS`](.github/CODEOWNERS)) and publishes releases with the [checklist](docs/release/checklist.md). Contributions are licensed under [Apache-2.0](LICENSE).

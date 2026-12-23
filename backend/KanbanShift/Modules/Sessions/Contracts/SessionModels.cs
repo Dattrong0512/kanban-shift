@@ -29,7 +29,13 @@ public enum MessageDelivery
 
     /// <summary>Interrupt the running turn, then send.</summary>
     Interrupt,
+
+    /// <summary>Reach the agent as soon as possible: Steer when the CLI can inject, otherwise Interrupt.</summary>
+    Now,
 }
+
+/// <summary>A message the user sent into a workflow step while its agent was working.</summary>
+public sealed record StepMessageDto(string Id, string SessionId, string Step, string Text, long At);
 
 /// <summary>Pending host approval prompt for an Ask-mode tool call awaiting user decision (D15).</summary>
 public sealed record PendingApprovalDto(

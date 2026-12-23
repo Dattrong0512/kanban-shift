@@ -1,6 +1,7 @@
 import type { AgentMode, Session, SessionEvent, SessionMessage } from '../agents/sessionApi'
 import { terminalProviderLabel } from '../agents/terminalApi'
-import { columnLabel, type UserRequest, type Workflow } from '../workflow/workflowApi'
+import { columnLabel, type Column, type UserRequest, type Workflow } from '../workflow/workflowApi'
+import type { StepMessage } from './chatApi'
 
 export type ToolRowStatus = 'running' | 'completed' | 'error'
 
@@ -1244,12 +1245,27 @@ function workflowMilestones(workflow: Workflow): ChatTimelineEntry[] {
     }
   }
 
-  return entries.sort((a, b) => a.at - b.at)
+  return entries
 }
 
-/** Places finished steps and the user's requests to the workflow between the chat messages, by time. */
-export function withWorkflowMilestones(timeline: readonly ChatTimelineEntry[], workflow: Workflow | null): ChatTimelineEntry[] {
-  const milestones = workflow ? workflowMilestones(workflow) : []
+/** Places finished steps and what the user told the workflow between the chat messages, by time. */
+export function withWorkflowMilestones(
+  timeline: readonly ChatTimelineEntry[],
+  workflow: Workflow | null,
+  stepMessages: readonly StepMessage[] = [],
+): ChatTimelineEntry[] {
+  const milestones = [
+    ...stepMessages.map<ChatTimelineEntry>((message) => ({
+      kind: 'user',
+      id: `step-message-${message.id}`,
+      seq: 0,
+      text: message.text,
+      status: 'complete',
+      caption: `To ${columnLabel(message.step as Column)}`,
+      at: message.at,
+    })),
+    ...(workflow ? workflowMilestones(workflow) : []),
+  ].sort((a, b) => a.at - b.at)
 
   if (milestones.length === 0) {
     return [...timeline]

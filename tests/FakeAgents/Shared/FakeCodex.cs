@@ -226,6 +226,27 @@ internal static class FakeCodex
                 return;
             }
 
+            // Scenario "delayMs": think for a while before answering, to observe running steps; steering ends the wait.
+            if (scenario?["delayMs"] is JsonValue delay && delay.TryGetValue<int>(out var ms))
+            {
+                for (var waited = 0; waited < ms; waited += 100)
+                {
+                    await Task.Delay(100).ConfigureAwait(false);
+                    var control = Control(turnId);
+                    if (control == "interrupt")
+                    {
+                        Completed(turnId, "interrupted", "");
+                        return;
+                    }
+
+                    if (control is not null)
+                    {
+                        FakeIo.LogEvent("codex-turn/steer", new JsonObject { ["text"] = control["steer:".Length..] });
+                        break;
+                    }
+                }
+            }
+
             var reply = scenario?["text"]?.GetValue<string>() ?? "Echo: " + (prompt.Length > 200 ? prompt[..200] : prompt);
             if (prompt.Contains("[mode-check]", StringComparison.Ordinal))
             {
@@ -234,7 +255,7 @@ internal static class FakeCodex
 
             if (FakeIo.Directive(prompt, "file-approval") is { } filePath)
             {
-                if (_approvalPolicy == "never" && _sandbox == "workspace-write")
+                if (_approvalPolicy is "never" or "on-request" && _sandbox == "workspace-write")
                 {
                     WriteInsideWorkspace(filePath);
                     reply = "wrote " + filePath;
@@ -260,7 +281,7 @@ internal static class FakeCodex
 
             if (FakeIo.Directive(prompt, "approval") is { } command)
             {
-                if (_approvalPolicy == "never" && _sandbox == "workspace-write")
+                if (_approvalPolicy is "never" or "on-request" && _sandbox == "workspace-write")
                 {
                     if (IsForbiddenByCodexRules(command))
                     {
@@ -350,6 +371,19 @@ internal static class FakeCodex
 
                     reply = accepted ? "ran " + command : "denied " + command;
                 }
+            }
+
+            // A command the sandbox could not run: Codex asks to run it outside, unless its policy is "never".
+            if (FakeIo.Directive(prompt, "escalate") is { } outside)
+            {
+                var decision = _approvalPolicy == "never" ? "decline" : await AskApprovalAsync(turnId, outside).ConfigureAwait(false);
+                if (decision is null)
+                {
+                    Completed(turnId, "interrupted", "");
+                    return;
+                }
+
+                reply = decision is "accept" or "acceptForSession" ? "ran outside " + outside : "denied " + outside;
             }
 
             FakeIo.WriteFiles(scenario);

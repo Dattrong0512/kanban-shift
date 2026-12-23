@@ -3,7 +3,7 @@ import { ApiError, apiErrorMessage } from '../../lib/api'
 import { useRealtimeEvents, type EventEnvelope, type Realtime } from '../../lib/realtime'
 import { createStore, preserveArrayItems, preserveItem, useStore, type Store } from '../../lib/store'
 import { useTabReturnRefresh } from '../../lib/useTabReturnRefresh'
-import { getCheckout, listCheckouts, stagePaths, unstagePaths, type CheckoutState, type GitCheckout } from './checkoutApi'
+import { discardPaths, getCheckout, listCheckouts, stagePaths, unstagePaths, type CheckoutState, type GitCheckout } from './checkoutApi'
 import { diffViewKey, hasActiveTicketDiffStore, refreshTicketChangesForPaths } from './diffStore'
 import type { DiffMode } from './gitApi'
 import { setGitStatusValue } from './useGitStatus'
@@ -171,6 +171,35 @@ export function refreshCheckoutDiffs(projectId: string, checkout: GitCheckout, p
 export async function changeStage(projectId: string, checkout: GitCheckout, paths: string[], stage: boolean): Promise<void> {
   applyCheckoutState(projectId, await (stage ? stagePaths : unstagePaths)(projectId, checkout.id, paths))
   refreshCheckoutDiffs(projectId, checkout, paths)
+}
+
+/** Files the user wants to undo, after a confirmation. */
+export interface UndoRequest {
+  tracked: string[]
+  /** New files. They go to the Recycle Bin. */
+  created: string[]
+  /** Back to the last commit. Otherwise staged changes stay. */
+  includeStaged: boolean
+}
+
+/** Undoes edits and updates the lists and the open diff. Returns false when it failed; the checkout then holds the reason. */
+export async function undoChanges(projectId: string, checkout: GitCheckout, request: UndoRequest): Promise<boolean> {
+  const paths = [...request.tracked, ...request.created]
+  const state = await runInCheckout(projectId, checkout.id, 'discard', 'Could not undo the changes.', () =>
+    discardPaths(projectId, checkout.id, paths, request.includeStaged),
+  )
+
+  if (!state) {
+    return false
+  }
+
+  applyCheckoutState(projectId, state)
+  refreshCheckoutDiffs(projectId, state.checkout)
+  void refreshCheckoutList(projectId)
+  reportInCheckout(projectId, checkout.id, {
+    notice: paths.length === 1 ? `Undid the changes in ${paths[0]}.` : `Undid the changes in ${paths.length} files.`,
+  })
+  return true
 }
 
 /** Reads the file list again and says why a file from it has no diff to show. */

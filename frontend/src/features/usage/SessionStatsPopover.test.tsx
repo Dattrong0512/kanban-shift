@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionStatsTrigger } from './SessionStatsPopover'
 import { autoCompactOptions, contextLimit, formatContextTokens, loadAutoCompact } from './autoCompactApi'
@@ -259,14 +259,66 @@ describe('SessionStatsTrigger and SessionStatsPopover', () => {
       'Free space346.8K69.4%',
     ])
 
-    const select = within(dialog).getByRole('combobox', { name: 'Auto-compact at' })
-    expect(select).toHaveValue('500000')
-    expect(select).toHaveAccessibleDescription('A lower value uses less of your limits. Older messages are summarized sooner.')
-    fireEvent.change(select, { target: { value: '200000' } })
+    const picker = within(dialog).getByRole('button', { name: 'Auto-compact at: 500K' })
+    expect(picker).toHaveAccessibleDescription('A lower value uses less of your limits. Older messages are summarized sooner.')
+    fireEvent.click(picker)
+    expect(within(dialog).getByRole('option', { name: '500K' })).toHaveAttribute('aria-selected', 'true')
+    fireEvent.click(within(dialog).getByRole('option', { name: '200K' }))
     expect(await within(dialog).findByText('153.2K / 200K')).toBeInTheDocument()
-    fireEvent.change(select, { target: { value: '' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Auto-compact at: 200K' }))
+    fireEvent.click(within(dialog).getByRole('option', { name: /^Default/ }))
     expect(await within(dialog).findByText('153.2K / 1M')).toBeInTheDocument()
     expect(puts).toEqual([{ thresholdTokens: 200_000 }, { thresholdTokens: null }])
+  })
+
+  it('marks the sizes that are already reached, and closes only the list on Escape', async () => {
+    stubSetting(sampleSessionStats({ contextUsedTokens: 153_200, contextWindow: 200_000 }), null)
+    render(<SessionStatsTrigger sessionId="sess-1" />)
+    fireEvent.click(screen.getByTestId('session-stats-trigger'))
+    await screen.findByText('153.2K / 200K')
+    fireEvent.click(screen.getByRole('button', { name: 'Auto-compact at: Default' }))
+
+    const list = screen.getByRole('listbox', { name: 'Auto-compact at' })
+    expect(within(list).getAllByRole('option').map((option) => option.textContent)).toEqual([
+      'Defaultthe CLI decides',
+      '100Kcompacts on the next message',
+      '125Kcompacts on the next message',
+      '150Kcompacts on the next message',
+      '175K',
+      '200K',
+    ])
+
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Session statistics' })).toBeInTheDocument()
+  })
+
+  it('shows the numbers of the part under the pointer and marks its row', async () => {
+    stubSetting(
+      sampleSessionStats({
+        contextUsedTokens: 100_000,
+        contextWindow: 200_000,
+        contextBreakdown: { input: 20_000, cached: 80_000, output: 0 },
+      }),
+      null,
+    )
+    render(<SessionStatsTrigger sessionId="sess-1" />)
+    fireEvent.click(screen.getByTestId('session-stats-trigger'))
+    await screen.findByText('100K / 200K')
+    const bar = screen.getByTestId('context-bar')
+    vi.spyOn(bar, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 200, 20))
+
+    for (const [x, text] of [[10, 'Cached input80K40.0%'], [90, 'New input20K10.0%'], [150, 'Free space100K50.0%']] as const) {
+      fireEvent.pointerMove(bar, { clientX: x })
+      expect(within(bar).getByTestId('chart-tip')).toHaveTextContent(text)
+    }
+
+    fireEvent.pointerLeave(bar)
+    expect(screen.queryByTestId('chart-tip')).not.toBeInTheDocument()
+
+    const [cachedRow] = screen.getAllByRole('listitem')
+    fireEvent.pointerEnter(cachedRow!)
+    expect(within(bar).getByTestId('chart-tip')).toHaveTextContent('Cached input80K40.0%')
   })
 
   it('says that the size is unknown and still lets the user choose', async () => {
@@ -275,12 +327,12 @@ describe('SessionStatsTrigger and SessionStatsPopover', () => {
     fireEvent.click(screen.getByTestId('session-stats-trigger'))
     expect(screen.getByText('The agent has not reported its context size yet.')).toBeInTheDocument()
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
-    const select = screen.getByRole('combobox', { name: 'Auto-compact at' })
-    expect(within(select).getAllByRole('option').map((option) => option.textContent)).toEqual([
-      'Default', '100K', '200K', '300K', '400K', '500K', '750K', '1M',
+    fireEvent.click(screen.getByRole('button', { name: 'Auto-compact at: Default' }))
+    expect(screen.getAllByRole('option').slice(1).map((option) => option.textContent)).toEqual([
+      '100K', '125K', '150K', '175K', '200K', '225K', '250K', '300K', '400K', '500K', '750K', '1M',
     ])
-    fireEvent.change(select, { target: { value: '750000' } })
-    await waitFor(() => expect(select).toHaveValue('750000'))
+    fireEvent.click(screen.getByRole('option', { name: '750K' }))
+    expect(await screen.findByRole('button', { name: 'Auto-compact at: 750K' })).toBeInTheDocument()
     expect(puts).toEqual([{ thresholdTokens: 750_000 }])
   })
 
@@ -289,15 +341,15 @@ describe('SessionStatsTrigger and SessionStatsPopover', () => {
     render(<SessionStatsTrigger sessionId="sess-1" />)
     fireEvent.click(screen.getByTestId('session-stats-trigger'))
     expect(await screen.findByText('120K / 100K')).toBeInTheDocument()
-    const select = screen.getByRole('combobox', { name: 'Auto-compact at' })
-    fireEvent.change(select, { target: { value: '200000' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Auto-compact at: 100K' }))
+    fireEvent.click(screen.getByRole('option', { name: '200K' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('The database is busy.')
-    expect(select).toHaveValue('100000')
+    expect(screen.getByRole('button', { name: 'Auto-compact at: 100K' })).toBeInTheDocument()
   })
 
   it('offers sizes up to the window plus the saved one, and never measures beyond the window', () => {
-    expect(autoCompactOptions(200_000, null)).toEqual([100_000, 200_000])
-    expect(autoCompactOptions(200_000, 500_000)).toEqual([100_000, 200_000, 500_000])
+    expect(autoCompactOptions(200_000, null)).toEqual([100_000, 125_000, 150_000, 175_000, 200_000])
+    expect(autoCompactOptions(125_000, 500_000)).toEqual([100_000, 125_000, 500_000])
     expect(contextLimit(200_000, 500_000)).toBe(200_000)
     expect(contextLimit(null, null)).toBeNull()
     expect([999, 1_000, 153_249, 999_999, 1_000_000].map(formatContextTokens)).toEqual(['999', '1K', '153.2K', '1M', '1M'])

@@ -27,6 +27,7 @@ import { isProviderReady, listProviders, type ProviderKind, type ProviderStatus 
 import { loadAutoCompact } from '../usage/autoCompactApi'
 import { getSessionStats } from '../usage/usageApi'
 import {
+  columnLabel,
   getWorkflow,
   updateTicketModels,
   workflowAction,
@@ -37,17 +38,20 @@ import {
   cancelQueuedMessage,
   getSession,
   getSessionEvents,
+  getTicketApprovalMode,
   interruptSession,
   listSessionQueue,
+  listStepMessages,
   listTicketSessions,
   resolveApproval,
+  saveTicketApprovalMode,
   sendChatMessage,
   startChatSession,
   stopSession,
-  updateSessionApprovalMode,
   updateSessionSettings,
   type ChatIntent,
   type QueuedFollowUpMessage,
+  type StepMessage,
 } from './chatApi'
 import type { PendingAgentSwitch } from './SwitchAgentDialog'
 import {
@@ -163,6 +167,11 @@ function pickChatSession(sessions: readonly Session[]): Session | null {
 
   const sorted = [...chatOnly].sort((a, b) => (b.createdAt - a.createdAt) || b.id.localeCompare(a.id))
   return sorted.find((s) => isActive(s.status)) ?? sorted[0] ?? null
+}
+
+/** The agent of the workflow step that works now. An idle one has finished and is closing. */
+function pickRunningStep(sessions: readonly Session[]): Session | null {
+  return sessions.find((s) => s.workflowStep && s.status !== 'idle' && isActive(s.status)) ?? null
 }
 
 function mergeEventsBySeq(
@@ -444,6 +453,10 @@ export interface UseTicketChatResult {
   approvalDefaults: ProjectApprovalModes | null
   session: Session | null
   timeline: ChatTimelineEntry[]
+  /** Messages the user sent into workflow steps while they ran. */
+  stepMessages: StepMessage[]
+  /** The running step that receives the next message, or null when the message goes to the chat. */
+  messageStep: string | null
   queuedMessages: QueuedFollowUpMessage[]
   pendingApprovals: Array<{ sessionId: string; approval: PendingApproval }>
   provider: ProviderKind
@@ -504,12 +517,15 @@ export function useTicketChat(
   const [session, setSession] = useState<Session | null>(null)
   const [priorSessions, setPriorSessions] = useState<ChatHistorySession[]>([])
   const [activeStream, setActiveStream] = useState<ActiveStreamState>(EMPTY_ACTIVE_STREAM)
+  const [runningStep, setRunningStep] = useState<Session | null>(null)
+  const [stepMessages, setStepMessages] = useState<StepMessage[]>([])
   const [queuedMessages, setQueuedMessages] = useState<QueuedFollowUpMessage[]>([])
   const [pendingApprovals, setPendingApprovals] = useState<Array<{ sessionId: string; approval: PendingApproval }>>([])
 
   const [selectedProvider, setSelectedProvider] = useState<ProviderKind | null>(null)
   const [selectedModel, setSelectedModel] = useState<string | null>(null)
   const [selectedEffort, setSelectedEffort] = useState<string | null>(null)
+  /** The level of the whole ticket: the saved one, or what the user just picked. */
   const [selectedApprovalMode, setSelectedApprovalMode] = useState<ApprovalMode | null>(null)
   const [selectedIntent, setIntent] = useState<ChatIntent>('changeCode')
 
@@ -624,6 +640,32 @@ export function useTicketChat(
       })
       .catch(() => undefined)
   }, [projectId])
+
+  const loadStepMessages = useCallback(
+    () =>
+      listStepMessages(ticketId)
+        .then((messages) => {
+          if (ticketIdRef.current === ticketId) {
+            setStepMessages(messages)
+          }
+        })
+        // The chat still works without them.
+        .catch(() => undefined),
+    [ticketId],
+  )
+
+  const loadTicketApprovalMode = useCallback(
+    () =>
+      getTicketApprovalMode(ticketId)
+        .then((saved) => {
+          if (ticketIdRef.current === ticketId) {
+            setSelectedApprovalMode((picked) => picked ?? saved)
+          }
+        })
+        // The project's default is shown instead.
+        .catch(() => undefined),
+    [ticketId],
+  )
 
   const loadSessionQueue = useCallback(async (sessionId: string) => {
     const requestId = ++queueRequestIdRef.current
@@ -755,6 +797,7 @@ export function useTicketChat(
           return
         }
 
+        setRunningStep(pickRunningStep(list))
         const chatOnly = list
           .filter((s) => !s.workflowStep)
           .sort((a, b) => (a.createdAt - b.createdAt) || a.id.localeCompare(b.id))
@@ -883,6 +926,8 @@ export function useTicketChat(
     setSession(null)
     setPriorSessions([])
     setActiveStream(EMPTY_ACTIVE_STREAM)
+    setRunningStep(null)
+    setStepMessages([])
     setQueuedMessages([])
     setPendingApprovals([])
     setApprovalError(null)
@@ -913,8 +958,19 @@ export function useTicketChat(
     loadProviders()
     loadApprovalDefaults()
     loadSessionsAndApprovals()
+    void loadStepMessages()
+    void loadTicketApprovalMode()
     loadAutoCompact().catch(() => undefined)
-  }, [ticketId, loadTicket, loadWorkflow, loadProviders, loadApprovalDefaults, loadSessionsAndApprovals])
+  }, [
+    ticketId,
+    loadTicket,
+    loadWorkflow,
+    loadProviders,
+    loadApprovalDefaults,
+    loadSessionsAndApprovals,
+    loadStepMessages,
+    loadTicketApprovalMode,
+  ])
 
   // Immediately refresh chat workflow/sessions when the board workflow store updates (e.g. starting a Backlog ticket in-place).
   const prevWorkflowCardKeyRef = useRef<string | null>(null)
@@ -1166,6 +1222,8 @@ export function useTicketChat(
 
   const planning = [workflow?.column, workflowCard?.column].some((column) => column === 'plan' || column === 'planReview')
   const intent = planning && selectedIntent === 'changeCode' ? 'ask' : selectedIntent
+  // Every step takes messages. Outside planning, Ask stays a read-only side question that leaves the step alone.
+  const messageStep = runningStep && intent === (planning ? 'ask' : 'changeCode') ? runningStep : null
   const hasStartedBranch = Boolean(workflow?.branch || workflowCard?.branch)
   const effectiveWorkflowColumn = workflowCard?.branch
     ? workflowCard.column
@@ -1368,6 +1426,19 @@ export function useTicketChat(
           return true
         }
 
+        if (messageStep && !target) {
+          try {
+            await sendChatMessage(messageStep.id, { text: trimmed, delivery: 'now' })
+          } catch (error: unknown) {
+            setStreamError(apiErrorMessage(error, 'Could not send the message to the running step.'))
+            loadSessionsAndApprovals()
+            return false
+          }
+
+          await loadStepMessages()
+          return true
+        }
+
         const targetMode: 'ask' | 'write' = intent === 'ask' ? 'ask' : 'write'
         const isFullAccessConfirmed = confirmedFullAccessOverride ?? fullAccessConfirmed
         const firstTarget: AgentTarget = target ?? {
@@ -1449,7 +1520,7 @@ export function useTicketChat(
             if (canReuseSession && session) {
               updated = await sendChatMessage(session.id, {
                 text: trimmed,
-                delivery: 'queue',
+                delivery: 'now',
                 approvalMode: attemptApproval,
                 confirmFullAccess: attemptApproval === 'fullAccess' && isFullAccessConfirmed,
               })
@@ -1549,6 +1620,9 @@ export function useTicketChat(
     },
     [
       intent,
+      messageStep,
+      loadStepMessages,
+      loadSessionsAndApprovals,
       compactSession,
       ticketId,
       onStepStarted,
@@ -1805,22 +1879,26 @@ export function useTicketChat(
       setSelectedApprovalMode(nextMode)
       setStreamError(null)
 
-      if (session && isActive(session.status) && session.mode !== 'ask') {
-        try {
-          const updated = await updateSessionApprovalMode(session.id, nextMode, confirmed)
-          setSession(updated)
-          sessionRef.current = updated
-        } catch (error: unknown) {
-          if (error instanceof ApiError && error.code === 'full_access_confirmation_required') {
-            setFullAccessDialogOpen(true)
-            return
-          }
-
-          setStreamError(apiErrorMessage(error, 'Could not update permission mode.'))
+      try {
+        await saveTicketApprovalMode(ticketId, effectiveProvider, nextMode, confirmed)
+        // Open questions that the new level answers are gone now.
+        loadSessionsAndApprovals()
+      } catch (error: unknown) {
+        if (ticketIdRef.current !== ticketId) {
+          return
         }
+
+        setSelectedApprovalMode(selectedApprovalMode)
+
+        if (error instanceof ApiError && error.code === 'full_access_confirmation_required') {
+          setFullAccessDialogOpen(true)
+          return
+        }
+
+        setStreamError(apiErrorMessage(error, 'Could not update permission mode.'))
       }
     },
-    [session],
+    [ticketId, effectiveProvider, selectedApprovalMode, loadSessionsAndApprovals],
   )
 
   const requestApprovalMode = useCallback(
@@ -1976,6 +2054,8 @@ export function useTicketChat(
     approvalDefaults,
     session,
     timeline,
+    stepMessages,
+    messageStep: messageStep?.workflowStep ? columnLabel(messageStep.workflowStep as Column) : null,
     queuedMessages,
     pendingApprovals,
     provider: effectiveProvider,

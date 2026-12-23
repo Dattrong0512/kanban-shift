@@ -7,7 +7,7 @@ namespace KanbanShift.Modules.Git;
 
 internal sealed record CheckoutRequest(string? Message, string? Scope, bool Push, string? PreviewToken, bool AcknowledgeSecrets,
     string? RemoteBranch, string? Token, bool AllowMergeCommit, bool DeleteMergedBranch, string[]? Paths,
-    string? Branch = null, string? AmendHead = null, string? StashSha = null);
+    string? Branch = null, string? AmendHead = null, string? StashSha = null, bool IncludeStaged = false);
 
 internal sealed class CheckoutService(GitService git, WorktreeService worktrees, GitDiffService diff, ICheckoutTickets tickets)
 {
@@ -149,7 +149,8 @@ internal sealed class CheckoutService(GitService git, WorktreeService worktrees,
         var folders = new List<CheckoutHold> { new(t.Path, key switch
         {
             "removeWorktree" => CheckoutWork.Remove,
-            "merge" or "pull" or "sync" or "updateFromBase" or "switch" or "create" or "stash" or "apply-stash" or "discard" => CheckoutWork.ChangeFiles,
+            "merge" or "pull" or "sync" or "updateFromBase" or "switch" or "create" or "stash" or "apply-stash" => CheckoutWork.ChangeFiles,
+            "discard" => CheckoutWork.UndoEdits,
             _ => CheckoutWork.Commit,
         }) };
         if (key == "merge")
@@ -216,7 +217,7 @@ internal sealed class CheckoutService(GitService git, WorktreeService worktrees,
                         throw new GitOperationException("locked", t.Locked);
                     }
 
-                    await git.DiscardAsync(path, body.Paths ?? [], ct).ConfigureAwait(false);
+                    await git.DiscardAsync(path, body.Paths ?? [], body.IncludeStaged, ct).ConfigureAwait(false);
                     break;
                 case "remove-lock":
                     IndexLock.Remove(path, DateTime.UtcNow);

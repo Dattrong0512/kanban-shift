@@ -848,6 +848,46 @@ function plainLines(lines: readonly string[]): HighlightedLine[] {
   return lines.map((text) => (text.length > 0 ? [{ text, className: null }] : []))
 }
 
+const NAMED_LANGUAGES = new Set(['csharp', 'java', 'typescript', 'javascript', 'go', 'rust', 'python'])
+const UNNAMED_CLASSES = new Set([null, 'hljs-params', 'hljs-function', 'hljs-subst'])
+const IDENTIFIER = /[A-Za-z_$][\w$]*/g
+
+/** highlight.js marks a type or a method only where it is declared. An IDE colors every use, so the uses are found by their shape. */
+function colorNames(line: HighlightedLine): HighlightedLine {
+  if (/^\s*(?:using|namespace|package)$/.test(line.slice(0, line[0]?.text.trim() ? 1 : 2).map((token) => token.text).join(''))) {
+    return line
+  }
+
+  const out: HighlightToken[] = []
+  let afterNew = false
+
+  for (const token of line) {
+    if (!UNNAMED_CLASSES.has(token.className)) {
+      pushToken(out, token.text, token.className)
+      afterNew = token.text === 'new'
+      continue
+    }
+
+    let end = 0
+
+    for (const match of token.text.matchAll(IDENTIFIER)) {
+      const [name] = match
+      const before = token.text[match.index - 1]
+      const called = /^\s*\(/.test(token.text.slice(match.index + name.length))
+      const isType = /^(?:[A-Z][\w$]*[a-z]|[A-Z]$)/.test(name) && before !== '.'
+      const className = called && !afterNew ? 'hljs-title function_' : isType ? 'hljs-type' : token.className
+      pushToken(out, token.text.slice(end, match.index), token.className)
+      pushToken(out, name, className)
+      end = match.index + name.length
+      afterNew = false
+    }
+
+    pushToken(out, token.text.slice(end), token.className)
+  }
+
+  return out
+}
+
 /**
  * Highlights an array of file lines into CSP-safe `.hljs-*` token spans, backed by a 200-file LRU cache.
  */
@@ -881,7 +921,7 @@ export function highlightCodeLines(filePath: string, lines: readonly string[]): 
         const parsed = parseHljsHtmlToLines(custom)
 
         if (parsed.length === lines.length) {
-          result = parsed
+          result = activeHighlighter === highlightWithHljs && NAMED_LANGUAGES.has(language) ? parsed.map(colorNames) : parsed
         }
       } else if (Array.isArray(custom) && custom.length === lines.length) {
         result = custom

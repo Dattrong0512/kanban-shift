@@ -88,7 +88,7 @@ it('loads status, stages files, switches diff modes, and commits staged ticket f
   )
 
   render(<TicketChanges projectId="p1" ticketId="t1" branch="PROJ-1" running={false} />)
-  fireEvent.click(await screen.findByRole('button', { name: /ticket\.txt/ }))
+  fireEvent.click(await screen.findByRole('button', { name: /^ticket\.txt/ }))
   await waitFor(() => expect(calls).toContain(root + '/diff?mode=current&path=ticket.txt'))
 
   // Stage ticket.txt before committing.

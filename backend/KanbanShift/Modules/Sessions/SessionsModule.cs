@@ -98,6 +98,16 @@ public sealed class SessionsModule : IAppModule
                 }, ct);
             }));
 
+        ticket.MapGet("/step-messages", async (string ticketId, SessionManager sessions, CancellationToken ct) =>
+            Results.Ok(await sessions.ListStepMessagesAsync(ticketId, ct).ConfigureAwait(false)));
+
+        // D15: one level for the whole ticket, effective at once.
+        var ticketApproval = api.MapGroup("/tickets/{ticketId}/approval-mode");
+        ticketApproval.MapGet("", async (string ticketId, ApprovalPreferences store, CancellationToken ct) =>
+            Results.Ok(new TicketApprovalModeDto(await store.FindForTicketAsync(ticketId, ct).ConfigureAwait(false))));
+        ticketApproval.MapPut("", (string ticketId, UpdateTicketApprovalModeRequest body, SessionManager sessions, CancellationToken ct) =>
+            Run(() => sessions.SetTicketApprovalModeAsync(ticketId, body.Provider, body.ApprovalMode, body.ConfirmFullAccess, ct)));
+
         var session = api.MapGroup("/sessions/{sessionId}");
         session.MapGet("", async (string sessionId, SessionManager sessions, CancellationToken ct) =>
             await sessions.GetDetailAsync(sessionId, ct).ConfigureAwait(false) is { } detail ? Results.Ok(detail) : NotFound());
@@ -301,7 +311,7 @@ public sealed class SessionsModule : IAppModule
         var status = ex.Code switch
         {
             "not_found" or "unknown_rule" => StatusCodes.Status404NotFound,
-            "ticket_busy" or "busy" or "not_running" or "unknown_approval" or "not_queued" or "already_dispatched"
+            "ticket_busy" or "busy" or "not_running" or "step_finished" or "unknown_approval" or "not_queued" or "already_dispatched"
                 or "not_cancellable" or "full_access_confirmation_required" or "confirmation_required" => StatusCodes.Status409Conflict,
             _ => StatusCodes.Status400BadRequest,
         };

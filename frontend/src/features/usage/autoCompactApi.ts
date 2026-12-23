@@ -1,8 +1,10 @@
 import { useSyncExternalStore } from 'react'
 import { api } from '../../lib/api'
 
-/** Sizes offered for "Auto-compact at". No size means the CLI decides. */
-export const AUTO_COMPACT_CHOICES = [100_000, 200_000, 300_000, 400_000, 500_000, 750_000, 1_000_000] as const
+/** Sizes offered for "Auto-compact at"; the server accepts the same ones. No size means the CLI decides. */
+export const AUTO_COMPACT_CHOICES = [
+  100_000, 125_000, 150_000, 175_000, 200_000, 225_000, 250_000, 300_000, 400_000, 500_000, 750_000, 1_000_000,
+] as const
 
 interface AutoCompactDto {
   thresholdTokens: number | null

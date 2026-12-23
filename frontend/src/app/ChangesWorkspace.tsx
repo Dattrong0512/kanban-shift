@@ -27,5 +27,5 @@ export const ChangesWorkspace = memo(function ChangesWorkspace({ currentProject,
     )
   }
 
-  return <ChangesPanel key={currentProject.id} projectId={currentProject.id} git={git} />
+  return <ChangesPanel key={currentProject.id} projectId={currentProject.id} rootPath={currentProject.repoPath} git={git} />
 })

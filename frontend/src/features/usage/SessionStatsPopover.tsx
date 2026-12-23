@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import {
   Activity,
   Bot,
@@ -10,6 +10,7 @@ import {
   Terminal,
 } from 'lucide-react'
 import { apiErrorMessage } from '../../lib/api'
+import { OptionPicker, PICKER_BUTTON_CLASS } from '../../shared/ui/OptionPicker'
 import type { AgentTokenUsage } from '../agents/agentApi'
 import type { ProviderKind } from '../providers/providerApi'
 import { autoCompactOptions, contextLimit, formatContextTokens, loadAutoCompact, saveAutoCompact, useAutoCompact } from './autoCompactApi'
@@ -26,7 +27,7 @@ import {
   type StreamMode,
 } from './usageApi'
 import { deriveFallbackSessionStats } from './usageDerive'
-import { ContextRingIcon, ThroughputCacheSparkline } from './UsageCharts'
+import { ChartTip, ContextRingIcon, ThroughputCacheSparkline } from './UsageCharts'
 
 export interface SessionStatsTriggerProps {
   ticketId?: string | null
@@ -301,40 +302,93 @@ function MoreStatistics({ stats }: { stats: SessionStatsDto }) {
 
 interface ContextPart {
   label: string
-  tokens: number
+  /** Not known when the CLI reports only a percentage. */
+  tokens: number | null
+  /** Share of the limit, 0-100. */
+  share: number | null
   className: string
 }
 
-/** Thin bar in the colors of the rows below it. Widths are set from script because the CSP forbids style attributes (D12). */
-function ContextBar({ percent, parts }: { percent: number; parts: ContextPart[] }) {
-  const used = parts.reduce((sum, part) => sum + part.tokens, 0)
+const FREE_SPACE = 'Free space'
+
+/** Width and right edge of every part, in percent. Free space takes the rest. */
+function layOutContext(parts: readonly ContextPart[], percent: number) {
+  const segments: Array<{ part: ContextPart; width: number; end: number }> = []
+  const filled = parts.filter((part) => part.label !== FREE_SPACE)
+  const used = filled.reduce((sum, part) => sum + (part.tokens ?? 1), 0)
+  let end = 0
+
+  for (const part of parts) {
+    const width = part.label === FREE_SPACE ? 100 - end : ((part.tokens ?? 1) / used) * Math.min(100, percent)
+    end += width
+    segments.push({ part, width, end })
+  }
+
+  return segments
+}
+
+/**
+ * Bar in the colors of the rows below it. Pointing at a part shows its numbers and marks its row, and the other way round.
+ * Widths are set from script because the CSP forbids style attributes (D12).
+ */
+function ContextBar({ percent, parts, active, onActive }: {
+  percent: number
+  parts: readonly ContextPart[]
+  active: string | null
+  onActive: (label: string | null) => void
+}) {
+  const segments = layOutContext(parts, percent)
+  const shown = segments.find((segment) => segment.part.label === active) ?? null
+  const onPointerMove = (event: PointerEvent<HTMLElement>) => {
+    const box = event.currentTarget.getBoundingClientRect()
+    const x = box.width > 0 ? ((event.clientX - box.left) / box.width) * 100 : 0
+    onActive(segments.find((segment) => x <= segment.end)?.part.label ?? null)
+  }
 
   return (
-    <div
-      role="progressbar"
-      aria-label="Context used"
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={Math.min(100, Math.round(percent))}
-      className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted"
-    >
-      {parts.map((part) => (
-        <span
-          key={part.label}
-          aria-hidden="true"
-          ref={(el) => {
-            if (el) {
-              el.style.width = `${((part.tokens / used) * Math.min(100, percent)).toFixed(2)}%`
-            }
-          }}
-          className={`block h-full ${part.className}`}
-        />
-      ))}
+    <div className="relative -my-1.5 py-1.5" data-testid="context-bar" onPointerMove={onPointerMove} onPointerLeave={() => onActive(null)}>
+      <div
+        role="progressbar"
+        aria-label="Context used"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.min(100, Math.round(percent))}
+        className="flex h-2 w-full overflow-hidden rounded-full bg-muted"
+      >
+        {segments.map(({ part, width }) => (
+          <span
+            key={part.label}
+            aria-hidden="true"
+            ref={(el) => {
+              if (el) {
+                el.style.width = `${width.toFixed(2)}%`
+              }
+            }}
+            className={`block h-full transition-opacity duration-150 ${part.label === FREE_SPACE ? 'bg-muted' : part.className} ${
+              shown && shown.part !== part ? 'opacity-40' : ''
+            }`}
+          />
+        ))}
+      </div>
+      {shown && (
+        <ChartTip xPercent={shown.end - shown.width / 2} topPx={4}>
+          <span className="flex items-center gap-1.5">
+            <span aria-hidden="true" className={`size-2 rounded-full ${shown.part.className}`} />
+            <span>{shown.part.label}</span>
+            <span className="font-mono text-code font-semibold tabular-nums text-foreground">
+              {shown.part.tokens === null ? formatPercent(percent) : formatContextTokens(shown.part.tokens)}
+            </span>
+            {shown.part.tokens !== null && shown.part.share !== null && (
+              <span className="font-mono text-code tabular-nums">{formatPercent(shown.part.share)}</span>
+            )}
+          </span>
+        </ChartTip>
+      )}
     </div>
   )
 }
 
-function AutoCompactSelect({ contextWindow }: { contextWindow: number | null }) {
+function AutoCompactSelect({ contextWindow, usedTokens }: { contextWindow: number | null; usedTokens: number | null }) {
   const saved = useAutoCompact()
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -356,22 +410,25 @@ function AutoCompactSelect({ contextWindow }: { contextWindow: number | null }) 
   return (
     <div className="flex flex-col gap-1">
       <div className="flex items-center justify-between gap-3">
-        <label htmlFor={id}>Auto-compact at</label>
-        <select
+        <span>Auto-compact at</span>
+        <OptionPicker
           id={id}
-          aria-describedby={`${id}-hint`}
-          aria-busy={saving}
-          value={saved ?? ''}
-          onChange={(event) => void change(event.target.value)}
-          className="h-7 cursor-pointer rounded-control border border-input bg-card px-2 text-ui text-foreground"
-        >
-          <option value="">Default</option>
-          {autoCompactOptions(contextWindow, saved).map((size) => (
-            <option key={size} value={size}>
-              {formatContextTokens(size)}
-            </option>
-          ))}
-        </select>
+          name="Auto-compact at"
+          floating
+          describedBy={`${id}-hint`}
+          busy={saving}
+          value={saved === null ? '' : String(saved)}
+          onChoose={(value) => void change(value)}
+          className={`${PICKER_BUTTON_CLASS} min-w-[92px]`}
+          options={[
+            { id: '', label: 'Default', hint: 'the CLI decides' },
+            ...autoCompactOptions(contextWindow, saved).map((size) => ({
+              id: String(size),
+              label: formatContextTokens(size),
+              hint: usedTokens !== null && usedTokens >= size ? 'compacts on the next message' : undefined,
+            })),
+          ]}
+        />
       </div>
       <p id={`${id}-hint`} className="m-0 text-meta text-muted-foreground">
         A lower value uses less of your limits. Older messages are summarized sooner.
@@ -412,17 +469,23 @@ export function SessionStatsPopoverContent({
   const used = stats.contextUsedTokens
   const limit = contextLimit(stats.contextWindow, autoCompact ? saved : null)
   const percent = contextUsedPercent(stats, contextPercent, autoCompact ? saved : null)
+  const [active, setActive] = useState<string | null>(null)
   const breakdown = used !== null ? stats.contextBreakdown : null
+  const share = (tokens: number) => (limit === null ? null : (tokens / limit) * 100)
   const parts: ContextPart[] = breakdown
     ? [
         { label: 'Cached input', tokens: breakdown.cached, className: 'bg-primary' },
         { label: 'New input', tokens: breakdown.input, className: 'bg-warning' },
         { label: 'Output', tokens: breakdown.output, className: 'bg-success' },
-      ].filter((part) => part.tokens > 0)
+      ]
+        .filter((part) => part.tokens > 0)
+        .map((part) => ({ ...part, share: share(part.tokens) }))
     : []
   const free = used !== null && limit !== null ? Math.max(0, limit - used) : null
-  const rows = free === null ? parts : [...parts, { label: 'Free space', tokens: free, className: 'border border-input bg-muted' }]
-  const share = (tokens: number) => (limit === null ? '' : formatPercent((tokens / limit) * 100))
+  const freeRow: ContextPart[] =
+    free === null ? [] : [{ label: FREE_SPACE, tokens: free, share: share(free), className: 'border border-input bg-muted' }]
+  const rows = [...parts, ...freeRow]
+  const bar = parts.length > 0 ? rows : [{ label: 'Used', tokens: used, share: percent, className: 'bg-primary' }, ...freeRow]
 
   return (
     <div className="flex flex-col gap-3 text-ui text-foreground">
@@ -451,25 +514,27 @@ export function SessionStatsPopoverContent({
                 </span>
               )}
             </div>
-            {percent !== null && (
-              <ContextBar
-                percent={percent}
-                parts={parts.length > 0 ? parts : [{ label: 'Used', tokens: 1, className: 'bg-primary' }]}
-              />
-            )}
+            {percent !== null && <ContextBar percent={percent} parts={bar} active={active} onActive={setActive} />}
           </>
         )}
 
-        {autoCompact && <AutoCompactSelect contextWindow={stats.contextWindow} />}
+        {autoCompact && <AutoCompactSelect contextWindow={stats.contextWindow} usedTokens={used} />}
 
         {rows.length > 0 && (
           <ul aria-label="Context details" className="m-0 flex list-none flex-col gap-1 p-0">
             {rows.map((row) => (
-              <li key={row.label} className="flex items-center gap-2">
+              <li
+                key={row.label}
+                onPointerEnter={() => setActive(row.label)}
+                onPointerLeave={() => setActive(null)}
+                className={`-mx-1.5 flex items-center gap-2 rounded-control px-1.5 ${active === row.label ? 'bg-muted' : ''}`}
+              >
                 <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${row.className}`} />
                 <span className="flex-1">{row.label}</span>
-                <span className="font-mono text-code tabular-nums">{formatContextTokens(row.tokens)}</span>
-                <span className="w-[52px] text-right font-mono text-code tabular-nums text-muted-foreground">{share(row.tokens)}</span>
+                <span className="font-mono text-code tabular-nums">{formatContextTokens(row.tokens ?? 0)}</span>
+                <span className="w-[52px] text-right font-mono text-code tabular-nums text-muted-foreground">
+                  {row.share === null ? '' : formatPercent(row.share)}
+                </span>
               </li>
             ))}
           </ul>
@@ -654,6 +719,12 @@ export function SessionStatsTrigger({
       }`
     : 'Session statistics'
 
+  const contextLimitTokens = contextLimit(effectiveStats.contextWindow, autoCompact ? savedAutoCompact : null)
+  const triggerTitle =
+    effectiveStats.contextUsedTokens !== null && contextLimitTokens !== null && resolvedContextPercent !== null
+      ? `Context: ${formatContextTokens(effectiveStats.contextUsedTokens)} of ${formatContextTokens(contextLimitTokens)} used (${Math.round(resolvedContextPercent)}%)`
+      : 'Inspect session statistics'
+
   const toggleOpen = () => {
     setOpen((prev) => {
       const next = !prev
@@ -681,7 +752,7 @@ export function SessionStatsTrigger({
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={triggerAriaLabel}
-        title="Inspect session statistics"
+        title={triggerTitle}
         onClick={toggleOpen}
         className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-pill border border-border bg-surface font-mono text-code tabular-nums text-muted-foreground transition-colors duration-150 ease-out hover:bg-muted hover:text-foreground ${
           compact ? 'h-[22px] px-2' : 'h-7 px-2.5'

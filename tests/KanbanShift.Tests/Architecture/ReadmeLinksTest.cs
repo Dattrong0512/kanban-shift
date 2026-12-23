@@ -18,6 +18,7 @@ public sealed partial class ReadmeLinksTest
         "frontend/AGENTS.md",
         "docs/plans/README.md",
         "docs/guide.html",
+        "docs/demo.html",
         "docs/jira.md",
         "docs/ui-guidelines.md",
         "docs/release/INSTALL.md",

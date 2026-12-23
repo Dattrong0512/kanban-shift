@@ -1,10 +1,8 @@
-## Summary
-
-<!-- Describe what this PR changes and why. -->
+## What and why
 
 ## Checklist
 
-- [ ] Tests added or updated for behaviour changes (`dotnet test --solution kanban-shift.slnx` and `frontend/` tests pass)
-- [ ] `dotnet format kanban-shift.slnx` run with zero warnings
-- [ ] `FEATURES.md` updated under `## Unreleased` (or no user-visible change)
-- [ ] No secrets, tokens, `.env` files, databases, logs, or generated binaries committed
+- [ ] `.\tools\verify.ps1` passes (`-E2E` for UI or workflow changes)
+- [ ] Changed behavior has a test
+- [ ] `CHANGELOG.md` has a line, or users see no difference
+- [ ] No credentials, `.env` files, databases, logs or binaries

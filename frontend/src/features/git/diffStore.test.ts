@@ -436,7 +436,7 @@ describe('diffStore & ticket-scoped GitChanged incremental refresh', () => {
       oldContent: null,
       newContent: null,
     })
-    const files = [file('gstack/', 'nestedRepository', 0), file('notes.txt', 'file', 2)]
+    const files = [file('extras/', 'nestedRepository', 0), file('notes.txt', 'file', 2)]
 
     setTicketChangesSnapshot('t-nested', {
       mode: 'current',

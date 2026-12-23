@@ -67,7 +67,7 @@ function tierBadgeFor(providerStatus: ProviderStatus | undefined, provider: Prov
 }
 
 /**
- * Claude-Desktop-inspired inline Model + Effort selector popover (`Opus 5.5  Medium`).
+ * Inline Model + Effort selector popover (`Opus 5.5  Medium`).
  * Displays active model with badge/description/checkmark, expandable Effort row, and expandable More models row.
  */
 export function ModelEffortPopover({

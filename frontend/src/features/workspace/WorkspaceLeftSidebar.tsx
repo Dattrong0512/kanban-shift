@@ -50,7 +50,7 @@ const TONE_CLASS: Record<string, string> = {
 }
 
 /**
- * Zone 1 — Collapsible `w-[260px]` Workspaces left sidebar (`vibe-kanban` pattern).
+ * Zone 1 — Collapsible `w-[260px]` Workspaces left sidebar.
  * Lets users search and switch instantaneously between project tickets without closing the workspace.
  */
 export const WorkspaceLeftSidebar = memo(function WorkspaceLeftSidebar({

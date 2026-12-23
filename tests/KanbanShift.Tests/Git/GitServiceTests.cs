@@ -268,7 +268,7 @@ public class GitServiceTests
     public async Task Stage_rejects_nested_git_repository_with_nested_repository_code()
     {
         using var repo = await GitTestRepo.CreateAsync(withRemote: false);
-        var nested = Path.Combine(repo.Path, "gstack");
+        var nested = Path.Combine(repo.Path, "extras");
         Directory.CreateDirectory(nested);
         await GitTestRepo.RunAsync(nested, "init", "-q", "-b", "main");
         await GitTestRepo.ConfigureIdentityAsync(nested);
@@ -278,17 +278,17 @@ public class GitServiceTests
 
         var git = Service();
         var status = await git.GetStatusAsync(repo.Path);
-        var nestedEntry = Assert.Single(status.Files, f => f.Path.TrimEnd('/') == "gstack");
+        var nestedEntry = Assert.Single(status.Files, f => f.Path.TrimEnd('/') == "extras");
         Assert.True(nestedEntry.IsNestedRepository);
 
-        var withSlashEx = await Assert.ThrowsAsync<GitOperationException>(() => git.StageAsync(repo.Path, ["gstack/"]));
+        var withSlashEx = await Assert.ThrowsAsync<GitOperationException>(() => git.StageAsync(repo.Path, ["extras/"]));
         Assert.Equal("nested_repository", withSlashEx.Code);
 
-        var withoutSlashEx = await Assert.ThrowsAsync<GitOperationException>(() => git.StageAsync(repo.Path, ["gstack"]));
+        var withoutSlashEx = await Assert.ThrowsAsync<GitOperationException>(() => git.StageAsync(repo.Path, ["extras"]));
         Assert.Equal("nested_repository", withoutSlashEx.Code);
 
         var staged = await repo.GitAsync("ls-files", "--stage");
         Assert.DoesNotContain("160000", staged, StringComparison.Ordinal);
-        Assert.DoesNotContain("gstack", staged, StringComparison.Ordinal);
+        Assert.DoesNotContain("extras", staged, StringComparison.Ordinal);
     }
 }

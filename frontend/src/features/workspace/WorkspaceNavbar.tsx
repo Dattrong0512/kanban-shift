@@ -298,7 +298,7 @@ function WorkspaceOverflowMenu({
 }
 
 /**
- * Zone 0 — Slim 36px (`h-9`) vibe-kanban workspace navbar.
+ * Zone 0 — Slim 36px (`h-9`) workspace navbar.
  * Left: `← Board` + ticket key + accessible title + status badge.
  * Center: centered copyable muted branch label.
  * Right: 3 hairline-divided icon clusters (Contextual Diff controls | 4 Pane toggles | Light/Dark Theme toggle + `⋯` menu).

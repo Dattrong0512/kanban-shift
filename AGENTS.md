@@ -13,6 +13,7 @@ Folder rules: [`backend/AGENTS.md`](backend/AGENTS.md) for C#, [`frontend/AGENTS
 
 ## Agent permissions (default)
 - You may edit files, build and run tests locally.
+- **No write access?** Open a pull request from a fork, as [`CONTRIBUTING.md`](CONTRIBUTING.md) says. The next two rules are for the maintainer's own agents.
 - **Push to `main`, do not wait for CI.** When a requested change is done and `verify` passes locally, commit it and push it straight to `main`. No pull request and no waiting. Check the CI run in the background from time to time. If it fails, fix the cause and push again. Never force-push.
 - **Only a release needs green CI.** Tag or publish a package only when the user asks, and only on a `main` commit whose `ci` run passed.
 - Do **not** tag, publish, rebase, `reset --hard`, delete branches or remove worktrees you did not create unless the user asks in this session. `.claude/settings.json` blocks the dangerous ones.

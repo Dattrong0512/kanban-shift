@@ -287,7 +287,7 @@ public class GitApiTests
     public async Task Stage_nested_repository_returns_400_and_diff_returns_nestedRepository_kind()
     {
         using var repo = await GitTestRepo.CreateAsync(withRemote: false);
-        var nested = Path.Combine(repo.Path, "gstack");
+        var nested = Path.Combine(repo.Path, "extras");
         Directory.CreateDirectory(nested);
         await GitTestRepo.RunAsync(nested, "init", "-q", "-b", "main");
         await GitTestRepo.ConfigureIdentityAsync(nested);
@@ -298,13 +298,13 @@ public class GitApiTests
         var (f, cookie, csrf, id) = await SetupAsync(repo);
         await using var _ = f;
 
-        using var diff = await SendAsync(f, cookie, csrf, HttpMethod.Get, $"/api/projects/{id}/git/diff/file?mode=current&path=gstack%2F");
+        using var diff = await SendAsync(f, cookie, csrf, HttpMethod.Get, $"/api/projects/{id}/git/diff/file?mode=current&path=extras%2F");
         Assert.Equal(HttpStatusCode.OK, diff.StatusCode);
         var diffBody = await diff.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("nestedRepository", diffBody.GetProperty("kind").GetString());
 
         using var stage = await SendAsync(f, cookie, csrf, HttpMethod.Post, $"/api/projects/{id}/git/stage",
-            new { paths = new[] { "gstack/" } });
+            new { paths = new[] { "extras/" } });
         Assert.Equal(HttpStatusCode.BadRequest, stage.StatusCode);
         var stageBody = await stage.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("nested_repository", stageBody.GetProperty("code").GetString());

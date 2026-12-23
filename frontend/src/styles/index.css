@@ -1,6 +1,6 @@
 @import 'tailwindcss';
 
-/* Design tokens — D3, UI guidelines. Crisp 3-surface Claude / vibe-kanban pure white light (`:root`) is the primary default; `.dark` provides clean neutral engineering dark. */
+/* Design tokens — D3, UI guidelines. Crisp 3-surface pure white light (`:root`) is the primary default; `.dark` provides clean neutral engineering dark. */
 
 :root {
   --background: #FFFFFF;
@@ -37,7 +37,17 @@
   --diff-add-word: #A7F3C4;
   --diff-del-bg: #FEE2E2;
   --diff-del-gutter: #FAD1D1;
-  --diff-del-word: #FCA5A5;
+  --diff-del-word: #FBC9C9;
+
+  /* Code colors, as in a classic IDE. `contrast.test.ts` checks them on every diff background. */
+  --code-keyword: #0000E0;
+  --code-type: #166378;
+  --code-method: #6A4C12;
+  --code-string: #A31515;
+  --code-comment: #0A6B12;
+  --code-number: #08634A;
+  --code-name: #0B5394;
+  --code-tag: #A31515;
 
   --font-sans: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --font-serif: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
@@ -80,12 +90,21 @@
   --tint-teal: #1D353B;
   --tint-green: #1F3628;
 
-  --diff-add-bg: #152E20;
-  --diff-add-gutter: #12261B;
-  --diff-add-word: #1E4D33;
-  --diff-del-bg: #361A1A;
-  --diff-del-gutter: #2D1515;
-  --diff-del-word: #5C2626;
+  --diff-add-bg: #163021;
+  --diff-add-gutter: #1D4029;
+  --diff-add-word: #224C36;
+  --diff-del-bg: #4A1F21;
+  --diff-del-gutter: #582528;
+  --diff-del-word: #732C30;
+
+  --code-keyword: #74BBF3;
+  --code-type: #4EC9B0;
+  --code-method: #DCDCAA;
+  --code-string: #E8B196;
+  --code-comment: #8FC37F;
+  --code-number: #B5CEA8;
+  --code-name: #9CDCFE;
+  --code-tag: #74BBF3;
 
   color-scheme: dark;
 }
@@ -265,181 +284,95 @@ input[type='radio'] {
   height: 28px;
 }
 
-/* D12 CSP-safe syntax highlighting (GitHub Light default + GitHub Dark in .dark; class-based, zero inline styles). */
-:root .hljs {
+/* D12 CSP-safe syntax highlighting: classes only, colors from the theme tokens. */
+.hljs,
+.hljs-punctuation,
+.hljs-subst,
+.hljs-params {
   color: var(--foreground);
   background: transparent;
 }
 
-:root .hljs-keyword,
-:root .hljs-template-tag,
-:root .hljs-doctag {
-  color: #C61E2A;
+.hljs-keyword,
+.hljs-literal,
+.hljs-built_in,
+.hljs-template-tag,
+.hljs-doctag,
+.hljs-meta,
+.hljs-symbol {
+  color: var(--code-keyword);
 }
 
-:root .hljs-title,
-:root .hljs-title.class_,
-:root .hljs-title.class_.inherited__ {
-  color: #733FD1;
+.hljs-type,
+.hljs-title,
+.hljs-title.class_,
+.hljs-title.class_.inherited__,
+.hljs-selector-class,
+.hljs-selector-id {
+  color: var(--code-type);
 }
 
-:root .hljs-title.function_ {
-  color: #6639BA;
+.hljs-title.function_ {
+  color: var(--code-method);
 }
 
-:root .hljs-built_in,
-:root .hljs-type,
-:root .hljs-variable,
-:root .hljs-template-variable,
-:root .hljs-symbol {
-  color: #953800;
+.hljs-string,
+.hljs-regexp,
+.hljs-link,
+.hljs-meta .hljs-string {
+  color: var(--code-string);
 }
 
-:root .hljs-literal,
-:root .hljs-number,
-:root .hljs-attr,
-:root .hljs-attribute,
-:root .hljs-meta,
-:root .hljs-property,
-:root .hljs-selector-attr,
-:root .hljs-selector-class,
-:root .hljs-selector-id,
-:root .hljs-selector-pseudo {
-  color: #0550AE;
+.hljs-comment,
+.hljs-quote {
+  color: var(--code-comment);
 }
 
-:root .hljs-string,
-:root .hljs-regexp,
-:root .hljs-link {
-  color: #0A3069;
+.hljs-number,
+.hljs-code {
+  color: var(--code-number);
 }
 
-:root .hljs-comment,
-:root .hljs-code,
-:root .hljs-quote {
-  color: #57606A;
+.hljs-attr,
+.hljs-attribute,
+.hljs-property,
+.hljs-variable,
+.hljs-template-variable,
+.hljs-selector-attr,
+.hljs-selector-pseudo,
+.hljs-bullet {
+  color: var(--code-name);
 }
 
-:root .hljs-tag,
-:root .hljs-name,
-:root .hljs-selector-tag {
-  color: #116329;
+.hljs-tag,
+.hljs-name,
+.hljs-selector-tag {
+  color: var(--code-tag);
 }
 
-:root .hljs-punctuation,
-:root .hljs-subst,
-:root .hljs-params {
-  color: #24292F;
-}
-
-:root .hljs-section {
-  color: #0550AE;
+.hljs-section {
+  color: var(--code-keyword);
   font-weight: 600;
 }
 
-:root .hljs-bullet {
-  color: #953800;
-}
-
-:root .hljs-emphasis {
+.hljs-emphasis {
   font-style: italic;
 }
 
-:root .hljs-strong {
+.hljs-strong {
   font-weight: 600;
 }
 
-:root .hljs-addition {
-  color: #116329;
+.hljs-addition {
   background-color: var(--diff-add-bg);
 }
 
-:root .hljs-deletion {
-  color: #82071E;
+.hljs-deletion {
   background-color: var(--diff-del-bg);
 }
 
-.dark .hljs {
-  color: var(--foreground);
-  background: transparent;
-}
-
-.dark .hljs-keyword,
-.dark .hljs-template-tag,
-.dark .hljs-doctag {
-  color: #FF7B72;
-}
-
-.dark .hljs-title,
-.dark .hljs-title.class_,
-.dark .hljs-title.class_.inherited__ {
-  color: #D2A8FF;
-}
-
-.dark .hljs-title.function_ {
-  color: #D2A8FF;
-}
-
-.dark .hljs-built_in,
-.dark .hljs-type,
-.dark .hljs-variable,
-.dark .hljs-template-variable,
-.dark .hljs-symbol {
-  color: #FFA657;
-}
-
-.dark .hljs-literal,
-.dark .hljs-number,
-.dark .hljs-attr,
-.dark .hljs-attribute,
-.dark .hljs-meta,
-.dark .hljs-property,
-.dark .hljs-selector-attr,
-.dark .hljs-selector-class,
-.dark .hljs-selector-id,
-.dark .hljs-selector-pseudo {
-  color: #79C0FF;
-}
-
-.dark .hljs-string,
-.dark .hljs-regexp,
-.dark .hljs-link {
-  color: #A5D6FF;
-}
-
-.dark .hljs-comment,
-.dark .hljs-code,
-.dark .hljs-quote {
-  color: #8B949E;
-}
-
-.dark .hljs-tag,
-.dark .hljs-name,
-.dark .hljs-selector-tag {
-  color: #7EE787;
-}
-
-.dark .hljs-punctuation,
-.dark .hljs-subst,
-.dark .hljs-params {
-  color: #C9D1D9;
-}
-
-.dark .hljs-section {
-  color: #79C0FF;
-  font-weight: 600;
-}
-
-.dark .hljs-bullet {
-  color: #FFA657;
-}
-
-.dark .hljs-addition {
-  color: #AFF5B4;
-  background-color: var(--diff-add-bg);
-}
-
-.dark .hljs-deletion {
-  color: #FFDCD7;
-  background-color: var(--diff-del-bg);
+/* The empty side of a line that exists only in the other version. */
+.diff-empty {
+  background-color: var(--surface);
+  background-image: repeating-linear-gradient(-45deg, var(--border) 0 1px, transparent 1px 7px);
 }

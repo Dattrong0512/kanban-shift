@@ -132,7 +132,7 @@ public class PermissionPolicyTest
     [InlineData("Write", @"C:\ks\wt\p1\PROJ-1\.git\hooks\pre-commit", "Deny", "Deny", "Deny", "Deny")]
     [InlineData("Read", @"C:\ks\wt\p1\PROJ-1\README.md", "Allow", "Allow", "Allow", "Allow")]
     [InlineData("Read", @"C:\Users\me\.ssh\id_ed25519", "Deny", "Deny", "Deny", "Deny")]
-    [InlineData("Read", @"C:\Users\me\notes.txt", "Ask", "Ask", "Ask", "Deny")]
+    [InlineData("Read", @"C:\Users\me\notes.txt", "Ask", "Ask", "Allow", "Deny")]
     public void File_tools_are_judged_by_path(string tool, string path, string askExpected, string autoEditsExpected, string fullAccessExpected,
         string readOnlyExpected)
     {

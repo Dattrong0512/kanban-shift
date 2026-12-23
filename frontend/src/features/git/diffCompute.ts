@@ -34,13 +34,13 @@ export interface RenderedUnifiedLine {
   kind: 'ctx' | 'del' | 'add'
   oldNo: number | null
   newNo: number | null
-  spans: StyledDiffSpan[]
+  spans: readonly StyledDiffSpan[]
 }
 
 export interface RenderedSplitSide {
   kind: 'ctx' | 'del' | 'add'
   lineNo: number | null
-  spans: StyledDiffSpan[]
+  spans: readonly StyledDiffSpan[]
 }
 
 export interface RenderedSplitLine {
@@ -61,6 +61,8 @@ export type RenderedSplitRow = RenderedSplitLine | RenderedGapBar
 
 export interface ComputedFileDiff {
   allLines: ComputedDiffLine[]
+  /** How many separate places changed. */
+  changeCount: number
   sections: DiffSection[]
   oldHighlights: readonly HighlightedLine[]
   newHighlights: readonly HighlightedLine[]
@@ -439,6 +441,7 @@ export function computeFileDiff(file: WorkspaceFileChangeDto): ComputedFileDiff 
 
   return {
     allLines,
+    changeCount: allLines.filter((line, i) => line.kind !== 'ctx' && (allLines[i - 1]?.kind ?? 'ctx') === 'ctx').length,
     sections,
     oldHighlights: colorsPending ? [] : highlightCodeLines(file.oldPath ?? file.path, oldLines),
     newHighlights: colorsPending ? [] : highlightCodeLines(file.path, newLines),

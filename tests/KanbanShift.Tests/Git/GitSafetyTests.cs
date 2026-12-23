@@ -497,25 +497,93 @@ public class GitSafetyTests
     }
 
     [Fact]
-    public async Task Discard_and_removing_a_lock_are_refused_while_an_agent_uses_the_checkout()
+    public async Task Removing_a_lock_is_refused_while_an_agent_uses_the_checkout()
     {
         using var repo = await GitTestRepo.CreateAsync();
         await using var api = await Api.StartAsync(repo);
-        repo.Write(AppFile, "edited\n");
         var lockFile = Path.Combine(repo.Path, ".git", "index.lock");
         File.WriteAllText(lockFile, "");
         File.SetLastWriteTimeUtc(lockFile, DateTime.UtcNow.AddHours(-3));
         var leases = api.Host.App.Services.GetRequiredService<KanbanShift.Modules.Sessions.Contracts.IWorkspaceLeases>();
         Assert.Null(await leases.TryAcquireAsync(repo.Path, "session", "agent", null, TestContext.Current.CancellationToken));
 
-        var (status, body) = await api.DiscardAsync(AppFile);
         using var unlock = await api.SendAsync(HttpMethod.Post, "remove-lock");
 
-        Assert.Equal((HttpStatusCode.Conflict, "busy"), (status, body.GetProperty("code").GetString()));
         Assert.Equal(HttpStatusCode.Conflict, unlock.StatusCode);
-        Assert.Equal("edited\n", File.ReadAllText(Path.Combine(repo.Path, AppFile)));
         Assert.True(File.Exists(lockFile));
         await leases.ReleaseAsync("agent");
+    }
+
+    /// <summary>The user can undo in their own editor at any time, so the app does not refuse it either.</summary>
+    [Fact]
+    public async Task Discard_works_while_an_agent_uses_the_checkout_and_leaves_its_lease_alone()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        await using var api = await Api.StartAsync(repo);
+        var before = File.ReadAllText(Path.Combine(repo.Path, AppFile));
+        repo.Write(AppFile, "edited\n");
+        var leases = api.Host.App.Services.GetRequiredService<KanbanShift.Modules.Sessions.Contracts.IWorkspaceLeases>();
+        Assert.Null(await leases.TryAcquireAsync(repo.Path, "session", "agent", null, TestContext.Current.CancellationToken));
+
+        var (status, _) = await api.DiscardAsync(AppFile);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(before, File.ReadAllText(Path.Combine(repo.Path, AppFile)));
+        Assert.NotNull(await leases.HolderAsync(repo.Path, TestContext.Current.CancellationToken));
+        await leases.ReleaseAsync("agent");
+    }
+
+    [Fact]
+    public async Task Discard_with_staged_changes_goes_back_to_the_last_commit()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        repo.Write("old-name.txt", "a file that keeps its content when it is renamed\n");
+        repo.Write("gone.txt", "back\n");
+        repo.Write("twice.txt", "same\n");
+        await repo.GitAsync("add", "-A");
+        await repo.GitAsync("commit", "-q", "-m", "files");
+        await using var api = await Api.StartAsync(repo);
+        var before = File.ReadAllText(Path.Combine(repo.Path, AppFile));
+        repo.Write(AppFile, "staged\n");
+        repo.Write("added.txt", "new\n");
+        repo.Write("twice.txt", "changed\n");
+        await repo.GitAsync("mv", "old-name.txt", "new-name.txt");
+        await repo.GitAsync("rm", "-q", "gone.txt");
+        await repo.GitAsync("add", "-A");
+        repo.Write(AppFile, "staged and edited\n");
+        repo.Write("twice.txt", "same\n");
+        repo.Write("stays.txt", "untouched\n");
+        await repo.GitAsync("add", "stays.txt");
+
+        using var response = await api.SendAsync(HttpMethod.Post, "discard", new
+        {
+            paths = new[] { AppFile, "added.txt", "new-name.txt", "gone.txt", "twice.txt" },
+            includeStaged = true,
+        });
+
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(response.IsSuccessStatusCode, body.ToString());
+        Assert.Equal(before, File.ReadAllText(Path.Combine(repo.Path, AppFile)));
+        Assert.Equal("back\n", File.ReadAllText(Path.Combine(repo.Path, "gone.txt")));
+        Assert.True(File.Exists(Path.Combine(repo.Path, "old-name.txt")));
+        Assert.False(File.Exists(Path.Combine(repo.Path, "new-name.txt")));
+        Assert.Equal("new\n", File.ReadAllText(Path.Combine(api.Bin, "added.txt")));
+        Assert.Equal(["stays.txt staged"], body.GetProperty("status").GetProperty("files").EnumerateArray()
+            .Select(f => $"{f.GetProperty("path").GetString()} {f.GetProperty("kind").GetString()}"));
+    }
+
+    [Fact]
+    public async Task Discard_with_staged_changes_refuses_a_file_without_changes_and_unstages_nothing()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        repo.Write("README.md", "# staged\n");
+        await repo.GitAsync("add", "README.md");
+
+        var error = await Assert.ThrowsAsync<GitOperationException>(() => Service().DiscardAsync(repo.Path, ["README.md", AppFile], includeStaged: true));
+
+        Assert.Equal("not_changed", error.Code);
+        Assert.Contains("README.md", await repo.GitAsync("diff", "--cached", "--name-only"));
+        Assert.Equal("# staged\n", File.ReadAllText(Path.Combine(repo.Path, "README.md")));
     }
 
     [Fact]

@@ -505,6 +505,7 @@ internal sealed partial class SessionManager
         await FlushStreamingTailAsync(live, default).ConfigureAwait(false);
         await FlushPartialAsync(live, complete: true, default).ConfigureAwait(false);
         live.TurnActive = false;
+        await ExpirePendingApprovalsAsync(live).ConfigureAwait(false);
         var endedAtMs = Now();
         var usage = RedactJson(e.Usage);
         var message = e.IsError == true ? redactor.Redact(e.Text) : null;
@@ -647,6 +648,30 @@ internal sealed partial class SessionManager
         await DispatchNextAsync(live, default).ConfigureAwait(false);
     }
 
+    /// <summary>A turn that ended (for example because the user interrupted it with a message) no longer waits for its open questions.</summary>
+    private async Task ExpirePendingApprovalsAsync(Live live)
+    {
+        if (live.PendingApproval is not { } open)
+        {
+            return;
+        }
+
+        live.PendingApproval = null;
+        await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+            "UPDATE approval_requests SET status = 'expired', resolved_at = @now WHERE session_id = @id AND status = 'pending'", new
+            {
+                id = live.Id,
+                now = Now(),
+            }, tx))).ConfigureAwait(false);
+        await EmitAsync(live, "approvalResolved", new
+        {
+            requestId = open.RequestId,
+            decision = "expired",
+            scope = (string?)null,
+            decidedBy = "policy",
+        }, persist: true, default).ConfigureAwait(false);
+    }
+
     private async Task<bool> HasQueuedMessagesAsync(string sessionId)
     {
         await using var c = await db.OpenReadAsync().ConfigureAwait(false);
@@ -746,8 +771,7 @@ internal sealed partial class SessionManager
             return;
         }
 
-        if (live.PendingApprovalMode is not null
-            && !await ApplyPendingApprovalModeAsync(live, ct).ConfigureAwait(false))
+        if (!await ApplyPendingApprovalModeAsync(live, ct).ConfigureAwait(false))
         {
             live.WaitingForLease = false;
             await SetLiveStatusAsync(live, SessionStatus.Idle, "approval_mode_failed",
@@ -757,20 +781,22 @@ internal sealed partial class SessionManager
             return;
         }
 
-        MessageRow? next;
+        // A chat answers one message per turn. A workflow step has one turn to finish, so it takes everything that waits.
+        List<MessageRow> next;
         await using (var c = await db.OpenReadAsync(ct).ConfigureAwait(false))
         {
-            next = await c.QueryFirstOrDefaultAsync<MessageRow>(new CommandDefinition(
+            next = [.. await c.QueryAsync<MessageRow>(new CommandDefinition(
                 """
                 SELECT id, seq_first, seq_last, role, content, status, created_at, completed_at FROM session_messages
-                WHERE session_id = @id AND status = 'queued' ORDER BY seq_first, created_at LIMIT 1
+                WHERE session_id = @id AND status = 'queued' ORDER BY seq_first, created_at LIMIT @limit
                 """, new
                 {
                     id = live.Id,
-                }, cancellationToken: ct)).ConfigureAwait(false);
+                    limit = live.WorkflowStep is null ? 1 : -1,
+                }, cancellationToken: ct)).ConfigureAwait(false)];
         }
 
-        if (next is null)
+        if (next.Count == 0)
         {
             live.WaitingForLease = false;
             await SetLiveStatusAsync(live, SessionStatus.Idle, null, null, ct).ConfigureAwait(false);
@@ -815,13 +841,13 @@ internal sealed partial class SessionManager
 
         live.IdleTimer?.Dispose();
         live.TurnActive = true;
-        live.LastDispatchedMessageId = next.Id;
+        live.LastDispatchedMessageId = next[0].Id;
         live.ResetTurnTelemetry(Now());
         _lastAssistantText.Remove(live);
         await SetLiveStatusAsync(live, SessionStatus.Running, null, null, ct).ConfigureAwait(false);
         try
         {
-            await agent.SendAsync(next.Content, ct).ConfigureAwait(false);
+            await agent.SendAsync(string.Join("\n\n", next.Select(m => m.Content)), ct).ConfigureAwait(false);
         }
         catch (AgentStartException ex)
         {
@@ -840,15 +866,18 @@ internal sealed partial class SessionManager
         }
 
         await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
-            "UPDATE session_messages SET status = 'complete', completed_at = @now WHERE id = @id", new
+            "UPDATE session_messages SET status = 'complete', completed_at = @now WHERE id IN @ids", new
             {
-                id = next.Id,
+                ids = next.Select(m => m.Id),
                 now = Now(),
             }, tx, cancellationToken: ct)), ct).ConfigureAwait(false);
-        await EmitAsync(live, "userMessageSent", new
+        foreach (var sent in next)
         {
-            messageId = next.Id,
-        }, persist: false, ct).ConfigureAwait(false);
+            await EmitAsync(live, "userMessageSent", new
+            {
+                messageId = sent.Id,
+            }, persist: false, ct).ConfigureAwait(false);
+        }
     }
 
     /// <summary>
@@ -895,37 +924,57 @@ internal sealed partial class SessionManager
         await DisposeAgentAsync(live).ConfigureAwait(false);
     }
 
+    /// <summary>The agent of a step must still finish it after reading the user's message, so the message says so.</summary>
+    private static string IntoStep(string text) =>
+        text + "\n\n(The user sent this while you are working on the current step. Follow it, then finish the step and return its result as instructed.)";
+
     private async Task SendLiveAsync(Live live, string text, MessageDelivery delivery, CancellationToken ct)
     {
         var agent = live.Agent;
         var running = live.TurnActive && agent is not null;
-        if (running && delivery == MessageDelivery.Steer && agent!.Capabilities.LiveSteering == SteeringMode.Inject
+        var now = delivery == MessageDelivery.Now;
+        var intoStep = now && live.WorkflowStep is not null;
+        var content = intoStep ? IntoStep(text) : text;
+
+        // While a question is open the turn stands still and would not read an injected message.
+        if (running && (now || delivery == MessageDelivery.Steer) && agent!.Capabilities.LiveSteering == SteeringMode.Inject
             && live.Status == SessionStatus.Running)
         {
+            var steered = false;
             try
             {
-                await agent.SteerAsync(text, ct).ConfigureAwait(false);
+                await agent.SteerAsync(content, ct).ConfigureAwait(false);
+                steered = true;
+            }
+            catch (AgentStartException ex) when (now)
+            {
+                // The turn is ending: the message starts the next one.
+                log.LogDebug("Session {Session}: steering failed, the message is queued: {Message}", live.Id, ex.Message);
+                delivery = MessageDelivery.Queue;
             }
             catch (AgentStartException ex)
             {
                 throw new SessionException(ex.Code, ex.Message);
             }
 
-            var id = Ulid.NewUlid(time.GetUtcNow());
-            await db.WriteAsync((c, tx) => InsertMessageAsync(c, tx, id, live.Id, live.Seq + 1, "user", text, "complete", Now(), ct), ct)
-                .ConfigureAwait(false);
-            await EmitAsync(live, "userMessage", new
+            if (steered)
             {
-                messageId = id,
-                text,
-                status = "complete",
-                steered = true,
-            }, persist: false, ct).ConfigureAwait(false);
-            return;
+                var id = Ulid.NewUlid(time.GetUtcNow());
+                await db.WriteAsync((c, tx) => InsertMessageAsync(c, tx, id, live.Id, live.Seq + 1, "user", content, "complete", Now(), ct), ct)
+                    .ConfigureAwait(false);
+                await EmitAsync(live, "userMessage", new
+                {
+                    messageId = id,
+                    text,
+                    status = "complete",
+                    steered = true,
+                }, persist: intoStep, ct).ConfigureAwait(false);
+                return;
+            }
         }
 
         var queuedId = Ulid.NewUlid(time.GetUtcNow());
-        await db.WriteAsync((c, tx) => InsertMessageAsync(c, tx, queuedId, live.Id, live.Seq + 1, "user", text, "queued", Now(), ct), ct)
+        await db.WriteAsync((c, tx) => InsertMessageAsync(c, tx, queuedId, live.Id, live.Seq + 1, "user", content, "queued", Now(), ct), ct)
             .ConfigureAwait(false);
         await EmitAsync(live, "userMessage", new
         {
@@ -933,18 +982,27 @@ internal sealed partial class SessionManager
             text,
             status = "queued",
             steered = false,
-        }, persist: false, ct).ConfigureAwait(false);
-        if (running && delivery == MessageDelivery.Interrupt)
+        }, persist: intoStep, ct).ConfigureAwait(false);
+        if (running && delivery is MessageDelivery.Interrupt or MessageDelivery.Now)
         {
-            await agent!.InterruptAsync(ct).ConfigureAwait(false);
+            try
+            {
+                await agent!.InterruptAsync(ct).ConfigureAwait(false);
+            }
+            catch (AgentStartException ex)
+            {
+                throw new SessionException(ex.Code, ex.Message);
+            }
+
             return;
         }
 
         await DispatchNextAsync(live, ct).ConfigureAwait(false);
     }
 
-    private async Task AddQueuedMessageAsync(SessionRow row, string text, CancellationToken ct)
+    private async Task AddQueuedMessageAsync(SessionRow row, string text, bool intoStep, CancellationToken ct)
     {
+        var id = Ulid.NewUlid(time.GetUtcNow());
         await db.WriteAsync(async (c, tx) =>
         {
             var seq = await c.ExecuteScalarAsync<long>(new CommandDefinition(
@@ -952,7 +1010,26 @@ internal sealed partial class SessionManager
                 {
                     id = row.Id,
                 }, tx, cancellationToken: ct)).ConfigureAwait(false);
-            await InsertMessageAsync(c, tx, Ulid.NewUlid(time.GetUtcNow()), row.Id, seq, "user", text, "queued", Now(), ct).ConfigureAwait(false);
+            await InsertMessageAsync(c, tx, id, row.Id, seq, "user", intoStep ? IntoStep(text) : text, "queued", Now(), ct).ConfigureAwait(false);
+            if (!intoStep)
+            {
+                return;
+            }
+
+            await c.ExecuteAsync(new CommandDefinition(
+                "INSERT INTO session_events(session_id, seq, type, payload_json, at) VALUES (@sessionId, @seq, 'userMessage', @payload, @now)", new
+                {
+                    sessionId = row.Id,
+                    seq,
+                    payload = JsonSerializer.Serialize(new
+                    {
+                        messageId = id,
+                        text,
+                        status = "queued",
+                        steered = false,
+                    }),
+                    now = Now(),
+                }, tx, cancellationToken: ct)).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
     }
 

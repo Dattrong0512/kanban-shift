@@ -543,27 +543,67 @@ describe('UsageView', () => {
   it('updates GET /api/usage query params when changing period, provider, and project filters', async () => {
     const fetchMock = createRoutedFetch(() => Response.json(richUsage()))
     vi.stubGlobal('fetch', fetchMock)
+    const pick = async (from: string, option: string, query: string) => {
+      fireEvent.click(await screen.findByRole('button', { name: from }))
+      fireEvent.click(screen.getByRole('option', { name: option }))
+      await waitFor(() => {
+        const usageCalls = fetchMock.mock.calls.map((c) => String(c[0])).filter((u) => u.startsWith('/api/usage'))
+        expect(usageCalls.at(-1)).toContain(query)
+      })
+    }
 
     render(<UsageView />)
     await screen.findByRole('region', { name: 'Usage overview' })
 
-    fireEvent.change(screen.getByLabelText('Usage period'), { target: { value: '30d' } })
-    await waitFor(() => {
-      const usageCalls = fetchMock.mock.calls.map((c) => String(c[0])).filter((u) => u.startsWith('/api/usage'))
-      expect(usageCalls.some((u) => u.includes('days=30') && u.includes('period=30d'))).toBe(true)
-    })
+    fireEvent.click(screen.getByRole('button', { name: 'Usage period: Current weekly quota' }))
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
+      'Last 24 hours', 'Current weekly quota', 'Last 7 days', 'Last 14 days', 'Last 30 days',
+    ])
+    fireEvent.click(screen.getByRole('option', { name: 'Current weekly quota' }))
 
-    fireEvent.change(screen.getByLabelText('Filter by provider'), { target: { value: 'claudeCode' } })
-    await waitFor(() => {
-      const usageCalls = fetchMock.mock.calls.map((c) => String(c[0])).filter((u) => u.startsWith('/api/usage'))
-      expect(usageCalls.some((u) => u.includes('provider=claudeCode'))).toBe(true)
-    })
+    await pick('Usage period: Current weekly quota', 'Last 24 hours', 'days=1&period=24h')
+    await pick('Usage period: Last 24 hours', 'Last 30 days', 'days=30&period=30d')
+    await pick('Provider: All providers', 'Claude Code', 'provider=claudeCode')
+    await pick('Project: All projects', 'docs-site', 'projectId=proj-2')
+  })
 
-    fireEvent.change(screen.getByLabelText('Filter by project'), { target: { value: 'proj-2' } })
-    await waitFor(() => {
-      const usageCalls = fetchMock.mock.calls.map((c) => String(c[0])).filter((u) => u.startsWith('/api/usage'))
-      expect(usageCalls.some((u) => u.includes('projectId=proj-2'))).toBe(true)
-    })
+  it('shows the values of the point, cell, bar and slice under the pointer', async () => {
+    vi.stubGlobal('fetch', createRoutedFetch(() => Response.json(richUsage())))
+    render(<UsageView />)
+    const overview = await screen.findByRole('region', { name: 'Usage overview' })
+    const box = (el: HTMLElement, width: number, height: number) =>
+      vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, width, height))
+    const tip = () => screen.getByTestId('chart-tip').textContent
+
+    // A trend line: the point nearest to the pointer, and the same with the arrow keys.
+    const trend = within(overview).getByRole('group', { name: /^Request count trend/ })
+    box(trend, 600, 28)
+    fireEvent.pointerMove(trend, { clientX: 310 })
+    expect(tip()).toMatch(/^80 req/)
+    fireEvent.keyDown(trend, { key: 'ArrowRight' })
+    expect(tip()).toMatch(/^14 req/)
+    fireEvent.pointerLeave(trend)
+    expect(screen.queryByTestId('chart-tip')).not.toBeInTheDocument()
+
+    // A cell of the heatmap shows all three metrics.
+    const cell = within(screen.getByRole('grid', { name: 'Usage heatmap by tokens' })).getAllByRole('button')[5]!
+    fireEvent.pointerEnter(cell)
+    expect(tip()).toBe('1.2M tokens7 req · $1.5005:00')
+    fireEvent.pointerLeave(cell)
+
+    // A bar of the health timeline.
+    const bar = within(screen.getByRole('list', { name: 'claude-sonnet-5-5 health buckets' })).getAllByRole('listitem')[1]!
+    fireEvent.pointerEnter(bar)
+    expect(tip()).toMatch(/^Mixed \/ rate-limited: 11 requests10 ok · 1 error · 0 rate-limited/)
+    fireEvent.pointerLeave(bar)
+
+    // A slice of the donut takes over the center. The first slice starts at the top and runs clockwise.
+    const donut = within(screen.getByRole('region', { name: 'Token distribution' })).getByTestId('donut')
+    box(donut, 148, 148)
+    fireEvent.pointerMove(donut, { clientX: 141, clientY: 74 })
+    expect(donut).toHaveTextContent('43.8Mclaude-sonnet-5-572.0%')
+    fireEvent.pointerMove(donut, { clientX: 74, clientY: 74 })
+    expect(donut).toHaveTextContent('60.8MTokens')
   })
 
   it('sends negated local - UTC tzOffsetMinutes to GET /api/usage for positive, negative, and zero offsets', async () => {
