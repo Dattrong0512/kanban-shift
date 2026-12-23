@@ -26,11 +26,13 @@
       --wait: #1f6f86;
       --wait-fill: #e8f4f7;
       --wait-line: #a8d2dd;
-      --sk-orange: #ffd8a8;
-      --sk-green: #96f2d7;
+      --sk-paper: #fdf0de;
+      --sk-accent: #f08c3a;
+      --sk-orange: #fdcf8f;
+      --sk-green: #a9f5c4;
       --sk-blue: #99e9f2;
-      --sk-violet: #eebefa;
-      --sk-purple: #9c36b5;
+      --sk-violet: #dfb8fb;
+      --sk-purple: #6b0fa8;
       --shadow: 0 1px 2px rgba(28, 27, 24, 0.05), 0 8px 24px rgba(28, 27, 24, 0.04);
     }
 
@@ -55,6 +57,8 @@
         --wait: #6cc3d9;
         --wait-fill: #1c3036;
         --wait-line: #355d69;
+        --sk-paper: #26221b;
+        --sk-accent: #d9822f;
         --sk-orange: #6b4415;
         --sk-green: #1c5545;
         --sk-blue: #17505a;
@@ -280,31 +284,29 @@
 
     .arch-layout { display: grid; grid-template-columns: minmax(0, 1fr) 17rem; gap: 1.25rem; align-items: start; }
     .arch-svg { display: block; width: 100%; min-width: 44rem; height: auto; }
-    .sk-fill { stroke: none; }
-    .sk-fill.paper { fill: var(--card); }
-    .sk-fill.orange { fill: var(--sk-orange); }
-    .sk-fill.green { fill: var(--sk-green); }
-    .sk-fill.blue { fill: var(--sk-blue); }
-    .sk-fill.purple { fill: var(--sk-violet); }
-    .sk-line { fill: none; stroke: var(--ink); stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round; }
-    .sk-line.thin { stroke-width: 1.2; }
-    .sk-bound { fill: none; stroke: var(--ink); stroke-width: 2.2; stroke-linecap: round; stroke-dasharray: 1 8; }
-    .sk-msg { fill: var(--card); stroke: var(--ink); stroke-width: 2.2; }
-    .sk-text { fill: var(--ink); font: 400 18px "Segoe Print", "Bradley Hand", "Chalkboard SE", "Comic Sans MS", cursive; }
-    .sk-text.mid { font-size: 15.5px; }
-    .sk-text.small { font-size: 14.5px; }
-    .sk-text.big { font-size: 21px; }
-    .sk-text.orange { fill: var(--warn); }
-    .sk-text.green { fill: var(--ok); }
-    .sk-text.blue { fill: var(--wait); }
+    .sk-paper { fill: var(--sk-paper); }
+    .sk-box { fill: var(--card); stroke: var(--ink); stroke-width: 3.6; }
+    .sk-box.orange { fill: var(--sk-orange); }
+    .sk-box.green { fill: var(--sk-green); }
+    .sk-box.blue { fill: var(--sk-blue); }
+    .sk-box.purple { fill: var(--sk-violet); }
+    .sk-pill { fill: var(--sk-orange); opacity: .75; }
+    .sk-underline { fill: none; stroke: var(--sk-accent); stroke-width: 6; stroke-linecap: round; }
+    .sk-line { fill: none; stroke: var(--ink); stroke-width: 3; }
+    .sk-line.thin { stroke-width: 2.4; }
+    .sk-bound { fill: none; stroke: var(--ink); stroke-width: 2.2; stroke-dasharray: 10 7; }
+    .sk-text { fill: var(--ink); font: italic 400 31px "Comic Sans MS", "Chalkboard SE", "Comic Neue", cursive; }
+    .sk-text.title { font-size: 46px; }
+    .sk-text.mid { font-size: 28px; }
+    .sk-text.small { font-size: 25px; }
     .sk-text.purple { fill: var(--sk-purple); }
-    .sk-edge { fill: none; stroke: var(--ink); stroke-width: 1.9; stroke-linecap: round; }
-    .sk-edge.purple { stroke: var(--sk-purple); stroke-width: 2.3; }
-    .sk-edge.dash { stroke-dasharray: 10 8; }
-    .sk-edge.route-active { stroke: var(--accent); stroke-width: 3.4; }
+    .sk-edge { fill: none; stroke: var(--ink); stroke-width: 3.6; stroke-linecap: round; stroke-linejoin: round; }
+    .sk-edge.purple { stroke: var(--sk-purple); }
+    .sk-edge.dash { stroke-dasharray: 12 10; }
+    .sk-edge.route-active { stroke: var(--accent); stroke-width: 6; }
     .arch-node { cursor: pointer; outline: none; }
-    .arch-node:hover .sk-line, .arch-node:focus-visible .sk-line, .arch-node[aria-pressed="true"] .sk-line { stroke: var(--accent); }
-    .arch-node:focus-visible .sk-line:not(.thin), .arch-node[aria-pressed="true"] .sk-line:not(.thin) { stroke-width: 4; }
+    .arch-node:hover .sk-box, .arch-node:focus-visible .sk-box, .arch-node[aria-pressed="true"] .sk-box { stroke: var(--accent); }
+    .arch-node:focus-visible .sk-box, .arch-node[aria-pressed="true"] .sk-box { stroke-width: 6; }
 
     @keyframes route-flow {
       from { stroke-dashoffset: 26; }
@@ -321,7 +323,7 @@
       background: var(--card);
       box-shadow: var(--shadow);
     }
-    .hop-dot { fill: var(--accent); stroke: var(--card); stroke-width: 2.2; pointer-events: none; }
+    .hop-dot { fill: var(--accent); stroke: var(--card); stroke-width: 3.6; pointer-events: none; }
     .hop-dot[hidden] { display: none; }
     .arch-detail-card h4 {
       margin: 0 0 .4rem;
@@ -616,220 +618,158 @@
             <div>
               <p class="route-caption wf-caption" id="route-caption">Click anything to read its details.</p>
               <div class="wf-scroll" tabindex="0" role="region" aria-label="Scrollable architecture sketch">
-                <svg class="arch-svg" id="arch-svg" viewBox="0 0 1010 972" role="group" aria-labelledby="architecture-title" aria-describedby="architecture-desc">
+                <svg class="arch-svg" id="arch-svg" viewBox="0 0 1600 1064" role="group" aria-labelledby="architecture-title" aria-describedby="architecture-desc">
                   <title id="architecture-title">KanbanShift architecture sketch</title>
-                  <desc id="architecture-desc">Three flows run from top to bottom: Jira import, agent run, and terminal. Each starts in the browser, enters the local host, and reaches a feature module inside kanban-shift.exe. Below the app are Atlassian MCP and the agent CLIs, which use the Git workspace and model providers. On the left, modules persist to SQLite, the outbox dispatcher picks up events, and SignalR pushes live updates to the browser. Credential Manager supplies the Jira token.</desc>
+                  <desc id="architecture-desc">Three flows run from top to bottom: Jira import, agent run, and interactive terminal. Each starts in the browser, enters the local host, and reaches a feature module inside kanban-shift.exe. The modules save to SQLite, and the outbox dispatcher sends events back to every browser screen through SignalR. Outside the app, Tickets and Issue Tracking read Jira through Atlassian MCP with a token from Credential Manager. Workflow and Sessions prepare the Git workspace, run checks in it, and launch the agent CLIs, which read ticket context back from the app. The CLIs work in the Git workspace and ask their model providers.</desc>
                   <defs>
-                    <marker id="sk-ink" markerUnits="userSpaceOnUse" markerWidth="22" markerHeight="20" refX="15" refY="10" orient="auto"><path d="M 2 2 Q 9 7 15 10 Q 8 13 3 18" fill="none" stroke="var(--ink)" stroke-width="1.9" stroke-linecap="round"/></marker>
-                    <marker id="sk-purple" markerUnits="userSpaceOnUse" markerWidth="22" markerHeight="20" refX="15" refY="10" orient="auto"><path d="M 2 2 Q 9 7 15 10 Q 8 13 3 18" fill="none" stroke="var(--sk-purple)" stroke-width="1.9" stroke-linecap="round"/></marker>
-                    <marker id="sk-active" markerUnits="userSpaceOnUse" markerWidth="22" markerHeight="20" refX="15" refY="10" orient="auto"><path d="M 2 2 Q 9 7 15 10 Q 8 13 3 18" fill="none" stroke="var(--accent)" stroke-width="1.9" stroke-linecap="round"/></marker>
+                    <marker id="sk-ink" markerUnits="userSpaceOnUse" markerWidth="26" markerHeight="28" refX="20" refY="14" orient="auto-start-reverse"><path d="M 5 4 L 20 14 L 5 24" fill="none" stroke="var(--ink)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></marker>
+                    <marker id="sk-purple" markerUnits="userSpaceOnUse" markerWidth="26" markerHeight="28" refX="20" refY="14" orient="auto-start-reverse"><path d="M 5 4 L 20 14 L 5 24" fill="none" stroke="var(--sk-purple)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></marker>
+                    <marker id="sk-active" markerUnits="userSpaceOnUse" markerWidth="26" markerHeight="28" refX="20" refY="14" orient="auto-start-reverse"><path d="M 5 4 L 20 14 L 5 24" fill="none" stroke="var(--accent)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></marker>
                   </defs>
-                  <rect class="sk-bound" x="16" y="186" width="806" height="462" rx="26"/>
-                  <text class="sk-text big" x="34" y="608" text-anchor="start">kanban-shift.exe</text>
-                  <text class="sk-text big" x="350" y="34" text-anchor="middle">Jira import</text>
-                  <text class="sk-text big" x="530" y="34" text-anchor="middle">agent run</text>
-                  <text class="sk-text big" x="710" y="34" text-anchor="middle">terminal</text>
-                  <text class="sk-text big" x="915" y="90" text-anchor="middle">browser</text>
-                  <text class="sk-text big" x="915" y="120" text-anchor="middle">(React)</text>
-                  <text class="sk-text big orange" x="915" y="300" text-anchor="middle">local host</text>
-                  <text class="sk-text big orange" x="915" y="330" text-anchor="middle">127.0.0.1</text>
-                  <text class="sk-text big green" x="915" y="478" text-anchor="middle">feature</text>
-                  <text class="sk-text big green" x="915" y="508" text-anchor="middle">modules</text>
-                  <text class="sk-text big blue" x="915" y="722" text-anchor="middle">outside</text>
-                  <text class="sk-text big blue" x="915" y="752" text-anchor="middle">the app</text>
-                  <text class="sk-text big blue" x="915" y="880" text-anchor="middle">used by</text>
-                  <text class="sk-text big blue" x="915" y="910" text-anchor="middle">the CLIs</text>
-                  <path class="sk-fill green" d="M 278.9 410.4 Q 531.4 411.9 783.0 410.1 Q 804.5 411.5 804.6 433.1 Q 804.1 491.4 803.1 550.5 Q 804.5 572.5 781.0 572.3 Q 531.3 570.1 278.1 571.2 Q 257.5 572.5 257.3 551.5 Q 258.1 491.3 256.3 432.6 Q 257.5 411.5 278.9 410.4 Z"/>
-                  <path class="sk-line" d="M 276.9 408.8 Q 529.0 409.2 781.4 411.0 Q 804 410 803.0 432.3 Q 804.8 491.7 804.4 549.6 Q 804 572 782.2 570.6 Q 528.5 571.1 276.6 571.1 Q 256 572 256.6 549.8 Q 256.1 492.4 255.4 432.3 Q 256 410 276.9 408.8 Z"/>
-                  <path class="sk-line thin" d="M 279.1 409.0 Q 532.0 408.4 784.3 408.2 Q 804 410 803.6 433.2 Q 804.2 493.2 802.3 549.9 Q 804 572 779.8 572.8 Q 529.5 573.2 279.3 572.4 Q 256 572 257.8 549.1 Q 255.8 491.5 256.9 432.5 Q 256 410 279.1 409.0 Z"/>
-                  <path class="sk-edge " id="arch-ui-api-0" d="M 350 146 Q 347 205 351 265" marker-end="url(#sk-ink)"/>
-                  <path class="sk-edge " id="arch-api-mod-0" d="M 350 354 Q 345 390 350 424" marker-end="url(#sk-ink)"/>
-                  <path class="sk-edge " id="arch-ui-api-1" d="M 530 146 Q 527 205 531 265" marker-end="url(#sk-ink)"/>
-                  <path class="sk-edge " id="arch-api-mod-1" d="M 530 354 Q 525 390 530 424" marker-end="url(#sk-ink)"/>
-                  <path class="sk-edge " id="arch-ui-api-2" d="M 710 146 Q 707 205 711 265" marker-end="url(#sk-ink)"/>
-                  <path class="sk-edge " id="arch-api-mod-2" d="M 710 354 Q 705 390 710 424" marker-end="url(#sk-ink)"/>
-                  <path class="sk-edge purple dash" id="arch-fetch-0" d="M 168 462 Q 214 452 214 400 V 262 Q 214 230 246 230 H 282 Q 312 230 320 264" marker-end="url(#sk-purple)"/>
-                  <path class="sk-edge purple dash" id="arch-fetch-1" d="M 168 462 Q 214 452 214 400 V 262 Q 214 230 246 230 H 462 Q 492 230 500 264" marker-end="url(#sk-purple)"/>
-                  <path class="sk-edge purple" id="arch-persist" d="M 256 512 Q 222 520 184 512" marker-end="url(#sk-purple)"/>
-                  <path class="sk-edge purple" id="arch-outbox" d="M 120 452 Q 117 428 120 406" marker-end="url(#sk-purple)"/>
-                  <path class="sk-edge purple" id="arch-dispatch" d="M 120 334 Q 123 312 120 294" marker-end="url(#sk-purple)"/>
-                  <path class="sk-edge purple" id="arch-push" d="M 120 218 V 126 Q 120 102 146 102 Q 210 99 269 102" marker-end="url(#sk-purple)"/>
-                  <path class="sk-edge " id="arch-token" d="M 150 690 C 168 610 262 640 316 577" marker-end="url(#sk-ink)"/>
-                  <path class="sk-edge " id="arch-mod-out-0" d="M 366 574 Q 361 630 366 684" marker-end="url(#sk-ink)"/>
-                  <path class="sk-edge " id="arch-launch" d="M 546 574 Q 551 630 546 684" marker-end="url(#sk-ink)"/>
-                  <path class="sk-edge dash" id="arch-mcp" d="M 506 688 Q 501 630 506 577" marker-end="url(#sk-ink)"/>
-                  <path class="sk-edge " id="arch-mod-out-2" d="M 710 574 Q 706 630 710 684" marker-end="url(#sk-ink)"/>
-                  <path class="sk-edge " id="arch-cli-git" d="M 530 784 Q 526 812 530 842" marker-end="url(#sk-ink)"/>
-                  <path class="sk-edge " id="arch-cli-model" d="M 710 784 Q 714 812 710 842" marker-end="url(#sk-ink)"/>
-                  <g class="arch-node" id="arch-ui-0" role="button" tabindex="0" aria-pressed="false" aria-label="board + import" data-component="react">
-                    <path class="sk-fill paper" d="M 282.0 59.1 Q 350.2 57.8 421.5 56.8 Q 425.5 57.5 425.1 63.0 Q 424.7 102.6 424.0 139.4 Q 425.5 144.5 419.4 143.3 Q 350.9 145.7 280.1 145.4 Q 276.5 144.5 275.3 138.7 Q 275.0 100.9 276.2 63.7 Q 276.5 57.5 282.0 59.1 Z"/>
-                    <path class="sk-line" d="M 279.5 57.2 Q 350.6 56.5 421.5 54.9 Q 425 56 424.0 60.1 Q 424.7 97.9 424.1 139.0 Q 425 144 420.3 143.2 Q 350.8 144.5 278.4 143.7 Q 275 144 274.6 139.2 Q 276.8 101.5 276.4 61.6 Q 275 56 279.5 57.2 Z"/>
-                    <path class="sk-line thin" d="M 279.5 55.5 Q 349.2 54.8 418.1 56.6 Q 425 56 422.9 58.9 Q 422.4 97.6 423.6 137.4 Q 425 144 419.2 141.9 Q 347.9 140.7 277.6 142.3 Q 275 144 273.1 138.3 Q 274.2 102.3 272.7 62.8 Q 275 56 279.5 55.5 Z"/>
-                    <path class="sk-line thin" d="M 275.9 73.9 Q 348.3 72.4 423.5 73.2"/>
-                    <circle class="sk-line thin" cx="286" cy="65" r="3.2"/>
-                    <circle class="sk-line thin" cx="297" cy="65" r="3.2"/>
-                    <circle class="sk-line thin" cx="308" cy="65" r="3.2"/>
-                    <text class="sk-text" x="350" y="100" text-anchor="middle">board</text>
-                    <text class="sk-text" x="350" y="124" text-anchor="middle">+ import</text>
+                  <rect class="sk-paper" width="1600" height="1064" rx="18"/>
+                  <text class="sk-text title" x="800" y="50" text-anchor="middle">KanbanShift – Architecture</text>
+                  <path class="sk-underline" d="M 455 68 Q 800 60 1145 67"/>
+                  <rect class="sk-bound" x="466" y="88" width="1080" height="194" rx="20"/>
+                  <text class="sk-text small" x="1540" y="76" text-anchor="end">browser (React)</text>
+                  <rect class="sk-bound" x="42" y="312" width="1524" height="432" rx="24"/>
+                  <text class="sk-text small" x="236" y="346" text-anchor="start">kanban-shift.exe · 127.0.0.1</text>
+                  <rect class="sk-pill" x="495" y="102" width="280" height="42" rx="14"/>
+                  <text class="sk-text" x="635" y="134" text-anchor="middle">Jira Import</text>
+                  <rect class="sk-pill" x="852" y="102" width="280" height="42" rx="14"/>
+                  <text class="sk-text" x="992" y="134" text-anchor="middle">Agent Run</text>
+                  <rect class="sk-pill" x="1193" y="102" width="340" height="42" rx="14"/>
+                  <text class="sk-text" x="1363" y="134" text-anchor="middle">Interactive Terminal</text>
+                  <path class="sk-edge" id="arch-ui-api-0" d="M 635 266 V 370" marker-end="url(#sk-ink)"/>
+                  <path class="sk-edge" id="arch-api-mod-0" d="M 635 448 V 570" marker-end="url(#sk-ink)"/>
+                  <path class="sk-edge" id="arch-ui-api-1" d="M 992 266 V 370" marker-end="url(#sk-ink)"/>
+                  <path class="sk-edge" id="arch-api-mod-1" d="M 992 448 V 570" marker-end="url(#sk-ink)"/>
+                  <path class="sk-edge both" id="arch-ui-api-2" d="M 1363 268 V 370" marker-start="url(#sk-ink)" marker-end="url(#sk-ink)"/>
+                  <path class="sk-edge both" id="arch-api-mod-2" d="M 1363 450 V 570" marker-start="url(#sk-ink)" marker-end="url(#sk-ink)"/>
+                  <path class="sk-edge purple" id="arch-persist-0" d="M 720 660 V 676 Q 720 690 706 690 H 348" marker-end="url(#sk-purple)"/>
+                  <path class="sk-edge purple" id="arch-persist-1" d="M 928 660 V 676 Q 928 690 914 690 H 348" marker-end="url(#sk-purple)"/>
+                  <path class="sk-edge purple" id="arch-persist-2" d="M 1270 660 V 676 Q 1270 690 1256 690 H 348" marker-end="url(#sk-purple)"/>
+                  <path class="sk-edge purple" id="arch-outbox" d="M 215 570 V 546" marker-end="url(#sk-purple)"/>
+                  <path class="sk-edge purple" id="arch-dispatch" d="M 215 466 V 442" marker-end="url(#sk-purple)"/>
+                  <path class="sk-edge purple" id="arch-push" d="M 215 364 V 234 Q 215 212 237 212 H 460" marker-end="url(#sk-purple)"/>
+                  <path class="sk-edge" id="arch-token" d="M 215 808 C 215 762 300 774 420 772 C 525 770 560 756 560 664" marker-end="url(#sk-ink)"/>
+                  <path class="sk-edge" id="arch-mod-out-0" d="M 622 660 V 808" marker-end="url(#sk-ink)"/>
+                  <path class="sk-edge" id="arch-launch" d="M 1082 660 V 804" marker-end="url(#sk-ink)"/>
+                  <path class="sk-edge dash" id="arch-mcp" d="M 1006 808 V 664" marker-end="url(#sk-ink)"/>
+                  <path class="sk-edge" id="arch-host-git" d="M 862 660 V 966" marker-end="url(#sk-ink)"/>
+                  <path class="sk-edge both" id="arch-mod-out-2" d="M 1363 664 V 804" marker-start="url(#sk-ink)" marker-end="url(#sk-ink)"/>
+                  <path class="sk-edge" d="M 1022 932 H 1300"/>
+                  <path class="sk-edge" id="arch-cli-git" d="M 1022 908 V 932 H 975 V 966" marker-end="url(#sk-ink)"/>
+                  <path class="sk-edge" id="arch-cli-model" d="M 1363 908 V 932 H 1300 V 961" marker-end="url(#sk-ink)"/>
+                  <g class="arch-node" id="arch-ui-0" role="button" tabindex="0" aria-pressed="false" aria-label="Board + Import" data-component="react">
+                    <rect class="sk-box paper" x="495" y="160" width="280" height="102" rx="10"/>
+                    <path class="sk-line" d="M 495 188 H 775"/>
+                    <circle class="sk-line thin" cx="513" cy="174" r="4.5"/>
+                    <circle class="sk-line thin" cx="530" cy="174" r="4.5"/>
+                    <circle class="sk-line thin" cx="547" cy="174" r="4.5"/>
+                    <text class="sk-text" x="635" y="235" text-anchor="middle">Board + Import</text>
                   </g>
-                  <g class="arch-node" id="arch-ui-1" role="button" tabindex="0" aria-pressed="false" aria-label="ticket panel" data-component="react">
-                    <path class="sk-fill paper" d="M 462.6 56.4 Q 530.9 58.7 599.0 58.9 Q 605.5 57.5 605.6 61.4 Q 605.0 98.7 605.6 138.0 Q 605.5 144.5 600.6 146.0 Q 532.8 147.3 462.7 145.1 Q 456.5 144.5 455.7 139.1 Q 456.8 102.4 455.4 63.4 Q 456.5 57.5 462.6 56.4 Z"/>
-                    <path class="sk-line" d="M 461.0 56.8 Q 529.0 55.5 599.1 56.1 Q 605 56 604.5 59.5 Q 602.9 97.8 603.5 138.3 Q 605 144 599.2 144.6 Q 530.8 145.6 461.5 143.8 Q 455 144 456.4 140.6 Q 457.7 100.5 456.5 60.6 Q 455 56 461.0 56.8 Z"/>
-                    <path class="sk-line thin" d="M 460.7 57.4 Q 530.2 55.9 598.0 56.8 Q 605 56 607.0 62.4 Q 605.3 99.4 606.2 138.9 Q 605 144 598.5 145.4 Q 530.3 146.5 459.2 145.4 Q 455 144 457.3 138.5 Q 454.6 102.0 454.5 63.1 Q 455 56 460.7 57.4 Z"/>
-                    <path class="sk-line thin" d="M 457.5 74.5 Q 529.4 74.2 602.8 72.4"/>
-                    <circle class="sk-line thin" cx="466" cy="65" r="3.2"/>
-                    <circle class="sk-line thin" cx="477" cy="65" r="3.2"/>
-                    <circle class="sk-line thin" cx="488" cy="65" r="3.2"/>
-                    <text class="sk-text" x="530" y="100" text-anchor="middle">ticket</text>
-                    <text class="sk-text" x="530" y="124" text-anchor="middle">panel</text>
+                  <g class="arch-node" id="arch-ui-1" role="button" tabindex="0" aria-pressed="false" aria-label="Ticket Panel" data-component="react">
+                    <rect class="sk-box paper" x="852" y="160" width="280" height="102" rx="10"/>
+                    <path class="sk-line" d="M 852 188 H 1132"/>
+                    <circle class="sk-line thin" cx="870" cy="174" r="4.5"/>
+                    <circle class="sk-line thin" cx="887" cy="174" r="4.5"/>
+                    <circle class="sk-line thin" cx="904" cy="174" r="4.5"/>
+                    <text class="sk-text" x="992" y="235" text-anchor="middle">Ticket Panel</text>
                   </g>
-                  <g class="arch-node" id="arch-ui-2" role="button" tabindex="0" aria-pressed="false" aria-label="xterm.js terminal" data-component="react">
-                    <path class="sk-fill paper" d="M 643.0 58.0 Q 711.3 58.3 780.6 58.9 Q 785.5 57.5 785.3 63.7 Q 786.2 102.6 786.5 138.6 Q 785.5 144.5 779.7 143.8 Q 709.9 145.8 640.7 144.8 Q 636.5 144.5 635.7 139.2 Q 635.5 101.6 635.3 63.8 Q 636.5 57.5 643.0 58.0 Z"/>
-                    <path class="sk-line" d="M 640.1 54.5 Q 709.0 53.9 779.8 55.0 Q 785 56 783.4 62.0 Q 784.7 100.5 784.0 138.9 Q 785 144 780.7 144.2 Q 710.3 145.1 639.4 144.1 Q 635 144 635.2 139.9 Q 635.9 100.3 633.7 61.2 Q 635 56 640.1 54.5 Z"/>
-                    <path class="sk-line thin" d="M 640.5 56.0 Q 708.9 56.2 780.1 56.9 Q 785 56 784.8 61.2 Q 783.3 100.2 784.9 141.1 Q 785 144 781.0 145.8 Q 710.0 144.9 642.1 142.8 Q 635 144 635.3 141.1 Q 637.0 101.6 636.6 59.3 Q 635 56 640.5 56.0 Z"/>
-                    <path class="sk-line thin" d="M 634.9 74.7 Q 710.6 72.6 785.2 75.5"/>
-                    <circle class="sk-line thin" cx="646" cy="65" r="3.2"/>
-                    <circle class="sk-line thin" cx="657" cy="65" r="3.2"/>
-                    <circle class="sk-line thin" cx="668" cy="65" r="3.2"/>
-                    <text class="sk-text" x="710" y="100" text-anchor="middle">xterm.js</text>
-                    <text class="sk-text" x="710" y="124" text-anchor="middle">terminal</text>
+                  <g class="arch-node" id="arch-ui-2" role="button" tabindex="0" aria-pressed="false" aria-label="xterm.js" data-component="react">
+                    <rect class="sk-box paper" x="1223" y="160" width="280" height="102" rx="10"/>
+                    <path class="sk-line" d="M 1223 188 H 1503"/>
+                    <circle class="sk-line thin" cx="1241" cy="174" r="4.5"/>
+                    <circle class="sk-line thin" cx="1258" cy="174" r="4.5"/>
+                    <circle class="sk-line thin" cx="1275" cy="174" r="4.5"/>
+                    <text class="sk-text" x="1363" y="235" text-anchor="middle">xterm.js</text>
                   </g>
-                  <g class="arch-node" id="arch-api-0" role="button" tabindex="0" aria-pressed="false" aria-label="tickets API" data-component="host">
-                    <path class="sk-fill orange" d="M 291.6 272.9 Q 348.7 271.6 409.2 271.5 Q 425.5 271.5 427.1 288.6 Q 426.2 312.5 424.4 336.3 Q 425.5 352.5 409.5 352.0 Q 348.9 353.7 291.5 351.9 Q 276.5 352.5 277.2 335.0 Q 278.0 312.8 276.7 287.3 Q 276.5 271.5 291.6 272.9 Z"/>
-                    <path class="sk-line" d="M 289.7 269.2 Q 349.3 269.8 407.5 270.9 Q 425 270 424.3 284.8 Q 423.0 312.6 424.8 337.3 Q 425 352 410.0 351.2 Q 350.4 353.3 289.9 353.3 Q 275 352 275.2 336.6 Q 273.0 311.9 273.7 284.6 Q 275 270 289.7 269.2 Z"/>
-                    <path class="sk-line thin" d="M 288.9 271.7 Q 349.8 269.7 408.8 269.2 Q 425 270 425.3 288.0 Q 424.6 309.9 423.9 334.2 Q 425 352 409.1 350.7 Q 348.5 348.8 289.1 350.4 Q 275 352 272.8 334.6 Q 272.6 308.1 274.1 285.1 Q 275 270 288.9 271.7 Z"/>
-                    <circle class="sk-msg" cx="350" cy="282" r="8"/>
-                    <text class="sk-text" x="350" y="312" text-anchor="middle">tickets</text>
-                    <text class="sk-text" x="350" y="336" text-anchor="middle">API</text>
+                  <g class="arch-node" id="arch-api-0" role="button" tabindex="0" aria-pressed="false" aria-label="Tickets API" data-component="host">
+                    <rect class="sk-box orange" x="490" y="374" width="290" height="70" rx="16"/>
+                    <text class="sk-text" x="635" y="419" text-anchor="middle">Tickets API</text>
                   </g>
-                  <g class="arch-node" id="arch-api-1" role="button" tabindex="0" aria-pressed="false" aria-label="workflow API" data-component="host">
-                    <path class="sk-fill orange" d="M 473.2 271.7 Q 531.6 272.0 588.5 271.4 Q 605.5 271.5 606.9 286.2 Q 606.4 310.7 606.5 336.3 Q 605.5 352.5 589.5 353.6 Q 529.2 351.7 472.2 352.5 Q 456.5 352.5 457.1 338.0 Q 455.0 314.2 456.0 288.6 Q 456.5 271.5 473.2 271.7 Z"/>
-                    <path class="sk-line" d="M 470.2 268.9 Q 528.0 271.7 587.7 271.1 Q 605 270 606.2 286.5 Q 604.6 310.3 604.3 335.2 Q 605 352 588.3 351.9 Q 527.3 351.4 469.9 351.8 Q 455 352 454.2 337.5 Q 455.3 311.9 456.5 286.2 Q 455 270 470.2 268.9 Z"/>
-                    <path class="sk-line thin" d="M 469.6 270.0 Q 527.7 268.8 586.6 268.9 Q 605 270 603.0 285.5 Q 604.6 308.3 602.8 333.7 Q 605 352 588.1 350.7 Q 530.6 351.9 471.4 352.1 Q 455 352 456.2 336.8 Q 454.5 313.5 456.0 287.8 Q 455 270 469.6 270.0 Z"/>
-                    <circle class="sk-msg" cx="530" cy="282" r="8"/>
-                    <text class="sk-text" x="530" y="312" text-anchor="middle">workflow</text>
-                    <text class="sk-text" x="530" y="336" text-anchor="middle">API</text>
+                  <g class="arch-node" id="arch-api-1" role="button" tabindex="0" aria-pressed="false" aria-label="Workflow API" data-component="host">
+                    <rect class="sk-box orange" x="842" y="374" width="300" height="70" rx="16"/>
+                    <text class="sk-text" x="992" y="419" text-anchor="middle">Workflow API</text>
                   </g>
-                  <g class="arch-node" id="arch-api-2" role="button" tabindex="0" aria-pressed="false" aria-label="SignalR hub" data-component="host">
-                    <path class="sk-fill orange" d="M 653.8 271.9 Q 710.7 271.7 770.2 272.5 Q 785.5 271.5 784.3 287.6 Q 783.5 313.8 785.5 337.6 Q 785.5 352.5 770.5 353.5 Q 711.9 354.1 652.8 353.8 Q 636.5 352.5 637.1 337.1 Q 636.8 312.2 635.6 286.0 Q 636.5 271.5 653.8 271.9 Z"/>
-                    <path class="sk-line" d="M 651.0 268.4 Q 710.5 269.2 770.0 270.8 Q 785 270 785.0 286.1 Q 785.2 311.0 785.5 334.6 Q 785 352 769.8 351.2 Q 710.7 351.6 649.6 351.2 Q 635 352 635.7 335.1 Q 636.3 309.8 635.8 287.5 Q 635 270 651.0 268.4 Z"/>
-                    <path class="sk-line thin" d="M 649.3 268.8 Q 711.2 267.9 770.2 269.1 Q 785 270 785.3 283.7 Q 785.8 310.9 782.9 334.9 Q 785 352 769.8 352.9 Q 709.1 351.8 651.8 351.0 Q 635 352 635.1 335.8 Q 636.1 311.7 634.8 284.2 Q 635 270 649.3 268.8 Z"/>
-                    <circle class="sk-msg" cx="710" cy="282" r="8"/>
-                    <text class="sk-text" x="710" y="312" text-anchor="middle">SignalR</text>
-                    <text class="sk-text" x="710" y="336" text-anchor="middle">hub</text>
+                  <g class="arch-node" id="arch-api-2" role="button" tabindex="0" aria-pressed="false" aria-label="SignalR Hub" data-component="host">
+                    <rect class="sk-box orange" x="1208" y="374" width="310" height="70" rx="16"/>
+                    <text class="sk-text" x="1363" y="419" text-anchor="middle">SignalR Hub</text>
                   </g>
-                  <g class="arch-node" id="arch-mod-0" role="button" tabindex="0" aria-pressed="false" aria-label="Issue Tracking" data-component="atlassian">
-                    <path class="sk-fill paper" d="M 290.3 430.8 Q 350.4 430.1 410.6 432.9 Q 427.5 431.5 426.6 447.8 Q 424.7 492.2 426.4 536.6 Q 427.5 552.5 412.9 551.3 Q 352.0 551.2 291.5 552.5 Q 274.5 552.5 275.7 537.2 Q 273.4 492.4 273.6 448.8 Q 274.5 431.5 290.3 430.8 Z"/>
-                    <path class="sk-line" d="M 288.4 431.1 Q 348.1 429.3 409.4 430.8 Q 427 430 428.1 444.8 Q 426.8 492.0 428.4 536.7 Q 427 552 412.3 551.3 Q 349.7 553.1 288.6 551.7 Q 273 552 274.6 536.3 Q 272.7 490.2 272.6 445.8 Q 273 430 288.4 431.1 Z"/>
-                    <path class="sk-line thin" d="M 289.1 428.5 Q 349.0 428.7 410.4 432.2 Q 427 430 428.8 447.5 Q 429.7 491.4 427.6 538.0 Q 427 552 413.1 552.2 Q 351.5 550.4 290.1 549.8 Q 273 552 274.1 535.8 Q 273.4 492.1 274.2 446.7 Q 273 430 289.1 428.5 Z"/>
-                    <text class="sk-text" x="350" y="480" text-anchor="middle">Issue</text>
-                    <text class="sk-text" x="350" y="504" text-anchor="middle">Tracking</text>
-                    <circle class="sk-msg" cx="338" cy="531" r="8"/>
-                    <circle class="sk-msg" cx="362" cy="531" r="8"/>
+                  <g class="arch-node" id="arch-mod-0" role="button" tabindex="0" aria-pressed="false" aria-label="Tickets + Issue Tracking" data-component="tickets">
+                    <rect class="sk-box green" x="490" y="574" width="290" height="82" rx="16"/>
+                    <text class="sk-text" x="635" y="607" text-anchor="middle">Tickets +</text>
+                    <text class="sk-text" x="635" y="641" text-anchor="middle">Issue Tracking</text>
                   </g>
                   <g class="arch-node" id="arch-mod-1" role="button" tabindex="0" aria-pressed="false" aria-label="Workflow + Sessions" data-component="modules">
-                    <path class="sk-fill paper" d="M 472.0 430.7 Q 530.9 429.3 592.0 430.9 Q 607.5 431.5 607.7 447.2 Q 606.5 489.8 606.4 535.4 Q 607.5 552.5 590.6 553.8 Q 529.6 551.8 470.5 551.6 Q 454.5 552.5 455.8 538.1 Q 455.3 493.6 454.3 446.3 Q 454.5 431.5 472.0 430.7 Z"/>
-                    <path class="sk-line" d="M 469.8 429.7 Q 529.9 429.7 590.7 430.1 Q 607 430 606.6 445.5 Q 607.7 491.7 605.6 535.3 Q 607 552 592.5 550.8 Q 532.1 549.9 469.0 552.4 Q 453 552 454.2 535.1 Q 451.6 490.9 452.3 445.2 Q 453 430 469.8 429.7 Z"/>
-                    <path class="sk-line thin" d="M 470.9 429.9 Q 531.7 429.7 591.4 427.6 Q 607 430 606.5 448.0 Q 607.4 493.0 608.6 537.7 Q 607 552 593.3 550.8 Q 528.5 551.6 467.1 550.3 Q 453 552 453.1 536.9 Q 453.1 493.5 455.1 447.1 Q 453 430 470.9 429.9 Z"/>
-                    <text class="sk-text" x="530" y="480" text-anchor="middle">Workflow</text>
-                    <text class="sk-text" x="530" y="504" text-anchor="middle">+ Sessions</text>
-                    <circle class="sk-msg" cx="506" cy="531" r="8"/>
-                    <circle class="sk-msg" cx="530" cy="531" r="8"/>
-                    <circle class="sk-msg" cx="554" cy="531" r="8"/>
+                    <rect class="sk-box green" x="840" y="574" width="304" height="82" rx="16"/>
+                    <text class="sk-text" x="992" y="607" text-anchor="middle">Workflow +</text>
+                    <text class="sk-text" x="992" y="641" text-anchor="middle">Sessions</text>
                   </g>
                   <g class="arch-node" id="arch-mod-2" role="button" tabindex="0" aria-pressed="false" aria-label="Terminals (ConPTY)" data-component="terminals">
-                    <path class="sk-fill paper" d="M 651.0 430.9 Q 712.3 431.3 770.3 430.7 Q 787.5 431.5 787.9 448.1 Q 788.5 491.5 786.3 535.1 Q 787.5 552.5 771.6 552.8 Q 709.9 551.3 650.1 551.6 Q 634.5 552.5 634.8 534.9 Q 636.0 491.9 633.9 447.4 Q 634.5 431.5 651.0 430.9 Z"/>
-                    <path class="sk-line" d="M 648.4 428.5 Q 709.7 428.5 771.0 430.6 Q 787 430 786.7 445.2 Q 788.8 490.6 787.5 537.4 Q 787 552 770.1 550.5 Q 710.5 550.1 648.5 551.7 Q 633 552 633.6 535.0 Q 632.8 491.8 634.0 446.8 Q 633 430 648.4 428.5 Z"/>
-                    <path class="sk-line thin" d="M 648.0 432.2 Q 710.9 431.7 771.0 428.5 Q 787 430 785.7 445.6 Q 787.6 493.7 787.8 538.2 Q 787 552 769.3 551.5 Q 710.0 552.3 647.6 554.3 Q 633 552 631.3 533.8 Q 630.0 491.2 630.9 445.5 Q 633 430 648.0 432.2 Z"/>
-                    <text class="sk-text" x="710" y="480" text-anchor="middle">Terminals</text>
-                    <text class="sk-text" x="710" y="504" text-anchor="middle">(ConPTY)</text>
-                    <circle class="sk-msg" cx="710" cy="531" r="8"/>
+                    <rect class="sk-box green" x="1208" y="574" width="310" height="82" rx="16"/>
+                    <text class="sk-text" x="1363" y="607" text-anchor="middle">Terminals</text>
+                    <text class="sk-text" x="1363" y="641" text-anchor="middle">(ConPTY)</text>
                   </g>
                   <g class="arch-node" id="arch-atlassian" role="button" tabindex="0" aria-pressed="false" aria-label="Atlassian MCP" data-component="atlassian">
-                    <path class="sk-fill blue" d="M 292 768 C 262 768 262 728 294 726 C 296 690 350 682 364 706 C 386 688 420 702 416 730 C 446 734 442 770 412 768 Z"/>
-                    <path class="sk-line" d="M 292 768 C 262 768 262 728 294 726 C 296 690 350 682 364 706 C 386 688 420 702 416 730 C 446 734 442 770 412 768 Z"/>
-                    <text class="sk-text mid" x="354" y="734" text-anchor="middle">Atlassian</text>
-                    <text class="sk-text mid" x="354" y="756" text-anchor="middle">MCP</text>
+                    <path class="sk-box blue" d="M 541 901 C 491 901 489 847 535 845 C 539 811 591 801 613 823 C 641 791 707 807 705 847 C 753 847 753 901 705 901 Z"/>
+                    <text class="sk-text" x="622" y="850" text-anchor="middle">Atlassian</text>
+                    <text class="sk-text" x="622" y="884" text-anchor="middle">MCP</text>
                   </g>
-                  <g class="arch-node" id="arch-cli" role="button" tabindex="0" aria-pressed="false" aria-label="agent CLIs" data-component="agents">
-                    <path class="sk-fill blue" d="M 488.3 700.0 Q 539.8 700.3 589.0 701.1 Q 604.5 701.5 604.1 717.0 Q 602.1 740.9 603.4 764.9 Q 604.5 782.5 587.8 782.0 Q 537.9 783.2 489.0 781.3 Q 471.5 782.5 473.0 765.6 Q 470.9 741.6 471.0 718.5 Q 471.5 701.5 488.3 700.0 Z"/>
-                    <path class="sk-line" d="M 487.3 698.5 Q 536.6 700.5 587.7 701.0 Q 604 700 604.9 714.5 Q 603.0 738.7 602.5 764.6 Q 604 782 589.3 781.2 Q 536.3 783.2 486.8 783.3 Q 470 782 469.5 765.3 Q 472.0 741.3 471.5 716.4 Q 470 700 487.3 698.5 Z"/>
-                    <path class="sk-fill blue" d="M 481.7 695.1 Q 532.3 696.5 582.0 696.7 Q 599.5 696.5 598.9 714.0 Q 600.7 739.8 600.7 763.1 Q 599.5 777.5 582.7 776.2 Q 532.5 775.5 481.2 777.5 Q 466.5 777.5 467.2 761.3 Q 467.6 736.0 465.6 712.2 Q 466.5 696.5 481.7 695.1 Z"/>
-                    <path class="sk-line" d="M 481.2 694.6 Q 534.3 692.9 583.8 694.0 Q 599 695 598.2 710.2 Q 598.0 737.3 597.9 762.2 Q 599 777 583.3 776.4 Q 533.2 779.0 480.7 778.6 Q 465 777 465.0 760.1 Q 463.8 735.1 466.0 711.5 Q 465 695 481.2 694.6 Z"/>
-                    <path class="sk-fill blue" d="M 478.1 690.5 Q 527.3 692.2 577.9 690.6 Q 594.5 691.5 595.4 707.7 Q 593.6 731.7 593.1 755.2 Q 594.5 772.5 578.2 772.7 Q 527.5 771.6 477.9 771.2 Q 461.5 772.5 460.4 757.1 Q 462.1 733.7 461.2 706.8 Q 461.5 691.5 478.1 690.5 Z"/>
-                    <path class="sk-line" d="M 475.6 689.0 Q 525.7 689.5 578.7 689.1 Q 594 690 592.4 707.3 Q 592.6 732.2 593.8 757.0 Q 594 772 577.7 773.2 Q 525.5 771.3 475.9 770.9 Q 460 772 458.4 756.2 Q 459.5 733.3 460.5 707.3 Q 460 690 475.6 689.0 Z"/>
-                    <path class="sk-line thin" d="M 474.1 690.0 Q 527.8 690.1 579.5 692.2 Q 594 690 592.5 704.2 Q 594.0 732.5 596.1 758.3 Q 594 772 577.9 769.9 Q 529.1 769.6 478.0 771.5 Q 460 772 461.9 756.6 Q 460.7 730.1 461.6 704.4 Q 460 690 474.1 690.0 Z"/>
-                    <text class="sk-text" x="527" y="726" text-anchor="middle">agent</text>
-                    <text class="sk-text" x="527" y="750" text-anchor="middle">CLIs</text>
+                  <g class="arch-node" id="arch-cli" role="button" tabindex="0" aria-pressed="false" aria-label="Agent CLIs" data-component="agents">
+                    <rect class="sk-box blue" x="919" y="822" width="235" height="82" rx="12"/>
+                    <rect class="sk-box blue" x="912" y="817" width="235" height="82" rx="12"/>
+                    <rect class="sk-box blue" x="905" y="812" width="235" height="82" rx="12"/>
+                    <text class="sk-text" x="1022" y="845" text-anchor="middle">Agent</text>
+                    <text class="sk-text" x="1022" y="879" text-anchor="middle">CLIs</text>
                   </g>
-                  <g class="arch-node" id="arch-pty" role="button" tabindex="0" aria-pressed="false" aria-label="Claude / Codex CLI" data-component="agents">
-                    <path class="sk-fill blue" d="M 667.6 701.1 Q 717.2 701.2 767.3 700.7 Q 784.5 701.5 785.2 718.8 Q 783.8 743.3 783.0 766.7 Q 784.5 782.5 769.3 781.0 Q 718.8 780.9 668.6 781.3 Q 651.5 782.5 651.8 766.7 Q 650.1 742.2 651.9 716.9 Q 651.5 701.5 667.6 701.1 Z"/>
-                    <path class="sk-line" d="M 666.0 699.2 Q 718.2 701.0 768.8 700.9 Q 784 700 783.9 715.0 Q 783.9 738.2 783.9 764.7 Q 784 782 766.8 781.8 Q 715.8 781.4 664.7 781.8 Q 650 782 650.0 764.5 Q 651.8 738.3 650.4 714.7 Q 650 700 666.0 699.2 Z"/>
-                    <path class="sk-fill blue" d="M 662.5 695.9 Q 712.5 697.1 762.0 695.5 Q 779.5 696.5 778.4 713.9 Q 777.8 740.1 780.1 762.8 Q 779.5 777.5 762.4 778.4 Q 712.3 777.6 661.3 777.6 Q 646.5 777.5 646.9 761.1 Q 648.4 736.1 647.7 712.7 Q 646.5 696.5 662.5 695.9 Z"/>
-                    <path class="sk-line" d="M 662.6 695.2 Q 710.9 694.2 762.6 695.8 Q 779 695 778.8 710.0 Q 779.7 734.6 779.8 759.6 Q 779 777 764.0 776.2 Q 712.7 778.8 661.4 778.5 Q 645 777 645.3 761.5 Q 643.5 734.5 644.4 709.4 Q 645 695 662.6 695.2 Z"/>
-                    <path class="sk-fill blue" d="M 657.7 691.0 Q 709.9 689.9 759.0 691.3 Q 774.5 691.5 775.9 708.2 Q 773.7 733.4 773.7 757.8 Q 774.5 772.5 757.0 772.6 Q 707.1 772.7 657.2 771.7 Q 641.5 772.5 640.1 757.4 Q 641.1 731.4 639.9 707.7 Q 641.5 691.5 657.7 691.0 Z"/>
-                    <path class="sk-line" d="M 655.4 689.4 Q 705.4 691.2 756.6 691.2 Q 774 690 774.9 706.7 Q 774.4 733.1 772.4 757.1 Q 774 772 758.8 771.9 Q 708.6 771.0 656.8 771.8 Q 640 772 639.1 754.7 Q 639.3 729.4 639.1 704.5 Q 640 690 655.4 689.4 Z"/>
-                    <path class="sk-line thin" d="M 657.4 690.1 Q 706.2 691.9 756.9 690.7 Q 774 690 776.2 704.6 Q 776.5 729.8 775.8 753.7 Q 774 772 756.8 770.7 Q 707.6 774.1 657.2 774.1 Q 640 772 641.2 755.2 Q 641.4 731.4 641.8 705.2 Q 640 690 657.4 690.1 Z"/>
-                    <text class="sk-text" x="707" y="726" text-anchor="middle">Claude /</text>
-                    <text class="sk-text" x="707" y="750" text-anchor="middle">Codex CLI</text>
+                  <g class="arch-node" id="arch-pty" role="button" tabindex="0" aria-pressed="false" aria-label="Claude / Codex CLI or shell" data-component="agents">
+                    <rect class="sk-box blue" x="1242" y="822" width="270" height="82" rx="12"/>
+                    <rect class="sk-box blue" x="1235" y="817" width="270" height="82" rx="12"/>
+                    <rect class="sk-box blue" x="1228" y="812" width="270" height="82" rx="12"/>
+                    <text class="sk-text" x="1363" y="845" text-anchor="middle">Claude / Codex</text>
+                    <text class="sk-text" x="1363" y="879" text-anchor="middle">CLI or shell</text>
                   </g>
-                  <g class="arch-node" id="arch-git" role="button" tabindex="0" aria-pressed="false" aria-label="Git workspace" data-component="workspace">
-                    <path class="sk-fill paper" d="M 456 862 L 460 852 H 502 L 512 866 H 602 Q 606 866 606 872 V 936 Q 606 942 600 942 H 462 Q 455 942 455 935 Z"/>
-                    <path class="sk-line" d="M 456 862 L 460 852 H 502 L 512 866 H 602 Q 606 866 606 872 V 936 Q 606 942 600 942 H 462 Q 455 942 455 935 Z"/>
-                    <text class="sk-text" x="530" y="898" text-anchor="middle">Git</text>
-                    <text class="sk-text" x="530" y="922" text-anchor="middle">workspace</text>
+                  <g class="arch-node" id="arch-git" role="button" tabindex="0" aria-pressed="false" aria-label="Git Workspace" data-component="workspace">
+                    <rect class="sk-box blue" x="780" y="970" width="280" height="68" rx="12"/>
+                    <text class="sk-text" x="920" y="1014" text-anchor="middle">Git Workspace</text>
                   </g>
-                  <g class="arch-node" id="arch-model" role="button" tabindex="0" aria-pressed="false" aria-label="Model providers" data-component="providers">
-                    <path class="sk-fill blue" d="M 654 940 C 614 940 616 894 652 892 C 654 850 712 844 728 868 C 752 850 792 866 786 896 C 818 900 814 942 780 940 Z"/>
-                    <path class="sk-line" d="M 654 940 C 614 940 616 894 652 892 C 654 850 712 844 728 868 C 752 850 792 866 786 896 C 818 900 814 942 780 940 Z"/>
-                    <text class="sk-text mid" x="715" y="904" text-anchor="middle">model</text>
-                    <text class="sk-text mid" x="715" y="926" text-anchor="middle">providers</text>
+                  <g class="arch-node" id="arch-model" role="button" tabindex="0" aria-pressed="false" aria-label="Model Providers" data-component="providers">
+                    <path class="sk-box blue" d="M 1213 1053 C 1159 1053 1156 999 1206 997 C 1210 963 1267 953 1290 975 C 1321 943 1392 959 1390 999 C 1441 999 1441 1053 1390 1053 Z"/>
+                    <text class="sk-text" x="1300" y="1000" text-anchor="middle">Model</text>
+                    <text class="sk-text" x="1300" y="1034" text-anchor="middle">Providers</text>
                   </g>
                   <g class="arch-node" id="arch-push-box" role="button" tabindex="0" aria-pressed="false" aria-label="SignalR push" data-component="host">
-                    <path class="sk-fill paper" d="M 62.1 222.6 Q 119.5 220.7 180.3 222.2 Q 196.5 221.5 196.7 236.9 Q 196.8 257.4 195.6 276.9 Q 196.5 292.5 179.1 293.8 Q 120.5 293.3 60.4 291.0 Q 45.5 292.5 44.2 277.9 Q 43.0 257.5 45.0 236.4 Q 45.5 221.5 62.1 222.6 Z"/>
-                    <path class="sk-line" d="M 59.6 221.0 Q 120.8 220.4 181.0 221.3 Q 196 220 194.6 237.2 Q 194.5 255.9 197.3 277.4 Q 196 292 178.7 291.1 Q 119.7 289.7 58.8 290.5 Q 44 292 45.1 277.0 Q 44.1 256.7 44.4 237.0 Q 44 220 59.6 221.0 Z"/>
-                    <path class="sk-line thin" d="M 57.7 218.8 Q 118.5 218.9 179.0 221.0 Q 196 220 195.4 235.1 Q 198.1 254.1 198.2 276.0 Q 196 292 181.7 292.6 Q 120.9 290.9 57.7 291.6 Q 44 292 43.7 277.3 Q 41.7 256.1 43.3 237.0 Q 44 220 57.7 218.8 Z"/>
-                    <text class="sk-text" x="120" y="250" text-anchor="middle">SignalR</text>
-                    <text class="sk-text" x="120" y="274" text-anchor="middle">push</text>
+                    <rect class="sk-box paper" x="107" y="368" width="230" height="70" rx="16"/>
+                    <text class="sk-text" x="222" y="413" text-anchor="middle">SignalR push</text>
                   </g>
-                  <g class="arch-node" id="arch-dispatcher" role="button" tabindex="0" aria-pressed="false" aria-label="Outbox dispatcher" data-component="events">
-                    <path class="sk-fill paper" d="M 62.3 339.0 Q 119.2 338.7 178.9 337.5 Q 196.5 337.5 196.5 354.4 Q 194.5 372.5 195.5 388.5 Q 196.5 404.5 180.0 405.6 Q 121.1 406.8 60.7 405.9 Q 45.5 404.5 44.8 387.6 Q 45.9 370.0 46.1 353.5 Q 45.5 337.5 62.3 339.0 Z"/>
-                    <path class="sk-line" d="M 59.7 335.7 Q 121.4 335.7 181.2 334.7 Q 196 336 197.2 350.5 Q 195.6 368.2 195.1 387.2 Q 196 404 181.3 404.0 Q 119.2 405.8 59.6 405.2 Q 44 404 43.1 387.9 Q 44.2 371.2 44.1 352.8 Q 44 336 59.7 335.7 Z"/>
-                    <path class="sk-line thin" d="M 58.4 335.7 Q 119.9 334.8 181.3 336.4 Q 196 336 194.2 351.8 Q 195.4 368.1 197.8 386.7 Q 196 404 178.5 403.0 Q 121.5 405.1 61.0 405.6 Q 44 404 42.3 386.3 Q 41.1 370.4 42.8 351.2 Q 44 336 58.4 335.7 Z"/>
-                    <text class="sk-text" x="120" y="365" text-anchor="middle">outbox</text>
-                    <text class="sk-text" x="120" y="388" text-anchor="middle">dispatcher</text>
+                  <g class="arch-node" id="arch-dispatcher" role="button" tabindex="0" aria-pressed="false" aria-label="Outbox Dispatcher" data-component="events">
+                    <rect class="sk-box paper" x="107" y="470" width="230" height="72" rx="16"/>
+                    <text class="sk-text" x="222" y="499" text-anchor="middle">Outbox</text>
+                    <text class="sk-text" x="222" y="529" text-anchor="middle">Dispatcher</text>
                   </g>
                   <g class="arch-node" id="arch-db" role="button" tabindex="0" aria-pressed="false" aria-label="SQLite database" data-component="database">
-                    <path class="sk-fill purple" d="M 68 468 Q 120 440 178 468 V 560 Q 120 588 62 560 Z"/>
-                    <path class="sk-line" d="M 62 467 C 64 450 178 450 178 467 V 561 C 176 580 64 580 62 561 Z"/>
-                    <path class="sk-line" d="M 62 467 C 64 486 178 486 178 467"/>
-                    <path class="sk-line thin" d="M 63 497 C 66 515 176 516 178 498"/>
-                    <path class="sk-line thin" d="M 62 531 C 66 549 176 549 178 531"/>
-                    <text class="sk-text" x="120" y="535" text-anchor="middle">SQLite</text>
+                    <rect class="sk-box purple" x="90" y="574" width="252" height="154" rx="14"/>
+                    <text class="sk-text" x="216" y="609" text-anchor="middle">SQLite</text>
+                    <rect class="sk-box paper" x="105" y="622" width="222" height="42" rx="10"/>
+                    <text class="sk-text mid" x="216" y="652" text-anchor="middle">Business Data</text>
+                    <rect class="sk-box paper" x="105" y="674" width="222" height="42" rx="10"/>
+                    <text class="sk-text mid" x="216" y="704" text-anchor="middle">Outbox Events</text>
                   </g>
                   <g class="arch-node" id="arch-cred" role="button" tabindex="0" aria-pressed="false" aria-label="Credential Manager" data-component="credentials">
-                    <path class="sk-fill orange" d="M 68.2 717.1 Q 121.6 717.6 174.0 718.4 Q 182.5 717.5 183.2 727.3 Q 181.1 748.5 181.5 768.9 Q 182.5 778.5 171.2 777.6 Q 119.8 778.2 69.1 777.0 Q 59.5 778.5 59.2 769.4 Q 61.1 748.2 60.1 727.5 Q 59.5 717.5 68.2 717.1 Z"/>
-                    <path class="sk-line" d="M 68.2 716.8 Q 121.0 716.7 171.7 715.1 Q 182 716 182.7 727.2 Q 183.3 747.0 182.9 768.6 Q 182 778 173.1 778.6 Q 120.5 778.1 68.5 777.9 Q 58 778 57.4 768.4 Q 57.5 746.7 56.7 725.7 Q 58 716 68.2 716.8 Z"/>
-                    <path class="sk-line thin" d="M 68.8 718.1 Q 119.8 718.2 170.5 716.7 Q 182 716 183.3 725.5 Q 182.7 748.4 182.0 770.3 Q 182 778 169.8 778.2 Q 119.3 778.9 66.4 779.4 Q 58 778 60.1 768.1 Q 57.8 748.9 56.1 726.4 Q 58 716 68.8 718.1 Z"/>
-                    <path class="sk-line" d="M 92 715 C 90 682 150 682 148 715"/>
-                    <text class="sk-text mid" x="120" y="742" text-anchor="middle">Credential</text>
-                    <text class="sk-text mid" x="120" y="764" text-anchor="middle">Manager</text>
+                    <rect class="sk-box orange" x="107" y="812" width="226" height="82" rx="16"/>
+                    <text class="sk-text" x="220" y="845" text-anchor="middle">Credential</text>
+                    <text class="sk-text" x="220" y="879" text-anchor="middle">Manager</text>
                   </g>
-                  <text class="sk-text small" x="362" y="206" text-anchor="start">import</text>
-                  <text class="sk-text small" x="542" y="206" text-anchor="start">start</text>
-                  <text class="sk-text small" x="722" y="206" text-anchor="start">keys</text>
-                  <text class="sk-text small purple" x="232" y="252" text-anchor="start">fetch</text>
-                  <text class="sk-text small purple" x="222" y="498" text-anchor="middle">persist</text>
-                  <text class="sk-text small purple" x="132" y="434" text-anchor="start">events</text>
-                  <text class="sk-text small purple" x="144" y="92" text-anchor="start">live updates</text>
-                  <text class="sk-text small" x="176" y="664" text-anchor="start">token</text>
-                  <text class="sk-text small" x="374" y="622" text-anchor="start">read-only</text>
-                  <text class="sk-text small" x="558" y="672" text-anchor="start">launch</text>
-                  <text class="sk-text small" x="494" y="672" text-anchor="end">context</text>
-                  <text class="sk-text small" x="720" y="672" text-anchor="start">keys + output</text>
-                  <text class="sk-text small" x="540" y="822" text-anchor="start">edit</text>
-                  <text class="sk-text small" x="722" y="822" text-anchor="start">ask</text>
-                  <circle class="hop-dot" id="hop-dot" r="8" cx="0" cy="0" hidden/>
+                  <text class="sk-text small purple" x="342" y="198" text-anchor="middle">live updates</text>
+                  <text class="sk-text small purple" x="440" y="680" text-anchor="middle">persist</text>
+                  <text class="sk-text small" x="400" y="806" text-anchor="middle">token</text>
+                  <text class="sk-text small" x="640" y="786" text-anchor="start">read-only</text>
+                  <text class="sk-text small" x="992" y="786" text-anchor="end">context</text>
+                  <text class="sk-text small" x="1096" y="786" text-anchor="start">launch</text>
+                  <text class="sk-text small" x="1381" y="786" text-anchor="start">keys / output</text>
+                  <text class="sk-text small" x="848" y="940" text-anchor="end">worktree + tests</text>
+                  <circle class="hop-dot" id="hop-dot" r="12" cx="0" cy="0" hidden/>
                 </svg>
               </div>
             </div>
@@ -855,12 +795,16 @@
             <p>All 13 modules live inside one .NET project: <code>Workflow</code>, <code>Tickets</code>, <code>Projects</code>, <code>Onboarding</code>, <code>Providers</code>, <code>Sessions</code>, <code>Terminals</code>, <code>Git</code>, <code>Automation</code>, <code>Memory</code>, <code>Usage</code>, <code>IssueTracking</code>, and <code>McpProxy</code>. They talk through small contracts and events enforced by architecture tests.</p>
             <a href="https://github.com/Dattrong0512/kanban-shift/blob/main/backend/KanbanShift/AppModules.cs">Module registration</a>
           </div>
+          <div data-detail="tickets">
+            <p>Tickets saves imported tickets, their versions, and acceptance criteria. It asks IssueTracking, the only module that talks to Jira. IssueTracking reads its token from Windows Credential Manager and calls approved read-only tools.</p>
+            <a href="https://github.com/Dattrong0512/kanban-shift/blob/main/backend/KanbanShift/Modules/Tickets/TicketsService.cs">Tickets service</a>
+          </div>
           <div data-detail="agents">
             <p>Claude Code, Codex, and Gemini CLI run workflow steps over structured stdio / <code>--acp</code> with D15 guardrails. Interactive Claude Code and Codex tabs run over Windows ConPTY with the CLI's own prompts, paste, focus, and resize intact. Windows Job Objects manage child process lifetime.</p>
             <a href="https://github.com/Dattrong0512/kanban-shift/blob/main/docs/cli-compatibility.md">CLI compatibility</a>
           </div>
           <div data-detail="terminals">
-            <p>The Terminals module runs Claude Code or Codex in a Windows ConPTY. Keys go in and output comes back through the SignalR hub. The output is never saved to the database.</p>
+            <p>The Terminals module runs Claude Code, Codex, or a plain shell in a Windows ConPTY. Keys go in and output comes back through the SignalR hub. The output is never saved to the database.</p>
             <a href="https://github.com/Dattrong0512/kanban-shift/blob/main/backend/KanbanShift/Modules/Terminals/TerminalManager.cs">Terminal manager</a>
           </div>
           <div data-detail="events">
@@ -936,6 +880,7 @@
       { edges: ['e-done-delivery', 'e-delivery-end'], stage: null, text: 'Now you decide when to commit, merge, or push.' },
     ];
     const WF_SPEED = 70; // SVG units per second: slow enough to follow.
+    const ARCH_SPEED = 112; // The same speed on screen: this sketch has more units per pixel.
     const WF_REST_MS = 1800;
     let currentStage = 'backlog';
     let wfHop = 0;
@@ -1108,7 +1053,7 @@
     const archCard = document.getElementById('architecture-card');
     const hopDot = document.getElementById('hop-dot');
     const archNodes = [...archCard.querySelectorAll('.arch-node')];
-    const archEdges = [...archCard.querySelectorAll('.sk-edge')];
+    const archEdges = [...archCard.querySelectorAll('.sk-edge[id]')];
     const archPanel = document.getElementById('arch-detail-panel');
     const archTemplates = document.getElementById('arch-detail-templates').content;
     const routePills = [...archCard.querySelectorAll('.route-pill')];
@@ -1120,23 +1065,24 @@
     const archTours = {
       jira: [
         { edge: 'ui-api-0', node: 'api-0', text: 'You import a ticket in the browser.' },
-        { edge: 'api-mod-0', node: 'mod-0', text: 'The host passes the request to IssueTracking.' },
-        { edge: 'token', node: 'mod-0', text: 'IssueTracking reads the Jira token from Credential Manager.' },
+        { edge: 'api-mod-0', node: 'mod-0', text: 'The host passes the request to Tickets.' },
+        { edge: 'token', node: 'mod-0', text: 'Issue Tracking reads the Jira token from Credential Manager.' },
         { edge: 'mod-out-0', node: 'atlassian', text: 'It asks Atlassian for the ticket (read-only).' },
         { edge: 'mod-out-0', back: true, node: 'mod-0', text: 'The ticket and its acceptance criteria come back.' },
-        { edge: 'persist', node: 'db', text: 'The ticket is saved to SQLite with an event.' },
+        { edge: 'persist-0', node: 'db', text: 'Tickets saves the ticket to SQLite with an event.' },
         { edge: 'outbox', node: 'dispatcher', text: 'The outbox dispatcher picks up the event.' },
         { edge: 'dispatch', node: 'push-box', text: 'It hands the event to SignalR.' },
-        { edge: 'push', node: 'ui-0', text: 'The browser updates by itself.' },
+        { edge: 'push', node: 'ui-0', text: 'Every open screen updates by itself.' },
       ],
       agent: [
         { edge: 'ui-api-1', node: 'api-1', text: 'You start the ticket workflow.' },
         { edge: 'api-mod-1', node: 'mod-1', text: 'Workflow starts the next stage.' },
+        { edge: 'host-git', node: 'git', text: 'The app prepares the Git workspace. Later it runs your checks there.' },
         { edge: 'launch', node: 'cli', text: 'Sessions launches the agent CLI.' },
         { edge: 'mcp', node: 'mod-1', text: 'The CLI reads ticket context through /mcp/agent.' },
         { edge: 'cli-git', node: 'git', text: 'In Implement, the CLI edits the Git workspace.' },
         { edge: 'launch', back: true, node: 'mod-1', text: 'The CLI returns its result.' },
-        { edge: 'persist', node: 'db', text: 'The result is saved to SQLite with an event.' },
+        { edge: 'persist-1', node: 'db', text: 'The result is saved to SQLite with an event.' },
         { edge: 'outbox', node: 'dispatcher', text: 'The outbox dispatcher picks up the event.' },
         { edge: 'dispatch', node: 'push-box', text: 'It hands the event to SignalR.' },
         { edge: 'push', node: 'ui-0', text: 'The board shows the new stage.' },
@@ -1155,6 +1101,7 @@
     const detailTitles = {
       react: 'Browser frontend · React 19',
       host: 'Local host and MCP boundary',
+      tickets: 'Tickets and IssueTracking modules',
       terminals: 'Terminals module',
       events: 'Outbox dispatcher',
       modules: 'Backend feature modules (AppModules.cs)',
@@ -1192,7 +1139,11 @@
       for (const edge of archEdges) {
         edge.classList.toggle('route-active', edge === active);
         const base = edge.classList.contains('purple') ? 'purple' : 'ink';
-        edge.setAttribute('marker-end', `url(#sk-${edge === active ? 'active' : base})`);
+        const marker = `url(#sk-${edge === active ? 'active' : base})`;
+        edge.setAttribute('marker-end', marker);
+        if (edge.classList.contains('both')) {
+          edge.setAttribute('marker-start', marker);
+        }
       }
     }
 
@@ -1223,7 +1174,7 @@
       const length = path.getTotalLength();
       markArchEdge(path);
       routeCaption.textContent = `${routeNames[activeRoute]} · ${archHop + 1} of ${tour.length} · ${hop.text}`;
-      const duration = reducedMotion ? 0 : Math.max(1200, (length / WF_SPEED) * 1000);
+      const duration = reducedMotion ? 0 : Math.max(1200, (length / ARCH_SPEED) * 1000);
       const start = performance.now();
       function frame(now) {
         const progress = duration === 0 ? 1 : Math.min(1, Math.max(0, now - start) / duration);
