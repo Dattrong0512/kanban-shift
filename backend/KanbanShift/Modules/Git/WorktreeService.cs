@@ -260,6 +260,7 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
                 ? [.. ParallelCheckout, "switch", preview.Branch]
                 : [.. ParallelCheckout, "switch", "--create", preview.Branch, "--no-track", start];
 
+            await git.RefreshIndexAsync(repo, await git.GetStatusAsync(repo, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
             await GitRunner.RunCheckedAsync(repo, args, "switch_failed", ct: ct).ConfigureAwait(false);
         }
 
@@ -362,6 +363,11 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
     internal async Task RemoveFolderAsync(string repo, WorktreeInfo target, CancellationToken ct = default)
     {
         watcher?.UnwatchPath(target.Path);
+
+        if (Directory.Exists(target.Path))
+        {
+            await git.RefreshIndexAsync(target.Path, await git.GetStatusAsync(target.Path, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+        }
 
         try
         {

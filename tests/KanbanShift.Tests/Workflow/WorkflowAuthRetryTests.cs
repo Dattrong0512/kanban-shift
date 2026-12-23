@@ -48,7 +48,7 @@ public sealed class WorkflowAuthRetryTests
         while (DateTime.UtcNow < deadline)
         {
             wf = await WorkflowTests.GetAsync(env);
-            var steps = wf.GetProperty("steps").EnumerateArray().Count(s => s.GetProperty("step").GetString() == "explain");
+            var steps = (await WorkflowTests.StepRunsAsync(env)).Count(s => s.GetProperty("step").GetString() == "explain");
             if (wf.GetProperty("substate").GetString() == "blocked" && steps >= 2)
             {
                 break;
@@ -65,7 +65,7 @@ public sealed class WorkflowAuthRetryTests
         Assert.Equal("blocked", wf.GetProperty("substate").GetString());
         Assert.Equal(WorkflowReasons.AuthExpired, wf.GetProperty("reason").GetString());
 
-        var explainRuns = wf.GetProperty("steps").EnumerateArray().Where(s => s.GetProperty("step").GetString() == "explain").ToList();
+        var explainRuns = (await WorkflowTests.StepRunsAsync(env)).Where(s => s.GetProperty("step").GetString() == "explain").ToList();
         Assert.Equal(2, explainRuns.Count);
 
         // Bug B: attempt 1 retried in-place without flashing Blocked; only attempt 2 transitioned to Blocked.
@@ -139,7 +139,7 @@ public sealed class WorkflowAuthRetryTests
 
         await Task.Delay(300);
         var wf = await WorkflowTests.GetAsync(env);
-        var explainRuns = wf.GetProperty("steps").EnumerateArray().Where(s => s.GetProperty("step").GetString() == "explain").ToList();
+        var explainRuns = (await WorkflowTests.StepRunsAsync(env)).Where(s => s.GetProperty("step").GetString() == "explain").ToList();
         Assert.Single(explainRuns);
 
         // Background/automatic auth checks (CheckAuthAsync & DetectOnStartupAsync) must NOT overwrite runtime
@@ -180,7 +180,7 @@ public sealed class WorkflowAuthRetryTests
 
         Assert.True(wf.GetProperty("signInRestored").GetBoolean());
         Assert.Equal(WorkflowEngine.SignedInRetryDetail, wf.GetProperty("detail").GetString());
-        Assert.Single(wf.GetProperty("steps").EnumerateArray(), s => s.GetProperty("step").GetString() == "explain");
+        Assert.Single(await WorkflowTests.StepRunsAsync(env), s => s.GetProperty("step").GetString() == "explain");
     }
 
     private sealed class InterceptingProviderRegistry(ProviderService inner, Action onCheckAuth) : IProviderRegistry
@@ -252,7 +252,7 @@ public sealed class WorkflowAuthRetryTests
         var settled = await WorkflowTests.WaitAsync(env, "explain/idle");
         Assert.Equal(1, Volatile.Read(ref checkAuthCalls));
 
-        var explainRuns = settled.GetProperty("steps").EnumerateArray().Where(s => s.GetProperty("step").GetString() == "explain").ToList();
+        var explainRuns = (await WorkflowTests.StepRunsAsync(env)).Where(s => s.GetProperty("step").GetString() == "explain").ToList();
         Assert.Equal(2, explainRuns.Count);
 
         // Zero Blocked transitions were ever emitted for the transient auth flake.
@@ -377,7 +377,7 @@ public sealed class WorkflowAuthRetryTests
         // Wait briefly to confirm no automatic retry starts.
         await Task.Delay(300);
         wf = await WorkflowTests.GetAsync(env);
-        var explainRuns = wf.GetProperty("steps").EnumerateArray().Where(s => s.GetProperty("step").GetString() == "explain").ToList();
+        var explainRuns = (await WorkflowTests.StepRunsAsync(env)).Where(s => s.GetProperty("step").GetString() == "explain").ToList();
         Assert.Single(explainRuns);
 
         var providers = await env.Ctx.JsonAsync(HttpMethod.Get, "/api/providers");
@@ -477,7 +477,7 @@ public sealed class WorkflowAuthRetryTests
 
         await Task.Delay(300);
         updated = await WorkflowTests.GetAsync(env);
-        Assert.Single(updated.GetProperty("steps").EnumerateArray());
+        Assert.Single(await WorkflowTests.StepRunsAsync(env));
 
         // B08: user clicks Retry -> reuses the same session and resumes the original CLI session ID.
         WorkflowTests.Script(env.Claude,
@@ -489,7 +489,7 @@ public sealed class WorkflowAuthRetryTests
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/retry");
         await WorkflowTests.MoveToPlanAfterExplainAsync(env);
         var progressed = await WorkflowTests.WaitAsync(env, "testing/blocked");
-        var explainRuns = progressed.GetProperty("steps").EnumerateArray().Where(s => s.GetProperty("step").GetString() == "explain").ToList();
+        var explainRuns = (await WorkflowTests.StepRunsAsync(env)).Where(s => s.GetProperty("step").GetString() == "explain").ToList();
         Assert.Equal(2, explainRuns.Count);
         Assert.Equal(originalSessionId, explainRuns[0].GetProperty("sessionId").GetString());
         Assert.Equal(originalSessionId, explainRuns[1].GetProperty("sessionId").GetString());
@@ -550,7 +550,7 @@ public sealed class WorkflowAuthRetryTests
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/retry");
         await WorkflowTests.MoveToPlanAfterExplainAsync(env);
         var progressed = await WorkflowTests.WaitAsync(env, "testing/blocked");
-        var explainRuns = progressed.GetProperty("steps").EnumerateArray().Where(s => s.GetProperty("step").GetString() == "explain").ToList();
+        var explainRuns = (await WorkflowTests.StepRunsAsync(env)).Where(s => s.GetProperty("step").GetString() == "explain").ToList();
         Assert.Equal(2, explainRuns.Count);
         var sessionIds = explainRuns.Select(r => r.GetProperty("sessionId").GetString()).ToList();
         Assert.Contains(originalSessionId, sessionIds);

@@ -11,7 +11,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { Markdown } from '../../shared/ui/Markdown'
-import { planStatusLabel, type ReviewResult, type StepRun, type Workflow } from './workflowApi'
+import { currentPlanReviews, planStatusLabel, type ReviewResult, type StepRun, type Workflow } from './workflowApi'
 import { PlanSection } from './PlanSection'
 import { REVIEW_EFFECTIVE, REVIEW_NEEDS_ANSWER, ReviewRunList, TEST_STATUS, TestRunList } from './WorkflowResults'
 
@@ -69,7 +69,7 @@ function SummaryRow({ title, regionLabel, status, open, onToggle, children }: Su
 }
 
 export function planRowStatus(workflow: Workflow | null): RowStatus {
-  const planReviews = workflow?.reviews.filter((r) => r.kind === 'plan') ?? []
+  const planReviews = currentPlanReviews(workflow)
   const latestPlanReview = planReviews[0]
 
   if (workflow && (workflow.column === 'plan' || workflow.column === 'planReview') && workflow.substate === 'running') {
@@ -186,7 +186,7 @@ export function SummaryRows({
   const explainOpen = explainToggle?.id === explain?.id
     ? explainToggle?.open ?? false
     : workflow?.column === 'explain' && workflow.substate !== 'running'
-  const planReviews = workflow?.reviews.filter((r) => r.kind === 'plan') ?? []
+  const planReviews = currentPlanReviews(workflow)
   const codeReviews = workflow?.reviews.filter((r) => r.kind === 'code') ?? []
   const explainStatus: RowStatus =
     workflow?.column === 'explain' && workflow.substate === 'running'

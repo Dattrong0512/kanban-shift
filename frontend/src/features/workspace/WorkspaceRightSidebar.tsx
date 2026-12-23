@@ -1,4 +1,5 @@
 import { setCheckoutDiffMode, type CheckoutView } from '../git/checkoutStore'
+import { OptionPicker, type PickerOption } from '../git/OptionPicker'
 import { GitPanel } from '../git/GitPanel'
 import type { DiffMode } from '../git/gitApi'
 import { memo, useCallback, useRef } from 'react'
@@ -6,6 +7,7 @@ import {
   ChevronDown,
   ChevronRight,
   GitBranch,
+  GitCompare,
   Files,
 } from 'lucide-react'
 import type { Realtime } from '../../lib/realtime'
@@ -16,6 +18,11 @@ import { useActiveFileInView, useWorkspaceChanges } from '../git/diffStore'
 import type { TicketDiffStats, WorkspaceFileChangeDto } from '../git/gitApi'
 import { RightSidebarGitCard } from './RightSidebarGitCard'
 import { RIGHT_SIDEBAR_WIDTH, type RightSectionKey } from './workspaceLayoutStore'
+
+const DIFF_MODES: readonly (PickerOption & { id: DiffMode })[] = [
+  { id: 'current', label: 'Uncommitted changes' },
+  { id: 'base', label: 'Branch against base' },
+]
 
 const EMPTY_FILES: readonly WorkspaceFileChangeDto[] = []
 
@@ -90,17 +97,18 @@ export const WorkspaceRightSidebar = memo(function WorkspaceRightSidebar({
       >
       {checkoutView?.checkout ? (
         <>
-          <label className="flex items-center gap-2 px-3 py-2 text-ui">
-            Show
-            <select
-              value={checkoutView.mode}
-              className="min-w-0 flex-1 rounded-input border border-border bg-card p-1"
-              onChange={(event) => setCheckoutDiffMode(ticketId, event.target.value as DiffMode)}
-            >
-              <option value="current">Uncommitted changes</option>
-              <option value="base">Branch against base</option>
-            </select>
-          </label>
+          <div className="px-3 py-2">
+            <div className="relative flex">
+              <OptionPicker
+                id="git-diff-mode"
+                name="Show"
+                icon={GitCompare}
+                options={DIFF_MODES}
+                value={checkoutView.mode}
+                onChoose={(mode) => setCheckoutDiffMode(ticketId, mode as DiffMode)}
+              />
+            </div>
+          </div>
           <GitPanel key={checkoutView.checkout.id} projectId={projectId} ticketId={ticketId} projectName={projectName}
             view={checkoutView} narrow={width < 310} onSelectFile={onSelectFile} />
         </>

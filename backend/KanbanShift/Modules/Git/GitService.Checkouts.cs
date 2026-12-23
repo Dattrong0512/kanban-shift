@@ -172,6 +172,8 @@ internal sealed partial class GitService
     /// <summary>Moves the current branch forward to <paramref name="sha"/>. Git refuses when that would overwrite changed files.</summary>
     internal async Task FastForwardAsync(string repo, string sha, CancellationToken ct = default)
     {
+        await RefreshIndexAsync(repo, await GetStatusAsync(repo, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+
         try
         {
             var merge = await GitRunner.RunAsync(repo, ["merge", "--ff-only", sha], GitRunner.HookTimeout, ct: ct).ConfigureAwait(false);
@@ -189,6 +191,49 @@ internal sealed partial class GitService
             }
 
             throw new GitOperationException("pull_failed", redactor.Redact(merge.Message), output);
+        }
+        finally
+        {
+            _cache.InvalidateRepository(repo);
+        }
+    }
+
+    internal async Task CreateBranchAsync(string repo, string? branch, CancellationToken ct)
+    {
+        var name = await GitRefs.ValidateBranchNameAsync(repo, branch, ct).ConfigureAwait(false);
+        await GitRunner.RunCheckedAsync(repo, ["switch", "-c", name], "switch_failed", ct: ct).ConfigureAwait(false);
+        _cache.InvalidateRepository(repo);
+    }
+
+    internal sealed record StashEntry(string Sha, string Subject);
+
+    internal static async Task<List<StashEntry>> StashesAsync(string repo, CancellationToken ct)
+    {
+        var output = await GitRunner.RunCheckedAsync(repo, ["stash", "list", "--format=%H%x09%s"], "stash_failed", readOnly: true, ct: ct).ConfigureAwait(false);
+        return [.. output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => line.TrimEnd('\r').Split('\t', 2))
+            .Select(parts => new StashEntry(parts[0], parts.ElementAtOrDefault(1) ?? ""))];
+    }
+
+    internal async Task ChangeStashAsync(string repo, string? sha, string? message, CancellationToken ct)
+    {
+        var status = await GetStatusAsync(repo, ct).ConfigureAwait(false);
+        if (sha is not null && (!status.IsClean || !(await StashesAsync(repo, ct).ConfigureAwait(false)).Exists(s => s.Sha == sha)))
+        {
+            throw new GitOperationException("unavailable", "Apply an existing stash to a clean checkout.");
+        }
+
+        if (sha is not null)
+        {
+            await RefreshIndexAsync(repo, status, ct).ConfigureAwait(false);
+        }
+
+        try
+        {
+            string[] args = sha is not null ? ["stash", "apply", sha] :
+                string.IsNullOrWhiteSpace(message) ? ["stash", "push", "--include-untracked"] :
+                ["stash", "push", "--include-untracked", "--message", message];
+            await GitRunner.RunCheckedAsync(repo, args, "stash_failed", ct: ct).ConfigureAwait(false);
         }
         finally
         {

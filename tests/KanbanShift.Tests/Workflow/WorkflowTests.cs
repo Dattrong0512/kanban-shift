@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
+using Dapper;
 using KanbanShift.Infrastructure.Events;
+using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Modules.Sessions.Contracts;
 using KanbanShift.Modules.Workflow;
 using Microsoft.AspNetCore.SignalR.Client;
@@ -64,6 +66,21 @@ public sealed class WorkflowTests
             reuseExisting = false,
             codeProvider = "claudeCode",
         }, expected);
+
+    /// <summary>Every stored run of the ticket, newest first. The workflow API returns only the latest run of each step.</summary>
+    internal static async Task<IReadOnlyList<JsonElement>> StepRunsAsync(SessionsTests.Env env, int ticket = 0)
+    {
+        var db = env.Ctx.F.App.Services.GetRequiredService<SqliteDatabase>();
+        await using var c = await db.OpenReadAsync();
+        var rows = await c.QueryAsync<string>(
+            """
+            SELECT json_object('id', id, 'step', step, 'attempt', attempt, 'revision', revision, 'status', status, 'sessionId', session_id,
+                'note', note, 'outcomeCode', outcome_code, 'outcomeDetail', outcome_detail, 'openFindings', json(open_findings_json),
+                'findingResponses', json(COALESCE(finding_responses_json, '[]')))
+            FROM step_runs WHERE ticket_id = @ticketId ORDER BY rowid DESC
+            """, new { ticketId = env.Tickets[ticket] });
+        return [.. rows.Select(json => JsonElement.Parse(json))];
+    }
 
     internal static string State(JsonElement w) => $"{w.GetProperty("column").GetString()}/{w.GetProperty("substate").GetString()}";
 
@@ -148,7 +165,7 @@ public sealed class WorkflowTests
         var review = Assert.Single(w.GetProperty("reviews").EnumerateArray());
         Assert.Equal(("plan", "passed"), (review.GetProperty("kind").GetString(), review.GetProperty("effective").GetString()));
 
-        var steps = w.GetProperty("steps").EnumerateArray().Reverse().Select(s => (s.GetProperty("step").GetString(), s.GetProperty("status").GetString())).ToList();
+        var steps = (await StepRunsAsync(env)).Reverse().Select(s => (s.GetProperty("step").GetString(), s.GetProperty("status").GetString())).ToList();
         Assert.Equal([("explain", "succeeded"), ("plan", "succeeded"), ("planReview", "succeeded"), ("implement", "succeeded")], steps);
         Assert.Equal("form", await File.ReadAllTextAsync(Path.Combine(workspace, "login.txt")));
         Assert.False(File.Exists(Path.Combine(env.Repo.Path, "login.txt")), "the agent works in the ticket's worktree, not the user's checkout");
@@ -197,7 +214,7 @@ public sealed class WorkflowTests
         });
         await MoveToPlanAfterExplainAsync(env);
         var w = await WaitAsync(env, "testing/blocked");
-        var runs = w.GetProperty("steps").EnumerateArray().Reverse()
+        var runs = (await StepRunsAsync(env)).Reverse()
             .Select(s => (Step: s.GetProperty("step").GetString(), Session: s.GetProperty("sessionId").GetString()))
             .ToList();
         Assert.Equal(["explain", "plan", "planReview", "plan", "planReview", "implement"], runs.Select(r => r.Step));
@@ -299,7 +316,7 @@ public sealed class WorkflowTests
         Script(env.Claude, [.. script, new { match = "Current step: Implement.", structured = new { summary = "Done.", filesChanged = Array.Empty<string>() } }]);
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/retry");
         w = await WaitAsync(env, "testing/blocked");
-        var implementRuns = w.GetProperty("steps").EnumerateArray().Where(s => s.GetProperty("step").GetString() == "implement")
+        var implementRuns = (await StepRunsAsync(env)).Where(s => s.GetProperty("step").GetString() == "implement")
             .Select(s => s.GetProperty("status").GetString()).ToList();
         Assert.Equal(["succeeded", "cancelled"], implementRuns);
     }
@@ -312,7 +329,7 @@ public sealed class WorkflowTests
         await StartAsync(env);
         var w = await WaitAsync(env, "explain/blocked");
         Assert.Equal("invalidStructuredOutput", w.GetProperty("reason").GetString());
-        Assert.Equal(2, w.GetProperty("steps").GetArrayLength());
+        Assert.Equal(2, (await StepRunsAsync(env)).Count);
 
         // Drag back to Backlog: new revision, idle. Forward drags are refused.
         var back = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/drag", new
@@ -614,7 +631,7 @@ public sealed class WorkflowTests
         Assert.Equal(2, w.GetProperty("pendingTicketVersion").GetInt32());
         Assert.Equal(("ticketChanged", 1), (w.GetProperty("reason").GetString(), w.GetProperty("revision").GetInt32()));
         Assert.Contains("continue", w.GetProperty("allowedActions").EnumerateArray().Select(a => a.GetString()));
-        Assert.Equal(["succeeded"], w.GetProperty("steps").EnumerateArray().Where(s => s.GetProperty("step").GetString() == "implement")
+        Assert.Equal(["succeeded"], (await StepRunsAsync(env)).Where(s => s.GetProperty("step").GetString() == "implement")
             .Select(s => s.GetProperty("status").GetString()));
 
         Script(env.Claude, explain, plan, review, new { match = "Current step: Implement.", structured = new { summary = "Done.", filesChanged = Array.Empty<string>() } });
@@ -703,7 +720,7 @@ public sealed class WorkflowTests
         Assert.Equal((2, "approved"), (w.GetProperty("plan").GetProperty("version").GetInt32(), w.GetProperty("plan").GetProperty("status").GetString()));
         Assert.Contains("Lock after 5 tries", w.GetProperty("plan").GetProperty("markdown").GetString(), StringComparison.Ordinal);
         Assert.Equal(2, w.GetProperty("plan").GetProperty("acMapping").GetArrayLength());
-        Assert.Equal(2, w.GetProperty("steps").EnumerateArray().Count(s => s.GetProperty("step").GetString() == "implement"));
+        Assert.Equal(2, (await StepRunsAsync(env)).Count(s => s.GetProperty("step").GetString() == "implement"));
     }
 
     [Fact]
@@ -997,7 +1014,7 @@ public sealed class WorkflowTests
 
         // PlanReview #3 runs with no model edit -> Plan #4 should legitimately resume Plan #3's session.
         var done = await WaitAsync(env, "testing/blocked");
-        var planRuns = done.GetProperty("steps").EnumerateArray().Reverse()
+        var planRuns = (await StepRunsAsync(env)).Reverse()
             .Where(s => s.GetProperty("step").GetString() == "plan")
             .Select(s => s.GetProperty("sessionId").GetString()!)
             .ToList();

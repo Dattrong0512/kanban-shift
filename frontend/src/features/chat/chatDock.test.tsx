@@ -61,7 +61,6 @@ function renderDock(over: Partial<ChatDockProps> = {}) {
     onResolveApproval: vi.fn(),
     onStopStep: vi.fn(),
     onRunAction: vi.fn(),
-    onMoveToPlan: vi.fn(),
     onOpenTab: vi.fn(),
     onRetryFailed: vi.fn(),
     onSwitchAfterFailure: vi.fn(),
@@ -124,7 +123,7 @@ describe('ChatDock', () => {
     expect(props.onResolveApproval).toHaveBeenCalledWith('c1', 'r1', 'once')
   })
 
-  it('sends only the answered Explain questions along with Move to Plan', () => {
+  it('keeps one line for a finished Explain and opens its questions in the Plan tab', () => {
     const props = renderDock({
       workflow: workflow({
         column: 'explain',
@@ -132,9 +131,12 @@ describe('ChatDock', () => {
         explain: { id: 'e1', stepRunId: 's0', ticketVersion: 1, revision: 1, summary: 'Login', questions: ['Per IP or per user?', 'Which status code?'], notes: [], createdAt: 1 },
       }),
     })
-    fireEvent.change(screen.getByLabelText('Per IP or per user?'), { target: { value: ' Per user ' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Move to Plan' }))
-    expect(props.onMoveToPlan).toHaveBeenCalledWith('Per IP or per user?\nPer user')
+    const row = screen.getByRole('region', { name: 'Explain ready' })
+    expect(row).toHaveTextContent('Explain is ready · 2 open questions')
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Move to Plan' })).not.toBeInTheDocument()
+    fireEvent.click(within(row).getByRole('button', { name: 'Open Plan' }))
+    expect(props.onOpenTab).toHaveBeenCalledWith('plan')
   })
 })
 
@@ -154,13 +156,25 @@ describe('withWorkflowMilestones', () => {
         steps: [
           step({ id: 's3', step: 'implement', status: 'running', startedAt: 500, endedAt: null }),
           step({ id: 's2', step: 'planReview', status: 'rejected', startedAt: 210, endedAt: 300 }),
-          step({ id: 's1', note: 'Also cover lockout', requestedAs: 'changeScope', outcomeDetail: 'Plan v2' }),
+          step({ id: 's1', outcomeDetail: 'Plan v2' }),
         ],
+        requests: [{ stepRunId: 's1', action: 'changeScope', text: 'Also cover lockout', at: 100 }],
       }),
     )
     expect(merged.map((entry) => entry.id)).toEqual(['u1', 'a1', 'request-s1', 'step-s1', 'step-s2', 'u2'])
     expect(merged[2]).toMatchObject({ kind: 'user', text: 'Also cover lockout', caption: 'Change scope' })
     expect(merged[4]).toMatchObject({ title: 'Plan Review', label: 'Changes requested', summary: 'Missing lockout.', tab: 'plan' })
+  })
+
+  it('keeps the request of a run that a later run replaced', () => {
+    const merged = withWorkflowMilestones(
+      [],
+      workflow({
+        steps: [step({ id: 's2', attempt: 2, startedAt: 300, endedAt: 400 })],
+        requests: [{ stepRunId: 's1', action: 'changeCode', text: 'Use the shared button', at: 100 }],
+      }),
+    )
+    expect(merged.map((entry) => entry.id)).toEqual(['request-s1', 'step-s2'])
   })
 
   it('calls an unanswered review question a question, not a rejection', () => {

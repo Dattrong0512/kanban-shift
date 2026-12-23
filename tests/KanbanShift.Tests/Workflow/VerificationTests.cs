@@ -118,12 +118,12 @@ public sealed class VerificationTests
         Assert.Equal(tests[0].GetProperty("fingerprintStart").GetString(), tests[0].GetProperty("fingerprintEnd").GetString());
 
         // The failure output is the feedback for the second Implement run; the loop spent one Testing attempt.
-        var implementNotes = w.GetProperty("steps").EnumerateArray().Where(s => s.GetProperty("step").GetString() == "implement")
+        var implementNotes = (await StepRunsAsync(env)).Where(s => s.GetProperty("step").GetString() == "implement")
             .Select(s => s.GetProperty("note").ValueKind == JsonValueKind.String ? s.GetProperty("note").GetString() : null).ToList();
         Assert.Equal(2, implementNotes.Count);
         Assert.Contains("missing login.txt", implementNotes[0], StringComparison.Ordinal);
         Assert.Equal(1, w.GetProperty("budget").GetProperty("testingUsed").GetInt32());
-        var steps = w.GetProperty("steps").EnumerateArray().Reverse().Select(s => (s.GetProperty("step").GetString(), s.GetProperty("status").GetString())).ToList();
+        var steps = (await StepRunsAsync(env)).Reverse().Select(s => (s.GetProperty("step").GetString(), s.GetProperty("status").GetString())).ToList();
         Assert.Equal(("testing", "rejected"), steps[4]);
         Assert.Equal(("testing", "succeeded"), steps[6]);
         Assert.Equal(("codeReview", "succeeded"), steps[7]);

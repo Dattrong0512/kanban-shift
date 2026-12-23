@@ -37,7 +37,7 @@ internal static class GitStatusParser
                     {
                         // 1 XY sub mH mI mW hH hI path
                         var parts = record.Split(' ', 9);
-                        files.AddRange(Classify(parts[8], null, parts[1]));
+                        files.AddRange(Classify(parts[8], null, parts[1], parts[2]));
                         break;
                     }
                 case '2':
@@ -45,7 +45,7 @@ internal static class GitStatusParser
                         // 2 XY sub mH mI mW hH hI Xscore path  \0 origPath
                         var parts = record.Split(' ', 10);
                         var original = i + 1 < records.Length ? records[++i] : null;
-                        files.AddRange(Classify(parts[9], original, parts[1]));
+                        files.AddRange(Classify(parts[9], original, parts[1], parts[2]));
                         break;
                     }
                 case 'u':
@@ -107,19 +107,20 @@ internal static class GitStatusParser
     }
 
     /// <summary>A file can be both staged and unstaged (e.g. staged, then edited again): report both.</summary>
-    private static IEnumerable<FileChange> Classify(string path, string? original, string xy)
+    private static IEnumerable<FileChange> Classify(string path, string? original, string xy, string sub)
     {
+        var submodule = sub[0] == 'S';
         var x = xy[0];
         var y = xy[1];
 
         if (x != '.')
         {
-            yield return new FileChange(path, original, x, y, FileChangeKind.Staged);
+            yield return new FileChange(path, original, x, y, FileChangeKind.Staged) { Submodule = submodule };
         }
 
         if (y != '.')
         {
-            yield return new FileChange(path, original, x, y, FileChangeKind.Unstaged);
+            yield return new FileChange(path, original, x, y, FileChangeKind.Unstaged) { Submodule = submodule };
         }
     }
 }

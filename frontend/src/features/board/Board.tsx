@@ -11,14 +11,16 @@ import {
 } from '@dnd-kit/core'
 import { createPortal } from 'react-dom'
 import {
-  Bookmark,
-  CheckCircle2,
-  CheckSquare,
-  Circle,
+  CircleCheck,
+  Code,
   Download,
+  FileText,
+  FlaskConical,
+  Layers,
+  MessageSquare,
   Plug,
   Search,
-  Terminal,
+  SquareCheck,
   type LucideIcon,
 } from 'lucide-react'
 import { Button } from '../../shared/ui/Button'
@@ -35,20 +37,21 @@ const SENSOR_OPTIONS = { activationConstraint: { distance: 6 } } as const
 const EMPTY_TICKETS: readonly TicketCard[] = []
 
 interface ColumnAccent {
-  borderClass: string
+  headerClass: string
   iconClass: string
   icon: LucideIcon
 }
 
+/** Each step has its own tint. The two review steps share amber, and the verified steps share green. */
 const COLUMN_ACCENTS: Record<Column, ColumnAccent> = {
-  backlog: { borderClass: 'border-t-subtle-foreground', iconClass: 'text-subtle-foreground', icon: Circle },
-  explain: { borderClass: 'border-t-running', iconClass: 'text-running', icon: Search },
-  plan: { borderClass: 'border-t-primary', iconClass: 'text-primary', icon: Bookmark },
-  planReview: { borderClass: 'border-t-warning', iconClass: 'text-warning', icon: CheckCircle2 },
-  implement: { borderClass: 'border-t-running', iconClass: 'text-running', icon: Terminal },
-  testing: { borderClass: 'border-t-success', iconClass: 'text-success', icon: CheckSquare },
-  codeReview: { borderClass: 'border-t-warning', iconClass: 'text-warning', icon: CheckCircle2 },
-  done: { borderClass: 'border-t-success', iconClass: 'text-success', icon: CheckCircle2 },
+  backlog: { headerClass: 'bg-muted/60', iconClass: 'text-muted-foreground', icon: Layers },
+  explain: { headerClass: 'bg-tint-blue', iconClass: 'text-column-explain', icon: Search },
+  plan: { headerClass: 'bg-tint-violet', iconClass: 'text-column-plan', icon: FileText },
+  planReview: { headerClass: 'bg-tint-amber', iconClass: 'text-warning', icon: CircleCheck },
+  implement: { headerClass: 'bg-tint-teal', iconClass: 'text-running', icon: Code },
+  testing: { headerClass: 'bg-tint-green', iconClass: 'text-success', icon: FlaskConical },
+  codeReview: { headerClass: 'bg-tint-amber', iconClass: 'text-warning', icon: MessageSquare },
+  done: { headerClass: 'bg-tint-green', iconClass: 'text-success', icon: SquareCheck },
 }
 
 interface Props {
@@ -57,7 +60,7 @@ interface Props {
   workflows?: Map<string, WorkflowCard>
   agentSummaries?: Map<string, AgentSummary>
   selectedId?: string | null
-  onSelect?: (ticketId: string) => void
+  onSelect?: (ticketId: string, open?: boolean) => void
   /** Enter on a focused card: open or focus the ticket terminal (or select the ticket). */
   onOpenTerminal?: (ticketId: string) => void
   /** Drag-and-drop or "Move to…": the server decides; Backlog cards open the start form instead. */
@@ -240,7 +243,7 @@ interface BoardColumnProps {
   jiraConnected: boolean
   onLoadFromJira?: () => void
   onConnectJira?: () => void
-  onSelect?: (ticketId: string) => void
+  onSelect?: (ticketId: string, open?: boolean) => void
   onOpenTerminal?: (ticketId: string) => void
   onMove?: (ticketId: string, target: Column) => void
 }
@@ -272,17 +275,17 @@ export const BoardColumn = memo(function BoardColumn({
       ref={setNodeRef}
       aria-labelledby={`col-${id}`}
       data-column={id}
-      className={`flex max-h-full w-[var(--layout-column)] shrink-0 flex-col rounded-[12px] border border-border border-t-[3px] bg-surface transition-[background-color,box-shadow] duration-150 ease-out ${accent.borderClass} ${
+      className={`flex max-h-full w-[var(--layout-column)] shrink-0 flex-col rounded-[12px] border border-border bg-surface/60 transition-[background-color,box-shadow] duration-150 ease-out ${
         isOver ? 'ring-2 ring-inset ring-primary/60' : ''
       }`}
     >
-      <header className="flex shrink-0 items-center gap-2 px-3 pb-2 pt-2.5">
+      <header className={`flex h-11 shrink-0 items-center gap-2 rounded-t-[11px] px-3 ${accent.headerClass}`}>
         <AccentIcon aria-hidden="true" className={`size-4 shrink-0 ${accent.iconClass}`} />
         <h2 id={`col-${id}`} className="truncate text-ui font-semibold text-foreground">
           {label}
         </h2>
         <span
-          className="ml-auto rounded-pill bg-muted px-2 py-0.5 font-mono text-code leading-none text-muted-foreground"
+          className="ml-auto rounded-control bg-card/70 px-2 py-1 font-mono text-code leading-none text-foreground"
           aria-label={countLabel}
         >
           {tickets.length}
@@ -307,10 +310,10 @@ export const BoardColumn = memo(function BoardColumn({
             </Button>
           </div>
         ) : (
-          <p className="px-3 pb-3 pt-1 text-ui text-muted-foreground">No tickets</p>
+          <p className="px-3 py-3 text-ui text-muted-foreground">No tickets</p>
         )
       ) : (
-        <ul className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2.5 pb-2.5 pt-0.5">
+        <ul className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2">
           {tickets.map((t) => (
             <li key={t.id}>
               <DraggableCard

@@ -3,6 +3,7 @@ using Dapper;
 using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Security;
 using KanbanShift.Modules.Workflow.Contracts;
+using Microsoft.Data.Sqlite;
 
 namespace KanbanShift.Modules.Workflow;
 
@@ -52,12 +53,7 @@ internal sealed partial class WorkflowEngine
                 }
             }
 
-            // The approved plan stays immutable (trigger); the edit supersedes it and any draft.
-            await c.ExecuteAsync(new CommandDefinition(
-                "UPDATE plans SET status = 'superseded' WHERE ticket_id = @ticketId AND status IN ('draft', 'approved')", new
-                {
-                    ticketId,
-                }, tx, cancellationToken: ct)).ConfigureAwait(false);
+            // The approved plan stays immutable (trigger); the edit is a new version that replaces it.
             await c.ExecuteAsync(new CommandDefinition(
                 """
                 INSERT INTO plans(id, ticket_id, ticket_version, version, markdown, ac_mapping_json, hash, status, created_by, step_run_id, created_at)
@@ -73,8 +69,33 @@ internal sealed partial class WorkflowEngine
                     hash = StepContracts.Hash(text + "\n" + mapping),
                     now = Now(),
                 }, tx, cancellationToken: ct)).ConfigureAwait(false);
+            await DeleteOlderPlansAsync(c, tx, ticketId, version, ct).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
         return (await GetAsync(ticketId, ct).ConfigureAwait(false))!;
+    }
+
+    /// <summary>
+    /// D16: only the current plan is stored. Call it in the transaction that inserted <paramref name="version"/>. Plan reviews of the
+    /// deleted plans go too, except what the review dialogue of this revision still reads: the last verdict (its open findings are
+    /// re-checked) and the user's answers.
+    /// </summary>
+    private static async Task DeleteOlderPlansAsync(SqliteConnection c, SqliteTransaction tx, string ticketId, long version, CancellationToken ct = default)
+    {
+        await c.ExecuteAsync(new CommandDefinition(
+            """
+            DELETE FROM plans WHERE ticket_id = @ticketId AND version < @version;
+            DELETE FROM review_results
+            WHERE ticket_id = @ticketId AND kind = 'plan' AND COALESCE(plan_version, 0) < @version
+                AND NOT (revision = (SELECT revision FROM ticket_workflow WHERE ticket_id = @ticketId)
+                    AND (answers_json IS NOT NULL
+                        OR id = (SELECT id FROM review_results
+                            WHERE ticket_id = @ticketId AND kind = 'plan' AND effective IN ('passed', 'rejected')
+                            ORDER BY created_at DESC, rowid DESC LIMIT 1)));
+            """, new
+            {
+                ticketId,
+                version,
+            }, tx, cancellationToken: ct)).ConfigureAwait(false);
     }
 
     /// <summary>Writes the current plan into the workspace (a manual act: the file counts in the fingerprint like any edit, D16).</summary>

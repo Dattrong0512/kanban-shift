@@ -52,6 +52,7 @@ internal static class FakeClaude
         private bool _initSent;
         private int _permission;
         private int _exitCode;
+        private int? _contextWindow;
 
         private static HashSet<string> ParseDisallowed(string[] args)
         {
@@ -445,7 +446,15 @@ internal static class FakeClaude
             var streamChunkSize = scenario?["streamChunkSize"] is JsonValue scv && scv.TryGetValue<int>(out var sc) && sc > 0 ? sc : (slow ? 8 : 16);
             var afterStreamDelayMs = scenario?["afterStreamDelayMs"] is JsonValue asv && asv.TryGetValue<int>(out var asd) ? asd : 0;
             var messageId = "msg_" + Guid.NewGuid().ToString("N")[..12];
-            Stream(new JsonObject { ["type"] = "message_start", ["message"] = new JsonObject { ["id"] = messageId, ["model"] = _model } });
+            var start = new JsonObject { ["id"] = messageId, ["model"] = _model };
+            if (scenario?["contextTokens"]?.GetValue<int>() is { } contextTokens)
+            {
+                // As the CLI does: each request reports its own size, the result adds them up.
+                start["usage"] = new JsonObject { ["input_tokens"] = 10, ["cache_read_input_tokens"] = contextTokens - 10, ["output_tokens"] = 1 };
+                _contextWindow = 1_000_000;
+            }
+
+            Stream(new JsonObject { ["type"] = "message_start", ["message"] = start });
             Stream(new JsonObject { ["type"] = "content_block_start", ["index"] = 0, ["content_block"] = new JsonObject { ["type"] = "text", ["text"] = "" } });
             var sent = new System.Text.StringBuilder();
             foreach (var chunk in FakeIo.Chunks(slow ? string.Concat(Enumerable.Repeat(reply + " ", 30)) : reply, streamChunkSize))
@@ -611,6 +620,7 @@ internal static class FakeClaude
                 ["duration_ms"] = 5,
                 ["total_cost_usd"] = 0.001,
                 ["usage"] = new JsonObject { ["input_tokens"] = 10, ["output_tokens"] = (result?.Length ?? 0) / 4 },
+                ["modelUsage"] = _contextWindow is null ? null : new JsonObject { [_model] = new JsonObject { ["contextWindow"] = _contextWindow } },
                 ["structured_output"] = structured,
             });
     }

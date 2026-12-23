@@ -27,7 +27,7 @@ import { ApprovalCard } from '../workflow/ApprovalCard'
 import { LiveStepStream } from '../workflow/LiveExplainPanel'
 import { Markdown } from '../../shared/ui/Markdown'
 import { appendBoundedStructuredStream, extractVisibleStreamText, formatReadableStepStream } from '../workflow/explainFormat'
-import { StepHistoryList } from '../workflow/WorkflowResults'
+import { StepTimeline } from '../workflow/WorkflowResults'
 
 const SESSION_EVENTS = ['SessionChanged', 'TerminalChanged', 'TerminalDismissed'] as const
 const WORKFLOW_EVENTS = ['WorkflowChanged', 'WorkflowWaitingChanged'] as const
@@ -539,6 +539,9 @@ export function TicketLogs({
       ? { stepId: openError.key.slice('step:'.length), message: openError.message }
       : null
 
+  // The running step has its own live block above the list.
+  const finishedSteps = workflow?.steps.filter((step) => step.status !== 'running') ?? []
+
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-3">
       <div className="flex items-center justify-between gap-2">
@@ -575,11 +578,12 @@ export function TicketLogs({
         )
       )}
 
-      {workflow && workflow.steps.length > 0 && (
+      {workflow && finishedSteps.length > 0 && (
         <section aria-label="Step log" className="flex flex-col gap-2">
           <h4 className="text-ui font-semibold text-muted-foreground">Steps</h4>
-          <StepHistoryList
-            steps={workflow.steps}
+          <StepTimeline
+            steps={finishedSteps}
+            reviews={workflow.reviews}
             openingStepId={openingStepId}
             stepError={stepError}
             onOpenStepInTerminal={onOpenInTerminal ? handleOpenStepInTerminal : undefined}

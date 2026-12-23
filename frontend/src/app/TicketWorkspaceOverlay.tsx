@@ -5,6 +5,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -37,11 +38,14 @@ import {
   useWorkspaceDiffStats,
 } from '../features/git/diffStore'
 import type { MultiFileDiffFeedHandle } from '../features/git/MultiFileDiffFeed'
-import { changeStage, setCheckoutDiffMode, useCheckoutView, useSyncCheckouts } from '../features/git/checkoutStore'
+import { changeStage, explainMissingDiff, setCheckoutDiffMode, useCheckoutView, useSyncCheckouts } from '../features/git/checkoutStore'
 import { pathsOf } from '../features/git/GitFileList'
 import type { DiffMode, TicketDiffStats } from '../features/git/gitApi'
 import { useTicketDiffStats } from '../features/git/useGitStatus'
 import {
+  defaultTabFor,
+  getTicketLayout,
+  getWorkspaceLayoutState,
   LEFT_SIDEBAR_AUTO_COLLAPSE_WIDTH,
   MAX_CHAT_SPLIT_PERCENT,
   MIN_CHAT_SPLIT_PERCENT,
@@ -77,6 +81,7 @@ import {
 } from '../features/workspace'
 import { ChangesSummary } from '../features/workflow/ChangesSummary'
 import { PlanWorkspace } from '../features/workflow/PlanWorkspace'
+import type { Column } from '../features/workflow/workflowApi'
 import { ChangesScreen } from './ticketScreens'
 
 const FOCUSABLE_SELECTOR =
@@ -180,6 +185,8 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
 
   const diffFeedRef = useRef<MultiFileDiffFeedHandle | null>(null)
   const pendingScrollPathRef = useRef<string | null>(null)
+  /** The step in which the user last picked a tab, per ticket. That tab stays until the next step. */
+  const pickedTabStepRef = useRef(new Map<string, Column>())
 
   const isOpen = open && Boolean(projectId && ticketId)
   const workflow = useWorkflowCard(isOpen ? projectId : null, isOpen ? ticketId : null)
@@ -249,7 +256,22 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
   const step = isOpen ? workflow?.column ?? null : null
   useLayoutEffect(() => {
     if (ticketId && step) {
+      if (pickedTabStepRef.current.get(ticketId) !== step) {
+        pickedTabStepRef.current.delete(ticketId)
+      }
+
       syncTicketStep(ticketId, step)
+    }
+  }, [ticketId, step])
+
+  // Explain's questions wait in the Plan tab. Leaves any tab but the default one alone, and one the user picked in this step.
+  const handleExplainReady = useCallback(() => {
+    if (!ticketId || pickedTabStepRef.current.has(ticketId)) {
+      return
+    }
+
+    if (getTicketLayout(getWorkspaceLayoutState(), ticketId).rightMainMode === defaultTabFor(step)) {
+      setRightMainMode(ticketId, 'plan')
     }
   }, [ticketId, step])
 
@@ -470,13 +492,17 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
         return
       }
 
+      if (step) {
+        pickedTabStepRef.current.set(ticketId, step)
+      }
+
       setRightMainMode(ticketId, tab)
 
       if (requestChanges) {
         setRequestingChanges(ticketId, tab)
       }
     },
-    [ticketId],
+    [ticketId, step],
   )
 
   const handleOpenTerminalTab = useCallback(() => handleOpenTab('terminal'), [handleOpenTab])
@@ -578,6 +604,12 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
     [ticketId, activeDiffTicketId, checkoutView.mode, setSelectedFilePath],
   )
 
+  const shownCheckout = checkoutView.checkout
+  const explainMissing = useMemo(
+    () => (projectId && shownCheckout ? (path: string) => explainMissingDiff(projectId, shownCheckout, path) : undefined),
+    [projectId, shownCheckout],
+  )
+
   const handleSplitDragStart = useCallback(() => {
     if (centerSplitRef.current) {
       centerSplitRef.current.dataset.dockResizing = 'true'
@@ -661,6 +693,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
             wrapText={diffViewPrefs.wrapText}
             disabled={workflow?.substate === 'running'}
             onActiveFileChange={setSelectedFilePath}
+            explainMissing={explainMissing}
           />
         </Suspense>
       ) : (
@@ -810,6 +843,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
                   realtime={realtime}
                   requestingChanges={ticketLayout.requestingChanges === 'plan'}
                   onRequestingChangesChange={handleRequestPlanChanges}
+                  onExplainReady={handleExplainReady}
                   onResumeSessionInTerminal={onResumeSessionInTerminal ? handleResumeSession : undefined}
                 />
               </div>

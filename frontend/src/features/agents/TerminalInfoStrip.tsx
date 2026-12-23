@@ -523,6 +523,7 @@ export function TerminalInfoStrip({
         fallbackProvider={terminal.provider}
         contextPercent={roundedContext}
         compact
+        autoCompact={false}
         align="left"
         placement="top"
       />

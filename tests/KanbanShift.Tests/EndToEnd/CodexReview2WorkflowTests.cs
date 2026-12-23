@@ -310,7 +310,7 @@ public sealed class CodexReview2WorkflowTests
         var blocked = await WaitAsync(env, "planReview/blocked");
         Assert.Equal(WorkflowReasons.InvalidStructuredOutput, blocked.GetProperty("reason").GetString());
         Assert.Equal("invalid", blocked.GetProperty("reviews")[0].GetProperty("effective").GetString());
-        Assert.DoesNotContain(blocked.GetProperty("steps").EnumerateArray(), s => s.GetProperty("step").GetString() == "implement");
+        Assert.DoesNotContain(await StepRunsAsync(env), s => s.GetProperty("step").GetString() == "implement");
     }
 
     [Fact]
@@ -419,7 +419,7 @@ public sealed class CodexReview2WorkflowTests
 
         var workflow = await GetAsync(env);
         Assert.Equal("explain/interrupted", State(workflow));
-        var steps = workflow.GetProperty("steps").EnumerateArray().ToList();
+        var steps = (await StepRunsAsync(env)).ToList();
         Assert.Equal(2, steps.Count);
         var cancelledStep = steps.Single(s => s.GetProperty("attempt").GetInt32() == 2);
         Assert.Equal("cancelled", cancelledStep.GetProperty("status").GetString());

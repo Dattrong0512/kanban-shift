@@ -1,40 +1,20 @@
-import {
-  AlertTriangle,
-  Bot,
-  ChevronsUp,
-  ChevronUp,
-  CircleDot,
-  CloudUpload,
-  Cpu,
-  GitCommitHorizontal,
-  Hand,
-  Hourglass,
-  Loader2,
-  PauseCircle,
-  Terminal,
-  type LucideIcon,
-} from 'lucide-react'
+import { ChevronsUp, ChevronUp, type LucideIcon } from 'lucide-react'
 import type { ChipTone } from '../../shared/ui/Chip'
 import type { AgentSummary } from '../agents/agentApi'
 import type { TicketCard } from '../jira/jiraApi'
 import { COLUMNS, columnLabel, type Column, type DeliveryStatus, type ReviewResult, type Substate, type WorkflowCard, type WorkflowReason } from '../workflow/workflowApi'
 
-interface CardChipSpec {
-  icon: LucideIcon
+export interface CardStatus {
   tone: ChipTone
   label: string
-  spin?: boolean
+  /** The agent is working on it now. */
+  live?: boolean
 }
 
-export interface ProviderMeta {
-  label: string
-  icon: LucideIcon
-}
-
-const PROVIDER_MAP: Record<string, ProviderMeta> = {
-  claudeCode: { label: 'Claude', icon: Bot },
-  codex: { label: 'Codex', icon: Terminal },
-  geminiCli: { label: 'Gemini CLI', icon: Cpu },
+const PROVIDER_LABEL: Record<string, string> = {
+  claudeCode: 'Claude',
+  codex: 'Codex',
+  geminiCli: 'Gemini CLI',
 }
 
 const REASON_LABEL: Record<WorkflowReason, string> = {
@@ -63,10 +43,10 @@ const REASON_LABEL: Record<WorkflowReason, string> = {
   appRestarted: 'App restarted',
 }
 
-const DELIVERY_CHIP: Record<DeliveryStatus, CardChipSpec> = {
-  uncommitted: { icon: CircleDot, tone: 'warning', label: 'Uncommitted' },
-  committed: { icon: GitCommitHorizontal, tone: 'neutral', label: 'Committed' },
-  pushed: { icon: CloudUpload, tone: 'success', label: 'Pushed' },
+const DELIVERY_STATUS: Record<DeliveryStatus, CardStatus> = {
+  uncommitted: { tone: 'warning', label: 'Uncommitted' },
+  committed: { tone: 'neutral', label: 'Committed' },
+  pushed: { tone: 'success', label: 'Pushed' },
 }
 
 const REVIEW_LABEL: Record<ReviewResult['effective'], string> = {
@@ -92,12 +72,8 @@ const SUBSTATE_TITLE: Record<Substate, string> = {
   interrupted: 'Interrupted',
 }
 
-export function resolveProvider(provider: string | null | undefined): ProviderMeta | null {
-  if (!provider) {
-    return null
-  }
-
-  return PROVIDER_MAP[provider] ?? { label: provider, icon: Bot }
+export function providerLabel(provider: string | null | undefined): string | null {
+  return provider ? (PROVIDER_LABEL[provider] ?? provider) : null
 }
 
 export function resolveReason(reason: WorkflowReason | null | undefined, signInRestored = false): string | null {
@@ -123,46 +99,56 @@ export function priorityIcon(priority: string | null): { icon: LucideIcon; tone:
   }
 }
 
-/** Resolves the single status or reason Chip rendered on Line 3 of a ticket card. */
-export function resolveStatusChip(column: Column, substate: Substate, waiting: boolean, reasonLabel: string | null): CardChipSpec | null {
-  if (substate === 'running') {
-    if (waiting) {
-      return { icon: Hourglass, tone: 'neutral', label: 'Waiting' }
-    }
+/** The one status a card shows. Error details stay in the ticket, not on the board. */
+export function resolveCardStatus(
+  column: Column,
+  substate: Substate,
+  workflow: WorkflowCard | null,
+  reasonLabel: string | null,
+  agent: AgentSummary | null,
+): CardStatus | null {
+  if (agent?.needsUser || agent?.status === 'needs_user') {
+    return { tone: 'warning', label: agent.needsUserReason || 'Needs you' }
+  }
 
-    return { icon: Loader2, tone: 'running', label: 'Running', spin: true }
+  if (agent?.isTerminalPaused || agent?.status === 'paused_terminal') {
+    return { tone: 'warning', label: 'Terminal open · workflow paused' }
+  }
+
+  if (substate === 'running') {
+    return workflow?.waiting ? { tone: 'neutral', label: 'Waiting' } : { tone: 'running', label: 'Running', live: true }
   }
 
   if (substate === 'blocked') {
-    return { icon: AlertTriangle, tone: 'danger', label: reasonLabel ?? 'Blocked' }
+    return { tone: 'danger', label: reasonLabel ?? 'Blocked' }
   }
 
   if (substate === 'awaitingUser') {
-    return { icon: Hand, tone: 'warning', label: reasonLabel ?? 'Needs you' }
+    return { tone: 'warning', label: reasonLabel ?? 'Needs you' }
   }
 
   if (substate === 'interrupted') {
-    return { icon: PauseCircle, tone: 'warning', label: reasonLabel ?? 'Interrupted' }
+    return { tone: 'warning', label: reasonLabel ?? 'Interrupted' }
   }
 
-  if (column !== 'backlog' && column !== 'done') {
-    return { icon: CircleDot, tone: 'neutral', label: reasonLabel ?? 'Idle' }
+  if (agent?.status === 'running') {
+    return { tone: 'running', label: 'Running', live: true }
+  }
+
+  if (column === 'done') {
+    return workflow?.delivery ? DELIVERY_STATUS[workflow.delivery] : null
   }
 
   if (reasonLabel) {
-    return { icon: CircleDot, tone: 'neutral', label: reasonLabel }
+    return { tone: 'neutral', label: reasonLabel }
   }
 
-  return null
-}
-
-/** Done cards ONLY render the single Git delivery Chip. */
-export function resolveDeliveryChip(column: Column, delivery: DeliveryStatus | null | undefined): CardChipSpec | null {
-  if (column !== 'done' || !delivery) {
-    return null
+  if (agent?.status === 'failed') {
+    return { tone: 'danger', label: 'Failed' }
   }
 
-  return DELIVERY_CHIP[delivery]
+  // A Backlog ticket that nobody set up yet has no status to show.
+  return column !== 'backlog' || agent || workflow?.codeProvider ? { tone: 'neutral', label: 'Idle' } : null
 }
 
 export function relativeTime(at: number, now = Date.now()): string {
@@ -220,9 +206,9 @@ export function buildCardAriaLabel(
     parts.push(`context ${agent.contextPercent}%`)
   }
 
-  const provider = resolveProvider(workflow?.codeProvider ?? agent?.provider)
+  const provider = providerLabel(workflow?.codeProvider ?? agent?.provider)
   if (provider) {
-    parts.push(`agent ${provider.label}`)
+    parts.push(`agent ${provider}`)
   }
 
   if (workflow?.branch) {
@@ -297,9 +283,9 @@ export function buildCardTooltip(
     lines.push(`Priority: ${ticket.priority}`)
   }
 
-  const provider = resolveProvider(workflow?.codeProvider)
+  const provider = providerLabel(workflow?.codeProvider)
   if (provider) {
-    lines.push(`Agent: ${provider.label}`)
+    lines.push(`Agent: ${provider}`)
   }
 
   if (workflow?.branch) {
@@ -321,7 +307,7 @@ export function buildCardTooltip(
   }
 
   if (column === 'done' && workflow?.delivery) {
-    lines.push(`Delivery: ${DELIVERY_CHIP[workflow.delivery].label}`)
+    lines.push(`Delivery: ${DELIVERY_STATUS[workflow.delivery].label}`)
   }
 
   lines.push(`Updated: ${relativeTime(workflow?.updatedAt ?? ticket.lastActivityAt, now)}`)

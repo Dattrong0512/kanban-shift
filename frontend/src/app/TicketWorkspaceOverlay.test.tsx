@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { refreshWorkflowCards } from '../features/board/useWorkflowCards'
+import type { EventEnvelope, Realtime } from '../lib/realtime'
 import { resetDiffStore, resetDiffViewPrefs, setTicketChangesSnapshot } from '../features/git/diffStore'
 import { resetWorkspaceLayoutForTests } from '../features/workspace'
 import { TicketWorkspaceOverlay } from './TicketWorkspaceOverlay'
@@ -182,6 +183,87 @@ describe('TicketWorkspaceOverlay', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Jump CLI' }))
     expect(onOpenAgentCli).toHaveBeenCalledWith('t1')
+  })
+
+  describe('when Explain is ready', () => {
+    const explained = {
+      ticketId: 't1',
+      projectId: 'p1',
+      column: 'explain',
+      substate: 'idle',
+      reviews: [],
+      steps: [],
+      tests: [],
+      plan: null,
+      allowedActions: ['startPlan', 'runStep'],
+      explain: { id: 'e-tabs', stepRunId: 's0', ticketVersion: 1, revision: 1, summary: 'Login', questions: ['Per IP or per user?'], notes: [], createdAt: 1 },
+    }
+    let workflow: object
+
+    const openWorkspace = async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((input: string) => {
+          if (input === '/api/tickets/t1/workflow') {
+            return Promise.resolve(Response.json(workflow))
+          }
+
+          return Promise.resolve(input === '/api/projects/p1/workflows' ? Response.json([{ ...explained, branch: null }]) : new Response(null, { status: 404 }))
+        }),
+      )
+      refreshWorkflowCards('p1')
+      const listeners = new Set<(events: EventEnvelope[]) => void>()
+      const realtime = {
+        subscribeProject: () => () => undefined,
+        subscribeTicket: () => () => undefined,
+        subscribe(listener: (events: EventEnvelope[]) => void) {
+          listeners.add(listener)
+          return () => {
+            listeners.delete(listener)
+          }
+        },
+      } as unknown as Realtime
+      render(<TicketWorkspaceOverlay open projectId="p1" ticketId="t1" realtime={realtime} onClose={vi.fn()} chatPane={<p>Chat</p>} infoPanel={<p>Ticket body</p>} />)
+      await waitFor(() => expect(screen.getByRole('tab', { name: 'Ticket' })).toHaveAttribute('aria-selected', 'true'))
+      const finishExplain = () => {
+        workflow = explained
+        act(() => {
+          for (const listener of listeners) {
+            listener([{ id: 'ev', type: 'WorkflowChanged', at: 1, projectId: 'p1', ticketId: 't1', payload: {} }])
+          }
+        })
+      }
+      return finishExplain
+    }
+
+    beforeEach(() => {
+      workflow = { ...explained, substate: 'running', explain: null, allowedActions: ['cancel'] }
+    })
+
+    it('opens the Plan tab once and keeps draft answers over tab changes and a closed pane', async () => {
+      const finishExplain = await openWorkspace()
+      finishExplain()
+      await waitFor(() => expect(screen.getByRole('tab', { name: 'Plan' })).toHaveAttribute('aria-selected', 'true'))
+      fireEvent.change(screen.getByLabelText('Per IP or per user?'), { target: { value: 'Per user' } })
+
+      fireEvent.click(screen.getByRole('tab', { name: 'Ticket' }))
+      finishExplain()
+      expect(screen.getByRole('tab', { name: 'Ticket' })).toHaveAttribute('aria-selected', 'true')
+
+      fireEvent.click(screen.getByRole('button', { name: 'Toggle main pane' }))
+      expect(screen.queryByLabelText('Per IP or per user?')).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Toggle main pane' }))
+      fireEvent.click(screen.getByRole('tab', { name: 'Plan' }))
+      expect(await screen.findByLabelText('Per IP or per user?')).toHaveValue('Per user')
+    })
+
+    it('leaves a tab the user picked alone', async () => {
+      const finishExplain = await openWorkspace()
+      fireEvent.click(screen.getByRole('tab', { name: 'Changes' }))
+      finishExplain()
+      await screen.findByLabelText('Per IP or per user?')
+      expect(screen.getByRole('tab', { name: 'Changes' })).toHaveAttribute('aria-selected', 'true')
+    })
   })
 
   it('stops bare j/k keydowns from propagating out to the Board window listener', () => {

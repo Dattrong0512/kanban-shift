@@ -174,7 +174,18 @@ internal static class StructuredUsageCalculator
         if (provider == ProviderKind.ClaudeCode)
         {
             // ClaudeCodeAgent emits { usage: { input_tokens, cache_creation_input_tokens, cache_read_input_tokens, output_tokens }, costUsd, durationMs }.
+            // contextUsage holds the latest request; older saved turns only have the total of all requests.
             var usage = root.TryGetProperty("usage", out var nested) && nested.ValueKind == JsonValueKind.Object ? nested : root;
+            if (root.TryGetProperty("contextUsage", out var context))
+            {
+                if (context.ValueKind != JsonValueKind.Object)
+                {
+                    return null;
+                }
+
+                usage = context;
+            }
+
             var input = Long(usage, "input_tokens") ?? Long(usage, "inputTokens") ?? 0;
             var cacheCreate = Long(usage, "cache_creation_input_tokens") ?? Long(usage, "cacheCreationInputTokens") ?? 0;
             var cacheRead = Long(usage, "cache_read_input_tokens") ?? Long(usage, "cacheReadInputTokens") ?? 0;

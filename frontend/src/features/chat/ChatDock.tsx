@@ -1,11 +1,11 @@
-import { useState, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { AlertTriangle, ArrowRight, ArrowRightLeft, CheckCircle2, CirclePlay, Hand, Hourglass, Loader2, RotateCcw, Square, X, XCircle } from 'lucide-react'
 import { Button } from '../../shared/ui/Button'
 import type { ApprovalChoice, PendingApproval } from '../agents/sessionApi'
 import { terminalProviderLabel } from '../agents/terminalApi'
 import { ProviderSignIn } from '../providers/ProviderSignIn'
 import { ApprovalCard } from '../workflow/ApprovalCard'
-import { columnLabel, type ExplainResult, type Workflow, type WorkflowAction } from '../workflow/workflowApi'
+import { columnLabel, readyExplain, type Workflow, type WorkflowAction } from '../workflow/workflowApi'
 import { REASON_TEXT } from '../workflow/workflowReasons'
 import type { ChatFailure } from './useTicketChat'
 
@@ -25,7 +25,6 @@ export interface ChatDockProps {
   onResolveApproval: (sessionId: string, requestId: string, choice: ApprovalChoice) => void | Promise<void>
   onStopStep: () => void
   onRunAction: (action: DockAction) => void
-  onMoveToPlan: (answers?: string) => void
   onOpenTab: (tab: DockTab, requestChanges?: boolean) => void
   onRetryFailed: () => void
   onSwitchAfterFailure: () => void
@@ -104,68 +103,14 @@ function FailureRow({ failure, busy, onRetry, onSwitch }: { failure: ChatFailure
   )
 }
 
-/** D16: Explain never moves on by itself. Answers to its questions go to the plan with the same click. */
-function ExplainReadyRow({ explain, busy, onMoveToPlan }: { explain: ExplainResult; busy: boolean; onMoveToPlan: (answers?: string) => void }) {
-  const [answers, setAnswers] = useState<Record<number, string>>({})
-  const count = explain.questions.length
-
-  const move = () => {
-    const text = explain.questions
-      .map((question, index) => ({ question, answer: answers[index]?.trim() ?? '' }))
-      .filter((item) => item.answer.length > 0)
-      .map((item) => `${item.question}\n${item.answer}`)
-      .join('\n\n')
-    onMoveToPlan(text || undefined)
-  }
-
-  return (
-    <div className="flex flex-col">
-      <DockRow
-        label="Explain ready"
-        icon={<CheckCircle2 aria-hidden="true" className="size-4 text-success" />}
-        title="Explain is ready"
-        detail={count > 0 ? `${count} open ${count === 1 ? 'question' : 'questions'}. Your answers go to the plan.` : undefined}
-      >
-        <Button variant="primary" disabled={busy} onClick={move}>
-          Move to Plan <ArrowRight aria-hidden="true" className="size-4" />
-        </Button>
-      </DockRow>
-      {count > 0 && (
-        <ol aria-label="Explain questions" className="flex flex-col gap-3 pb-3 pl-6.5">
-          {explain.questions.map((question, index) => {
-            const id = `explain-answer-${explain.id}-${index}`
-            return (
-              <li key={question} className="flex flex-col gap-1.5">
-                <label htmlFor={id} className="text-ui text-foreground">
-                  {question}
-                </label>
-                <textarea
-                  id={id}
-                  rows={1}
-                  value={answers[index] ?? ''}
-                  disabled={busy}
-                  onChange={(e) => setAnswers((prev) => ({ ...prev, [index]: e.target.value }))}
-                  placeholder="Your answer (optional)"
-                  className="w-full resize-y rounded-input border border-input bg-card px-3 py-1.5 text-ui text-foreground placeholder:text-muted-foreground"
-                />
-              </li>
-            )
-          })}
-        </ol>
-      )}
-    </div>
-  )
-}
-
 /** The one thing the workflow needs from the user in this state; null when it needs nothing. */
 function WorkflowRow({
   workflow,
   busy,
   onStopStep,
   onRunAction,
-  onMoveToPlan,
   onOpenTab,
-}: { workflow: Workflow; busy: boolean } & Pick<ChatDockProps, 'onStopStep' | 'onRunAction' | 'onMoveToPlan' | 'onOpenTab'>) {
+}: { workflow: Workflow; busy: boolean } & Pick<ChatDockProps, 'onStopStep' | 'onRunAction' | 'onOpenTab'>) {
   const can = (action: WorkflowAction) => workflow.allowedActions.includes(action)
   const { column, substate, reason } = workflow
   const step = columnLabel(column)
@@ -280,8 +225,19 @@ function WorkflowRow({
     )
   }
 
-  if (column === 'explain' && workflow.explain && can('startPlan')) {
-    return <ExplainReadyRow key={workflow.explain.id} explain={workflow.explain} busy={busy} onMoveToPlan={onMoveToPlan} />
+  const explain = readyExplain(workflow)
+
+  if (explain) {
+    const count = explain.questions.length
+    return (
+      <DockRow
+        label="Explain ready"
+        icon={<CheckCircle2 aria-hidden="true" className="size-4 text-success" />}
+        title={count > 0 ? `Explain is ready · ${count} open ${count === 1 ? 'question' : 'questions'}` : 'Explain is ready'}
+      >
+        <OpenButton tab="plan" onOpenTab={onOpenTab} />
+      </DockRow>
+    )
   }
 
   const next: DockAction | null = can('runStep') ? 'runStep' : column === 'testing' && can('runTests') ? 'runTests' : null
@@ -344,7 +300,6 @@ export function ChatDock(props: ChatDockProps) {
             busy={workflowBusy}
             onStopStep={props.onStopStep}
             onRunAction={props.onRunAction}
-            onMoveToPlan={props.onMoveToPlan}
             onOpenTab={props.onOpenTab}
           />
         )}

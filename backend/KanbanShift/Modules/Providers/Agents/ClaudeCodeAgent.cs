@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -128,6 +129,12 @@ internal sealed class ClaudeCodeAgent : IAgentSession
     private volatile bool _disposing;
     private volatile bool _turnResultSeen;
     private string? _messageId;
+
+    // The latest request of the main conversation. The result's own usage adds up every request of the turn, so it is not the context size.
+    private JsonObject? _contextUsage;
+    private string? _contextMessageId;
+    private string? _contextModel;
+    private string? _initModel;
     private string? _turnAssistantError;
     private string? _turnApiErrorType;
     private int? _turnApiErrorStatus;
@@ -190,16 +197,7 @@ internal sealed class ClaudeCodeAgent : IAgentSession
             throw;
         }
 
-        Dictionary<string, string>? env = null;
-        if (spec.Profile.AuthMode == ProfileAuthMode.ApiKey && spec.Profile.ApiKey is { } key)
-        {
-            // D4: exactly one key, injected explicitly; everything else comes from the allowlist.
-            env = new Dictionary<string, string>
-            {
-                ["ANTHROPIC_API_KEY"] = key,
-            };
-        }
-
+        var env = BuildEnvironment(spec);
         if (spec.McpToken is not null)
         {
             redactor.RegisterScope("mcp:" + spec.SessionId, spec.McpToken);
@@ -219,6 +217,25 @@ internal sealed class ClaudeCodeAgent : IAgentSession
         }
 
         return new ClaudeCodeAgent(process, spec, cliSessionId, mcpConfigPath, settingsPath, redactor, log);
+    }
+
+    /// <summary>D4: the few variables injected explicitly; everything else comes from the allowlist.</summary>
+    internal static Dictionary<string, string>? BuildEnvironment(AgentSessionSpec spec)
+    {
+        var env = new Dictionary<string, string>();
+        if (spec.Profile.AuthMode == ProfileAuthMode.ApiKey && spec.Profile.ApiKey is { } key)
+        {
+            env["ANTHROPIC_API_KEY"] = key;
+        }
+
+        if (spec.AutoCompactAtTokens is { } window)
+        {
+            // https://code.claude.com/docs/en/model-config#set-the-auto-compact-window. The variable instead of --autocompact:
+            // a CLI that does not know it ignores it, while an unknown flag stops the CLI from starting.
+            env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = window.ToString(CultureInfo.InvariantCulture);
+        }
+
+        return env.Count == 0 ? null : env;
     }
 
     /// <summary>D14: the agent sees only the KanbanShift MCP proxy, never the user's or the repository's MCP servers.</summary>
@@ -615,6 +632,7 @@ internal sealed class ClaudeCodeAgent : IAgentSession
         {
             case "system" when Str(msg["subtype"]) == "init":
                 CliSessionId = Str(msg["session_id"]) ?? CliSessionId;
+                _initModel = Str(msg["model"]) ?? _initModel;
                 Emit(new AgentEvent(AgentEventKind.Started)
                 {
                     CliSessionId = CliSessionId,
@@ -622,11 +640,18 @@ internal sealed class ClaudeCodeAgent : IAgentSession
                 });
                 await CheckApiKeySourceAsync(Str(msg["apiKeySource"])).ConfigureAwait(false);
                 break;
+            case "system" when Str(msg["subtype"]) == "compact_boundary":
+                // The size after a compaction is unknown until the next request reports it.
+                _contextUsage = null;
+                _contextMessageId = null;
+                break;
             case "stream_event":
+                CaptureStreamUsage(msg);
                 HandleStream(msg["event"] as JsonObject);
                 break;
             case "assistant":
                 CaptureAssistantError(msg);
+                CaptureAssistantUsage(msg);
                 HandleAssistant(msg["message"] as JsonObject);
                 break;
             case "user":
@@ -716,6 +741,80 @@ internal sealed class ClaudeCodeAgent : IAgentSession
             default:
                 break;
         }
+    }
+
+    /// <summary>Subagents have their own context; only messages without a parent tool call belong to the main conversation.</summary>
+    private static bool IsMainConversation(JsonObject msg) => Str(msg["parent_tool_use_id"]) is null;
+
+    private void CaptureStreamUsage(JsonObject msg)
+    {
+        if (!IsMainConversation(msg) || msg["event"] is not JsonObject evt)
+        {
+            return;
+        }
+
+        if (Str(evt["type"]) == "message_start")
+        {
+            CaptureContextUsage(evt["message"] as JsonObject);
+        }
+        else if (Str(evt["type"]) == "message_delta" && _contextUsage is not null && evt["usage"]?["output_tokens"] is JsonValue output)
+        {
+            _contextUsage["output_tokens"] = output.DeepClone();
+        }
+    }
+
+    private void CaptureAssistantUsage(JsonObject msg)
+    {
+        // The stream already reported this message, with the final output count.
+        if (IsMainConversation(msg) && msg["message"] is JsonObject message && (Str(message["id"]) is not { } id || id != _contextMessageId))
+        {
+            CaptureContextUsage(message);
+        }
+    }
+
+    private void CaptureContextUsage(JsonObject? message)
+    {
+        if (message?["usage"] is not JsonObject usage)
+        {
+            return;
+        }
+
+        var captured = new JsonObject();
+        var input = 0L;
+        foreach (var name in (string[])["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"])
+        {
+            if (usage[name] is JsonValue value && value.TryGetValue<long>(out var tokens) && tokens > 0)
+            {
+                captured[name] = tokens;
+                input += tokens;
+            }
+        }
+
+        // Messages the CLI writes itself, such as API errors, report zeros.
+        if (input == 0)
+        {
+            return;
+        }
+
+        captured["output_tokens"] = usage["output_tokens"]?.DeepClone() ?? 0;
+        _contextUsage = captured;
+        _contextMessageId = Str(message["id"]);
+        _contextModel = Str(message["model"]);
+    }
+
+    /// <summary>The context window the CLI reports for the session's model; <c>modelUsage</c> also lists the models of subagents.</summary>
+    private long? ReportedContextWindow(JsonObject? modelUsage)
+    {
+        if (modelUsage is null)
+        {
+            return null;
+        }
+
+        var entry = (_initModel is null ? null : modelUsage[_initModel])
+            ?? (_contextModel is null ? null : modelUsage[_contextModel])
+            ?? modelUsage.Select(m => m.Value).FirstOrDefault(m => _contextModel is not null && Str(m?["canonicalModel"]) == _contextModel)
+            ?? (modelUsage.Count == 1 ? modelUsage.First().Value : null);
+        return entry?["contextWindow"] is JsonValue value && value.TryGetValue<long>(out var window) && window > 0 ? window : null;
     }
 
     private void CaptureAssistantError(JsonObject msg)
@@ -864,6 +963,8 @@ internal sealed class ClaudeCodeAgent : IAgentSession
             Usage = new JsonObject
             {
                 ["usage"] = msg["usage"]?.DeepClone(),
+                ["contextUsage"] = _contextUsage?.DeepClone(),
+                ["contextWindow"] = ReportedContextWindow(msg["modelUsage"] as JsonObject),
                 ["costUsd"] = msg["total_cost_usd"]?.DeepClone(),
                 ["durationMs"] = msg["duration_ms"]?.DeepClone(),
                 ["durationApiMs"] = msg["duration_api_ms"]?.DeepClone(),

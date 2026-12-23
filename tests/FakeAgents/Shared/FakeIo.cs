@@ -41,6 +41,7 @@ internal static class FakeIo
         {
             ["args"] = new JsonArray([.. args.Select(a => (JsonNode)JsonValue.Create(a)!)]),
             ["env"] = new JsonArray([.. env.Select(e => (JsonNode)JsonValue.Create(e)!)]),
+            ["autoCompactWindow"] = Environment.GetEnvironmentVariable("CLAUDE_CODE_AUTO_COMPACT_WINDOW"),
             ["codexHome"] = Environment.GetEnvironmentVariable("CODEX_HOME"),
             ["geminiHome"] = Environment.GetEnvironmentVariable("GEMINI_CLI_HOME"),
             ["geminiSettingsPath"] = geminiSettings,

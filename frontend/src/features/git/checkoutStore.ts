@@ -10,13 +10,15 @@ import { setGitStatusValue } from './useGitStatus'
 
 /** What the user started in a checkout and is still running. */
 export type CheckoutWork =
-  | 'preview' | 'generate' | 'stage' | 'commit' | 'push' | 'fetch' | 'pull' | 'sync' | 'track' | 'merge' | 'updateFromBase' | 'openMain' | 'removeWorktree' | 'revert'
+  | 'branch' | 'stash' | 'discard' | 'unlock' | 'preview' | 'generate' | 'stage' | 'commit' | 'push' | 'fetch' | 'pull' | 'sync' | 'track' | 'merge' | 'updateFromBase' | 'openMain' | 'removeWorktree' | 'revert'
 
 export interface CheckoutFailure {
   message: string
   detail: string | null
   /** The commit is safe; only the push has to run again. */
   retryPush: boolean
+  /** An index.lock blocked Git, so the panel offers to look at that lock. */
+  locked?: boolean
 }
 
 export interface CheckoutEntryState {
@@ -171,8 +173,32 @@ export async function changeStage(projectId: string, checkout: GitCheckout, path
   refreshCheckoutDiffs(projectId, checkout, paths)
 }
 
+/** Reads the file list again and says why a file from it has no diff to show. */
+export async function explainMissingDiff(projectId: string, checkout: GitCheckout, path: string): Promise<string> {
+  await refreshCheckout(projectId, checkout.id)
+  const files = entryOf(projectId, checkout.id).store.getState().state?.status.files.filter((f) => f.path.replace(/\/+$/, '') === path) ?? []
+
+  if (files.length === 0) {
+    return `${path} has no changes any more.`
+  }
+
+  if (files.some((f) => f.isNestedRepository)) {
+    return `${path} is a separate Git repository, so its files are not shown here.`
+  }
+
+  return files.length > 1
+    ? `The staged and unstaged edits of ${path} cancel each other out. It is the same as in the last commit.`
+    : `Git lists ${path} as changed but finds no difference in it.`
+}
+
 function toFailure(error: unknown, fallback: string): CheckoutFailure {
-  return { message: apiErrorMessage(error, fallback), detail: error instanceof ApiError ? error.detail : null, retryPush: false }
+  const known = error instanceof ApiError ? error : null
+  return {
+    message: apiErrorMessage(error, fallback),
+    detail: known?.detail ?? null,
+    retryPush: false,
+    locked: known?.code === 'index_locked' || known?.code === 'lock_in_use',
+  }
 }
 
 /**
@@ -198,7 +224,11 @@ export async function runInCheckout<T>(
     return await work()
   } catch (error: unknown) {
     patchEntry(entry, { failure: toFailure(error, fallback) })
-    // The refusal may be about something that changed outside the app.
+    // A failed write can still change the index. Refresh both panes.
+    const checkout = entry.store.getState().state?.checkout
+    if (checkout) {
+      refreshCheckoutDiffs(projectId, checkout)
+    }
     void refreshCheckout(projectId, checkoutId)
     return null
   } finally {
@@ -366,8 +396,8 @@ export function useSyncCheckouts(projectId: string | null, checkout: GitCheckout
   const handleReturn = useCallback(() => {
     refreshCheckouts()
 
-    // Worktrees made outside the app are not watched.
-    if (projectId && checkout && !checkout.ticketId && !checkout.primary) {
+    // Events can be missed while the app is in the background.
+    if (projectId && checkout) {
       refreshCheckoutDiffs(projectId, checkout)
     }
   }, [projectId, checkout, refreshCheckouts])

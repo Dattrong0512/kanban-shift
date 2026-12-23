@@ -192,6 +192,8 @@ export interface SessionStatsDto {
   totalTokens: number
   contextBreakdown?: { input: number; cached: number; output: number } | null
   contextUsedTokens: number | null
+  /** Context size after the first turn that reported one. */
+  contextStartTokens?: number | null
   contextWindow: number | null
   apiEquivalentUsd: number | null
   costSource: CostSource

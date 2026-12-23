@@ -2445,3 +2445,152 @@ describe('StartTicketModal', () => {
     expect(within(dialog).getByText(/workspace folder is missing/)).toBeInTheDocument()
   })
 })
+
+describe('automatic compaction', () => {
+  const NOTICE = 'Context reached 200K, so older messages were summarized.'
+
+  function setup(options: {
+    threshold: number | null
+    /** Context size per session, as the server reports it. */
+    used: Record<string, { used: number | null; start: number | null }>
+    session?: Partial<Session>
+    queued?: Array<{ id: string; text: string; createdAt: number }>
+  }) {
+    const posts: Array<{ url: string; body: Record<string, unknown> }> = []
+    const details = new Map<string, { session: Session; messages: SessionMessage[]; events: SessionEvent[] }>()
+    const message = (id: string, content: string, seq: number): SessionMessage => ({
+      id, role: 'user', content, seq, seqLast: seq, status: 'complete', createdAt: 1, completedAt: 1,
+    })
+    const first = makeSession({ id: 's1', status: 'idle', cliSessionId: 'cli-s1', endedAt: null, ...options.session })
+    details.set('s1', { session: first, messages: [message('m1', 'First message', 1)], events: [] })
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input)
+        const method = (init?.method ?? 'GET').toUpperCase()
+        const id = /\/sessions\/([^/]+)/.exec(url)?.[1] ?? ''
+
+        if (method === 'POST') {
+          const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+          posts.push({ url, body })
+
+          if (url.endsWith('/messages')) {
+            return Promise.resolve(Response.json(details.get(id)!.session))
+          }
+
+          const next = `s${details.size + 1}`
+          const at = body.autoCompactedAt
+          details.forEach((item) => {
+            item.session = { ...item.session, status: 'completed' }
+          })
+          const session = makeSession({ id: next, status: 'idle', cliSessionId: `cli-${next}`, createdAt: 1000 + details.size, endedAt: null })
+          details.set(next, {
+            session,
+            messages: [message(`m-${next}`, String(body.text), at ? 2 : 1)],
+            events: at ? [{ seq: 1, type: 'notice', at: 1, data: { code: 'context_compacted', message: NOTICE } }] : [],
+          })
+          return Promise.resolve(Response.json(session))
+        }
+
+        if (url === '/api/settings/auto-compact') {
+          return Promise.resolve(Response.json({ thresholdTokens: options.threshold }))
+        }
+
+        if (url.endsWith('/stats')) {
+          const size = options.used[id]
+          return Promise.resolve(Response.json({ totalTokens: 1, contextUsedTokens: size?.used ?? null, contextStartTokens: size?.start ?? null }))
+        }
+
+        if (url.endsWith('/queue')) {
+          return Promise.resolve(Response.json(options.queued ?? []))
+        }
+
+        if (url === '/api/providers') {
+          return Promise.resolve(Response.json([makeProvider()]))
+        }
+
+        if (url.endsWith('/tickets/t1/workflow')) {
+          return Promise.resolve(Response.json(makeWorkflow({ column: 'implement' })))
+        }
+
+        if (url.endsWith('/tickets/t1/sessions')) {
+          return Promise.resolve(Response.json([...details.values()].map((item) => item.session)))
+        }
+
+        return Promise.resolve(Response.json(details.get(id) ?? {}))
+      }),
+    )
+    render(
+      <TicketChatPane
+        projectId="p1"
+        ticketId="t1"
+        realtime={null}
+        diffStats={{ filesChanged: 0, linesAdded: 0, linesRemoved: 0 }}
+        activeTerminal={null}
+        onFocusChanges={vi.fn()}
+        onFocusTerminal={vi.fn()}
+      />,
+    )
+    return posts
+  }
+
+  async function send(posts: unknown[], text: string) {
+    const before = posts.length
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message to agent' }), { target: { value: text } })
+    fireEvent.click(await screen.findByRole('button', { name: /^(Send|Queue)/ }))
+    await waitFor(() => expect(posts).toHaveLength(before + 1))
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Message to agent' })).toHaveValue(''))
+  }
+
+  it('summarizes once at the size, says so, and then continues the new conversation', async () => {
+    const posts = setup({ threshold: 200_000, used: { s1: { used: 200_000, start: 20_000 }, s2: { used: 30_000, start: 30_000 } } })
+    await screen.findByText('First message')
+    await send(posts, 'Second message')
+    expect(posts[0]).toMatchObject({
+      url: '/api/tickets/t1/sessions',
+      body: { text: 'Second message', continueConversation: false, includeSummary: true, autoCompactedAt: 200_000 },
+    })
+    expect(await screen.findByText(NOTICE)).toBeInTheDocument()
+    expect(screen.getAllByText('Second message')).toHaveLength(1)
+
+    await send(posts, 'Third message')
+    expect(posts[1]).toMatchObject({ url: '/api/sessions/s2/messages', body: { text: 'Third message' } })
+  })
+
+  it('does not repeat when the compacted conversation is already above the size', async () => {
+    const posts = setup({ threshold: 200_000, used: { s1: { used: 250_000, start: 20_000 }, s2: { used: 230_000, start: 210_000 } } })
+    await screen.findByText('First message')
+    await send(posts, 'Second message')
+    await screen.findByText(NOTICE)
+    await send(posts, 'Third message')
+    await send(posts, 'Fourth message')
+    expect(posts.map((post) => post.url)).toEqual([
+      '/api/tickets/t1/sessions', '/api/sessions/s2/messages', '/api/sessions/s2/messages',
+    ])
+  })
+
+  it.each([
+    ['below the size', { threshold: 200_000, used: { s1: { used: 199_999, start: 1 } } }],
+    ['with Default', { threshold: null, used: { s1: { used: 900_000, start: 1 } } }],
+    ['when the size is unknown', { threshold: 200_000, used: { s1: { used: null, start: null } } }],
+    ['during a turn', { threshold: 200_000, used: { s1: { used: 900_000, start: 1 } }, session: { status: 'running' as const } }],
+    ['while a message waits', {
+      threshold: 200_000,
+      used: { s1: { used: 900_000, start: 1 } },
+      queued: [{ id: 'q1', text: 'Waiting message', createdAt: 1 }],
+    }],
+  ])('sends normally %s', async (_name, options) => {
+    const posts = setup(options)
+    await screen.findByText('First message')
+
+    if ('queued' in options) {
+      await screen.findByTestId('queued-followup-banner')
+    }
+
+    await send(posts, 'Second message')
+    expect(posts).toHaveLength(1)
+    expect(posts[0]!.url).toBe('/api/sessions/s1/messages')
+    expect(screen.queryByText(NOTICE)).not.toBeInTheDocument()
+  })
+})

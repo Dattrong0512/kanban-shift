@@ -183,7 +183,7 @@ describe('v0.2.0 Web UI review findings regressions (B1-B10)', () => {
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Setup notice' })).not.toBeInTheDocument())
   })
 
-  it('B2: starts right panel collapsed on first launch, persists choice, opens TicketWorkspaceOverlay on card click with clean Board, and hides panel on Jira and Settings', async () => {
+  it('B2: starts right panel collapsed on first launch, persists choice, previews a ticket on click and opens TicketWorkspaceOverlay on double-click with clean Board, and hides panel on Jira and Settings', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn((input: string | URL | Request) => {
@@ -288,13 +288,16 @@ describe('v0.2.0 Web UI review findings regressions (B1-B10)', () => {
     expect(screen.getByRole('complementary', { name: 'Ticket panel' })).toBeInTheDocument()
     expect(localStorage.getItem('kanbanshift.rightPanelOpen')).toBe('1')
 
-    // Collapse and verify persistence; clicking a ticket opens the TicketWorkspaceOverlay without reopening the Board right panel.
+    // Preview temporarily without changing the saved panel preference, then open the full workspace.
     fireEvent.click(screen.getByRole('button', { name: 'Close right panel' }))
     expect(screen.queryByRole('complementary', { name: 'Ticket panel' })).not.toBeInTheDocument()
     expect(localStorage.getItem('kanbanshift.rightPanelOpen')).toBe('0')
 
     const cardBtn = await screen.findByRole('button', { name: /^ABC-1 Validate input/ })
     fireEvent.click(cardBtn)
+    await waitFor(() => expect(screen.getByRole('complementary', { name: 'Ticket panel' })).toHaveTextContent('Validate input'))
+    expect(screen.queryByRole('dialog', { name: 'Validate input' })).not.toBeInTheDocument()
+    fireEvent.doubleClick(cardBtn)
     const workspace = await screen.findByRole('dialog', { name: 'Validate input' })
     expect(workspace).toBeInTheDocument()
     expect(screen.getAllByRole('complementary', { name: 'Ticket panel' })).toHaveLength(1)

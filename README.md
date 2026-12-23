@@ -34,7 +34,7 @@ Data lives under `%LOCALAPPDATA%\KanbanShift` (override with `KANBANSHIFT_HOME`)
 
 1. **Import from Jira:** connect read-only via OAuth 2.1 or API token, pick your **Site**, choose a project or paste a board/issue link, then **Load** and **Import** tickets into Backlog.
 2. **Choose live CLI modes:** workflow steps run over structured stdio/`--acp` with D15 guardrails; interactive Claude Code and Codex tabs open native Windows ConPTY terminals with the CLI's own prompts.
-3. **Discuss the plan.** Ask follow-up questions in read-only chat. Click a paragraph to edit it. When Plan Review needs a decision, choose **Answer & implement** to authorize implementation once the revised plan passes review.
+3. **Discuss the plan.** Click a ticket once for a preview on the right or double-click to open its chat workspace. Ask follow-up questions in read-only chat. Click a paragraph to edit it. When Plan Review needs a decision, choose **Answer & implement** to authorize implementation once the revised plan passes review.
 4. **Verify and deliver.** Review the current diff in **Changes**. In **Git changes**, select the ticket worktree or **Main** before staging and committing. Push and quick merge are separate actions. No pull request is required.
 
 For Jira updates, open **Ticket → Advanced → Jira watcher**. **Manual** only notifies you. **Auto change code** lets an eligible update proceed through planning, review and implementation. It never commits, pushes or merges. Older auto-plan settings still stop for approval. Ticket history compares requirements. Use Git for code history.

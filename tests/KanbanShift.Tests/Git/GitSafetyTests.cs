@@ -1,0 +1,561 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using KanbanShift.Infrastructure.Redaction;
+using KanbanShift.Infrastructure.Security;
+using KanbanShift.Infrastructure.Windows;
+using KanbanShift.Modules.Git;
+using KanbanShift.Modules.Git.Contracts;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace KanbanShift.Tests;
+
+/// <summary>Files without a content change, stale locks, commands that must finish, and discarding edits (D26).</summary>
+public class GitSafetyTests
+{
+    private const string AppFile = "src/app.txt";
+
+    private static GitService Service() => new(new SecretRedactor());
+
+    /// <summary>Checked out with CRLF, then rewritten with LF: Git status says modified, Git diff finds nothing.</summary>
+    private static async Task RewriteLineEndingsAsync(GitTestRepo repo, string file = AppFile)
+    {
+        var full = Path.Combine(repo.Path, file);
+        await repo.GitAsync("config", "core.autocrlf", "true");
+        File.Delete(full);
+        await repo.GitAsync("checkout", "--", file);
+        var text = File.ReadAllText(full);
+        Assert.Contains("\r\n", text);
+        await repo.GitAsync("config", "core.autocrlf", "input");
+        File.WriteAllText(full, text.Replace("\r\n", "\n"));
+        Assert.Contains(file, await repo.GitAsync("status", "--porcelain"));
+        Assert.DoesNotContain(file, await repo.GitAsync("diff", "--name-only"));
+    }
+
+    [Fact]
+    public async Task A_file_with_only_other_line_endings_is_not_a_change()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        await RewriteLineEndingsAsync(repo);
+        var git = Service();
+
+        var clean = await git.GetStatusAsync(repo.Path);
+        Assert.Empty(clean.Files);
+        Assert.True(clean.IsClean);
+        Assert.Empty((await new GitDiffService().GetChangesAsync(repo.Path, DiffMode.Current, null)).Files);
+
+        repo.Write("README.md", "# edited\n");
+        Assert.Equal("README.md", Assert.Single((await git.GetStatusAsync(repo.Path)).Files).Path);
+
+        File.AppendAllText(Path.Combine(repo.Path, AppFile), "four\n");
+        Assert.Contains((await git.GetStatusAsync(repo.Path)).Files, f => f.Path == AppFile && f.Kind == FileChangeKind.Unstaged);
+    }
+
+    [Fact]
+    public async Task A_staged_file_with_only_other_line_endings_on_disk_is_only_staged()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        await repo.GitAsync("config", "core.autocrlf", "input");
+        repo.Write(AppFile, "one\r\nTWO\r\nthree\r\n");
+        await repo.GitAsync("add", AppFile);
+        repo.Write(AppFile, "one\nTWO\nthree\n");
+        Assert.StartsWith("MM", await repo.GitAsync("status", "--porcelain"));
+
+        var file = Assert.Single((await Service().GetStatusAsync(repo.Path)).Files);
+        Assert.Equal((FileChangeKind.Staged, 'M', '.'), (file.Kind, file.IndexStatus, file.WorktreeStatus));
+
+        var change = Assert.Single((await new GitDiffService().GetChangesAsync(repo.Path, DiffMode.Current, null)).Files);
+        Assert.True(change.Staged);
+        Assert.False(change.Unstaged);
+    }
+
+    [Fact]
+    public async Task Other_kinds_of_changes_stay_listed_next_to_a_file_without_a_content_change()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        var library = Path.Combine(repo.Root, "library");
+        Directory.CreateDirectory(library);
+        await GitTestRepo.RunAsync(library, "init", "-q", "-b", "main");
+        await GitTestRepo.ConfigureIdentityAsync(library);
+        await GitTestRepo.RunAsync(library, "commit", "-q", "--allow-empty", "-m", "library");
+        await repo.GitAsync("-c", "protocol.file.allow=always", "submodule", "add", "-q", library, "library");
+        repo.Write("gone.txt", "gone\n");
+        await repo.GitAsync("add", "-A");
+        await repo.GitAsync("commit", "-q", "-m", "more files");
+
+        await RewriteLineEndingsAsync(repo);
+        File.Delete(Path.Combine(repo.Path, "gone.txt"));
+        File.WriteAllText(Path.Combine(repo.Path, "library", "new.txt"), "new");
+        repo.Write("new.txt", "new");
+        repo.Write("README.md", "# staged\n");
+        await repo.GitAsync("add", "README.md");
+
+        var status = await Service().GetStatusAsync(repo.Path);
+
+        Assert.Equal(["README.md", "gone.txt", "library", "new.txt"], status.Files.Select(f => f.Path).Order(StringComparer.Ordinal));
+        Assert.True(status.Files.Single(f => f.Path == "library").Submodule);
+    }
+
+    [Fact]
+    public async Task Switching_works_when_only_line_endings_differ_on_disk()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        await repo.GitAsync("switch", "-q", "-c", "other");
+        repo.Write(AppFile, "other\n");
+        await repo.GitAsync("commit", "-q", "-am", "other");
+        await repo.GitAsync("switch", "-q", "main");
+        await RewriteLineEndingsAsync(repo);
+
+        var after = await Service().SwitchAsync(repo.Path, "other", null);
+
+        Assert.Equal("other", after.Branch);
+        Assert.True(after.IsClean);
+    }
+
+    [Fact]
+    public async Task Merging_works_when_only_line_endings_differ_on_disk()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        await repo.GitAsync("switch", "-q", "-c", "other");
+        repo.Write(AppFile, "other\n");
+        await repo.GitAsync("commit", "-q", "-am", "other");
+        await repo.GitAsync("switch", "-q", "main");
+        await RewriteLineEndingsAsync(repo);
+
+        await Service().MergeAsync(repo.Path, "other");
+
+        Assert.Equal(await repo.GitAsync("rev-parse", "other"), await repo.GitAsync("rev-parse", "HEAD"));
+    }
+
+    [Theory]
+    [InlineData("stash", "push")]
+    [InlineData("add", ".")]
+    [InlineData("commit", "-qam", "edit")]
+    [InlineData("switch", "other")]
+    public async Task Commands_that_cannot_take_the_lock_report_index_locked(params string[] args)
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        await repo.GitAsync("branch", "other");
+        var worktree = Path.Combine(repo.Root, "linked");
+        await repo.GitAsync("worktree", "add", "-q", "-b", "linked", worktree);
+
+        foreach (var (folder, gitDir) in new[] { (repo.Path, Path.Combine(repo.Path, ".git")), (worktree, Path.Combine(repo.Path, ".git", "worktrees", "linked")) })
+        {
+            File.WriteAllText(Path.Combine(folder, AppFile), "edited\n");
+            var lockFile = Path.Combine(gitDir, "index.lock");
+            File.WriteAllText(lockFile, "");
+
+            var error = await Assert.ThrowsAsync<GitOperationException>(() => GitRunner.RunCheckedAsync(folder, args, "failed"));
+
+            Assert.Equal("index_locked", error.Code);
+            Assert.Contains(Path.GetFileName(folder), error.Message);
+            Assert.True(File.Exists(lockFile));
+        }
+    }
+
+    [Fact]
+    public async Task The_lock_is_only_removed_when_it_is_old_and_unused_and_belongs_to_the_checkout()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        var worktree = Path.Combine(repo.Root, "linked");
+        await repo.GitAsync("worktree", "add", "-q", "-b", "linked", worktree);
+        var mainLock = Path.Combine(repo.Path, ".git", "index.lock");
+        var linkedLock = Path.Combine(repo.Path, ".git", "worktrees", "linked", "index.lock");
+        var now = DateTime.UtcNow;
+        File.WriteAllText(mainLock, "");
+        File.WriteAllText(linkedLock, "");
+
+        Assert.Equal("lock_in_use", Assert.Throws<GitOperationException>(() => IndexLock.Remove(worktree, now)).Code);
+
+        File.SetLastWriteTimeUtc(mainLock, now.AddHours(-3));
+        File.SetLastWriteTimeUtc(linkedLock, now.AddHours(-3));
+
+        using (File.Open(linkedLock, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+        {
+            Assert.NotNull(IndexLock.Read(worktree, now).Reason);
+            Assert.Equal("lock_in_use", Assert.Throws<GitOperationException>(() => IndexLock.Remove(worktree, now)).Code);
+            Assert.True(File.Exists(linkedLock));
+        }
+
+        var state = IndexLock.Read(worktree, now);
+        Assert.True(state.Exists);
+        Assert.Null(state.Reason);
+        Assert.Equal(3 * 60 * 60, state.AgeSeconds);
+
+        IndexLock.Remove(worktree, now);
+
+        Assert.False(File.Exists(linkedLock));
+        Assert.True(File.Exists(mainLock));
+        Assert.False(IndexLock.Read(worktree, now).Exists);
+    }
+
+    /// <summary>A hook that says when it runs and waits until the test lets it go on.</summary>
+    private static (string Started, string Go) WriteWaitingHook(GitTestRepo repo)
+    {
+        var started = Path.Combine(repo.Root, "started");
+        var go = Path.Combine(repo.Root, "go");
+        static string Shell(string path) => path.Replace('\\', '/');
+        File.WriteAllText(Path.Combine(repo.Path, ".git", "hooks", "pre-commit"),
+            $"#!/bin/sh\ntouch '{Shell(started)}'\nwhile [ ! -e '{Shell(go)}' ]; do sleep 0.05; done\n");
+        return (started, go);
+    }
+
+    private static async Task WaitForAsync(Func<bool> condition)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+
+        while (!condition())
+        {
+            Assert.True(DateTime.UtcNow < deadline, "The condition was not met in time.");
+            await Task.Delay(25, TestContext.Current.CancellationToken);
+        }
+    }
+
+    [Fact]
+    public async Task A_cancelled_request_does_not_stop_a_command_that_writes()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        var (started, go) = WriteWaitingHook(repo);
+        repo.Write(AppFile, "edited\n");
+        using var request = new CancellationTokenSource();
+
+        var commit = GitRunner.RunAsync(repo.Path, ["commit", "-qam", "finished"], ct: request.Token);
+        await WaitForAsync(() => File.Exists(started));
+        await request.CancelAsync();
+        var drained = GitRunner.WritesFinishedAsync(CancellationToken.None);
+        await Task.Delay(200, TestContext.Current.CancellationToken);
+        Assert.False(commit.IsCompleted);
+        Assert.False(drained.IsCompleted);
+
+        File.WriteAllText(go, "");
+        Assert.True((await commit).Ok);
+        await drained.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+
+        Assert.Equal("finished", (await repo.GitAsync("log", "-1", "--format=%s")).Trim());
+        Assert.False(File.Exists(Path.Combine(repo.Path, ".git", "index.lock")));
+    }
+
+    [Fact]
+    public async Task A_cancelled_request_still_stops_a_command_that_only_reads()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        using var request = new CancellationTokenSource();
+        await repo.GitAsync("config", "alias.wait", "!sleep 20");
+
+        var read = GitRunner.RunAsync(repo.Path, ["wait"], readOnly: true, ct: request.Token);
+        await request.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read.WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
+    [Fact]
+    public async Task A_command_that_writes_still_has_a_timeout()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        await repo.GitAsync("config", "alias.wait", "!sleep 20");
+
+        var error = await Assert.ThrowsAsync<GitOperationException>(() =>
+            GitRunner.RunAsync(repo.Path, ["wait"], TimeSpan.FromMilliseconds(300)));
+
+        Assert.Equal("git_timeout", error.Code);
+    }
+
+    /// <summary>The API of the project folder's checkout, with a recycle bin that is a plain folder.</summary>
+    private sealed class Api : IAsyncDisposable
+    {
+        private string _cookie = "";
+        private string _csrf = "";
+        private string _url = "";
+
+        public HostFixture Host { get; private set; } = null!;
+
+        public string Bin { get; private set; } = "";
+
+        public static async Task<Api> StartAsync(GitTestRepo repo)
+        {
+            var api = new Api { Host = await HostFixture.StartAsync(), Bin = Path.Combine(repo.Root, "bin") };
+            (api._cookie, api._csrf) = await api.Host.LoginAsync();
+            Directory.CreateDirectory(api.Bin);
+            api.Host.App.Services.GetRequiredService<GitService>().Recycle = files =>
+            {
+                foreach (var file in files)
+                {
+                    File.Move(file, Path.Combine(api.Bin, Path.GetFileName(file)));
+                }
+
+                return Task.FromResult<IReadOnlyList<string>>([]);
+            };
+
+            using var created = await api.SendAsync(HttpMethod.Post, "/api/projects", new { path = repo.Path });
+            created.EnsureSuccessStatusCode();
+            var id = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString();
+            var list = $"/api/projects/{id}/git/checkouts";
+            using var checkouts = await api.SendAsync(HttpMethod.Get, list);
+            var primary = (await checkouts.Content.ReadFromJsonAsync<JsonElement>()).EnumerateArray().Single(c => c.GetProperty("primary").GetBoolean());
+            api._url = $"{list}/{primary.GetProperty("id").GetString()}/";
+            return api;
+        }
+
+        public async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, object? body = null, CancellationToken ct = default)
+        {
+            using var client = Host.Client();
+            var request = new HttpRequestMessage(method, path.StartsWith('/') ? path : _url + path);
+
+            if (method == HttpMethod.Post)
+            {
+                request.Content = JsonContent.Create(body ?? new { });
+            }
+
+            request.Headers.Add("Cookie", _cookie);
+            request.Headers.Add("Origin", Host.Origin);
+            request.Headers.Add(LocalSecurityMiddleware.CsrfHeader, _csrf);
+            return await client.SendAsync(request, ct);
+        }
+
+        public async Task<(HttpStatusCode Status, JsonElement Body)> DiscardAsync(params string[] paths)
+        {
+            using var response = await SendAsync(HttpMethod.Post, "discard", new { paths });
+            return (response.StatusCode, await response.Content.ReadFromJsonAsync<JsonElement>());
+        }
+
+        public ValueTask DisposeAsync() => Host.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task A_closed_tab_and_a_host_that_stops_do_not_break_a_running_commit()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        var (started, go) = WriteWaitingHook(repo);
+        await using var api = await Api.StartAsync(repo);
+        repo.Write(AppFile, "edited\n");
+        using var tab = new CancellationTokenSource();
+
+        var commit = api.SendAsync(HttpMethod.Post, "commit", new { scope = "all", message = "finished" }, tab.Token);
+        await WaitForAsync(() => File.Exists(started));
+        await tab.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => commit);
+        var stop = api.Host.App.StopAsync(TestContext.Current.CancellationToken);
+        await Task.Delay(300, TestContext.Current.CancellationToken);
+        Assert.False(stop.IsCompleted);
+        File.WriteAllText(go, "");
+        await stop;
+
+        Assert.Equal("finished", (await repo.GitAsync("log", "-1", "--format=%s")).Trim());
+        Assert.False(File.Exists(Path.Combine(repo.Path, ".git", "index.lock")));
+    }
+
+    [Fact]
+    public async Task A_stale_lock_is_reported_and_removed_only_on_request()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        await using var api = await Api.StartAsync(repo);
+        var lockFile = Path.Combine(repo.Path, ".git", "index.lock");
+        repo.Write(AppFile, "edited\n");
+        File.WriteAllText(lockFile, "");
+
+        using var young = await api.SendAsync(HttpMethod.Post, "remove-lock");
+        Assert.Equal(HttpStatusCode.Conflict, young.StatusCode);
+        File.SetLastWriteTimeUtc(lockFile, DateTime.UtcNow.AddHours(-3));
+
+        using var stash = await api.SendAsync(HttpMethod.Post, "stash");
+        Assert.Equal("index_locked", (await stash.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
+        Assert.True(File.Exists(lockFile));
+
+        using var read = await api.SendAsync(HttpMethod.Get, "lock");
+        var state = await read.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(state.GetProperty("exists").GetBoolean());
+        Assert.InRange(state.GetProperty("ageSeconds").GetInt64(), 10_790, 10_900);
+        Assert.Equal(JsonValueKind.Null, state.GetProperty("reason").ValueKind);
+
+        using var removed = await api.SendAsync(HttpMethod.Post, "remove-lock");
+        removed.EnsureSuccessStatusCode();
+        Assert.False(File.Exists(lockFile));
+        using var again = await api.SendAsync(HttpMethod.Post, "stash");
+        again.EnsureSuccessStatusCode();
+    }
+
+    [Fact]
+    public async Task Discard_restores_tracked_files_from_the_index_and_recycles_new_ones()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        repo.Write("page[1].txt", "page\n");
+        repo.Write("page1.txt", "other page\n");
+        repo.Write("deleted.txt", "back\n");
+        await repo.GitAsync("add", "-A");
+        await repo.GitAsync("commit", "-q", "-m", "files");
+        await using var api = await Api.StartAsync(repo);
+        repo.Write(AppFile, "staged\n");
+        await repo.GitAsync("add", AppFile);
+        repo.Write(AppFile, "staged and edited\n");
+        repo.Write("page[1].txt", "edited\n");
+        repo.Write("page1.txt", "keep this edit\n");
+        File.Delete(Path.Combine(repo.Path, "deleted.txt"));
+        repo.Write("folder/deep/new.txt", "new\n");
+        repo.Write("stays.txt", "untouched\n");
+
+        var (status, body) = await api.DiscardAsync(AppFile, "page[1].txt", "deleted.txt", "folder/deep/new.txt");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("staged\n", File.ReadAllText(Path.Combine(repo.Path, AppFile)));
+        Assert.Equal("page\n", File.ReadAllText(Path.Combine(repo.Path, "page[1].txt")));
+        Assert.Equal("keep this edit\n", File.ReadAllText(Path.Combine(repo.Path, "page1.txt")));
+        Assert.Equal("back\n", File.ReadAllText(Path.Combine(repo.Path, "deleted.txt")));
+        Assert.False(Directory.Exists(Path.Combine(repo.Path, "folder")));
+        Assert.Equal("new\n", File.ReadAllText(Path.Combine(api.Bin, "new.txt")));
+        Assert.Equal(
+            ["page1.txt unstaged", AppFile + " staged", "stays.txt untracked"],
+            body.GetProperty("status").GetProperty("files").EnumerateArray()
+                .Select(f => $"{f.GetProperty("path").GetString()} {f.GetProperty("kind").GetString()}").Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task Discard_refuses_everything_that_is_not_an_unstaged_or_new_file_and_then_changes_nothing()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        repo.Write(".gitignore", "*.log\n");
+        repo.Write("taken.txt", "file\n");
+        await repo.GitAsync("add", "-A");
+        await repo.GitAsync("commit", "-q", "-m", "files");
+        await using var api = await Api.StartAsync(repo);
+        var nested = Path.Combine(repo.Path, "nested");
+        Directory.CreateDirectory(nested);
+        await GitTestRepo.RunAsync(nested, "init", "-q", "-b", "main");
+        File.WriteAllText(Path.Combine(nested, "inner.txt"), "inner");
+        var outside = Path.Combine(repo.Root, "outside");
+        Directory.CreateDirectory(outside);
+        File.WriteAllText(Path.Combine(outside, "secret.txt"), "secret");
+        await KanbanShift.Infrastructure.Diagnostics.CommandProbe.RunAsync(
+            "cmd", ["/c", "mklink", "/J", Path.Combine(repo.Path, "link"), outside], TimeSpan.FromSeconds(10));
+        repo.Write("ignored.log", "log");
+        repo.Write("README.md", "# staged\n");
+        await repo.GitAsync("add", "README.md");
+        File.Delete(Path.Combine(repo.Path, "taken.txt"));
+        repo.Write("taken.txt/new.txt", "new");
+        repo.Write(AppFile, "edited\n");
+
+        foreach (var (path, code) in new[]
+        {
+            ("../outside/secret.txt", "invalid_path"),
+            (Path.Combine(outside, "secret.txt"), "invalid_path"),
+            ("link/secret.txt", "invalid_path"),
+            ("nested/inner.txt", "nested_repository"),
+            ("nested", "nested_repository"),
+            ("README.md", "not_changed"),
+            ("ignored.log", "not_changed"),
+            ("src", "not_changed"),
+            ("taken.txt", "in_the_way"),
+        })
+        {
+            var (status, body) = await api.DiscardAsync(AppFile, path);
+            Assert.True((int)status is 400 or 409, $"{path}: {status}");
+            Assert.Equal((path, code), (path, body.GetProperty("code").GetString()));
+        }
+
+        Assert.Equal("edited\n", File.ReadAllText(Path.Combine(repo.Path, AppFile)));
+        Assert.Equal("# staged\n", File.ReadAllText(Path.Combine(repo.Path, "README.md")));
+        Assert.True(File.Exists(Path.Combine(outside, "secret.txt")));
+        Assert.True(File.Exists(Path.Combine(nested, "inner.txt")));
+        Assert.True(File.Exists(Path.Combine(repo.Path, "ignored.log")));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(api.Bin));
+        Directory.Delete(Path.Combine(repo.Path, "link"));
+    }
+
+    [Fact]
+    public async Task Discard_refuses_a_conflicted_file()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        await repo.GitAsync("switch", "-q", "-c", "other");
+        repo.Write(AppFile, "other\n");
+        await repo.GitAsync("commit", "-q", "-am", "other");
+        await repo.GitAsync("switch", "-q", "main");
+        repo.Write(AppFile, "main\n");
+        await repo.GitAsync("commit", "-q", "-am", "main");
+        await GitRunner.RunAsync(repo.Path, ["merge", "other"], ct: TestContext.Current.CancellationToken);
+
+        var error = await Assert.ThrowsAsync<GitOperationException>(() => Service().DiscardAsync(repo.Path, [AppFile]));
+
+        Assert.Equal("conflicted", error.Code);
+        Assert.Contains("<<<<<<<", File.ReadAllText(Path.Combine(repo.Path, AppFile)));
+    }
+
+    [Fact]
+    public async Task Discard_refuses_a_submodule()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        var library = Path.Combine(repo.Root, "library");
+        Directory.CreateDirectory(library);
+        await GitTestRepo.RunAsync(library, "init", "-q", "-b", "main");
+        await GitTestRepo.ConfigureIdentityAsync(library);
+        await GitTestRepo.RunAsync(library, "commit", "-q", "--allow-empty", "-m", "library");
+        await repo.GitAsync("-c", "protocol.file.allow=always", "submodule", "add", "-q", library, "library");
+        await repo.GitAsync("commit", "-q", "-m", "submodule");
+        File.WriteAllText(Path.Combine(repo.Path, "library", "new.txt"), "new");
+
+        var error = await Assert.ThrowsAsync<GitOperationException>(() => Service().DiscardAsync(repo.Path, ["library"]));
+
+        Assert.Equal("nested_repository", error.Code);
+    }
+
+    [Fact]
+    public async Task Discard_and_removing_a_lock_are_refused_while_an_agent_uses_the_checkout()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        await using var api = await Api.StartAsync(repo);
+        repo.Write(AppFile, "edited\n");
+        var lockFile = Path.Combine(repo.Path, ".git", "index.lock");
+        File.WriteAllText(lockFile, "");
+        File.SetLastWriteTimeUtc(lockFile, DateTime.UtcNow.AddHours(-3));
+        var leases = api.Host.App.Services.GetRequiredService<KanbanShift.Modules.Sessions.Contracts.IWorkspaceLeases>();
+        Assert.Null(await leases.TryAcquireAsync(repo.Path, "session", "agent", null, TestContext.Current.CancellationToken));
+
+        var (status, body) = await api.DiscardAsync(AppFile);
+        using var unlock = await api.SendAsync(HttpMethod.Post, "remove-lock");
+
+        Assert.Equal((HttpStatusCode.Conflict, "busy"), (status, body.GetProperty("code").GetString()));
+        Assert.Equal(HttpStatusCode.Conflict, unlock.StatusCode);
+        Assert.Equal("edited\n", File.ReadAllText(Path.Combine(repo.Path, AppFile)));
+        Assert.True(File.Exists(lockFile));
+        await leases.ReleaseAsync("agent");
+    }
+
+    [Fact]
+    public async Task A_file_that_cannot_be_recycled_stays_and_is_reported()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        repo.Write("open.txt", "in use");
+        var full = Path.Combine(repo.Path, "open.txt");
+
+        using (File.Open(full, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            var error = await Assert.ThrowsAsync<GitOperationException>(() => Service().DiscardAsync(repo.Path, ["open.txt"]));
+            Assert.Equal("recycle_failed", error.Code);
+            Assert.Contains("open.txt", error.Message);
+        }
+
+        Assert.Equal("in use", File.ReadAllText(full));
+    }
+
+    [Fact]
+    public async Task The_real_recycle_bin_receives_the_file()
+    {
+        using var dir = new TempDir();
+        var name = $"kanbanshift-test-{Guid.NewGuid():N}.txt";
+        var file = Path.Combine(dir.Path, name);
+        var sibling = Path.Combine(dir.Path, "kept.txt");
+        File.WriteAllText(file, "recycled");
+        File.WriteAllText(sibling, "kept");
+
+        Assert.Empty(await RecycleBin.MoveAsync([file]));
+        Assert.False(File.Exists(file));
+        Assert.True(File.Exists(sibling));
+
+        // "$I…" holds the original path of "$R…". Remove only this test's own pair again.
+        var sid = System.Security.Principal.WindowsIdentity.GetCurrent().User!.Value;
+        var bin = Path.Combine(Path.GetPathRoot(file)!, "$Recycle.Bin", sid);
+        var info = Directory.EnumerateFiles(bin, "$I*.txt").Single(i => System.Text.Encoding.Unicode.GetString(File.ReadAllBytes(i)).Contains(name, StringComparison.Ordinal));
+        var recycled = Path.Combine(bin, "$R" + Path.GetFileName(info)[2..]);
+        Assert.Equal("recycled", File.ReadAllText(recycled));
+        File.Delete(recycled);
+        File.Delete(info);
+    }
+}

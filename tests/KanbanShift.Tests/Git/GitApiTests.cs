@@ -38,6 +38,72 @@ public class GitApiTests
     }
 
     [Fact]
+    public async Task Stage_preserves_an_external_index_lock_and_recovers_after_release()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        var (f, cookie, csrf, id) = await SetupAsync(repo);
+        await using var _ = f;
+        var url = $"/api/projects/{id}/git/checkouts";
+        using var list = await SendAsync(f, cookie, csrf, HttpMethod.Get, url);
+        var checkout = (await list.Content.ReadFromJsonAsync<JsonElement>())[0].GetProperty("id").GetString();
+        var path = Path.Combine(repo.Path, ".git", "index.lock");
+        repo.Write("src/app.txt", "edited\n");
+        File.WriteAllText(path, "other process");
+        Task<HttpResponseMessage> Stage() => SendAsync(f, cookie, csrf, HttpMethod.Post, $"{url}/{checkout}/stage", new { paths = new[] { "src/app.txt" } });
+        using var blocked = await Stage();
+        Assert.Equal(HttpStatusCode.Conflict, blocked.StatusCode);
+        Assert.Contains("index_locked", await blocked.Content.ReadAsStringAsync());
+        Assert.Equal("other process", File.ReadAllText(path));
+        File.Delete(path);
+        using var success = await Stage();
+        success.EnsureSuccessStatusCode();
+        Assert.Equal("src/app.txt", (await repo.GitAsync("diff", "--cached", "--name-only")).Trim());
+    }
+
+    [Fact]
+    public async Task Checkout_branch_stash_and_amend_target_the_selected_checkout()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        var (f, cookie, csrf, id) = await SetupAsync(repo);
+        await using var _ = f;
+        var url = $"/api/projects/{id}/git/checkouts";
+        using var list = await SendAsync(f, cookie, csrf, HttpMethod.Get, url);
+        var main = (await list.Content.ReadFromJsonAsync<JsonElement>())[0].GetProperty("id").GetString();
+        var before = (await repo.GitAsync("rev-parse", "HEAD")).Trim();
+        using var create = await SendAsync(f, cookie, csrf, HttpMethod.Post, $"{url}/{main}/create", new { branch = "topic/test" });
+        create.EnsureSuccessStatusCode();
+        var checkout = (await create.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("checkout");
+        Assert.Equal("topic/test", checkout.GetProperty("branch").GetString());
+        var endpoint = $"{url}/{checkout.GetProperty("id").GetString()}";
+        using var branches = await SendAsync(f, cookie, csrf, HttpMethod.Get, endpoint + "/branches");
+        Assert.Contains("topic/test", await branches.Content.ReadAsStringAsync());
+        repo.Write("file.txt", "untracked");
+        using var saved = await SendAsync(f, cookie, csrf, HttpMethod.Post, endpoint + "/stash", new { message = "Keep changes" });
+        saved.EnsureSuccessStatusCode();
+        Assert.False(File.Exists(Path.Combine(repo.Path, "file.txt")));
+        using var stashes = await SendAsync(f, cookie, csrf, HttpMethod.Get, endpoint + "/stashes");
+        var stashSha = (await stashes.Content.ReadFromJsonAsync<JsonElement>())[0].GetProperty("sha").GetString();
+        using var applied = await SendAsync(f, cookie, csrf, HttpMethod.Post, endpoint + "/apply-stash", new { stashSha });
+        applied.EnsureSuccessStatusCode();
+        Assert.Equal("untracked", File.ReadAllText(Path.Combine(repo.Path, "file.txt")));
+        Assert.Equal(stashSha, (await repo.GitAsync("rev-parse", "refs/stash")).Trim());
+        using var commit = await SendAsync(f, cookie, csrf, HttpMethod.Post, endpoint + "/commit", new { scope = "all", message = "First" });
+        commit.EnsureSuccessStatusCode();
+        var amendHead = (await repo.GitAsync("rev-parse", "HEAD")).Trim();
+        repo.Write("file.txt", "updated");
+        using var stale = await SendAsync(f, cookie, csrf, HttpMethod.Post, endpoint + "/commit", new { scope = "all", message = "Reject", amendHead = before });
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        Assert.Equal(amendHead, (await repo.GitAsync("rev-parse", "HEAD")).Trim());
+        using var amended = await SendAsync(f, cookie, csrf, HttpMethod.Post, endpoint + "/commit", new { scope = "all", message = "Edited", amendHead });
+        amended.EnsureSuccessStatusCode();
+        Assert.Equal(before, (await repo.GitAsync("rev-parse", "HEAD^")).Trim());
+        Assert.Equal("Edited", (await repo.GitAsync("log", "-1", "--format=%s")).Trim());
+        using var switched = await SendAsync(f, cookie, csrf, HttpMethod.Post, endpoint + "/switch", new { branch = "main" });
+        switched.EnsureSuccessStatusCode();
+        Assert.Equal(before, (await repo.GitAsync("rev-parse", "HEAD")).Trim());
+    }
+
+    [Fact]
     public async Task Status_diff_and_commit_over_http()
     {
         using var repo = await GitTestRepo.CreateAsync();

@@ -2,6 +2,14 @@
 
 KanbanShift feature history and roadmap.
 
+## v0.11.0
+
+- One stored plan per ticket, a short Activity timeline, and Explain's questions next to the plan.
+- A chosen context size at which chats compact themselves.
+- Color-coded board columns and calmer cards. One click previews, a double-click opens the workspace.
+- Git Changes with discard, branch filter, new branch, amend, stashes and stale lock recovery.
+- Dates and times on the model health chart.
+
 ## v0.10.0
 
 - Read-only plan discussions, structured answers and click-to-edit plans.

@@ -362,7 +362,7 @@ public sealed class ModelFallbackTests
         Assert.Equal(JsonValueKind.Null, settled.GetProperty("codeEffort").ValueKind);
         Assert.Equal("Explained cleanly after switching to fallback Claude model.", settled.GetProperty("explain").GetProperty("summary").GetString());
 
-        var explainRuns = settled.GetProperty("steps").EnumerateArray()
+        var explainRuns = (await WorkflowTests.StepRunsAsync(env))
             .Where(s => s.GetProperty("step").GetString() == "explain")
             .OrderBy(s => s.GetProperty("attempt").GetInt32())
             .ToList();
@@ -468,7 +468,7 @@ public sealed class ModelFallbackTests
         Assert.Equal(JsonValueKind.Null, settled.GetProperty("codeEffort").ValueKind);
         Assert.Equal($"Codex recovered after {failureKind}.", settled.GetProperty("explain").GetProperty("summary").GetString());
 
-        var explainRuns = settled.GetProperty("steps").EnumerateArray()
+        var explainRuns = (await WorkflowTests.StepRunsAsync(env))
             .Where(s => s.GetProperty("step").GetString() == "explain")
             .OrderBy(s => s.GetProperty("attempt").GetInt32())
             .ToList();
@@ -577,7 +577,7 @@ public sealed class ModelFallbackTests
         Assert.Equal("blocked", wf.GetProperty("substate").GetString());
         Assert.Equal(WorkflowReasons.StepFailed, blocked.GetProperty("reason").GetString());
 
-        var explainRuns = wf.GetProperty("steps").EnumerateArray()
+        var explainRuns = (await WorkflowTests.StepRunsAsync(env))
             .Where(s => s.GetProperty("step").GetString() == "explain")
             .OrderBy(s => s.GetProperty("attempt").GetInt32())
             .ToList();
@@ -610,7 +610,7 @@ public sealed class ModelFallbackTests
 
         Assert.Equal(WorkflowReasons.RateLimited, blocked.GetProperty("reason").GetString());
         Assert.Equal("claudeCode", blocked.GetProperty("codeProvider").GetString());
-        var explainRuns = blocked.GetProperty("steps").EnumerateArray()
+        var explainRuns = (await WorkflowTests.StepRunsAsync(env))
             .Where(s => s.GetProperty("step").GetString() == "explain")
             .ToList();
         Assert.Single(explainRuns);

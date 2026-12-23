@@ -475,6 +475,8 @@ describe('TerminalInfoStrip', () => {
 
     const dialog = await screen.findByRole('dialog', { name: 'Session statistics' })
     expect(fetchMock).toHaveBeenCalledWith('/api/tickets/t1/stats', expect.objectContaining({ method: 'GET' }))
+    expect(within(dialog).queryByLabelText('Auto-compact at')).not.toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'More statistics' }))
     expect(await within(dialog).findByText('4 / 12')).toBeInTheDocument()
     expect(within(dialog).getByText('claude-opus-5-5')).toBeInTheDocument()
     expect(within(dialog).getAllByText('16k').length).toBeGreaterThanOrEqual(1)
@@ -516,6 +518,7 @@ describe('TerminalInfoStrip', () => {
 
     fireEvent.click(trigger)
     const dialog = await screen.findByRole('dialog', { name: 'Session statistics' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'More statistics' }))
     expect(within(dialog).getByText('gpt-5.4')).toBeInTheDocument()
     expect(within(dialog).queryByText('$0.99')).not.toBeInTheDocument()
     expect(within(dialog).getByText('44.4%')).toBeInTheDocument()
@@ -589,6 +592,7 @@ describe('TerminalInfoStrip', () => {
     fireEvent.click(trigger)
     expect(trigger).toHaveAttribute('aria-expanded', 'true')
     const statsDialog = await within(popover).findByRole('dialog', { name: 'Session statistics' })
+    fireEvent.click(within(statsDialog).getByRole('button', { name: 'More statistics' }))
     expect(within(statsDialog).getByText('1.7k')).toBeInTheDocument()
   })
 })

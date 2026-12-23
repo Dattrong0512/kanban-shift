@@ -48,7 +48,7 @@ try {
 
       try {
         await targetCard.waitFor({ state: 'visible', timeout: Math.min(5000, remaining) })
-        await targetCard.click({ timeout: Math.min(3000, remaining) })
+        await targetCard.dblclick({ timeout: Math.min(3000, remaining) })
       } catch (err) {
         lastError = err
         if (await workspace.isVisible()) {
@@ -224,11 +224,14 @@ try {
   assert.ok(!liveText.includes('"summary"'), `Expected non-JSON summary during streaming, got: ${liveText}`)
   assert.ok(!liveText.includes('```json'), `Expected stripped JSON fence during streaming, got: ${liveText}`)
 
-  // Explain stays readable on its column with an explicit Move to Plan CTA until the user moves the ticket.
+  // Explain stays readable on its column. The Plan tab opens with its questions and Move to Plan; the chat keeps one line.
   const explainReady = workspace.getByRole('region', { name: 'Explain ready' })
   await explainReady.waitFor()
   assert.ok((await workspace.getByTestId('chat-stream-scroll').innerText()).includes('Linked OIDC auth service'), 'Expected the Explain summary in the chat')
-  await workspace.getByLabel('Should PKCE state persist across tabs?').waitFor()
+  const moveToPlan = workspace.getByRole('region', { name: 'Move to Plan' })
+  await moveToPlan.getByLabel('Should PKCE state persist across tabs?').waitFor()
+  assert.equal(await workspaceTab('Plan').getAttribute('aria-selected'), 'true')
+  assert.equal(await explainReady.getByRole('textbox').count(), 0, 'Explain questions belong in the Plan tab, not in the chat')
   assert.equal(await workspace.getByRole('button', { name: 'Confirm AC' }).count(), 0, 'No-AC ticket must not pause on Confirm AC')
   assert.equal(await workspace.getByText('Needs your input').count(), 0, 'No-AC ticket must not show Needs your input')
 

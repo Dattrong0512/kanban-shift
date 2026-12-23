@@ -30,7 +30,7 @@ public sealed class PlanApprovalTests
         Assert.DoesNotContain("changeCode", Actions(ready));
         Assert.Equal("approved", ready.GetProperty("plan").GetProperty("status").GetString());
         Assert.Equal(JsonValueKind.Null, ready.GetProperty("plan").GetProperty("userApprovedAt").ValueKind);
-        Assert.DoesNotContain(ready.GetProperty("steps").EnumerateArray(), s => s.GetProperty("step").GetString() == "implement");
+        Assert.DoesNotContain(await StepRunsAsync(env), s => s.GetProperty("step").GetString() == "implement");
 
         var bypass = await env.Ctx.JsonAsync(HttpMethod.Post, path + "/changeCode", new { text = "go" }, HttpStatusCode.Conflict);
         Assert.Equal("approval_required", bypass.GetProperty("code").GetString());
@@ -39,8 +39,8 @@ public sealed class PlanApprovalTests
         env.Ctx.F.Time.Advance(TimeSpan.FromSeconds(1));
         await env.Ctx.JsonAsync(HttpMethod.Post, path + "/changeScope", new { text = "Also cover lockout" });
         ready = await WaitForPlanVersionAsync(env, 2);
-        Assert.Contains(ready.GetProperty("steps").EnumerateArray(), s =>
-            s.GetProperty("requestedAs").GetString() == "changeScope" && s.GetProperty("note").GetString() == "Also cover lockout");
+        var request = ready.GetProperty("requests")[0];
+        Assert.Equal(("changeScope", "Also cover lockout"), (request.GetProperty("action").GetString(), request.GetProperty("text").GetString()));
         Assert.Contains("approveImplementation", Actions(ready));
 
         env.Ctx.F.Time.Advance(TimeSpan.FromSeconds(1));
@@ -66,13 +66,22 @@ public sealed class PlanApprovalTests
 
         var first = await WaitForPlanRunAsync(env, 1);
         Assert.Equal("Per user.", first.GetProperty("note").GetString());
-        Assert.Equal("drag", first.GetProperty("requestedAs").GetString());
+        await AssertSingleRequestAsync(env, first.GetProperty("id").GetString()!);
 
         await env.Ctx.JsonAsync(HttpMethod.Post, path + "/cancel");
         await env.Ctx.JsonAsync(HttpMethod.Post, path + "/retry");
         var second = await WaitForPlanRunAsync(env, 2);
         Assert.Equal("Per user.", second.GetProperty("note").GetString());
-        Assert.Equal(JsonValueKind.Null, second.GetProperty("requestedAs").ValueKind);
+
+        // The retry repeats the note, but it is not a second request, and the request outlives the run it came with.
+        await AssertSingleRequestAsync(env, first.GetProperty("id").GetString()!);
+    }
+
+    private static async Task AssertSingleRequestAsync(SessionsTests.Env env, string stepRunId)
+    {
+        var request = Assert.Single((await GetAsync(env)).GetProperty("requests").EnumerateArray());
+        Assert.Equal((stepRunId, "drag", "Per user."),
+            (request.GetProperty("stepRunId").GetString(), request.GetProperty("action").GetString(), request.GetProperty("text").GetString()));
     }
 
     private static async Task<JsonElement> WaitForPlanRunAsync(SessionsTests.Env env, int attempt)

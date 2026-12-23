@@ -6,6 +6,11 @@ The chat composer uses explicit modes instead of an implicit LLM intent classifi
 
 Switching the chat to another provider always asks first. **Switch** stops the current session; the next message starts one with the new provider and, unless the user turns it off, a summary of the conversation. Returning to a provider asks again and resumes its earlier CLI conversation with a summary of what happened since. The summary is built locally from redacted messages and changed file names, without an AI call, and is wrapped as untrusted data. Changing the model within one provider, or between Ask and Change code, keeps the conversation without asking.
 
+**Auto-compact at** is one saved setting for the chats of all tickets (`auto_compact_at_tokens` in `app_settings`): Default, or 100K to 1M up to the model's context window. With a size set, two things happen:
+
+- **When the user sends a message** and the last known context size has reached it, the message starts a new conversation with the local summary, and the chat keeps a notice that says so. This works for every provider. It never happens during a turn, while messages are queued, in a workflow step, or when the size is unknown. A conversation that was already that large after its first turn following an automatic compaction is not compacted again.
+- **During a turn** the CLI compacts by itself where its documentation describes a setting: Claude Code gets [`CLAUDE_CODE_AUTO_COMPACT_WINDOW`](https://code.claude.com/docs/en/model-config#set-the-auto-compact-window) and Codex gets [`model_auto_compact_token_limit`](https://developers.openai.com/codex/config-reference). Gemini CLI gets nothing. The CLI reads the value when it starts, so a change reaches a running chat process at its next start. Workflow steps and terminals keep the CLI's default.
+
 A chat message is never re-sent to another provider automatically. On a rate limit or expired sign-in the chat shows the reason and offers the switch. Workflow steps keep their own agent.
 
 While planning, chat defaults to Ask. Follow-ups queued in the current view wait until planning pauses. They never count as decisions. A changed revision returns pending text to the draft. Only the review form can submit the answer and its implementation grant.

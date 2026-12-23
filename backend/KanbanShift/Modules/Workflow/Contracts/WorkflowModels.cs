@@ -85,10 +85,10 @@ public sealed record StepRunDto(
 
     /// <summary>Plan/Implement: the producer's answer per finding id (fixed / wont_fix).</summary>
     public IReadOnlyList<FindingResponseDto> FindingResponses { get; init; } = [];
-
-    /// <summary>Set when Note is the user's own text: the action it came with (changeCode, changeScope or drag).</summary>
-    public string? RequestedAs { get; init; }
 }
+
+/// <summary>The user's own text that started a step. Action: changeCode | changeScope | drag.</summary>
+public sealed record UserRequestDto(string StepRunId, string Action, string Text, long At);
 
 /// <summary>Producer → reviewer: what happened to one finding. Status: fixed | wont_fix.</summary>
 public sealed record FindingResponseDto(string Id, string Status, string Note);
@@ -227,6 +227,9 @@ public sealed record WorkflowDto(
     IReadOnlyList<ReviewResultDto> Reviews,
     IReadOnlyList<string> AllowedActions)
 {
+    /// <summary>What the user asked the workflow for, newest first. <see cref="Steps"/> holds only the latest run of each step.</summary>
+    public IReadOnlyList<UserRequestDto> Requests { get; init; } = [];
+
     public IReadOnlyList<TestResultDto> Tests { get; init; } = [];
 
     public ExplainResultDto? Explain { get; init; }

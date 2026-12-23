@@ -1,6 +1,6 @@
 import type { AgentMode, Session, SessionEvent, SessionMessage } from '../agents/sessionApi'
 import { terminalProviderLabel } from '../agents/terminalApi'
-import { columnLabel, type StepRun, type Workflow } from '../workflow/workflowApi'
+import { columnLabel, type UserRequest, type Workflow } from '../workflow/workflowApi'
 
 export type ToolRowStatus = 'running' | 'completed' | 'error'
 
@@ -1159,7 +1159,7 @@ export function unansweredPrompt(entries: readonly ChatTimelineEntry[]): string 
   return null
 }
 
-const REQUEST_CAPTION: Record<NonNullable<StepRun['requestedAs']>, string> = {
+const REQUEST_CAPTION: Record<UserRequest['action'], string> = {
   changeCode: 'Change code',
   changeScope: 'Change scope',
   drag: 'Answers for the plan',
@@ -1196,19 +1196,19 @@ function workflowMilestones(workflow: Workflow): ChatTimelineEntry[] {
   const entries: ChatTimelineEntry[] = []
 
   // The API lists the newest run first; the chat reads the other way, also when two entries share a timestamp.
-  for (const step of [...workflow.steps].reverse()) {
-    if (step.requestedAs && step.note) {
-      entries.push({
-        kind: 'user',
-        id: `request-${step.id}`,
-        seq: 0,
-        text: step.note,
-        status: 'complete',
-        caption: REQUEST_CAPTION[step.requestedAs],
-        at: step.startedAt,
-      })
-    }
+  for (const request of [...(workflow.requests ?? [])].reverse()) {
+    entries.push({
+      kind: 'user',
+      id: `request-${request.stepRunId}`,
+      seq: 0,
+      text: request.text,
+      status: 'complete',
+      caption: REQUEST_CAPTION[request.action],
+      at: request.at,
+    })
+  }
 
+  for (const step of [...workflow.steps].reverse()) {
     // Test runs have their own list below.
     if (step.endedAt === null || step.step === 'testing') {
       continue

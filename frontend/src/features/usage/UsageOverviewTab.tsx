@@ -157,6 +157,37 @@ function downsampleHealthBuckets(buckets: readonly ModelHealthBucket[]): ModelHe
   return result
 }
 
+function HealthDates({ buckets }: { buckets: readonly ModelHealthBucket[] }) {
+  const first = buckets[0]
+  const last = buckets.at(-1)
+  if (!first || !last) {
+    return null
+  }
+  const hourly = last.bucketStartMs - first.bucketStartMs < 86_400_000
+  const format = new Intl.DateTimeFormat(undefined, {
+    month: 'short', day: 'numeric', ...(hourly ? { hour: '2-digit', minute: '2-digit' } as const : {}),
+  })
+  const count = Math.min(buckets.length, hourly ? 3 : 5)
+  return (
+    <div className="flex items-center gap-3 text-meta text-muted-foreground">
+      <span className="w-[150px] shrink-0 sm:w-[190px]">Date</span>
+      <div className="flex min-w-0 flex-1 justify-between gap-1 tabular-nums">
+        {Array.from({ length: count }, (_, index) => {
+          const bucket = buckets[Math.round(index * (buckets.length - 1) / Math.max(1, count - 1))]!
+          const edge = index === 0 || index === count - 1
+          return (
+            <time key={bucket.bucketStartMs} dateTime={new Date(bucket.bucketStartMs).toISOString()}
+              className={edge ? 'min-w-0' : 'hidden xl:block'} title={formatShortDateTime(bucket.bucketStartMs)}>
+              {format.format(bucket.bucketStartMs)}
+            </time>
+          )
+        })}
+      </div>
+      <span className="w-[46px] shrink-0" />
+    </div>
+  )
+}
+
 function MetricToggle({
   value,
   onChange,
@@ -538,6 +569,7 @@ export function UsageOverviewTab({
           <>
             <p className="text-meta text-muted-foreground">Requests over time · Each row scales to its busiest interval.</p>
             <div className="flex flex-col gap-2.5">
+              <HealthDates buckets={downsampleHealthBuckets(modelHealth[0]?.buckets ?? [])} />
               {modelHealth.map((row) => {
                 const buckets = downsampleHealthBuckets(row.buckets)
                 const peak = Math.max(1, ...buckets.map((bucket) => bucket.okCount + bucket.errorCount + bucket.rateLimitCount))

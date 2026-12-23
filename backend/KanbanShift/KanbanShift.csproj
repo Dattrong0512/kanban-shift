@@ -4,7 +4,7 @@
     <OutputType>Exe</OutputType>
     <AssemblyName>kanban-shift</AssemblyName>
     <RootNamespace>KanbanShift</RootNamespace>
-    <Version>0.10.0</Version>
+    <Version>0.11.0</Version>
     <ApplicationIcon>Assets\kanbanshift.ico</ApplicationIcon>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 

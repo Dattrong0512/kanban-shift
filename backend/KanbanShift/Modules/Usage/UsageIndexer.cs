@@ -415,7 +415,7 @@ internal sealed class UsageIndexer(
                 output_tokens = excluded.output_tokens,
                 cache_read_tokens = excluded.cache_read_tokens,
                 cache_creation_tokens = excluded.cache_creation_tokens,
-                context_used_tokens = COALESCE(excluded.context_used_tokens, usage_turns.context_used_tokens),
+                context_used_tokens = excluded.context_used_tokens,
                 context_window = COALESCE(excluded.context_window, usage_turns.context_window),
                 reported_cost_usd = excluded.reported_cost_usd,
                 estimated_cost_usd = excluded.estimated_cost_usd,

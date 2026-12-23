@@ -9,7 +9,8 @@ namespace KanbanShift.Modules.Sessions;
 
 /// <summary>
 /// Exclusive SQLite owner of the <c>app_settings</c> table (D21).
-/// Persists live concurrency limits (<c>max_concurrent_agents</c>, <c>max_per_subscription</c>) and notifies listeners on updates.
+/// Persists live concurrency limits (<c>max_concurrent_agents</c>, <c>max_per_subscription</c>) and notifies listeners on updates,
+/// and the context size at which chats compact themselves (<c>auto_compact_at_tokens</c>, D8).
 /// </summary>
 internal sealed class AppSettingsStore(
     SqliteDatabase db,
@@ -19,6 +20,9 @@ internal sealed class AppSettingsStore(
 {
     internal const string MaxConcurrentAgentsKey = "max_concurrent_agents";
     internal const string MaxPerSubscriptionKey = "max_per_subscription";
+
+    internal const string AutoCompactAtTokensKey = "auto_compact_at_tokens";
+    private const string AutoCompactDefault = "default";
 
     private sealed record Row(string Key, string Value, long Updated_At);
 
@@ -103,6 +107,26 @@ internal sealed class AppSettingsStore(
         outbox.Notify();
         Changed?.Invoke();
         return dto;
+    }
+
+    public async Task<AutoCompactDto> GetAutoCompactAsync(CancellationToken ct = default)
+    {
+        var stored = await GetValueAsync(AutoCompactAtTokensKey, ct).ConfigureAwait(false);
+        return long.TryParse(stored, NumberStyles.None, CultureInfo.InvariantCulture, out var tokens) && AutoCompactChoices.IsValid(tokens)
+            ? new AutoCompactDto(tokens)
+            : new AutoCompactDto(null);
+    }
+
+    public async Task<AutoCompactDto> UpdateAutoCompactAsync(long? thresholdTokens, CancellationToken ct = default)
+    {
+        if (thresholdTokens is { } tokens && !AutoCompactChoices.IsValid(tokens))
+        {
+            throw new SessionException("invalid_auto_compact",
+                "Auto-compact must be Default or one of " + string.Join(", ", AutoCompactChoices.Tokens.Select(AutoCompactChoices.Label)) + ".");
+        }
+
+        await SetValueAsync(AutoCompactAtTokensKey, thresholdTokens?.ToString(CultureInfo.InvariantCulture) ?? AutoCompactDefault, ct).ConfigureAwait(false);
+        return new AutoCompactDto(thresholdTokens);
     }
 
     public async Task<string?> GetValueAsync(string key, CancellationToken ct = default)

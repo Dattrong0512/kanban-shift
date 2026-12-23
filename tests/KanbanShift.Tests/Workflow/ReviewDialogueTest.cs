@@ -608,7 +608,7 @@ public sealed class ReviewDialogueTest
         var w = await WaitAsync(env, "planReview/awaitingUser");
 
         // The planner first left F-1 unanswered: that answer was refused and retried with the reason.
-        var plans = w.GetProperty("steps").EnumerateArray().Where(s => s.GetProperty("step").GetString() == "plan").ToList();
+        var plans = (await StepRunsAsync(env)).Where(s => s.GetProperty("step").GetString() == "plan").ToList();
         Assert.Equal(["succeeded", "failed", "succeeded"], plans.Select(p => p.GetProperty("status").GetString()));
         Assert.Contains("Missing: F-1.", plans[1].GetProperty("outcomeDetail").GetString(), StringComparison.Ordinal);
 

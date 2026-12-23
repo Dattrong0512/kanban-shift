@@ -253,7 +253,7 @@ public sealed class CodexReviewWorkflowTests
         Assert.Equal("stale", blocked.GetProperty("tests")[0].GetProperty("status").GetString());
         Assert.Equal(0, blocked.GetProperty("budget").GetProperty("testingUsed").GetInt32());
         Assert.Equal(0, blocked.GetProperty("budget").GetProperty("implementationUsed").GetInt32());
-        Assert.Equal(1, blocked.GetProperty("steps").EnumerateArray().Count(s => s.GetProperty("step").GetString() == "implement"));
+        Assert.Equal(1, (await StepRunsAsync(env)).Count(s => s.GetProperty("step").GetString() == "implement"));
     }
 
     [Fact]
@@ -312,7 +312,7 @@ public sealed class CodexReviewWorkflowTests
         var after = await GetAsync(env);
         Assert.Equal("explain/running", State(after));
         Assert.Equal(1, after.GetProperty("revision").GetInt32());
-        var steps = after.GetProperty("steps").EnumerateArray().ToList();
+        var steps = (await StepRunsAsync(env)).ToList();
         Assert.Equal("running", steps.Single(s => s.GetProperty("id").GetString() == run2).GetProperty("status").GetString());
         Assert.Equal("cancelled", steps.Single(s => s.GetProperty("id").GetString() == run1).GetProperty("status").GetString());
 
@@ -359,7 +359,7 @@ public sealed class CodexReviewWorkflowTests
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/retry");
         var blockedExplain = await WaitAsync(env, "explain/blocked");
         Assert.Equal("branch_changed", blockedExplain.GetProperty("reason").GetString());
-        Assert.Single(blockedExplain.GetProperty("steps").EnumerateArray());
+        Assert.Single(await StepRunsAsync(env));
         Assert.Equal(spawnsBefore, env.Claude.Log().Count(e => e["args"]!.AsArray().Any(a => a!.GetValue<string>() == "--json-schema")));
 
         // Switching back to the ticket branch lets the workflow progress to Testing.
@@ -643,7 +643,7 @@ public sealed class CodexReviewWorkflowTests
         await MoveToPlanAfterExplainAsync(env);
         var blockedEmpty = await WaitAsync(env, "implement/blocked");
         Assert.Equal("invalidStructuredOutput", blockedEmpty.GetProperty("reason").GetString());
-        Assert.Equal(2, blockedEmpty.GetProperty("steps").EnumerateArray().Count(s => s.GetProperty("step").GetString() == "implement"
+        Assert.Equal(2, (await StepRunsAsync(env)).Count(s => s.GetProperty("step").GetString() == "implement"
             && s.GetProperty("status").GetString() == "failed"));
 
         // Null structured output (no structured response) also triggers invalid-output retry then blocks.
@@ -651,7 +651,7 @@ public sealed class CodexReviewWorkflowTests
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/retry");
         var blockedNull = await WaitAsync(env, "implement/blocked");
         Assert.Equal("invalidStructuredOutput", blockedNull.GetProperty("reason").GetString());
-        Assert.Equal(4, blockedNull.GetProperty("steps").EnumerateArray().Count(s => s.GetProperty("step").GetString() == "implement"
+        Assert.Equal(4, (await StepRunsAsync(env)).Count(s => s.GetProperty("step").GetString() == "implement"
             && s.GetProperty("status").GetString() == "failed"));
 
         // Valid { summary, filesChanged } passes and advances to Testing.

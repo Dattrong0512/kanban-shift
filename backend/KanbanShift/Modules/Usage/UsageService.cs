@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Dapper;
 using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Modules.Projects.Contracts;
@@ -13,7 +14,7 @@ namespace KanbanShift.Modules.Usage;
 /// Serves <c>GET /api/usage</c>, <c>GET /api/sessions/{sessionId}/stats</c>, and <c>GET /api/tickets/{ticketId}/stats</c>
 /// by syncing <see cref="UsageIndexer"/> and querying the indexed <c>usage_turns</c> SQLite table (D5, D21).
 /// </summary>
-internal sealed class UsageService(
+internal sealed partial class UsageService(
     SqliteDatabase db,
     UsageIndexer indexer,
     ISessionUsageQuery sessionUsage,
@@ -252,12 +253,21 @@ internal sealed class UsageService(
             ? "stream"
             : "idle";
 
-        return ComputeSessionStats(
+        var stats = ComputeSessionStats(
             sessionRows,
             subagentRows,
             sessionDto?.Provider,
             sessionDto?.Model,
             streamMode);
+
+        // The saved payload of the latest turn also says what the context is made of.
+        return sessionDto?.Usage is { } usage && StructuredUsageParser.ReadContext(sessionDto.Provider, usage) is { } context
+            && context.Input + context.Cached + context.Output == stats.ContextUsedTokens
+            ? stats with
+            {
+                ContextBreakdown = context,
+            }
+            : stats;
     }
 
     public async Task<SessionStatsDto?> GetTicketStatsAsync(string ticketId, CancellationToken ct = default)
@@ -940,6 +950,7 @@ internal sealed class UsageService(
         long? latestTtftMs = null;
 
         long? contextUsed = null;
+        long? contextStart = null;
         ContextBreakdown? breakdown = null;
         long? contextWindow = null;
         string? actualModel = null;
@@ -962,10 +973,12 @@ internal sealed class UsageService(
             if (t.Context_Used_Tokens is > 0)
             {
                 contextUsed = t.Context_Used_Tokens;
+                contextStart ??= contextUsed;
             }
             else if (t.TotalTokens > 0)
             {
-                contextUsed = t.TotalTokens;
+                // The CLI worked but did not report a size (for example right after a compaction): the earlier one is no longer true.
+                contextUsed = null;
             }
 
             if (t.Context_Used_Tokens is > 0 || t.TotalTokens > 0)
@@ -1130,7 +1143,8 @@ internal sealed class UsageService(
             SubagentEstCostUsd: subagentEstCostUsd,
             CombinedEstCostUsd: combinedEstCostUsd,
             StreamMode: streamMode,
-            ContextBreakdown: breakdown);
+            ContextBreakdown: breakdown,
+            ContextStartTokens: contextStart);
     }
 
     private static (double? SpeedTokPerSec, long? GenMs) ComputeTurnSpeed(UsageTurnRow turn)
@@ -1182,12 +1196,43 @@ internal sealed class UsageService(
 
         return provider switch
         {
-            ProviderKind.ClaudeCode => 200_000,
-            ProviderKind.Codex => 200_000,
+            ProviderKind.ClaudeCode => DefaultClaudeContextWindow(normalized),
             ProviderKind.GeminiCli => 1_000_000,
             _ => null,
         };
     }
+
+    /// <summary>
+    /// Used until the CLI reports the window itself. Fable, Opus 4.7, Sonnet 5, Haiku 5.5 and later run with 1M by default, and so do the
+    /// aliases without a version (https://code.claude.com/docs/en/model-config#extended-context).
+    /// </summary>
+    internal static long? DefaultClaudeContextWindow(string model)
+    {
+        var match = ClaudeModelPattern().Match(model);
+        if (!match.Success)
+        {
+            return null;
+        }
+
+        if (!match.Groups["major"].Success)
+        {
+            return 1_000_000;
+        }
+
+        var major = int.Parse(match.Groups["major"].Value, CultureInfo.InvariantCulture);
+        var minor = match.Groups["minor"].Success ? int.Parse(match.Groups["minor"].Value, CultureInfo.InvariantCulture) : 0;
+        var native = match.Groups["family"].Value switch
+        {
+            "opus" => (4, 7),
+            "sonnet" => (5, 0),
+            "haiku" => (5, 5),
+            _ => (0, 0),
+        };
+        return (major, minor).CompareTo(native) >= 0 ? 1_000_000 : 200_000;
+    }
+
+    [GeneratedRegex(@"^(?:claude-)?(?<family>opus|sonnet|haiku|fable|mythos)(?:-(?<major>\d{1,2})(?:-(?<minor>\d{1,2})(?!\d))?(?:-\d{8})?)?$")]
+    private static partial Regex ClaudeModelPattern();
 
     private static (HeatmapAccum[] Buckets, long BucketMs, long AlignedStartMs) CreateHeatmapBuckets(
         int days,

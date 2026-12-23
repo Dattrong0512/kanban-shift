@@ -24,8 +24,9 @@ import { patchWorkflowCardModels, useWorkflowCard } from '../board/useWorkflowCa
 import { getTicket, type TicketDetail } from '../jira/jiraApi'
 import { filterVisibleModels } from '../providers/ModelEffortPicker'
 import { isProviderReady, listProviders, type ProviderKind, type ProviderStatus } from '../providers/providerApi'
+import { loadAutoCompact } from '../usage/autoCompactApi'
+import { getSessionStats } from '../usage/usageApi'
 import {
-  dragTicket,
   getWorkflow,
   updateTicketModels,
   workflowAction,
@@ -62,6 +63,9 @@ const PROVIDER_EVENTS = ['ProviderChanged'] as const
 
 const MAX_PRIOR_CHAT_SESSIONS = 10
 const MAX_AUTO_SWITCHES_PER_PROMPT = 2
+
+/** The context check may delay a message by this much at most; after that the message goes out as usual. */
+const CONTEXT_CHECK_TIMEOUT_MS = 5000
 
 const TERMINAL_SESSION_STATUSES = new Set<SessionStatus>([
   'completed',
@@ -131,6 +135,9 @@ interface PromptAutoSwitchState {
   activeSessionId: string | null
   switchesUsed: number
   triedKeys: Set<string>
+  /** The prompt starts a compacted conversation, so a retry must not reopen the old one. */
+  compact: boolean
+  autoCompactedAt: number | null
   handledErrorKeys: Set<string>
   inFlight: boolean
 }
@@ -177,6 +184,48 @@ function mergeEventsBySeq(
   }
 
   return Array.from(map.values()).sort((a, b) => a.seq - b.seq)
+}
+
+function startsCompacted(item: ChatHistorySession): boolean {
+  return item.events.some((event) => event.type === 'notice' && event.data?.code === 'context_compacted')
+}
+
+/**
+ * The "Auto-compact at" size when this conversation has reached it, otherwise null. A conversation that was already that large right after
+ * an automatic compaction is left alone: compacting it again would not help and would repeat with every message.
+ */
+async function reachedAutoCompactSize(session: Session, history: readonly ChatHistorySession[]): Promise<number | null> {
+  try {
+    const signal = AbortSignal.timeout(CONTEXT_CHECK_TIMEOUT_MS)
+    const threshold = await loadAutoCompact(signal)
+
+    if (threshold === null) {
+      return null
+    }
+
+    const stats = await getSessionStats(session.id, signal)
+
+    if (typeof stats?.contextUsedTokens !== 'number' || stats.contextUsedTokens < threshold) {
+      return null
+    }
+
+    // Changing the mode continues the same CLI conversation in a new session, so the notice can be in an earlier one.
+    const origin = history.find(
+      (item) =>
+        (item.session.id === session.id || (session.cliSessionId && item.session.cliSessionId === session.cliSessionId)) &&
+        startsCompacted(item),
+    )
+
+    if (!origin) {
+      return threshold
+    }
+
+    const start = origin.session.id === session.id ? stats : await getSessionStats(origin.session.id, signal)
+    return typeof start?.contextStartTokens === 'number' && start.contextStartTokens < threshold ? threshold : null
+  } catch {
+    // Unknown size: send the message normally.
+    return null
+  }
 }
 
 function classifyAutoSwitchError(
@@ -430,7 +479,6 @@ export interface UseTicketChatResult {
   cancelFullAccess: () => void
   continueFromTerminal: (terminalId: string) => Promise<void>
   resolvePendingApproval: (sessionId: string, requestId: string, choice: ApprovalChoice) => Promise<void>
-  moveToPlan: (answers?: string) => Promise<boolean>
   stopStep: () => Promise<boolean>
   runAction: (action: 'approveImplementation' | 'continue' | 'runStep' | 'runTests' | 'retry') => Promise<boolean>
   formatTicketBrief: () => string
@@ -865,6 +913,7 @@ export function useTicketChat(
     loadProviders()
     loadApprovalDefaults()
     loadSessionsAndApprovals()
+    loadAutoCompact().catch(() => undefined)
   }, [ticketId, loadTicket, loadWorkflow, loadProviders, loadApprovalDefaults, loadSessionsAndApprovals])
 
   // Immediately refresh chat workflow/sessions when the board workflow store updates (e.g. starting a Backlog ticket in-place).
@@ -1235,8 +1284,9 @@ export function useTicketChat(
               effort: fallback.effort,
               approvalMode: fallbackApproval,
               confirmFullAccess: fallbackApproval === 'fullAccess' && fullAccessConfirmedRef.current,
-              continueConversation: true,
-              includeSummary: includeSummaryRef.current,
+              continueConversation: !state.compact,
+              includeSummary: state.compact || includeSummaryRef.current,
+              ...(state.autoCompactedAt !== null ? { autoCompactedAt: state.autoCompactedAt } : {}),
             })
 
             if (ticketIdRef.current !== requestTicketId) {
@@ -1335,12 +1385,38 @@ export function useTicketChat(
           triedKeys.add(candidateKey(firstTarget.provider, initialCanonical))
         }
 
+        const mayCompact =
+          target === undefined &&
+          session !== null &&
+          !session.workflowStep &&
+          session.provider === firstTarget.provider &&
+          (session.status === 'idle' || TERMINAL_SESSION_STATUSES.has(session.status))
+        const compactRequested = session !== null && compactSession === session.id && session.provider === firstTarget.provider
+        let autoCompactedAt: number | null = null
+
+        if (mayCompact && !compactRequested && queuedMessages.length === 0) {
+          const stream = activeStreamRef.current
+          autoCompactedAt = await reachedAutoCompactSize(session, [
+            ...priorSessions,
+            { session, messages: stream.messages, events: stream.sessionId === session.id ? stream.events : [] },
+          ])
+          const latest = sessionRef.current
+
+          // A turn started meanwhile, for example from another window: queue the message there instead.
+          if (latest && latest.id === session.id && latest.status !== 'idle' && !TERMINAL_SESSION_STATUSES.has(latest.status)) {
+            autoCompactedAt = null
+          }
+        }
+
+        const compact = compactRequested || autoCompactedAt !== null
         const switchState: PromptAutoSwitchState = {
           promptText: trimmed,
           intent,
           activeSessionId: null,
           switchesUsed: 0,
           triedKeys,
+          compact,
+          autoCompactedAt,
           handledErrorKeys: new Set<string>(),
           inFlight: false,
         }
@@ -1355,7 +1431,6 @@ export function useTicketChat(
             : target
               ? resolveApprovalModeForProvider(target.provider, targetMode, providers, approvalDefaults, selectedApprovalMode)
               : effectiveApprovalMode
-        const compact = !!session && compactSession === session.id && session.provider === firstTarget.provider
         let forceNewSession = target !== undefined || compact
 
         while (true) {
@@ -1389,6 +1464,7 @@ export function useTicketChat(
                 confirmFullAccess: attemptApproval === 'fullAccess' && isFullAccessConfirmed,
                 continueConversation: !compact,
                 includeSummary: compact || includeSummaryRef.current,
+                ...(autoCompactedAt !== null ? { autoCompactedAt } : {}),
               })
               setCompactSession(null)
               includeSummaryRef.current = true
@@ -1485,6 +1561,8 @@ export function useTicketChat(
       providers,
       approvalDefaults,
       selectedApprovalMode,
+      priorSessions,
+      queuedMessages.length,
       archiveCurrentSessionIntoHistory,
       loadSessionSnapshot,
       loadSessionQueue,
@@ -1864,11 +1942,6 @@ export function useTicketChat(
     [onStepStarted],
   )
 
-  const moveToPlan = useCallback(
-    (answers?: string) => runWorkflowMutation(() => dragTicket(ticketId, 'plan', answers), 'plan'),
-    [ticketId, runWorkflowMutation],
-  )
-
   const stopStep = useCallback(() => runWorkflowMutation(() => workflowAction(ticketId, 'cancel')), [ticketId, runWorkflowMutation])
 
   const runAction = useCallback(
@@ -1938,7 +2011,6 @@ export function useTicketChat(
     cancelFullAccess,
     continueFromTerminal,
     resolvePendingApproval,
-    moveToPlan,
     stopStep,
     runAction,
     formatTicketBrief,

@@ -820,6 +820,26 @@ export function AppShell({
     [projectId, isBacklogTicket, isConfiguredTicket, openSetupModal, openWorkspaceOverlayForTicket],
   )
 
+  const previewTimer = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(previewTimer.current), [projectId, view, mainTab, workspaceOpen])
+
+  const previewTicket = useCallback((ticketId: string, open = false) => {
+    window.clearTimeout(previewTimer.current)
+    if (!projectId) {
+      return
+    }
+    if (open) {
+      setPanelOpen(loadPanelOpen())
+      openTicketWorkspace(ticketId)
+      return
+    }
+    setSelection({ projectId, ticketId })
+    // Opening the panel immediately moves the rightmost cards out from under a double-click.
+    if (!panelOpen) {
+      previewTimer.current = window.setTimeout(() => setPanelOpen(true), 300)
+    }
+  }, [projectId, openTicketWorkspace, panelOpen])
+
   const selectTicket = useCallback(
     (ticketId: string) => {
       openTicketWorkspace(ticketId)
@@ -1243,7 +1263,7 @@ export function AppShell({
                       jiraConnected={jiraConnected}
                       jiraDisconnected={jiraDisconnected}
                       overlayOpen={workspaceOpen}
-                      onSelectTicket={selectTicket}
+                      onSelectTicket={previewTicket}
                       onOpenTerminal={openTicketWorkspaceFromKeyboard}
                       onMoveTicket={moveTicket}
                       onLoadFromJira={openJiraBoardSource}

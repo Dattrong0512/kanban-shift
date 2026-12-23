@@ -785,6 +785,7 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
                     .RunCheckedAsync(repo, ["status", "--porcelain=v1", "-z", "--untracked-files=no"], "status_failed", readOnly: true, ct: innerCt)
                     .ConfigureAwait(false);
                 var (parsedFlags, _) = ParsePorcelainV1Status(output);
+                await ClearStatOnlyFlagsAsync(repo, parsedFlags, innerCt).ConfigureAwait(false);
                 _cache.SetStatusFlags(repo, generation, parsedFlags);
                 return (IReadOnlyDictionary<string, WorkspaceGitCache.FileStatusFlags>)parsedFlags;
             }, ct).ConfigureAwait(false);
@@ -798,10 +799,33 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
                 .RunCheckedAsync(repo, ["status", "--porcelain=v1", "-z", "--untracked-files=all"], "status_failed", readOnly: true, ct: innerCt)
                 .ConfigureAwait(false);
             var (parsedFlags, parsedUntracked) = ParsePorcelainV1Status(output);
+            await ClearStatOnlyFlagsAsync(repo, parsedFlags, innerCt).ConfigureAwait(false);
             _cache.SetStatusFlags(repo, generation, parsedFlags);
             _cache.SetUntrackedFiles(repo, generation, parsedUntracked);
             return ((IReadOnlyDictionary<string, WorkspaceGitCache.FileStatusFlags>)parsedFlags, (IReadOnlySet<string>)parsedUntracked);
         }, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// A staged file whose working copy has the same content is not unstaged too. Files that are only unstaged need no check:
+    /// without a content change the diff does not list them.
+    /// </summary>
+    private static async Task ClearStatOnlyFlagsAsync(
+        string repo,
+        Dictionary<string, WorkspaceGitCache.FileStatusFlags> flags,
+        CancellationToken ct)
+    {
+        var both = flags.Where(f => f.Value is { Staged: true, Unstaged: true }).Select(f => f.Key).ToList();
+
+        if (both.Count == 0 || await GitService.ListWorktreeChangesAsync(repo, ct).ConfigureAwait(false) is not { } changed)
+        {
+            return;
+        }
+
+        foreach (var path in both.Where(path => !changed.Contains(path)))
+        {
+            flags[path] = flags[path] with { Unstaged = false };
+        }
     }
 
     private static List<string>? NormalizeRequestedPaths(string repo, IReadOnlyList<string>? paths)

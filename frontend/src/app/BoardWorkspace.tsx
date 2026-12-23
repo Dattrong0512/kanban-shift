@@ -204,7 +204,7 @@ export interface BoardWorkspaceProps {
   jiraDisconnected: boolean
   /** True while the ticket workspace overlay is open on top of the board, avoiding a duplicate Changes workspace. */
   overlayOpen?: boolean
-  onSelectTicket: (ticketId: string) => void
+  onSelectTicket: (ticketId: string, open?: boolean) => void
   onOpenTerminal: (ticketId: string) => void
   onMoveTicket: (ticketId: string, target: Column) => void
   onLoadFromJira: () => void

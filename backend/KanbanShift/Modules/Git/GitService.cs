@@ -45,12 +45,83 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
         var lastFetch = await GetLastFetchTimeAsync(repo, ct).ConfigureAwait(false);
         var remotes = await GetRemotesAsync(repo, ct).ConfigureAwait(false);
         var parsed = GitStatusParser.Parse(output, lastFetch, remotes.Count > 0);
-        var files = parsed.Files
+        var (changes, hasStatOnlyChanges) = await WithoutStatOnlyChangesAsync(repo, parsed.Files, ct).ConfigureAwait(false);
+        var files = changes
             .Select(f => GitRefs.IsNestedRepository(repo, f.Path) ? f with { IsNestedRepository = true } : f)
             .ToList();
-        var status = parsed with { Files = files };
+        var status = parsed with { Files = files, HasStatOnlyChanges = hasStatOnlyChanges };
         WarmCacheFromStatus(repo, generation, status);
         return status;
+    }
+
+    /// <summary>
+    /// Git status calls a file modified when its size differs from the index, even when the content is the same after line-ending
+    /// conversion. Git diff compares the content, so files it does not list have nothing to show, stage or commit.
+    /// </summary>
+    private static async Task<(IReadOnlyList<FileChange> Files, bool HasStatOnlyChanges)> WithoutStatOnlyChangesAsync(
+        string repo,
+        IReadOnlyList<FileChange> files,
+        CancellationToken ct)
+    {
+        static bool IsEdit(FileChange file) =>
+            file is { WorktreeStatus: 'M', Submodule: false, Kind: FileChangeKind.Staged or FileChangeKind.Unstaged };
+
+        if (!files.Any(IsEdit) || await ListWorktreeChangesAsync(repo, ct).ConfigureAwait(false) is not { } changed)
+        {
+            return (files, false);
+        }
+
+        var kept = new List<FileChange>(files.Count);
+        var found = false;
+
+        foreach (var file in files)
+        {
+            if (!IsEdit(file) || changed.Contains(file.Path))
+            {
+                kept.Add(file);
+                continue;
+            }
+
+            found = true;
+
+            if (file.Kind == FileChangeKind.Staged)
+            {
+                kept.Add(file with { WorktreeStatus = '.' });
+            }
+        }
+
+        return (kept, found);
+    }
+
+    /// <summary>The tracked files whose content or mode differs from the index; null when Git cannot tell.</summary>
+    internal static async Task<IReadOnlySet<string>?> ListWorktreeChangesAsync(string repo, CancellationToken ct)
+    {
+        var diff = await GitRunner
+            .RunAsync(repo, ["diff", "--name-only", "-z", "--ignore-submodules=none", "--"], readOnly: true, ct: ct)
+            .ConfigureAwait(false);
+        return diff.Ok ? diff.Stdout.Split('\0', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal) : null;
+    }
+
+    /// <summary>
+    /// Records the current size and time of files without a content change, so that Git does not refuse the user's next command
+    /// for changes that do not exist. The staged content stays the same.
+    /// </summary>
+    internal async Task RefreshIndexAsync(string repo, WorkingTreeStatus status, CancellationToken ct)
+    {
+        if (!status.HasStatOnlyChanges || status.HasTrackedChanges)
+        {
+            return;
+        }
+
+        try
+        {
+            // When this fails, Git explains the refusal of the command that follows.
+            _ = await GitRunner.RunAsync(repo, ["add", "--update", "--", "."], ct: ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _cache.Invalidate(repo);
+        }
     }
 
     private void WarmCacheFromStatus(string repo, long generation, WorkingTreeStatus status)
@@ -241,6 +312,8 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
         {
             throw new GitOperationException("dirty", "Commit or discard your changes before switching branches. KanbanShift never stashes for you.");
         }
+
+        await RefreshIndexAsync(repo, status, ct).ConfigureAwait(false);
 
         if (fromRemote is not null)
         {
@@ -439,6 +512,9 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
         var relative = paths.Select(p => GitRefs.NormalizeRelativePath(repo, p)).Distinct(StringComparer.Ordinal).ToList();
         var (stagePaths, commitPaths) = await ExpandRenamePathsAsync(repo, relative, ct).ConfigureAwait(false);
 
+        // From here on the user's action finishes, even when the browser goes away.
+        ct = CancellationToken.None;
+
         // Stage new/modified/deleted versions of paths present in the index or working tree, then commit only the selected paths.
         try
         {
@@ -544,7 +620,10 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
     }
 
     /// <summary>Commits currently staged files. Repository hooks run (no --no-verify). Runs only on explicit user action (D26).</summary>
-    public async Task<CommitResult> CommitStagedAsync(string repo, string message, CancellationToken ct = default)
+    public Task<CommitResult> CommitStagedAsync(string repo, string message, CancellationToken ct = default) =>
+        CommitStagedAsync(repo, message, null, ct);
+
+    internal async Task<CommitResult> CommitStagedAsync(string repo, string message, string? amendHead, CancellationToken ct)
     {
         RequireMessage(message);
 
@@ -555,11 +634,14 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
             throw new GitOperationException("nothing_staged", "Stage at least one file before committing.");
         }
 
-        return await CommitIndexAsync(repo, message, ct).ConfigureAwait(false);
+        return await CommitIndexAsync(repo, message, amendHead, ct).ConfigureAwait(false);
     }
 
     /// <summary>Stages every changed file except nested repositories, then commits. Repository hooks run (no --no-verify).</summary>
-    public async Task<CommitResult> CommitAllAsync(string repo, string message, CancellationToken ct = default)
+    public Task<CommitResult> CommitAllAsync(string repo, string message, CancellationToken ct = default) =>
+        CommitAllAsync(repo, message, null, ct);
+
+    internal async Task<CommitResult> CommitAllAsync(string repo, string message, string? amendHead, CancellationToken ct)
     {
         RequireMessage(message);
 
@@ -575,6 +657,9 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
             .Select(f => ":(exclude,literal)" + f.Path.TrimEnd('/'))
             .Distinct(StringComparer.Ordinal);
 
+        // From here on the user's action finishes, even when the browser goes away.
+        ct = CancellationToken.None;
+
         try
         {
             await GitRunner.RunCheckedAsync(repo, ["add", "--all", "--", ".", .. nested], "stage_failed", ct: ct).ConfigureAwait(false);
@@ -584,7 +669,7 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
             _cache.Invalidate(repo);
         }
 
-        return await CommitIndexAsync(repo, message, ct).ConfigureAwait(false);
+        return await CommitIndexAsync(repo, message, amendHead, ct).ConfigureAwait(false);
     }
 
     private static void RequireMessage(string message)
@@ -600,12 +685,21 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
         }
     }
 
-    private async Task<CommitResult> CommitIndexAsync(string repo, string message, CancellationToken ct)
+    private async Task<CommitResult> CommitIndexAsync(string repo, string message, string? amendHead, CancellationToken ct)
     {
+        // From here on the user's action finishes, even when the browser goes away.
+        ct = CancellationToken.None;
+
         try
         {
+            if (amendHead is not null && (amendHead.Length == 0 ||
+                await GitRefs.ResolveCommitAsync(repo, "HEAD", ct).ConfigureAwait(false) != amendHead))
+            {
+                throw new GitOperationException("preview_stale", "The last commit changed. Review it again before amending.");
+            }
+
             var commit = await GitRunner
-                .RunAsync(repo, ["commit", "--quiet", "--message", message.Trim()], GitRunner.HookTimeout, ct: ct)
+                .RunAsync(repo, ["commit", "--quiet", .. amendHead is null ? Array.Empty<string>() : ["--amend"], "--message", message.Trim()], GitRunner.HookTimeout, ct: ct)
                 .ConfigureAwait(false);
 
             if (!commit.Ok)
@@ -829,6 +923,10 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
             ? ["merge", "--ff-only", tip]
             : ["merge", "--no-edit", "-m", $"Merge branch '{source}'{into}", tip];
 
+        // From here on the user's action finishes, even when the browser goes away.
+        ct = CancellationToken.None;
+        await RefreshIndexAsync(repo, status, ct).ConfigureAwait(false);
+
         try
         {
             var merge = await GitRunner.RunAsync(repo, args, GitRunner.HookTimeout, ct: ct).ConfigureAwait(false);
@@ -1026,6 +1124,10 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
             return new SyncResult(status.Branch, resolvedBase, normalizedStrategy, headSha, AlreadyUpToDate: true, Output: string.Empty);
         }
 
+        // From here on the user's action finishes, even when the browser goes away.
+        ct = CancellationToken.None;
+        await RefreshIndexAsync(repo, status, ct).ConfigureAwait(false);
+
         try
         {
             string[] syncArgs = normalizedStrategy == "rebase"
@@ -1193,6 +1295,10 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
                 "merge_commit_unsupported",
                 "Reverting merge commits automatically is not supported; revert it in your terminal with git revert -m 1.");
         }
+
+        // From here on the user's action finishes, even when the browser goes away.
+        ct = CancellationToken.None;
+        await RefreshIndexAsync(repo, status, ct).ConfigureAwait(false);
 
         try
         {

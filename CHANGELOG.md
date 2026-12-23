@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.11.0
+
+- **Only the current plan is stored.** A new plan replaces the older ones. **The first start of this version deletes older plans and their reviews from the database.** The ticket shows one line per step under **Activity**.
+- **Explain's questions moved to the right.** They wait in the Plan tab with **Move to Plan**, and the chat keeps one line.
+- **Auto-compact at.** Pick the context size (100K to 1M) at which a chat summarizes its older messages. The popover shows how full the context is.
+- **Correct context size for Claude.** It used to add up every request of a turn.
+- **A calmer board.** Each step has its own color. A card shows one short status and the agent, never raw error text. One click previews a ticket on the right, and a double-click opens its workspace.
+- **Discard changes** for one file or all files, after a confirmation. New files go to the Recycle Bin.
+- **Branches, amend and stashes in Git Changes.** Filter, switch or create a branch, amend the last commit, and stash or apply changes. The top picker shows the worktree name.
+- **Files with only line-ending differences are no longer listed as changed.** A clicked file always shows its diff or the reason there is none.
+- **Git lock fixes.** Closing the browser no longer stops Git in the middle of a write. Stage and unstage retry while Git is busy, and a stale `index.lock` can be removed with one click.
+- **Model health shows dates and times** for the selected range.
+
 ## 0.10.0
 
 - Ask follow-up questions during planning without granting write access. Answer & implement starts one implementation after the revised plan passes review.

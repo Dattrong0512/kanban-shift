@@ -60,32 +60,32 @@ describe('Board', () => {
     expect(screen.getByText('Signed in · Retry')).toBeInTheDocument()
   })
 
-  it('renders 8 accented surface column trays with top border, colored icon, count pill, and empty state without column overflow clutter', () => {
+  it('renders 8 column trays with a tinted header, count, and empty state without column overflow clutter', () => {
+    const header = (name: string) => within(screen.getByRole('region', { name })).getByRole('heading', { name }).parentElement?.className
     render(<Board tickets={[ticket()]} />)
 
     const backlog = screen.getByRole('region', { name: 'Backlog' })
     expect(backlog.className).toContain('bg-surface')
     expect(backlog.className).toContain('rounded-[12px]')
-    expect(backlog.className).toContain('border-t-[3px]')
-    expect(backlog.className).toContain('border-t-subtle-foreground')
+    expect(header('Backlog')).toContain('bg-muted')
     expect(within(backlog).getByRole('heading', { name: 'Backlog' })).toBeInTheDocument()
     expect(within(backlog).getByLabelText('1 ticket')).toHaveTextContent('1')
     expect(within(backlog).queryByRole('button', { name: 'Backlog options' })).not.toBeInTheDocument()
 
     const explain = screen.getByRole('region', { name: 'Explain' })
-    expect(explain.className).toContain('border-t-running')
+    expect(header('Explain')).toContain('bg-tint-blue')
     expect(within(explain).getByText('No tickets')).toBeInTheDocument()
     expect(within(explain).queryByRole('button', { name: 'Explain options' })).not.toBeInTheDocument()
 
-    expect(screen.getByRole('region', { name: 'Plan' }).className).toContain('border-t-primary')
-    expect(screen.getByRole('region', { name: 'Plan Review' }).className).toContain('border-t-warning')
-    expect(screen.getByRole('region', { name: 'Implement' }).className).toContain('border-t-running')
-    expect(screen.getByRole('region', { name: 'Testing' }).className).toContain('border-t-success')
-    expect(screen.getByRole('region', { name: 'Code Review' }).className).toContain('border-t-warning')
-    expect(screen.getByRole('region', { name: 'Done' }).className).toContain('border-t-success')
+    expect(header('Plan')).toContain('bg-tint-violet')
+    expect(header('Plan Review')).toContain('bg-tint-amber')
+    expect(header('Implement')).toContain('bg-tint-teal')
+    expect(header('Testing')).toContain('bg-tint-green')
+    expect(header('Code Review')).toContain('bg-tint-amber')
+    expect(header('Done')).toContain('bg-tint-green')
   })
 
-  it('shows a calm 3-line card and moves secondary metadata to the tooltip and aria-label', () => {
+  it('shows a calm card and moves secondary metadata to the tooltip and aria-label', () => {
     render(<Board tickets={[ticket({ version: 2 })]} workflows={new Map([['t1', card()]])} />)
 
     const column = screen.getByRole('region', { name: 'Code Review' })
@@ -99,7 +99,7 @@ describe('Board', () => {
     // Line 2: title
     expect(column).toHaveTextContent('Sign in')
 
-    // Line 3: one status/reason Chip (icon + text) + subtle provider icon
+    // Then one status (dot + text) and the agent
     expect(column).toHaveTextContent('Tests out of date')
     expect(within(column).getByLabelText('Agent Claude')).toBeInTheDocument()
 

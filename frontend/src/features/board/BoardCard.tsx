@@ -1,17 +1,15 @@
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { useDraggable } from '@dnd-kit/core'
 import {
-  AlertTriangle,
   BookOpen,
+  Bot,
   Bug,
   CheckSquare,
-  Loader2,
   MoreHorizontal,
-  PauseCircle,
   Ticket,
   Zap,
 } from 'lucide-react'
-import { Chip } from '../../shared/ui/Chip'
+import type { ChipTone } from '../../shared/ui/Chip'
 import { formatAgentFooter, type AgentSummary } from '../agents/agentApi'
 import type { TicketCard } from '../jira/jiraApi'
 import { columnLabel, moveTargets, type Column, type Substate, type WorkflowCard } from '../workflow/workflowApi'
@@ -19,11 +17,10 @@ import {
   buildCardAriaLabel,
   buildCardTooltip,
   priorityIcon,
-  resolveDeliveryChip,
-  resolveProvider,
+  providerLabel,
+  resolveCardStatus,
   resolveReason,
-  resolveStatusChip,
-  type ProviderMeta,
+  type CardStatus,
 } from './cardMeta'
 import { useAgentSummary } from './useAgentSummaries'
 import { useWorkflowCard } from './useWorkflowCards'
@@ -33,7 +30,7 @@ export interface CardProps {
   workflow: WorkflowCard | null
   agentSummary?: AgentSummary | null
   selected: boolean
-  onSelect?: (id: string) => void
+  onSelect?: (id: string, open?: boolean) => void
   onOpenTerminal?: (id: string) => void
   onMove?: (id: string, target: Column) => void
 }
@@ -46,7 +43,7 @@ export interface DraggableCardProps {
   /** When omitted alongside `projectId`, the card subscribes directly to the project agent-summary store. */
   agentSummary?: AgentSummary | null
   selected: boolean
-  onSelect?: (id: string) => void
+  onSelect?: (id: string, open?: boolean) => void
   onOpenTerminal?: (id: string) => void
   onMove?: (id: string, target: Column) => void
 }
@@ -75,16 +72,27 @@ function TypeGlyph({ type }: { type: string | null }) {
   return <Ticket aria-label={label} className={cls} />
 }
 
-function ProviderGlyph({ meta }: { meta: ProviderMeta }) {
-  const Icon = meta.icon
+const STATUS_TONE: Record<ChipTone, { pill: string; dot: string }> = {
+  neutral: { pill: 'bg-muted', dot: 'bg-subtle-foreground' },
+  success: { pill: 'bg-tint-green', dot: 'bg-success' },
+  danger: { pill: 'bg-danger/12', dot: 'bg-danger' },
+  warning: { pill: 'bg-tint-amber', dot: 'bg-warning' },
+  running: { pill: 'bg-tint-teal', dot: 'bg-running' },
+  primary: { pill: 'bg-primary/12', dot: 'bg-primary' },
+}
+
+function StatusPill({ status }: { status: CardStatus }) {
+  const tone = STATUS_TONE[status.tone]
   return (
     <span
-      role="img"
-      aria-label={`Agent ${meta.label}`}
-      title={`Agent: ${meta.label}`}
-      className="ml-auto inline-flex shrink-0 items-center text-muted-foreground"
+      data-card-status={status.tone}
+      className={`inline-flex min-w-0 max-w-full items-center gap-1.5 self-start rounded-control px-2 py-0.5 text-meta font-medium text-foreground ${tone.pill}`}
     >
-      <Icon aria-hidden="true" className="size-3.5" />
+      <span
+        aria-hidden="true"
+        className={`size-2 shrink-0 rounded-pill ${tone.dot} ${status.live ? 'animate-pulse motion-reduce:animate-none' : ''}`}
+      />
+      <span className="truncate">{status.label}</span>
     </span>
   )
 }
@@ -166,27 +174,14 @@ export const TicketCardView = memo(function TicketCardView({
   const substate = (workflow?.substate ?? ticket.substate ?? 'idle') as Substate
   const priority = priorityIcon(ticket.priority)
   const reasonLabel = resolveReason(workflow?.reason, workflow?.signInRestored)
-  const statusChip = resolveStatusChip(column, substate, !!workflow?.waiting, reasonLabel)
-  const deliveryChip = resolveDeliveryChip(column, workflow?.delivery)
-  const providerMeta = resolveProvider(workflow?.codeProvider)
-
-  const agentRunning = agentSummary?.status === 'running'
+  const status = resolveCardStatus(column, substate, workflow, reasonLabel, agentSummary)
+  const provider = providerLabel(workflow?.codeProvider)
   const agentNeedsUser = Boolean(agentSummary?.needsUser || agentSummary?.status === 'needs_user')
-  const agentNeedsLabel = agentSummary?.needsUserReason || 'Needs you'
-  const isTerminalPaused = Boolean(agentSummary?.isTerminalPaused || agentSummary?.status === 'paused_terminal')
-  const agentLine = agentSummary?.lastLine ?? null
-  const agentFooterLabel = agentSummary ? formatAgentFooter(agentSummary, workflow) : null
+  const agentLabel = (agentSummary ? formatAgentFooter(agentSummary, workflow) : null) ?? provider
   const contextPercent =
     agentSummary?.contextPercent !== null && agentSummary?.contextPercent !== undefined
       ? Math.max(0, Math.min(100, Math.round(agentSummary.contextPercent)))
       : null
-  const hasAgentFooter = agentFooterLabel !== null || contextPercent !== null
-  const showWorkflowStatusChip =
-    statusChip !== null &&
-    !agentNeedsUser &&
-    !isTerminalPaused &&
-    !(agentSummary !== null && statusChip.label === 'Running' && agentRunning)
-  const showChipRow = agentNeedsUser || isTerminalPaused || showWorkflowStatusChip || deliveryChip !== null || (!hasAgentFooter && providerMeta !== null)
   const ariaLabel = buildCardAriaLabel(ticket, workflow, column, substate, reasonLabel, agentSummary)
   const tooltip = buildCardTooltip(ticket, workflow, column, substate, reasonLabel, undefined, agentSummary)
 
@@ -213,8 +208,8 @@ export const TicketCardView = memo(function TicketCardView({
   return (
     <div
       data-needs-user={agentNeedsUser ? 'true' : undefined}
-      className={`relative rounded-card bg-card text-left transition-[border-color,box-shadow] duration-150 ease-out ${shadowClass} ${
-        selected ? 'border-[1.5px] border-primary' : 'border border-border hover:border-primary/60'
+      className={`relative rounded-card text-left transition-[border-color,box-shadow] duration-150 ease-out ${shadowClass} ${
+        selected ? 'card-selected border-[1.5px] border-primary' : 'border border-border bg-card hover:border-primary/60'
       }`}
     >
       <button
@@ -224,6 +219,7 @@ export const TicketCardView = memo(function TicketCardView({
         // dnd-kit's attributes give the button role="button"/aria-roledescription; keep ours readable.
         aria-roledescription="draggable ticket"
         onClick={() => onSelect?.(ticket.id)}
+        onDoubleClick={() => onSelect?.(ticket.id, true)}
         onKeyDown={onKeyDown}
         aria-pressed={selected}
         aria-label={ariaLabel}
@@ -234,73 +230,32 @@ export const TicketCardView = memo(function TicketCardView({
           <span className="font-mono text-code leading-none">{ticket.issueKey}</span>
           <TypeGlyph type={ticket.type} />
           {priority && <priority.icon aria-label={`Priority ${ticket.priority}`} className={`size-3.5 shrink-0 ${priority.tone}`} />}
-          {agentRunning && (
-            <span className="ml-auto inline-flex shrink-0 items-center text-running" title="Agent running">
-              <Loader2 aria-label="Agent running" className="size-3.5 animate-spin motion-reduce:animate-none" />
-            </span>
-          )}
         </span>
-        <span className="line-clamp-2 text-ui font-medium leading-snug text-foreground">{ticket.title}</span>
-        {showChipRow && (
-          <span className="flex w-full min-w-0 flex-wrap items-center gap-1.5">
-            {agentNeedsUser && (
-              <Chip tone="warning" icon={AlertTriangle} className="min-w-0 max-w-full [&_span]:truncate">
-                {agentNeedsLabel}
-              </Chip>
-            )}
-            {isTerminalPaused && (
-              <Chip tone="warning" icon={PauseCircle} className="min-w-0 max-w-full [&_span]:truncate">
-                Terminal open · workflow paused
-              </Chip>
-            )}
-            {showWorkflowStatusChip && statusChip && (
-              <Chip tone={statusChip.tone} icon={statusChip.icon} spin={statusChip.spin} className="min-w-0 max-w-full [&_span]:truncate">
-                {statusChip.label}
-              </Chip>
-            )}
-            {deliveryChip && (
-              <Chip tone={deliveryChip.tone} icon={deliveryChip.icon} className="shrink-0">
-                {deliveryChip.label}
-              </Chip>
-            )}
-            {!hasAgentFooter && providerMeta && <ProviderGlyph meta={providerMeta} />}
+        <span className="line-clamp-2 text-ui font-semibold leading-snug text-foreground">{ticket.title}</span>
+        {status && <StatusPill status={status} />}
+        {agentLabel && (
+          <span className="flex w-full min-w-0 items-center gap-1.5 text-meta text-muted-foreground">
+            <Bot role="img" aria-label={`Agent ${provider ?? agentLabel}`} className="size-3.5 shrink-0" />
+            <span className="truncate">{agentLabel}</span>
           </span>
         )}
-        {agentLine && (
-          <span
-            data-agent-line
-            title={agentLine}
-            className={`block w-full rounded-[8px] px-[9px] py-[7px] font-mono text-code ${
-              agentNeedsUser ? 'agent-live-ask' : 'bg-muted text-muted-foreground'
-            }`}
-          >
-            <span className="line-clamp-2 [overflow-wrap:anywhere]">{agentLine}</span>
-          </span>
-        )}
-        {hasAgentFooter && (
-          <span className="flex w-full min-w-0 flex-col gap-1.5">
-            <span className="flex w-full min-w-0 items-center gap-2 text-meta text-muted-foreground">
-              {agentFooterLabel && <span className="truncate">{agentFooterLabel}</span>}
-              {contextPercent !== null && (
-                <span className="ml-auto shrink-0 font-mono" aria-label={`Context ${contextPercent}%`}>
-                  {contextPercent}%
-                </span>
-              )}
+        {contextPercent !== null && contextPercent > 0 && (
+          <span className="flex w-full items-center gap-2" title={`Context used: ${contextPercent}%`}>
+            <span className="block h-1 min-w-0 flex-1 overflow-hidden rounded-pill bg-muted" aria-hidden="true">
+              <span
+                data-context-bar
+                data-hot={contextPercent > 70 ? 'true' : 'false'}
+                ref={(el) => {
+                  if (el) {
+                    el.style.width = `${contextPercent}%`
+                  }
+                }}
+                className={`block h-full rounded-pill ${contextPercent > 70 ? 'bg-warning' : 'bg-primary'}`}
+              />
             </span>
-            {contextPercent !== null && (
-              <span className="block h-[3px] w-full overflow-hidden rounded-pill bg-muted" aria-hidden="true">
-                <span
-                  data-context-bar
-                  data-hot={contextPercent > 70 ? 'true' : 'false'}
-                  ref={(el) => {
-                    if (el) {
-                      el.style.width = `${contextPercent}%`
-                    }
-                  }}
-                  className={`block h-full rounded-pill ${contextPercent > 70 ? 'bg-warning' : 'bg-running'}`}
-                />
-              </span>
-            )}
+            <span className="shrink-0 font-mono text-code text-muted-foreground" aria-label={`Context ${contextPercent}%`}>
+              {contextPercent}%
+            </span>
           </span>
         )}
       </button>

@@ -231,6 +231,7 @@ public sealed class BrowserWorkflowTest
         });
 
         // PROJ-2 is implementing; PROJ-3 waits for the one Claude subscription session (D5, D17).
+        await env.Ctx.JsonAsync(HttpMethod.Put, "/api/settings/concurrency", new { maxConcurrentAgents = 4, maxPerSubscription = 1 });
         Script(env.Claude, Steps(600_000));
         await StartTicketAsync(env, ids[1], "claudeCode");
         await WaitTicketAsync(env, ids[1], w => State(w) == "explain/idle");

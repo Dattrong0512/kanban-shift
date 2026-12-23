@@ -11,7 +11,10 @@ public enum FileChangeKind
 /// <param name="IndexStatus">Porcelain X (staged) status letter, '.' when unchanged.</param>
 /// <param name="WorktreeStatus">Porcelain Y (unstaged) status letter, '.' when unchanged.</param>
 public sealed record FileChange(string Path, string? OriginalPath, char IndexStatus, char WorktreeStatus, FileChangeKind Kind,
-    bool IsNestedRepository = false);
+    bool IsNestedRepository = false)
+{
+    internal bool Submodule { get; init; }
+}
 
 public sealed record WorkingTreeStatus(
     string? Branch,
@@ -28,6 +31,12 @@ public sealed record WorkingTreeStatus(
     public bool HasTrackedChanges => Files.Any(f => f.Kind != FileChangeKind.Untracked);
 
     public bool IsClean => Files.Count == 0;
+
+    /// <summary>
+    /// Git reports files as modified although their content did not change, for example after a rewrite with other line endings.
+    /// They are left out of <see cref="Files"/>, but Git still refuses to overwrite them until the index is refreshed.
+    /// </summary>
+    internal bool HasStatOnlyChanges { get; init; }
 }
 
 public sealed record BranchInfo(

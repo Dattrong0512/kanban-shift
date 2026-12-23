@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   Activity,
   Bot,
@@ -9,8 +9,10 @@ import {
   Radio,
   Terminal,
 } from 'lucide-react'
+import { apiErrorMessage } from '../../lib/api'
 import type { AgentTokenUsage } from '../agents/agentApi'
 import type { ProviderKind } from '../providers/providerApi'
+import { autoCompactOptions, contextLimit, formatContextTokens, loadAutoCompact, saveAutoCompact, useAutoCompact } from './autoCompactApi'
 import {
   formatCompactTokens,
   formatDurationMs,
@@ -34,6 +36,8 @@ export interface SessionStatsTriggerProps {
   fallbackProvider?: ProviderKind | null
   contextPercent?: number | null
   compact?: boolean
+  /** Shows "Auto-compact at" and measures against it. Off for terminals, which it does not control. */
+  autoCompact?: boolean
   compactNext?: boolean
   onCompact?: () => void
   align?: 'left' | 'right'
@@ -135,6 +139,20 @@ function computeRecentAvgSpeed(stats: SessionStatsDto): number | null {
   return sum / speeds.length
 }
 
+/** Share of the limit in use, 0-100. A percentage from elsewhere is measured against the model's window, so it is converted. */
+function contextUsedPercent(stats: SessionStatsDto, windowPercent: number | null, threshold: number | null): number | null {
+  const limit = contextLimit(stats.contextWindow, threshold)
+  let percent: number | null = null
+
+  if (stats.contextUsedTokens !== null) {
+    percent = limit === null ? null : (stats.contextUsedTokens / limit) * 100
+  } else if (windowPercent !== null && Number.isFinite(windowPercent)) {
+    percent = stats.contextWindow !== null && limit !== null ? (windowPercent * stats.contextWindow) / limit : windowPercent
+  }
+
+  return percent === null ? null : Math.max(0, Math.min(100, percent))
+}
+
 function tokenBreakdownTitle(stats: SessionStatsDto): string | undefined {
   if (stats.totalTokens <= 0) {
     return undefined
@@ -161,193 +179,111 @@ function tokenBreakdownTitle(stats: SessionStatsDto): string | undefined {
   return parts.join(' · ')
 }
 
-export interface SessionStatsPopoverContentProps {
-  stats: SessionStatsDto
-  loading?: boolean
-  defaultExpandedMore?: boolean
+function StatRow({ label, value, title }: { label: string; value: ReactNode; title?: string }) {
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <dt className="shrink-0 text-muted-foreground">{label}</dt>
+      <dd title={title} className="m-0 min-w-0 truncate font-mono text-code tabular-nums text-foreground">
+        {value}
+      </dd>
+    </div>
+  )
 }
 
-export function SessionStatsPopoverContent({
-  stats,
-  loading = false,
-  defaultExpandedMore = false,
-}: SessionStatsPopoverContentProps) {
-  const [showMore, setShowMore] = useState(defaultExpandedMore)
-
+/** The numbers behind "More statistics". A value the CLI did not report has no row. */
+function MoreStatistics({ stats }: { stats: SessionStatsDto }) {
   const recentTurns = Array.isArray(stats.recentTurns) ? stats.recentTurns : []
-  const recentAvgSpeed = useMemo(() => computeRecentAvgSpeed(stats), [stats])
-  const recentCount = recentTurns.length
+  const recentAvgSpeed = computeRecentAvgSpeed(stats)
   const { label: modeLabel, Icon: ModeIcon } = streamModeMeta(stats.streamMode)
-  const costHint = stats.apiEquivalentUsd !== null ? costSourceSuffix(stats.costSource) : null
-  const hasTurnsOrSteps = stats.turns > 0 || stats.steps > 0
-  const hasSubagentsOrSteps =
-    stats.subagentCount > 0 ||
-    stats.subagentTokens > 0 ||
-    stats.toolCallCount > 0 ||
-    stats.requestCount > 0
+  const costHint = costSourceSuffix(stats.costSource)
+  const hasTurns = stats.turns > 0 || stats.steps > 0
+  const hasSubagents = stats.subagentCount > 0 || stats.subagentTokens > 0
+  const speed = (value: number | null) => (value === null ? null : formatSpeed(value))
+  const duration = (value: number | null) => (value === null ? null : formatDurationMs(value))
+  const rows: Array<{ label: string; value: ReactNode; title?: string }> = [
+    { label: 'Actual model', value: stats.actualModel, title: stats.actualModel ?? undefined },
+    { label: 'Turns / steps', value: hasTurns ? `${stats.turns} / ${stats.steps}` : null },
+    { label: 'Requests / tools', value: stats.requestCount > 0 ? `${stats.requestCount} / ${stats.toolCallCount}` : null },
+    {
+      label: 'Total tokens',
+      value: stats.totalTokens > 0 ? formatCompactTokens(stats.totalTokens) : null,
+      title: tokenBreakdownTitle(stats),
+    },
+    { label: 'Cache hit', value: stats.cacheHitPercent === null ? null : formatPercent(stats.cacheHitPercent) },
+    {
+      label: 'API equivalent',
+      value:
+        stats.apiEquivalentUsd === null ? null : (
+          <>
+            {costHint && <span className="mr-1.5 font-sans text-meta text-muted-foreground">{costHint}</span>}
+            <span>{formatUsd(stats.apiEquivalentUsd)}</span>
+          </>
+        ),
+      title: costSourceTooltip(stats.costSource),
+    },
+    { label: 'Average speed', value: speed(stats.avgSpeedTokPerSec) },
+    { label: 'Peak request speed', value: speed(stats.peakSpeedTokPerSec) },
+    { label: 'Latest speed', value: speed(stats.latestSpeedTokPerSec) },
+    { label: 'Latest output', value: stats.latestOutputTokens === null ? null : formatCompactTokens(stats.latestOutputTokens) },
+    { label: 'Latest first token', value: duration(stats.latestTtftMs) },
+    { label: 'First token latency', value: duration(stats.firstTokenLatencyMs) },
+    { label: 'Model time', value: duration(stats.modelTimeMs) },
+    { label: 'Tool time', value: duration(stats.toolTimeMs) },
+  ]
+  const subagentRows: typeof rows = [
+    { label: 'Subagent / step tokens', value: stats.subagentTokens > 0 ? formatCompactTokens(stats.subagentTokens) : null },
+    { label: 'Combined total', value: stats.combinedTotalTokens > 0 ? formatCompactTokens(stats.combinedTotalTokens) : null },
+    { label: 'Subagent cache', value: stats.subagentCacheHitPercent === null ? null : formatPercent(stats.subagentCacheHitPercent) },
+    { label: 'Subagent est. cost', value: stats.subagentEstCostUsd === null ? null : formatUsd(stats.subagentEstCostUsd) },
+    { label: 'Combined est. cost', value: stats.combinedEstCostUsd === null ? null : formatUsd(stats.combinedEstCostUsd) },
+  ]
+  const render = (list: typeof rows) =>
+    list.filter((row) => row.value !== null).map((row) => <StatRow key={row.label} {...row} />)
 
   return (
-    <div className="flex flex-col gap-3 text-ui text-foreground">
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="m-0 text-meta font-medium text-muted-foreground">Session statistics</h2>
-        {loading && (
-          <span className="inline-flex items-center gap-1 text-meta text-muted-foreground">
-            <Loader2 aria-hidden="true" className="size-3 animate-spin" />
-            <span>Updating</span>
-          </span>
-        )}
-      </div>
-
-      <dl className="m-0 flex flex-col gap-2">
-        <div className="flex items-center justify-between gap-3">
-          <dt className="text-muted-foreground">Turns / steps</dt>
-          <dd className="m-0 font-mono text-code font-semibold tabular-nums text-foreground">
-            {hasTurnsOrSteps ? `${stats.turns} / ${stats.steps}` : '—'}
-          </dd>
-        </div>
-
-        <div className="flex items-center justify-between gap-3">
-          <dt className="text-muted-foreground">Actual model</dt>
-          <dd
-            title={stats.actualModel ?? undefined}
-            className={`m-0 max-w-[180px] truncate font-mono text-code font-medium ${
-              stats.actualModel ? 'text-warning' : 'text-muted-foreground'
-            }`}
-          >
-            {stats.actualModel ?? '—'}
-          </dd>
-        </div>
-
-        <div className="flex items-center justify-between gap-3">
-          <dt className="text-muted-foreground">Total tokens</dt>
-          <dd
-            title={tokenBreakdownTitle(stats)}
-            className="m-0 font-mono text-code font-semibold tabular-nums text-foreground"
-          >
-            {stats.totalTokens > 0 ? formatCompactTokens(stats.totalTokens) : '—'}
-          </dd>
-        </div>
-
-        <div className="flex items-center justify-between gap-3">
-          <dt className="text-muted-foreground">API equivalent</dt>
-          <dd
-            title={costSourceTooltip(stats.costSource)}
-            className="m-0 inline-flex items-baseline gap-1.5 font-mono text-code font-semibold tabular-nums text-foreground"
-          >
-            {costHint && <span className="font-sans text-meta font-normal text-muted-foreground">{costHint}</span>}
-            <span>{formatUsd(stats.apiEquivalentUsd)}</span>
-          </dd>
-        </div>
-
-        <div className="flex items-center justify-between gap-3">
-          <dt className="text-muted-foreground">Average speed</dt>
-          <dd className="m-0 font-mono text-code font-semibold tabular-nums text-foreground">
-            {formatSpeed(stats.avgSpeedTokPerSec)}
-          </dd>
-        </div>
-
-        <div className="flex items-center justify-between gap-3">
-          <dt className="text-muted-foreground">Peak request speed</dt>
-          <dd className="m-0 font-mono text-code font-semibold tabular-nums text-foreground">
-            {formatSpeed(stats.peakSpeedTokPerSec)}
-          </dd>
-        </div>
-
-        <div className="flex items-center justify-between gap-3">
-          <dt className="text-muted-foreground">Latest speed</dt>
-          <dd className="m-0 font-mono text-code font-semibold tabular-nums text-foreground">
-            {formatSpeed(stats.latestSpeedTokPerSec)}
-          </dd>
-        </div>
+    <div className="mt-2.5 flex flex-col gap-3 border-t border-border pt-2.5">
+      <dl className="m-0 flex flex-col gap-1.5">
+        {render(rows)}
+        <StatRow
+          label="Source"
+          value={
+            <span className="inline-flex items-center gap-1 font-sans text-meta">
+              <ModeIcon aria-hidden="true" className="size-3 text-muted-foreground" />
+              <span>{modeLabel}</span>
+            </span>
+          }
+        />
       </dl>
 
-      {/* Embedded mini dual-series sparkline card */}
-      <div className="flex flex-col gap-2 rounded-card border border-border bg-surface p-3">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-meta">
-          <span className="shrink-0 whitespace-nowrap font-medium text-muted-foreground">Throughput &amp; cache</span>
-          <span className="whitespace-nowrap font-sans tabular-nums text-muted-foreground">
-            {recentCount > 0 && recentAvgSpeed !== null
-              ? `Last ${recentCount} avg ${formatSpeed(recentAvgSpeed)}`
-              : recentCount > 0
-                ? `Last ${recentCount} turns`
-                : 'No turn history'}
-          </span>
+      {recentTurns.length > 0 && (
+        <div className="flex flex-col gap-2 rounded-card border border-border bg-surface p-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-meta">
+            <span className="shrink-0 whitespace-nowrap font-medium text-muted-foreground">Throughput &amp; cache</span>
+            <span className="whitespace-nowrap font-sans tabular-nums text-muted-foreground">
+              {recentAvgSpeed !== null
+                ? `Last ${recentTurns.length} avg ${formatSpeed(recentAvgSpeed)}`
+                : `Last ${recentTurns.length} turns`}
+            </span>
+          </div>
+
+          <ThroughputCacheSparkline turns={recentTurns} />
+
+          <div className="flex items-center justify-between gap-2 text-meta text-muted-foreground">
+            <span className="inline-flex items-center gap-1.5">
+              <span aria-hidden="true" className="inline-block h-[2px] w-2.5 rounded-full bg-primary" />
+              <span>Speed (tok/s)</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span aria-hidden="true" className="inline-block h-[2px] w-2.5 rounded-full bg-success" />
+              <span>Cache hit rate (%)</span>
+            </span>
+          </div>
         </div>
+      )}
 
-        <ThroughputCacheSparkline turns={recentTurns} />
-
-        <div className="flex items-center justify-between gap-2 text-meta text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5">
-            <span aria-hidden="true" className="inline-block h-[2px] w-2.5 rounded-full bg-primary" />
-            <span>Speed (tok/s)</span>
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span aria-hidden="true" className="inline-block h-[2px] w-2.5 rounded-full bg-success" />
-            <span>Cache hit rate (%)</span>
-          </span>
-        </div>
-
-        <div className="flex items-center justify-between gap-2 border-t border-border pt-2 text-meta text-muted-foreground">
-          <span className="truncate font-mono tabular-nums">
-            Output {stats.latestOutputTokens !== null ? formatCompactTokens(stats.latestOutputTokens) : '—'} · TTFT{' '}
-            {formatDurationMs(stats.latestTtftMs)}
-          </span>
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-[6px] border border-border bg-muted px-2 py-0.5 font-sans text-meta font-medium text-foreground">
-            <ModeIcon aria-hidden="true" className="size-3 text-muted-foreground" />
-            <span>{modeLabel}</span>
-          </span>
-        </div>
-      </div>
-
-      <div className="flex items-center justify-between gap-3">
-        <span className="text-muted-foreground">Cache hit</span>
-        <span className="font-mono text-code font-semibold tabular-nums text-foreground">
-          {formatPercent(stats.cacheHitPercent)}
-        </span>
-      </div>
-
-      <div>
-        <button
-          type="button"
-          aria-expanded={showMore}
-          onClick={() => setShowMore((prev) => !prev)}
-          className="inline-flex w-full cursor-pointer items-center gap-1 rounded-[6px] py-0.5 text-left text-ui font-semibold text-foreground transition-colors duration-150 hover:text-primary"
-        >
-          <span>More statistics</span>
-          {showMore ? (
-            <ChevronDown aria-hidden="true" className="size-3.5 text-muted-foreground" />
-          ) : (
-            <ChevronRight aria-hidden="true" className="size-3.5 text-muted-foreground" />
-          )}
-        </button>
-
-        {showMore && (
-          <dl className="m-0 mt-2.5 flex flex-col gap-2 border-t border-border pt-2.5">
-            <div className="flex items-center justify-between gap-3">
-              <dt className="text-muted-foreground">Model time</dt>
-              <dd className="m-0 font-mono text-code font-semibold tabular-nums text-foreground">
-                {formatDurationMs(stats.modelTimeMs)}
-              </dd>
-            </div>
-            <div className="flex items-center justify-between gap-3">
-              <dt className="text-muted-foreground">Tool time</dt>
-              <dd className="m-0 font-mono text-code font-semibold tabular-nums text-foreground">
-                {formatDurationMs(stats.toolTimeMs)}
-              </dd>
-            </div>
-            <div className="flex items-center justify-between gap-3">
-              <dt className="text-muted-foreground">First token latency</dt>
-              <dd className="m-0 font-mono text-code font-semibold tabular-nums text-foreground">
-                {formatDurationMs(stats.firstTokenLatencyMs)}
-              </dd>
-            </div>
-          </dl>
-        )}
-      </div>
-
-      {hasSubagentsOrSteps && (
-        <div className="flex flex-col gap-2 border-t border-border pt-3">
-          <div className="flex items-center gap-1.5 text-ui font-medium text-muted-foreground">
+      {hasSubagents && (
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center gap-1.5 font-medium text-muted-foreground">
             <Bot aria-hidden="true" className="size-3.5 shrink-0" />
             <span>Subagents / Workflow steps</span>
             {stats.subagentCount > 0 && (
@@ -356,47 +292,223 @@ export function SessionStatsPopoverContent({
               </span>
             )}
           </div>
-
-          <dl className="m-0 flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-3">
-              <dt className="text-muted-foreground">Subagent / step tokens</dt>
-              <dd className="m-0 font-mono text-code font-semibold tabular-nums text-foreground">
-                {stats.subagentTokens > 0 ? formatCompactTokens(stats.subagentTokens) : '—'}
-              </dd>
-            </div>
-            <div className="flex items-center justify-between gap-3">
-              <dt className="text-muted-foreground">Combined total</dt>
-              <dd className="m-0 font-mono text-code font-semibold tabular-nums text-foreground">
-                {stats.combinedTotalTokens > 0 ? formatCompactTokens(stats.combinedTotalTokens) : '—'}
-              </dd>
-            </div>
-            <div className="flex items-center justify-between gap-3">
-              <dt className="text-muted-foreground">Requests / tools</dt>
-              <dd className="m-0 font-mono text-code font-semibold tabular-nums text-foreground">
-                {`${stats.requestCount} / ${stats.toolCallCount}`}
-              </dd>
-            </div>
-            <div className="flex items-center justify-between gap-3">
-              <dt className="text-muted-foreground">Subagent cache</dt>
-              <dd className="m-0 font-mono text-code font-semibold tabular-nums text-foreground">
-                {formatPercent(stats.subagentCacheHitPercent)}
-              </dd>
-            </div>
-            <div className="flex items-center justify-between gap-3">
-              <dt className="text-muted-foreground">Subagent est. cost</dt>
-              <dd className="m-0 font-mono text-code font-semibold tabular-nums text-foreground">
-                {formatUsd(stats.subagentEstCostUsd)}
-              </dd>
-            </div>
-            <div className="flex items-center justify-between gap-3">
-              <dt className="text-muted-foreground">Combined est. cost</dt>
-              <dd className="m-0 font-mono text-code font-semibold tabular-nums text-foreground">
-                {formatUsd(stats.combinedEstCostUsd)}
-              </dd>
-            </div>
-          </dl>
+          <dl className="m-0 flex flex-col gap-1.5">{render(subagentRows)}</dl>
         </div>
       )}
+    </div>
+  )
+}
+
+interface ContextPart {
+  label: string
+  tokens: number
+  className: string
+}
+
+/** Thin bar in the colors of the rows below it. Widths are set from script because the CSP forbids style attributes (D12). */
+function ContextBar({ percent, parts }: { percent: number; parts: ContextPart[] }) {
+  const used = parts.reduce((sum, part) => sum + part.tokens, 0)
+
+  return (
+    <div
+      role="progressbar"
+      aria-label="Context used"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.min(100, Math.round(percent))}
+      className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted"
+    >
+      {parts.map((part) => (
+        <span
+          key={part.label}
+          aria-hidden="true"
+          ref={(el) => {
+            if (el) {
+              el.style.width = `${((part.tokens / used) * Math.min(100, percent)).toFixed(2)}%`
+            }
+          }}
+          className={`block h-full ${part.className}`}
+        />
+      ))}
+    </div>
+  )
+}
+
+function AutoCompactSelect({ contextWindow }: { contextWindow: number | null }) {
+  const saved = useAutoCompact()
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const id = useId()
+
+  const change = async (value: string) => {
+    setSaving(true)
+    setError(null)
+
+    try {
+      await saveAutoCompact(value === '' ? null : Number(value))
+    } catch (cause: unknown) {
+      setError(apiErrorMessage(cause, 'Could not save the setting.'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex items-center justify-between gap-3">
+        <label htmlFor={id}>Auto-compact at</label>
+        <select
+          id={id}
+          aria-describedby={`${id}-hint`}
+          aria-busy={saving}
+          value={saved ?? ''}
+          onChange={(event) => void change(event.target.value)}
+          className="h-7 cursor-pointer rounded-control border border-input bg-card px-2 text-ui text-foreground"
+        >
+          <option value="">Default</option>
+          {autoCompactOptions(contextWindow, saved).map((size) => (
+            <option key={size} value={size}>
+              {formatContextTokens(size)}
+            </option>
+          ))}
+        </select>
+      </div>
+      <p id={`${id}-hint`} className="m-0 text-meta text-muted-foreground">
+        A lower value uses less of your limits. Older messages are summarized sooner.
+      </p>
+      {error && (
+        <p role="alert" className="m-0 text-meta text-danger">
+          {error}
+        </p>
+      )}
+    </div>
+  )
+}
+
+export interface SessionStatsPopoverContentProps {
+  stats: SessionStatsDto
+  /** Used when the size in tokens is not known. */
+  contextPercent?: number | null
+  /** Off for terminals: their CLI compacts on its own settings. */
+  autoCompact?: boolean
+  loading?: boolean
+  compactNext?: boolean
+  onCompact?: () => void
+  defaultExpandedMore?: boolean
+}
+
+export function SessionStatsPopoverContent({
+  stats,
+  contextPercent = null,
+  autoCompact = true,
+  loading = false,
+  compactNext = false,
+  onCompact,
+  defaultExpandedMore = false,
+}: SessionStatsPopoverContentProps) {
+  const [showMore, setShowMore] = useState(defaultExpandedMore)
+  const moreId = useId()
+  const saved = useAutoCompact()
+  const used = stats.contextUsedTokens
+  const limit = contextLimit(stats.contextWindow, autoCompact ? saved : null)
+  const percent = contextUsedPercent(stats, contextPercent, autoCompact ? saved : null)
+  const breakdown = used !== null ? stats.contextBreakdown : null
+  const parts: ContextPart[] = breakdown
+    ? [
+        { label: 'Cached input', tokens: breakdown.cached, className: 'bg-primary' },
+        { label: 'New input', tokens: breakdown.input, className: 'bg-warning' },
+        { label: 'Output', tokens: breakdown.output, className: 'bg-success' },
+      ].filter((part) => part.tokens > 0)
+    : []
+  const free = used !== null && limit !== null ? Math.max(0, limit - used) : null
+  const rows = free === null ? parts : [...parts, { label: 'Free space', tokens: free, className: 'border border-input bg-muted' }]
+  const share = (tokens: number) => (limit === null ? '' : formatPercent((tokens / limit) * 100))
+
+  return (
+    <div className="flex flex-col gap-3 text-ui text-foreground">
+      <section aria-label="Context" className="flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="m-0 text-meta font-medium text-muted-foreground">Context</h2>
+          {loading && (
+            <span className="inline-flex items-center gap-1 text-meta text-muted-foreground">
+              <Loader2 aria-hidden="true" className="size-3 animate-spin" />
+              <span>Updating</span>
+            </span>
+          )}
+        </div>
+
+        {percent === null && used === null ? (
+          <p className="m-0 text-muted-foreground">The agent has not reported its context size yet.</p>
+        ) : (
+          <>
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="font-medium">{percent === null ? 'Used' : `Used ${Math.round(percent)}%`}</span>
+              {used !== null && (
+                <span className="font-mono text-code tabular-nums text-muted-foreground">
+                  {limit === null
+                    ? `${formatContextTokens(used)}, limit unknown`
+                    : `${formatContextTokens(used)} / ${formatContextTokens(limit)}`}
+                </span>
+              )}
+            </div>
+            {percent !== null && (
+              <ContextBar
+                percent={percent}
+                parts={parts.length > 0 ? parts : [{ label: 'Used', tokens: 1, className: 'bg-primary' }]}
+              />
+            )}
+          </>
+        )}
+
+        {autoCompact && <AutoCompactSelect contextWindow={stats.contextWindow} />}
+
+        {rows.length > 0 && (
+          <ul aria-label="Context details" className="m-0 flex list-none flex-col gap-1 p-0">
+            {rows.map((row) => (
+              <li key={row.label} className="flex items-center gap-2">
+                <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${row.className}`} />
+                <span className="flex-1">{row.label}</span>
+                <span className="font-mono text-code tabular-nums">{formatContextTokens(row.tokens)}</span>
+                <span className="w-[52px] text-right font-mono text-code tabular-nums text-muted-foreground">{share(row.tokens)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {onCompact && (
+          <button
+            type="button"
+            aria-pressed={compactNext}
+            title="Starts a fresh session with a short local summary. Chat history stays available."
+            className="cursor-pointer self-start rounded-control border border-border px-2 py-1 text-primary hover:bg-muted"
+            onClick={onCompact}
+          >
+            {compactNext ? 'Cancel compaction' : 'Compact on next message'}
+          </button>
+        )}
+      </section>
+
+      <div className="border-t border-border pt-2">
+        <button
+          type="button"
+          aria-expanded={showMore}
+          aria-controls={showMore ? moreId : undefined}
+          onClick={() => setShowMore((prev) => !prev)}
+          className="inline-flex w-full cursor-pointer items-center gap-1 rounded-control py-0.5 text-left font-medium text-muted-foreground transition-colors duration-150 hover:text-foreground"
+        >
+          <span>More statistics</span>
+          {showMore ? (
+            <ChevronDown aria-hidden="true" className="size-3.5" />
+          ) : (
+            <ChevronRight aria-hidden="true" className="size-3.5" />
+          )}
+        </button>
+        {showMore && (
+          <div id={moreId}>
+            <MoreStatistics stats={stats} />
+          </div>
+        )}
+      </div>
     </div>
   )
 }
@@ -409,6 +521,7 @@ export function SessionStatsTrigger({
   fallbackProvider = null,
   contextPercent = null,
   compact = false,
+  autoCompact = true,
   compactNext = false,
   onCompact,
   align = 'right',
@@ -442,6 +555,12 @@ export function SessionStatsTrigger({
 
     return fallbackStats ?? EMPTY_STATS
   }, [fetched, targetKey, fallbackStats])
+
+  useEffect(() => {
+    if (open && autoCompact) {
+      loadAutoCompact().catch(() => undefined)
+    }
+  }, [open, autoCompact])
 
   useEffect(() => {
     if (!open || !targetKey || !activeRequestKey) {
@@ -518,17 +637,8 @@ export function SessionStatsTrigger({
     }
   }, [open])
 
-  const resolvedContextPercent = useMemo(() => {
-    if (
-      effectiveStats.contextUsedTokens !== null &&
-      effectiveStats.contextWindow !== null &&
-      effectiveStats.contextWindow > 0
-    ) {
-      return Math.max(0, Math.min(100, (effectiveStats.contextUsedTokens / effectiveStats.contextWindow) * 100))
-    }
-
-    return contextPercent !== null && Number.isFinite(contextPercent) ? Math.max(0, Math.min(100, contextPercent)) : null
-  }, [contextPercent, effectiveStats])
+  const savedAutoCompact = useAutoCompact()
+  const resolvedContextPercent = contextUsedPercent(effectiveStats, contextPercent, autoCompact ? savedAutoCompact : null)
 
   const hasTokens = effectiveStats.totalTokens > 0
   const secondaryPct =
@@ -601,40 +711,13 @@ export function SessionStatsTrigger({
           data-testid="session-stats-popover"
           className={positionClass}
         >
-          <section aria-label="Context window" className="mb-3 flex flex-col gap-2 border-b border-border pb-3 text-ui">
-            <div className="flex justify-between font-medium">
-              <span>Context window</span>
-              <span>{resolvedContextPercent === null ? 'Unavailable' : Math.round(resolvedContextPercent) + '% used'}</span>
-            </div>
-            {resolvedContextPercent !== null && (
-              <progress aria-label="Context used" className="h-2 w-full accent-primary" value={resolvedContextPercent} max={100} />
-            )}
-            {effectiveStats.contextWindow && effectiveStats.contextUsedTokens !== null ? (
-              <span className="font-mono text-code">
-                {formatCompactTokens(effectiveStats.contextUsedTokens)} of {formatCompactTokens(effectiveStats.contextWindow)} ·{' '}
-                {formatCompactTokens(Math.max(0, effectiveStats.contextWindow - effectiveStats.contextUsedTokens))} free
-              </span>
-            ) : null}
-            {effectiveStats.contextBreakdown && (
-              <dl className="grid grid-cols-2 gap-1 text-meta">
-                <dt>New input</dt><dd className="text-right font-mono">{formatCompactTokens(effectiveStats.contextBreakdown.input)}</dd>
-                <dt>Cached input</dt><dd className="text-right font-mono">{formatCompactTokens(effectiveStats.contextBreakdown.cached)}</dd>
-                <dt>Output</dt><dd className="text-right font-mono">{formatCompactTokens(effectiveStats.contextBreakdown.output)}</dd>
-              </dl>
-            )}
-            <div className="text-meta text-muted-foreground">Session totals · Input {formatCompactTokens(effectiveStats.inputTokens)} · Output {formatCompactTokens(effectiveStats.outputTokens)} · Cached {formatCompactTokens(effectiveStats.cacheReadTokens)}</div>
-            {onCompact && (
-              <>
-                <button type="button" aria-pressed={compactNext} className="rounded-input border border-border px-2 py-1 text-primary hover:bg-muted" onClick={onCompact}>
-                  {compactNext ? 'Cancel compaction' : 'Compact on next message'}
-                </button>
-                <p className="text-meta text-muted-foreground">Start a fresh session with a short local summary. Chat history stays available.</p>
-              </>
-            )}
-          </section>
           <SessionStatsPopoverContent
             stats={effectiveStats}
+            contextPercent={contextPercent}
+            autoCompact={autoCompact}
             loading={loading}
+            compactNext={compactNext}
+            onCompact={onCompact}
             defaultExpandedMore={defaultExpandedMore}
           />
         </div>

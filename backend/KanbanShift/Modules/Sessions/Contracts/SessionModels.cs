@@ -195,6 +195,11 @@ public sealed record StartSessionRequest(
     /// <summary>Chat only: give the agent a summary of the ticket's chat messages it has not seen.</summary>
     public bool IncludeSummary { get; init; }
 
+    /// <summary>
+    /// Chat only: the "Auto-compact at" size the previous conversation reached. The new conversation starts with a saved notice that says so.
+    /// </summary>
+    public long? AutoCompactedAt { get; init; }
+
     /// <summary>Internal flag set by the REST endpoint when Provider was omitted so it is inferred from ResumeTerminalId.</summary>
     public bool InferProviderFromTerminal { get; init; }
 }

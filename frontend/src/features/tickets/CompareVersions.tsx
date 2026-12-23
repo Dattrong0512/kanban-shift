@@ -6,7 +6,6 @@ import type { TicketDetail } from '../jira/jiraApi'
 
 interface Snapshot {
   requirement: { title: string; description: string; criteria: { key: string; text: string }[] }
-  plan: string | null
 }
 
 interface Comparison {
@@ -16,7 +15,7 @@ interface Comparison {
 
 function documentLines(snapshot: Snapshot) {
   const { title, description, criteria } = snapshot.requirement
-  return [title, description, ...criteria.map((ac) => ac.key + ' ' + ac.text), snapshot.plan ?? ''].join('\n').split(/\r?\n/)
+  return [title, description, ...criteria.map((ac) => ac.key + ' ' + ac.text)].join('\n').split(/\r?\n/)
 }
 
 function changes({ before, after }: Comparison) {
@@ -90,7 +89,7 @@ export function CompareVersions({ ticket }: { ticket: TicketDetail }) {
       )}
       {result && (
         <div className="flex flex-col gap-2">
-          <h4 className="text-meta font-semibold text-muted-foreground">Requirements, criteria and plan</h4>
+          <h4 className="text-meta font-semibold text-muted-foreground">Requirements and criteria</h4>
           <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-card bg-muted p-2.5 font-mono text-code">
             {changes(result) || 'Unchanged'}
           </pre>

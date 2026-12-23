@@ -132,6 +132,7 @@ internal static class FakeCodex
                         ["sandbox"] = _sandbox,
                         ["threadId"] = _threadId,
                         ["developerInstructions"] = _developerInstructions,
+                        ["autoCompactTokenLimit"] = p?["config"]?["model_auto_compact_token_limit"]?.DeepClone(),
                     });
                     Reply(id, new JsonObject
                     {
@@ -391,7 +392,12 @@ internal static class FakeCodex
                 ["tokenUsage"] = new JsonObject
                 {
                     ["total"] = new JsonObject { ["inputTokens"] = 100, ["outputTokens"] = final.Length / 4, ["cachedInputTokens"] = 0 },
-                    ["last"] = new JsonObject { ["inputTokens"] = 100, ["outputTokens"] = final.Length / 4, ["cachedInputTokens"] = 0 },
+                    ["last"] = new JsonObject
+                    {
+                        ["inputTokens"] = scenario?["contextTokens"]?.GetValue<int>() ?? 100,
+                        ["outputTokens"] = final.Length / 4,
+                        ["cachedInputTokens"] = 0,
+                    },
                 },
             });
             Completed(turnId, "completed", final, messageId);

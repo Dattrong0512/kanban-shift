@@ -24,7 +24,8 @@ public sealed record StartTicketSessionRequest(
     string? ResumeCliSessionId = null,
     string? ResumeTerminalId = null,
     bool ContinueConversation = false,
-    bool IncludeSummary = false);
+    bool IncludeSummary = false,
+    long? AutoCompactedAt = null);
 
 /// <summary>Why the user stopped a session; <c>switched_agent</c> marks a handover instead of a plain stop.</summary>
 public sealed record StopSessionRequest(string? Reason);
@@ -93,6 +94,7 @@ public sealed class SessionsModule : IAppModule
                     InferProviderFromTerminal = body.Provider is null,
                     ContinueConversation = body.ContinueConversation,
                     IncludeSummary = body.IncludeSummary,
+                    AutoCompactedAt = body.AutoCompactedAt,
                 }, ct);
             }));
 
@@ -216,6 +218,32 @@ public sealed class SessionsModule : IAppModule
                 await sessions.ReevaluateQueueAsync().ConfigureAwait(false);
                 return updated;
             }));
+
+        // D8: the context size at which chats compact themselves, for all tickets.
+        var autoCompact = api.MapGroup("/settings/auto-compact");
+        autoCompact.MapGet("", async (IAppSettings settings, CancellationToken ct) =>
+            Results.Ok(await settings.GetAutoCompactAsync(ct).ConfigureAwait(false)));
+        autoCompact.MapPut("", (JsonElement body, IAppSettings settings, CancellationToken ct) =>
+            Run(() => settings.UpdateAutoCompactAsync(ParseAutoCompactThreshold(body), ct)));
+    }
+
+    /// <summary>The property must be present: a missing one is a mistake, not "Default".</summary>
+    private static long? ParseAutoCompactThreshold(JsonElement body)
+    {
+        if (body.ValueKind == JsonValueKind.Object && body.TryGetProperty("thresholdTokens", out var value))
+        {
+            if (value.ValueKind == JsonValueKind.Null)
+            {
+                return null;
+            }
+
+            if (value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var tokens))
+            {
+                return tokens;
+            }
+        }
+
+        throw new SessionException("invalid_auto_compact", "thresholdTokens must be a token count, or null for Default.");
     }
 
     private static UpdateSessionSettingsRequest ParseSettingsRequest(JsonElement body)

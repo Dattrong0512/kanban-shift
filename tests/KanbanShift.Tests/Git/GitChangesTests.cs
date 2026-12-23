@@ -62,7 +62,10 @@ public sealed class GitChangesTests
         // Zero N+1: at most 1 cat-file --batch across all tracked blobs.
         Assert.Single(spawns, s => s.StartsWith("cat-file --batch", StringComparison.Ordinal));
         // One comparison gives the statuses, line counts and old blob ids together.
-        Assert.Single(spawns, s => s.StartsWith("diff ", StringComparison.Ordinal));
+        Assert.Single(spawns, s => s.StartsWith("diff --raw", StringComparison.Ordinal));
+        // staged-and-edited.txt needs one more look: is its working copy really different from the index?
+        Assert.Single(spawns, s => s.StartsWith("diff --name-only", StringComparison.Ordinal));
+        Assert.Equal(2, spawns.Count(s => s.StartsWith("diff ", StringComparison.Ordinal)));
 
         var modified = Assert.Single(changes.Files, f => f.Path == "src/app.txt");
         Assert.Equal("modified", modified.Status);

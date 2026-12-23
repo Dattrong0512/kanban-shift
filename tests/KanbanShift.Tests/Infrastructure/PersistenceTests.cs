@@ -86,6 +86,41 @@ public class MigrationTests
     }
 
     [Fact]
+    public async Task Upgrading_through_migration_0048_keeps_only_the_current_plan_of_each_ticket()
+    {
+        await using var t = new TestDb();
+        var runner = new MigrationRunner(t.Db);
+        var all = MigrationRunner.LoadEmbedded();
+        await runner.MigrateAsync(all.Where(m => m.Version <= 47).ToList());
+        await t.Db.WriteAsync((c, tx) => c.ExecuteAsync(
+            """
+            INSERT INTO ticket_workflow(ticket_id, project_id, col, substate, revision, updated_at)
+            VALUES ('many', 'p', 'planReview', 'idle', 2, 1), ('one', 'p', 'planReview', 'idle', 1, 1);
+            INSERT INTO plans(id, ticket_id, ticket_version, version, markdown, ac_mapping_json, hash, status, created_by, created_at)
+            VALUES ('m1', 'many', 1, 1, 'a', '[]', 'h', 'superseded', 'agent', 1), ('m2', 'many', 1, 2, 'b', '[]', 'h', 'approved', 'agent', 2),
+                ('m3', 'many', 1, 3, 'c', '[]', 'h', 'superseded', 'agent', 3), ('m4', 'many', 1, 4, 'd', '[]', 'h', 'draft', 'agent', 4),
+                ('o1', 'one', 1, 1, 'a', '[]', 'h', 'approved', 'agent', 1);
+            INSERT INTO step_runs(id, ticket_id, step, attempt, revision, ticket_version, plan_version, status, started_at)
+            VALUES ('s1', 'many', 'planReview', 1, 1, 1, 1, 'rejected', 1), ('s2', 'many', 'planReview', 1, 2, 1, 2, 'rejected', 2),
+                ('s3', 'many', 'planReview', 2, 2, 1, 3, 'rejected', 3), ('s4', 'many', 'codeReview', 1, 1, 1, 1, 'succeeded', 4),
+                ('s5', 'one', 'planReview', 1, 1, 1, 1, 'succeeded', 5), ('s6', 'many', 'planReview', 3, 2, 1, 3, 'rejected', 6);
+            INSERT INTO review_results(id, step_run_id, ticket_id, kind, revision, ticket_version, plan_version, effective, answers_json, created_at)
+            VALUES ('old-revision', 's1', 'many', 'plan', 1, 1, 1, 'rejected', '[]', 1), ('answered', 's2', 'many', 'plan', 2, 1, 2, 'rejected', '[]', 2),
+                ('replaced', 's3', 'many', 'plan', 2, 1, 3, 'rejected', NULL, 3), ('code', 's4', 'many', 'code', 1, 1, 1, 'passed', NULL, 4),
+                ('only', 's5', 'one', 'plan', 1, 1, 1, 'passed', NULL, 5), ('last-verdict', 's6', 'many', 'plan', 2, 1, 3, 'rejected', NULL, 6);
+            INSERT INTO finding_marks(review_id, finding_id, resolved_at) VALUES ('old-revision', 'F-1', 1);
+            """, transaction: tx));
+
+        Assert.Contains(48, await runner.MigrateAsync(all));
+
+        await using var r = await t.Db.OpenReadAsync();
+        Assert.Equal(["m4", "o1"], await r.QueryAsync<string>("SELECT id FROM plans ORDER BY id"));
+        Assert.Equal(["answered", "code", "last-verdict", "only"], await r.QueryAsync<string>("SELECT id FROM review_results ORDER BY id"));
+        Assert.Equal(0, await r.ExecuteScalarAsync<long>("SELECT COUNT(*) FROM finding_marks"));
+        Assert.Equal(6, await r.ExecuteScalarAsync<long>("SELECT COUNT(*) FROM step_runs"));
+    }
+
+    [Fact]
     public async Task Upgrading_through_migration_0025_drops_opencode_and_preserves_other_sessions()
     {
         await using var t = new TestDb();

@@ -35,7 +35,7 @@ async function setDark(page) {
 }
 
 async function openWorkspace(page, key) {
-  await page.getByRole('button', { name: new RegExp(`^${key} `) }).click()
+  await page.getByRole('button', { name: new RegExp(`^${key} `) }).dblclick()
   const workspace = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Back to board' }) })
   await workspace.waitFor()
   return workspace
@@ -85,9 +85,8 @@ try {
   await video.page.getByRole('combobox', { name: 'Code agent' }).selectOption('codex')
   await video.page.waitForTimeout(700)
   await video.page.getByRole('form', { name: 'Start ticket' }).getByRole('button', { name: 'Start Explain', exact: true }).click()
-  const videoExplainReady = videoWorkspace.getByRole('region', { name: 'Explain ready' })
-  await videoExplainReady.waitFor({ timeout: 30000 })
-  await videoExplainReady.getByRole('button', { name: 'Move to Plan' }).click()
+  await videoWorkspace.getByRole('region', { name: 'Explain ready' }).getByRole('button', { name: 'Open Plan' }).click({ timeout: 30000 })
+  await videoWorkspace.getByRole('region', { name: 'Move to Plan' }).getByRole('button', { name: 'Move to Plan' }).click()
   await videoWorkspace.getByRole('region', { name: 'Plan ready' }).getByRole('button', { name: 'Open Plan' }).click({ timeout: 60000 })
   await video.page.waitForTimeout(1500)
   await videoWorkspace.getByRole('group', { name: 'Plan decision' }).getByRole('button', { name: 'Approve' }).click()

@@ -351,7 +351,7 @@ describe('AppShell performance invariants', () => {
 
     // Wait for all 100 tickets and initial summaries to settle.
     await screen.findByRole('button', { name: /^PERF-100 Performance ticket 100/ })
-    await waitFor(() => expect(screen.getByText('Initial line 42')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getAllByLabelText('Context 25%')).toHaveLength(100))
 
     resetPerfCounters()
 
@@ -372,7 +372,7 @@ describe('AppShell performance invariants', () => {
       },
     ])
 
-    expect(screen.getByText('Updated live line for ticket 42')).toBeInTheDocument()
+    expect(screen.getByLabelText('Context 68%')).toBeInTheDocument()
 
     // Only the single affected card's Profiler fired among all 100 cards.
     const cardProfilerIds = profilerEvents.filter((e) => e.id.startsWith('DraggableCard:')).map((e) => e.id)

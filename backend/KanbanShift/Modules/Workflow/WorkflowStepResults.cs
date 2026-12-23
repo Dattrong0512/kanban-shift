@@ -532,15 +532,22 @@ internal sealed partial class WorkflowEngine
         var hash = StepContracts.Hash(plan.Markdown + "\n" + StepContracts.Json(plan.AcMapping));
         await db.WriteAsync(async (c, tx) =>
         {
+            // Storing a plan deletes the older ones, so a run that was stopped in the meantime must not store its plan.
+            var isRunning = await c.ExecuteScalarAsync<bool>(new CommandDefinition(
+                "SELECT EXISTS(SELECT 1 FROM step_runs WHERE id = @id AND status = 'running')", new
+                {
+                    id = run.Id,
+                }, tx)).ConfigureAwait(false);
+            if (!isRunning)
+            {
+                return;
+            }
+
             var version = await c.ExecuteScalarAsync<long>(new CommandDefinition("SELECT COALESCE(MAX(version), 0) FROM plans WHERE ticket_id = @ticketId",
                 new
                 {
                     ticketId = run.Ticket_Id,
                 }, tx)).ConfigureAwait(false) + 1;
-            await c.ExecuteAsync(new CommandDefinition("UPDATE plans SET status = 'superseded' WHERE ticket_id = @ticketId AND status = 'draft'", new
-            {
-                ticketId = run.Ticket_Id,
-            }, tx)).ConfigureAwait(false);
             await c.ExecuteAsync(new CommandDefinition(
                 """
                 INSERT INTO plans(id, ticket_id, ticket_version, version, markdown, ac_mapping_json, hash, status, created_by, step_run_id, created_at)
@@ -557,6 +564,7 @@ internal sealed partial class WorkflowEngine
                     run = run.Id,
                     now = Now(),
                 }, tx)).ConfigureAwait(false);
+            await DeleteOlderPlansAsync(c, tx, run.Ticket_Id, version).ConfigureAwait(false);
         }).ConfigureAwait(false);
     }
 

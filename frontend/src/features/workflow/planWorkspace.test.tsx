@@ -94,6 +94,56 @@ describe('PlanWorkspace', () => {
     await waitFor(() => expect(onRequestingChangesChange).toHaveBeenLastCalledWith(false))
   })
 
+  describe('when Explain is ready', () => {
+    const explained: Workflow = {
+      ...base,
+      column: 'explain',
+      substate: 'idle',
+      reason: null,
+      plan: null,
+      allowedActions: ['startPlan', 'runStep'],
+      explain: { id: 'e1', stepRunId: 's0', ticketVersion: 1, revision: 1, summary: 'Login', questions: ['Per IP or per user?', 'Which status code?'], notes: [], createdAt: 1 },
+    }
+
+    it('sends only the answered questions along with Move to Plan', async () => {
+      const posts = stubApi(explained, { ...explained, column: 'plan', substate: 'running', allowedActions: ['cancel'] })
+      const onExplainReady = vi.fn()
+      render(pane({ onExplainReady }))
+      fireEvent.change(await screen.findByLabelText('Per IP or per user?'), { target: { value: ' Per user ' } })
+      expect(onExplainReady).toHaveBeenCalledTimes(1)
+      fireEvent.click(screen.getByRole('button', { name: 'Move to Plan' }))
+      await waitFor(() =>
+        expect(posts).toEqual([{ url: '/api/tickets/t1/workflow/drag', body: { column: 'plan', text: 'Per IP or per user?\nPer user' } }]),
+      )
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Move to Plan' })).not.toBeInTheDocument())
+    })
+
+    it('keeps the answers when the pane closes and when the request fails', async () => {
+      const failing: Workflow = { ...explained, explain: { ...explained.explain!, id: 'e2' } }
+      stubApi(failing)
+      const first = render(pane())
+      fireEvent.change(await screen.findByLabelText('Which status code?'), { target: { value: '429' } })
+      first.unmount()
+
+      const load = fetch
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((input: string, init?: RequestInit) =>
+          init?.method === 'POST' ? Promise.resolve(Response.json({ error: 'Explain is out of date.' }, { status: 409 })) : load(input, init),
+        ),
+      )
+      const second = render(pane())
+      expect(await screen.findByLabelText('Which status code?')).toHaveValue('429')
+      fireEvent.click(screen.getByRole('button', { name: 'Move to Plan' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent('Explain is out of date.')
+      expect(screen.getByLabelText('Which status code?')).toHaveValue('429')
+      second.unmount()
+
+      render(pane())
+      expect(await screen.findByLabelText('Which status code?')).toHaveValue('429')
+    })
+  })
+
   it('puts the review question next to the plan', async () => {
     const review: ReviewResult = {
       id: 'r1',

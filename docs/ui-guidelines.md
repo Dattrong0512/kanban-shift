@@ -26,6 +26,8 @@ All theme tokens live in [`frontend/src/styles/index.css`](../frontend/src/style
 | `--status-danger` | `#BF2C2C` | `#F08A80` | Failed, error, blocked, rejected, diff deletions |
 | `--status-warning` | `#95570A` | `#E3B25C` | Waiting for user, interrupted, uncommitted |
 | `--status-running` | `#1F6F86` | `#6CC3D9` | Actively running agent or check |
+| `--column-explain` / `--column-plan` | `#1F5BBF` / `#7A3FC4` | `#7FB0F5` / `#C0A0F5` | Board header accents of Explain and Plan |
+| `--tint-blue` / `violet` / `amber` / `teal` / `green` | `#E6EEFD` / `#F1EAFD` / `#FDF2DD` / `#DFF4F6` / `#E1F6E8` | `#22304A` / `#33284A` / `#3A2F1C` / `#1D353B` / `#1F3628` | Board column headers and card status |
 | `--diff-add-bg` / `--diff-add-word` | `#DCFCE7` / `#A7F3C4` | `#152E20` / `#1E4D33` | CSP-safe diff added lines and word highlights |
 | `--diff-del-bg` / `--diff-del-word` | `#FEE2E2` / `#FCA5A5` | `#361A1A` / `#5C2626` | CSP-safe diff removed lines and word highlights |
 
@@ -73,30 +75,32 @@ Automated Vitest checks (`contrast.test.ts`) enforce both light and dark themes:
 - **Left icon rail (`--layout-rail: 64px`):** Fixed rail with Lucide icon and label underneath — **Board** (with warning attention count badge when tickets need user action), **Jira**, **Memory**, **Usage**, spacer, and **Settings** pinned to the bottom. Clicking the `KanbanShift` brand logo in the top bar always returns to the **Board** view.
 - **No bottom status bar:** System telemetry (RAM, active agents, queue length, version) lives under **Settings → Diagnostics**.
 - **Board toolbar:** Contains `Board · Changes` tabs (with modified file count badge on `Changes`) and the `Filter` button. Global search lives in the `Ctrl+K` command palette, and model/effort controls live inside the Ticket Workspace composer and terminal info strip.
-- **Clean Board view:** Displays the 8 accented workflow columns (`--layout-column: 296px`) without column overflow menus, without auto-opening the right sidebar on card clicks, and without an expanded bottom terminal dock. When background PTYs are active while on the Board, a slim floating `N terminals running` pill (`data-testid="running-terminals-pill"`) lets you jump straight back into the active ticket workspace.
-- **Focused 4-Zone Ticket Workspace (`TicketWorkspaceOverlay`):** Clicking any ticket card opens a full-viewport (`fixed inset-0`) `vibe-kanban` workspace (`role="dialog"`):
+- **Clean Board view:** Displays the 8 accented workflow columns (`--layout-column: 296px`) without column overflow menus or an expanded bottom terminal dock. A single click previews the ticket on the right without changing the saved panel preference. When background PTYs are active while on the Board, a slim floating `N terminals running` pill (`data-testid="running-terminals-pill"`) lets you jump straight back into the active ticket workspace.
+- **Focused 4-Zone Ticket Workspace (`TicketWorkspaceOverlay`):** Double-clicking a ticket card opens a full-viewport (`fixed inset-0`) `vibe-kanban` workspace (`role="dialog"`):
   - **Zone 0 — Slim `36px` `WorkspaceNavbar`:** `← Board`, issue key & title, status chip (**Needs you** wins over the step), centered copyable branch label, contextual Diff controls (`Split | Unified`, `Collapse/Expand All`) when Changes is active, 4 pane toggles (`Workspaces sidebar | Chat | Main pane | Right sidebar`), direct Light/Dark theme toggle, and `⋯` overflow menu (`Open in CLI`, demoted `Custom launch…`, Refresh Jira, Move back to…, Remove worktree/ticket).
   - **Zone 1 — Collapsible `260px` `WorkspaceLeftSidebar`:** Searchable Workspaces list for instant ticket switching without closing the workspace (auto-collapsed on `<= 1600px` viewports while right-main is open).
   - **Zone 2 — Center-Left Claude Chat (`TicketChatPane`):**
     - `ChatStream`: pure `--background` canvas with hybrid virtualization, borderless Markdown assistant prose, right-aligned `--muted` user bubbles, typed single-line expandable tool-call and reasoning (`Thought`) rows, a single authoritative `LiveStepStream`, queued follow-up cancellation banner, and one row per finished step and per request to the workflow.
-    - `ChatDock`: stays above the composer and never scrolls. Shows permission requests, the running step with **Stop**, *Plan is ready for review* with **Open Plan**, Explain's questions, and every blocked step with its reason and at least one way out.
+    - `ChatDock`: stays above the composer and never scrolls. Shows permission requests, the running step with **Stop**, *Plan is ready for review* with **Open Plan**, *Explain is ready* as one line with **Open Plan**, and every blocked step with its reason and at least one way out.
     - `ChatComposer`: unified 2-tier bordered card (`rounded-lg border border-border bg-surface`) with Tier 1 diff stats pill, `SessionStatsTrigger`, and compact `Open in CLI` action, and Tier 2 auto-growing textarea, `+` menu (Insert ticket brief, Continue terminal in chat, Intent modes: Ask / Change code / Change scope), `ModelEffortPopover`, `PermissionModePopover`, and rectangular Send/Queue/Stop button.
   - **Zone 3 — Main pane, four tabs.** It opens the tab of the current step; a tab the user picked stays until the next step change.
-    - **Plan** (`PlanWorkspace`): the plan, its reviews and review questions, with **Request changes** and **Approve** always visible at the bottom.
+    - **Plan** (`PlanWorkspace`): when Explain is ready, its questions with **Move to Plan** (the tab opens by itself unless the user picked another one; drafts are kept); then the plan, its reviews and review questions, with **Request changes** and **Approve** always visible at the bottom.
     - **Changes**: test and code review results above `MultiFileDiffFeed` (lazily loaded; folder-first cards with sticky headers, copy-path, stage checkboxes, Split/Unified, word-level diffs, `.hljs-*` highlighting, expandable context, and ref-only `useScrollSync`).
     - **Terminal** (`WorkspaceTerminalPanel`): this ticket's terminals only. **New shell** starts a lock-free PowerShell shell and **Open in CLI** opens the agent; opening the tab starts nothing.
-    - **Ticket** (`TicketPanel`): step progress, Explain, requirements, linked issues, comments, and Advanced.
+    - **Ticket** (`TicketPanel`): step progress, Explain, requirements, linked issues, comments, and Advanced. Advanced holds the **Activity** timeline (one item per step: status in words, relative time, duration, and an icon-only terminal button on hover or focus) and, from the second ticket version on, **Versions**.
   - **Zone 4 — `WorkspaceRightSidebar`** (`300px`, resizable `240–480px`):
     - `Files`: folder-first `FileTree` with filter, `+A -D` counts, and scroll sync with Changes. Nested Git repositories are not counted.
+    - `Git Changes` (`GitPanel`) takes the whole zone once the checkouts are known. Its pickers (**Show**, checkout, branch) share one quiet look: icon, one name, chevron, and a small list (`OptionPicker`). The closed checkout picker shows only the folder name; ticket, branch, *in use* and *folder missing* are small text in the list. One checkout is plain text. **Main** is hidden while the base branch is shown. Rows under **Changes** have a discard button next to stage, visible on hover and focus; discard always asks first. A picked file without a diff gets a one-line reason in the Changes tab.
     - `Git`: `RightSidebarGitCard` with commit, push, merge, sync, revert, and the working branch. Actions that cannot work are hidden: Merge and Sync on the base branch, Clean up outside a worktree.
 - **Usage dashboard (`UsageView`):** Powertools-style 4-tab view (`Overview`, `Requests`, `Errors`, `Quota`) with period/provider/project filters, KPI sparkline cards, activity heatmap, model health strips, model/project/ticket breakdowns, recent turn/error logs, and subscription quota cards with on-demand refresh.
+- **Session statistics popover (`SessionStatsTrigger`):** Opens on **Context**: used percent, `used / limit` (the limit is **Auto-compact at** when set, otherwise the context window), a thin bar, the **Auto-compact at** select with a one-line hint, and one row per part the CLI reported plus free space. It needs no scrollbar in this state. Speed, throughput, cache, cost and subagents sit under **More statistics**. A value that was not reported has no row, never a dash. Terminals show the same popover without **Auto-compact at**.
 - **Settings hygiene:** Raw JSON configuration editors (`ProjectJsonEditor`) stay tucked behind an explicit `"Edit JSON"` toggle so forms remain clean and scannable; project permissions live strictly under **Settings → AI agent → Tools & permissions**.
 - **Ticket Setup:** Starting a ticket always opens one dialog (Worktree or Local branch, branch, and collapsed **Agent & options**), filled with the project's defaults. A configured ticket returning from Backlog reuses its workspace after validation. Model overrides belong to individual tickets via `ModelEffortPopover` or `TerminalInfoStrip`.
 
 ### Workflow and terminal recovery
 
 - In an idle workflow, show **Run Explain**, **Run Plan**, **Run Plan Review**, **Run Implement**, **Run tests**, **Run Code Review**, or **Move to Plan** as appropriate. Explain unmet prerequisites beside disabled actions.
-- **Keep running** moves the terminal to **Sessions → Running in background**. **Show**, clicking the card, the floating `N terminals running` pill, and **Go to open terminal** restore that same tab. Active conversations offer **Open**.
+- **Keep running** moves the terminal to **Sessions → Running in background**. **Show**, double-clicking the card, the floating `N terminals running` pill, and **Go to open terminal** restore that same tab. Active conversations offer **Open**.
 - Display **Your turn** while waiting for the first transcript activity. Use **Working** only when a turn is active.
 
 ## Components and patterns
@@ -107,12 +111,14 @@ Automated Vitest checks (`contrast.test.ts`) enforce both light and dark themes:
   - `Field`: persistent visible label with inline error message directly below the control.
   - `Tabs` / `TabPanel`: at most four tabs (`MaxFourTabs`), active tab indicated with a `2px` `--primary` underline.
   - `Card` (`CardHeader`, `CardTitle`), `Disclosure` (collapsible Advanced sections), `CommandPalette`, `FullAccessConfirmDialog`, `Markdown`, `AnsiText`, `QuotaMeter`, and `ResizeHandle`.
-- **Board ticket cards (max 3 lines):**
+- **Board columns:** each header has a light tint of its step color, with a matching icon and a count. Explain is blue, Plan violet, Implement teal, both reviews amber, Testing and Done green, Backlog neutral.
+- **Board ticket cards:**
   1. Monospace issue key, issue type icon, and priority icon (High / Highest / Blocker / Critical only).
-  2. Title (`text-ui` medium, clamped to 2 lines).
-  3. One status or reason `Chip` (or on Done cards, a single Git delivery `Chip`: `Uncommitted`, `Committed`, or `Pushed`) plus the provider icon.
-  - Selected cards use a `1.5px` `--primary` border. Branch, AC count, Jira status, test/review status, version, and timestamps remain accessible via `aria-label`, the hover tooltip, and the ticket workspace Info drawer.
-- **Icons and status:** Use **Lucide** icons only (no emoji). Status is always conveyed with icon + text, never color alone: Running (`Loader2` with spin), Waiting (`Hourglass`), Blocked (`AlertTriangle`), Needs you (`Hand`), Interrupted (`PauseCircle`), Passed/Approved (`CheckCircle2`), Failed/Rejected (`XCircle`), Delivery (`CircleDot` / `GitCommitHorizontal` / `CloudUpload`).
+  2. Title (`text-ui` semibold, clamped to 2 lines).
+  3. One status: a colored dot with a short text on a light tint (on Done cards, the Git delivery state). Never agent output or error messages. Those are in the ticket and the tooltip.
+  4. The agent and model, then the share of the context window in use when it is known.
+  - Selected cards use a `1.5px` `--primary` border and a light indigo tint. Branch, AC count, Jira status, test/review status, version, and timestamps remain accessible via `aria-label`, the hover tooltip, and the ticket workspace Info drawer.
+- **Icons and status:** Use **Lucide** icons only (no emoji). Status is always conveyed with icon + text, never color alone: Running (`Loader2` with spin), Waiting (`Hourglass`), Blocked (`AlertTriangle`), Needs you (`Hand`), Interrupted (`PauseCircle`), Passed/Approved (`CheckCircle2`), Failed/Rejected (`XCircle`), Delivery (`CircleDot` / `GitCommitHorizontal` / `CloudUpload`). Board cards use a dot in the status color next to the text instead of the icon.
 
 ## Accessibility and keyboard interaction
 

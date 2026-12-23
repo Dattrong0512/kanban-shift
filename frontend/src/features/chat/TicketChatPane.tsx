@@ -321,7 +321,6 @@ export const TicketChatPane = memo(function TicketChatPane({
         onResolveApproval={chat.resolvePendingApproval}
         onStopStep={() => void chat.stopStep()}
         onRunAction={(action) => void chat.runAction(action)}
-        onMoveToPlan={(answers) => void chat.moveToPlan(answers)}
         onOpenTab={(tab, requestChanges) => onOpenTab?.(tab, requestChanges)}
         onDismissNotice={chat.dismissAutoSwitchNotice}
         onRetryFailed={() => void chat.retryFailed()}

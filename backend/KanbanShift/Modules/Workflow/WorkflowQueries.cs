@@ -13,6 +13,8 @@ internal sealed partial class WorkflowEngine
         string? Session_Id, string? Note, string? Outcome_Code, string? Outcome_Detail, long Started_At, long? Ended_At, string Open_Findings_Json,
         string? Finding_Responses_Json);
 
+    private sealed record RequestRow(string Id, string Cause, string Note, long Started_At);
+
     private sealed record AcRow(long Ticket_Version, string Source, string Status, string Items_Json);
 
     private sealed record ExplainRow(string Id, string Step_Run_Id, long Ticket_Version, long Revision, string Summary, string Questions_Json,
@@ -54,36 +56,42 @@ internal sealed partial class WorkflowEngine
 
         var state = row.State;
         await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        // Only the latest run of each step is shown. Older runs stay stored: attempt counts, the review dialogue, session resume, the
+        // user's requests and (by foreign key) test and review evidence read them.
         var stepRows = (await c.QueryAsync<StepListRow>(new CommandDefinition(
                 """
                 SELECT id, step, attempt, revision, ticket_version, plan_version, status, session_id, note, outcome_code, outcome_detail, started_at, ended_at,
                     open_findings_json, finding_responses_json
-                FROM step_runs WHERE ticket_id = @ticketId ORDER BY started_at DESC, rowid DESC LIMIT 30
+                FROM step_runs WHERE rowid IN (SELECT MAX(rowid) FROM step_runs WHERE ticket_id = @ticketId GROUP BY step)
+                ORDER BY started_at DESC, rowid DESC
                 """, new
                 {
                     ticketId,
                 }, cancellationToken: ct)).ConfigureAwait(false)).ToList();
         // The first run after a user's request carries the user's own text in its note.
         // Read after the steps: a step that starts between the two reads must not show up without its request.
-        var requests = (await c.QueryAsync<(string Id, string Cause)>(new CommandDefinition(
+        var requests = (await c.QueryAsync<RequestRow>(new CommandDefinition(
                 """
-                SELECT s.id, t.cause FROM step_runs s
+                SELECT s.id, t.cause, s.note, s.started_at FROM step_runs s
                 JOIN workflow_transitions t ON t.ticket_id = s.ticket_id AND t.revision = s.revision AND t.to_col = s.step
                 WHERE s.ticket_id = @ticketId AND s.attempt = 1 AND s.note IS NOT NULL AND t.actor = 'user'
                     AND t.cause IN ('changeCode', 'changeScope', 'drag')
+                ORDER BY s.rowid DESC LIMIT 30
                 """, new
                 {
                     ticketId,
                 }, cancellationToken: ct)).ConfigureAwait(false))
             .DistinctBy(r => r.Id)
-            .ToDictionary(r => r.Id, r => r.Cause);
+            .Select(r => new UserRequestDto(r.Id, r.Cause, r.Note, r.Started_At))
+            .ToList();
+        // After a rework, runs of the later steps belong to an older revision and say nothing about the current state.
         var steps = stepRows
+            .Where(s => s.Revision == state.Revision || ColumnOf(s.Step) < state.Column)
             .Select(s => new StepRunDto(s.Id, ColumnOf(s.Step), (int)s.Attempt, (int)s.Revision, (int)s.Ticket_Version, (int?)s.Plan_Version, s.Status,
                 s.Session_Id, s.Note, s.Outcome_Code, s.Outcome_Detail, s.Started_At, s.Ended_At)
             {
                 OpenFindings = Threads(s.Open_Findings_Json),
                 FindingResponses = s.Finding_Responses_Json is null ? [] : Parse<List<FindingResponseDto>>(s.Finding_Responses_Json),
-                RequestedAs = requests.GetValueOrDefault(s.Id),
             })
             .ToList();
         var reviews = (await c.QueryAsync<ReviewRow>(new CommandDefinition(
@@ -144,6 +152,7 @@ internal sealed partial class WorkflowEngine
             }, row.Branch, KindOf(row.Code_Provider), KindOf(row.Review_Provider), steps, ac, plan, reviews,
             WorkflowDecider.AllowedActions(state, hasScope, hasApprovedPlan, hasPassedExplain, requirePlanApproval, userApprovedAt is not null))
         {
+            Requests = requests,
             Tests = tests,
             Explain = explain,
             SignInRestored = state.Reason == WorkflowReasons.AuthExpired && state.Detail == SignedInRetryDetail,

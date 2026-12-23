@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TicketDetail } from '../jira/jiraApi'
 import type { EventEnvelope, Realtime } from '../../lib/realtime'
 import type { TerminalDescriptor } from '../agents/terminalApi'
-import type { Delivery, Workflow } from '../workflow/workflowApi'
+import type { Delivery, StepRun, Workflow } from '../workflow/workflowApi'
 import { TicketPanel } from './TicketPanel'
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -76,6 +76,7 @@ const delivery = (over: Partial<Delivery> = {}): Delivery => ({
 })
 
 interface Routes {
+  detail?: TicketDetail
   workflow?: () => Workflow
   delivery?: () => Delivery
   watch?: () => unknown
@@ -134,7 +135,7 @@ function stub(routes: Routes = {}) {
         return Promise.resolve(json({ configHash: 'h', commands: [] }))
       }
 
-      return Promise.resolve(json(detail))
+      return Promise.resolve(json(routes.detail ?? detail))
     }),
   )
   return calls
@@ -285,6 +286,63 @@ describe('TicketPanel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Open permissions settings' }))
     expect(onOpenPermissionsSettings).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows one quiet activity line per step with a readable status', async () => {
+    const onResumeSessionInTerminal = vi.fn()
+    const run = (over: Partial<StepRun>): StepRun => ({
+      id: 's1',
+      step: 'plan',
+      attempt: 2,
+      revision: 7,
+      ticketVersion: 1,
+      planVersion: 1,
+      status: 'succeeded',
+      sessionId: null,
+      note: null,
+      outcomeCode: null,
+      outcomeDetail: 'A long summary of what the plan says.',
+      startedAt: Date.now() - 6 * 60_000 - 42_000,
+      endedAt: Date.now() - 6 * 60_000,
+      openFindings: [],
+      findingResponses: [],
+      ...over,
+    })
+    stub({
+      workflow: () =>
+        workflow({
+          column: 'implement',
+          substate: 'blocked',
+          reason: 'stepFailed',
+          allowedActions: ['retry'],
+          steps: [
+            run({ id: 's3', step: 'implement', status: 'failed', outcomeDetail: 'The CLI stopped.', sessionId: 'sess-3' }),
+            run({ id: 's2', step: 'planReview' }),
+            run({ id: 's1' }),
+          ],
+        }),
+    })
+    render(<TicketPanel ticketId="t1" projectId="p1" realtime={null} onResumeSessionInTerminal={onResumeSessionInTerminal} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Advanced' }))
+    const activity = screen.getByRole('region', { name: 'Activity' })
+    const items = within(activity).getAllByRole('listitem')
+    expect(items.map((item) => item.textContent)).toEqual([
+      'Implement failed6m ago · 42 sThe CLI stopped.',
+      'Plan Review finished6m ago · 42 s',
+      'Plan finished6m ago · 42 s',
+    ])
+
+    fireEvent.click(within(activity).getByRole('button', { name: 'Open Implement in terminal' }))
+    expect(onResumeSessionInTerminal).toHaveBeenCalledWith(expect.objectContaining({ role: 'code', resumeSessionId: 'sess-3' }))
+  })
+
+  it('hides Versions while the ticket has a single version', async () => {
+    stub({ detail: { ...detail, version: 1, versions: detail.versions.slice(1) } })
+    render(<TicketPanel ticketId="t1" projectId="p1" realtime={null} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Advanced' }))
+    expect(await screen.findByText('Jira watcher · disabled')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Versions' })).not.toBeInTheDocument()
   })
 
   it('omits duplicate Git delivery commit/push forms at Done because ChangesPanel owns delivery and PR copy', async () => {

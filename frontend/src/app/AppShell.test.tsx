@@ -383,7 +383,7 @@ describe('AppShell', () => {
     expect(screen.getByRole('complementary', { name: 'Ticket panel' })).toBeInTheDocument()
   })
 
-  it('shows slim running-terminals pill on Board, opens workspace overlay on card click without Board Model control or auto-opening Ticket panel', async () => {
+  it('shows slim running-terminals pill on Board, opens workspace overlay on card double-click without Board Model control or auto-opening Ticket panel', async () => {
     const openTerm: TerminalDescriptor = {
       terminalId: 'term-42',
       projectId: 'p1',
@@ -425,7 +425,7 @@ describe('AppShell', () => {
     expect(runningPill).toHaveTextContent('1 terminal running')
 
     const cardBtn = await screen.findByRole('button', { name: /^PROJ-42 Add audit trail/ })
-    fireEvent.click(cardBtn)
+    fireEvent.doubleClick(cardBtn)
 
     const overlay = await screen.findByRole('dialog')
     expect(within(overlay).getByRole('tab', { name: 'Ticket' })).toHaveAttribute('aria-selected', 'true')
@@ -1021,7 +1021,7 @@ describe('AppShell', () => {
     // Wait for workflow card to hydrate before interacting.
     const cardBtn = await screen.findByRole('button', { name: /^PROJ-42 Add audit trail/ })
     await waitFor(() => expect(screen.getByRole('button', { name: 'Move PROJ-42 to…' })).toBeInTheDocument())
-    fireEvent.click(cardBtn)
+    fireEvent.doubleClick(cardBtn)
     const overlay = await screen.findByRole('dialog')
     expect(within(overlay).getByRole('button', { name: 'Back to board' })).toBeInTheDocument()
     expect(screen.queryByRole('dialog', { name: /Start PROJ-42/ })).not.toBeInTheDocument()
@@ -1405,7 +1405,7 @@ describe('AppShell', () => {
     expect(calls.some((c) => c.endsWith('/tickets/t1/terminals'))).toBe(false)
   })
 
-  it('opens the ticket workspace overlay from a card click, preserves active terminal on Escape/Back to board, and reuses one dock', async () => {
+  it('opens the ticket workspace overlay from a card double-click, preserves active terminal on Escape/Back to board, and reuses one dock', async () => {
     const project: Project = { ...sampleProjects[0]!, id: 'p-ws-open' }
     const calls: string[] = []
     const openTerm: TerminalDescriptor = {
@@ -1471,7 +1471,7 @@ describe('AppShell', () => {
 
     const cardBtn = await screen.findByRole('button', { name: /^PROJ-42 Add audit trail/ })
     await waitFor(() => expect(screen.getByTestId('running-terminals-pill')).toBeInTheDocument())
-    fireEvent.click(cardBtn)
+    fireEvent.doubleClick(cardBtn)
 
     const overlay = await screen.findByRole('dialog')
     expect(overlay).toHaveAttribute('aria-modal', 'true')
@@ -1502,7 +1502,7 @@ describe('AppShell', () => {
     expect(calls.some((c) => c.includes('/stop') || c.startsWith('DELETE '))).toBe(false)
   })
 
-  it('never auto-launches terminals on card click, isolates other tickets terminals, toggles theme inside workspace, and launches a workspace shell on demand', async () => {
+  it('never auto-launches terminals on card double-click, isolates other tickets terminals, toggles theme inside workspace, and launches a workspace shell on demand', async () => {
     const project: Project = { ...sampleProjects[0]!, id: 'p-ws-auto' }
     const startBodies: unknown[] = []
     const otherTicketTerminal: TerminalDescriptor = {
@@ -1707,7 +1707,7 @@ describe('AppShell', () => {
 
     const cardBtn = await screen.findByRole('button', { name: /^PROJ-42 Add audit trail/ })
     await waitFor(() => expect(screen.getByRole('button', { name: 'Move PROJ-42 to…' })).toBeInTheDocument())
-    fireEvent.click(cardBtn)
+    fireEvent.doubleClick(cardBtn)
 
     const overlay = await screen.findByRole('dialog')
     // Card click NEVER auto-launches terminals and ALWAYS defaults Right-Main to Changes (even with 0 changes).
@@ -1855,7 +1855,7 @@ describe('AppShell', () => {
     render(<AppShell connection="connected" system={system} projects={[planProject]} currentProject={planProject} />)
     const planCard = await screen.findByRole('button', { name: /^PROJ-42 Add audit trail/ })
     await waitFor(() => expect(screen.getByRole('button', { name: 'Move PROJ-42 to…' })).toBeInTheDocument())
-    fireEvent.click(planCard)
+    fireEvent.doubleClick(planCard)
 
     const overlay = await screen.findByRole('dialog')
     expect(within(overlay).getByRole('tab', { name: 'Plan' })).toHaveAttribute('aria-selected', 'true')
@@ -2010,8 +2010,8 @@ describe('AppShell', () => {
     const movedCard = await within(planColumn).findByRole('button', { name: /^PROJ-42 Add audit trail/ })
     expect(within(planReviewColumn).queryByRole('button', { name: /^PROJ-42 Add audit trail/ })).not.toBeInTheDocument()
 
-    // Clicking the moved card while its step is running opens TicketWorkspaceOverlay immediately.
-    fireEvent.click(movedCard)
+    // Double-clicking the moved card while its step is running opens TicketWorkspaceOverlay immediately.
+    fireEvent.doubleClick(movedCard)
     const overlay = await screen.findByRole('dialog')
     expect(within(overlay).getByRole('button', { name: 'Back to board' })).toBeInTheDocument()
   })

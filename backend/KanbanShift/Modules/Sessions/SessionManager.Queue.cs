@@ -214,10 +214,13 @@ internal sealed partial class SessionManager
             var access = mcp.Grant(live.Id, live.ProjectId, live.TicketId, row.Workflow_Step, row.Provider_Kind);
             var effectiveApproval = mode == AgentMode.Write ? live.ApprovalMode : ApprovalMode.ReadOnly;
             var disabledBuiltInRules = await permissionRules.GetDisabledBuiltInRulesAsync(live.ProjectId, ct).ConfigureAwait(false);
+            // Workflow steps keep the CLI's own limit; the setting is about chats.
+            var autoCompact = row.Workflow_Step is null ? (await appSettings.GetAutoCompactAsync(ct).ConfigureAwait(false)).ThresholdTokens : null;
             var spec = new AgentSessionSpec(live.Id, row.Workspace_Path, mode, profile, row.Model ?? profile.Model, row.System_Prompt,
                 row.Output_Schema, access.Endpoint, access.BearerToken, row.Cli_Session_Id, effectiveApproval, row.Effort)
             {
                 DisabledBuiltInRules = disabledBuiltInRules,
+                AutoCompactAtTokens = autoCompact,
             };
             agent = await launcher.StartAsync(spec, ct).ConfigureAwait(false);
         }

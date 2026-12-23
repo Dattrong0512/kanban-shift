@@ -89,7 +89,7 @@ const themeTokens = extractBlock(css, '@theme inline')
 const SURFACES = ['--background', '--surface', '--card', '--muted'] as const
 const INPUT_SURFACES = ['--card', '--background', '--surface', '--muted'] as const
 const DIFF_SURFACES = ['--diff-add-bg', '--diff-del-bg'] as const
-const STATUS_TOKENS = ['--status-success', '--status-danger', '--status-warning', '--status-running'] as const
+const STATUS_TOKENS = ['--status-success', '--status-danger', '--status-warning', '--status-running', '--column-explain', '--column-plan'] as const
 
 const THEMES = [
   { name: 'light (3-surface Claude white :root)', tokens: lightTokens },
@@ -149,6 +149,21 @@ describe('WCAG 2.x design token contrast', () => {
             expect(ratio, `${name}: ${status} (${statusHex}) on ${bg} (${bgHex}) = ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5)
             expect(ratio).toBeGreaterThanOrEqual(3.0)
           }
+        }
+      })
+
+      it('meets >= 4.5:1 for text and >= 3.0:1 for step icons on the tinted board headers', () => {
+        const heads = {
+          '--tint-blue': '--column-explain',
+          '--tint-violet': '--column-plan',
+          '--tint-amber': '--status-warning',
+          '--tint-teal': '--status-running',
+          '--tint-green': '--status-success',
+        }
+
+        for (const [tint, icon] of Object.entries(heads)) {
+          expect(contrastRatio(token(tokens, '--foreground'), token(tokens, tint)), `${name}: text on ${tint}`).toBeGreaterThanOrEqual(4.5)
+          expect(contrastRatio(token(tokens, icon), token(tokens, tint)), `${name}: ${icon} on ${tint}`).toBeGreaterThanOrEqual(3.0)
         }
       })
 

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions.Contracts;
+using KanbanShift.Modules.Usage.Contracts;
 
 namespace KanbanShift.Modules.Usage;
 
@@ -373,7 +374,9 @@ internal static class StructuredUsageParser
         var model = ReadString(root, "model") ?? ReadString(usageObj, "model");
         var contextWindow = PositiveOrNull(ReadInt64(root, "contextWindow") ?? ReadInt64(root, "context_window") ?? ReadInt64(usageObj, "contextWindow"));
         var durationApiMs = PositiveOrNull(ReadInt64(root, "durationApiMs") ?? ReadInt64(root, "duration_api_ms"));
-        var contextUsed = totalInput + totalOutput > 0 ? totalInput + totalOutput : (long?)null;
+
+        // The turn's usage adds up all its requests, so only the latest request tells the context size (D5).
+        var contextUsed = ReadContext(ProviderKind.ClaudeCode, root) is { } context ? context.Input + context.Cached + context.Output : (long?)null;
 
         return new ParsedPayload(
             totalInput,
@@ -385,6 +388,34 @@ internal static class StructuredUsageParser
             ContextUsedTokens: contextUsed,
             ContextWindow: contextWindow,
             DurationApiMs: durationApiMs);
+    }
+
+    /// <summary>What the latest request of a turn put in the context window, as the CLI counted it; null when it did not say.</summary>
+    internal static ContextBreakdown? ReadContext(ProviderKind provider, JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        if (provider == ProviderKind.ClaudeCode && TryGetObject(root, "contextUsage", out var claude))
+        {
+            var cached = Math.Max(0, ReadInt64(claude, "cache_read_input_tokens") ?? 0);
+            var input = Math.Max(0, ReadInt64(claude, "input_tokens") ?? 0) + Math.Max(0, ReadInt64(claude, "cache_creation_input_tokens") ?? 0);
+            var output = Math.Max(0, ReadInt64(claude, "output_tokens") ?? 0);
+            return input + cached + output > 0 ? new ContextBreakdown(input, cached, output) : null;
+        }
+
+        if (provider == ProviderKind.Codex && TryGetObject(root, "last", out var codex))
+        {
+            // Codex counts cached tokens inside inputTokens.
+            var input = Math.Max(0, ReadInt64(codex, "inputTokens") ?? 0);
+            var cached = Math.Clamp(ReadInt64(codex, "cachedInputTokens") ?? 0, 0, input);
+            var output = Math.Max(0, ReadInt64(codex, "outputTokens") ?? 0);
+            return input + output > 0 ? new ContextBreakdown(input - cached, cached, output) : null;
+        }
+
+        return null;
     }
 
     private static ParsedPayload? ParseCodexPayload(

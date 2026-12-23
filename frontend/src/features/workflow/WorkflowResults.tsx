@@ -2,6 +2,7 @@ import { AlertTriangle, CheckCircle2, Clock, HelpCircle, Loader2, MinusCircle, T
 import { AnsiText } from '../../shared/ui/AnsiText'
 import { Button } from '../../shared/ui/Button'
 import { Markdown } from '../../shared/ui/Markdown'
+import { relativeTime } from '../board/cardMeta'
 import { columnLabel, type ReviewResult, type StepRun, type TestResult } from './workflowApi'
 import { FindingFollowups } from './FindingFollowups'
 import { FindingsList } from './FindingsList'
@@ -24,12 +25,15 @@ export const TEST_STATUS: Record<TestResult['status'], { icon: LucideIcon; label
   stale: { icon: MinusCircle, label: 'Stale', tone: 'text-muted-foreground' },
 }
 
-const STEP_STATUS: Record<string, { icon: LucideIcon; tone: string }> = {
-  running: { icon: Clock, tone: 'text-running' },
-  succeeded: { icon: CheckCircle2, tone: 'text-success' },
-  rejected: { icon: XCircle, tone: 'text-danger' },
-  failed: { icon: XCircle, tone: 'text-danger' },
-  blocked: { icon: AlertTriangle, tone: 'text-danger' },
+const STEP_STATUS: Record<string, { dot: string; text: string }> = {
+  running: { dot: 'bg-running', text: 'running' },
+  succeeded: { dot: 'bg-success', text: 'finished' },
+  rejected: { dot: 'bg-danger', text: 'requested changes' },
+  failed: { dot: 'bg-danger', text: 'failed' },
+  blocked: { dot: 'bg-warning', text: 'stopped' },
+  interrupted: { dot: 'bg-warning', text: 'interrupted' },
+  cancelled: { dot: 'bg-muted-foreground', text: 'stopped' },
+  superseded: { dot: 'bg-muted-foreground', text: 'replaced' },
 }
 
 export function TestRunList({ tests }: { tests: TestResult[] }) {
@@ -164,65 +168,92 @@ export function ReviewRunList({
   )
 }
 
-export function StepHistoryList({
+function stepStatus(step: StepRun, reviews: readonly ReviewResult[]): { dot: string; text: string } {
+  if (reviews.some((r) => r.stepRunId === step.id && r.questions.length > 0 && !r.answers)) {
+    return { dot: 'bg-warning', text: 'needs your answer' }
+  }
+
+  if (step.step === 'testing' && step.status === 'rejected') {
+    return STEP_STATUS.failed!
+  }
+
+  return STEP_STATUS[step.status] ?? { dot: 'bg-muted-foreground', text: step.status }
+}
+
+function durationLabel(ms: number): string {
+  const seconds = Math.max(0, Math.round(ms / 1000))
+  return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`
+}
+
+/** The latest run of each step, newest first. The status is part of the text; the dot only repeats it. */
+export function StepTimeline({
   steps,
+  reviews = [],
   onOpenStepInTerminal,
   openingStepId = null,
   stepError = null,
 }: {
   steps: StepRun[]
+  reviews?: readonly ReviewResult[]
   onOpenStepInTerminal?: (step: StepRun) => void | Promise<void>
   openingStepId?: string | null
   stepError?: { stepId: string; message: string } | null
 }) {
-  if (steps.length === 0) {
-    return <p className="text-meta text-muted-foreground">No step runs yet.</p>
-  }
-
   return (
-    <ol className="flex flex-col gap-1.5 text-meta">
-      {steps.map((step) => {
-        const s = STEP_STATUS[step.status] ?? { icon: MinusCircle, tone: 'text-muted-foreground' }
-        const duration = step.endedAt && step.startedAt ? `${Math.max(0, (step.endedAt - step.startedAt) / 1000).toFixed(1)} s` : null
+    <ol className="flex flex-col">
+      {steps.map((step, index) => {
+        const status = stepStatus(step, reviews)
+        const name = columnLabel(step.step)
+        const at = step.endedAt ?? step.startedAt
         const isReviewStep = step.step === 'planReview' || step.step === 'codeReview'
         const isOpening = openingStepId === step.id
         const errorForStep = stepError?.stepId === step.id ? stepError.message : null
+        const isFilled = index === 0 || step.status === 'running'
+        const reason = step.status === 'failed' || step.status === 'blocked' ? step.outcomeDetail : null
         return (
-          <li key={step.id} className="flex flex-col gap-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <s.icon aria-hidden="true" className={`size-3.5 shrink-0 ${s.tone}`} />
-              <span className="w-24 shrink-0 font-medium text-foreground">
-                {columnLabel(step.step)}
-                {step.attempt > 1 ? ` #${step.attempt}` : ''}
-              </span>
-              <span className="w-20 shrink-0 text-muted-foreground">{step.status}</span>
-              <span className="min-w-0 flex-1 break-words text-muted-foreground" title={step.outcomeDetail ?? undefined}>
-                {step.outcomeDetail}
-              </span>
-              {duration && <span className="shrink-0 font-mono text-code text-muted-foreground">{duration}</span>}
-              <span className="shrink-0 font-mono text-code text-muted-foreground">rev {step.revision}</span>
-              {onOpenStepInTerminal && step.sessionId && (
-                <Button
-                  variant="ghost"
-                  disabled={isOpening}
-                  onClick={() => void onOpenStepInTerminal(step)}
-                  title={isReviewStep ? 'Open reviewer session in terminal (read-only · does not change the verdict)' : 'Resume this step session in terminal'}
-                  className="h-7 px-2 text-meta"
-                >
-                  {isOpening ? (
-                    <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
-                  ) : (
-                    <Terminal aria-hidden="true" className="size-3.5" />
-                  )}
-                  {isOpening ? 'Opening…' : 'Open in terminal'}
-                </Button>
+          <li key={step.id} className="group relative flex items-start gap-3 pb-3 last:pb-0">
+            {index < steps.length - 1 && <span aria-hidden="true" className="absolute bottom-0 left-[4.5px] top-3 w-px bg-border" />}
+            <span
+              aria-hidden="true"
+              className={`relative mt-1.5 size-2.5 shrink-0 rounded-full ${isFilled ? status.dot : 'border border-muted-foreground bg-card'}`}
+            />
+            <div className="min-w-0 flex-1">
+              <p className="text-ui text-foreground">
+                {name} {status.text}
+              </p>
+              <p className="text-meta text-muted-foreground">
+                <time dateTime={new Date(at).toISOString()} title={new Date(at).toLocaleString('en')}>
+                  {relativeTime(at)}
+                </time>
+                {step.endedAt !== null && ` · ${durationLabel(step.endedAt - step.startedAt)}`}
+              </p>
+              {reason && (
+                <p className="truncate text-meta text-muted-foreground" title={reason}>
+                  {reason}
+                </p>
+              )}
+              {errorForStep && (
+                <p role="alert" className="flex items-center gap-1.5 text-meta text-danger">
+                  <XCircle aria-hidden="true" className="size-3.5 shrink-0" />
+                  <span>{errorForStep}</span>
+                </p>
               )}
             </div>
-            {errorForStep && (
-              <p role="alert" className="flex items-center gap-1.5 pl-5 text-meta text-danger">
-                <XCircle aria-hidden="true" className="size-3.5 shrink-0" />
-                <span>{errorForStep}</span>
-              </p>
+            {onOpenStepInTerminal && step.sessionId && (
+              <Button
+                variant="icon"
+                disabled={isOpening}
+                aria-label={`Open ${name} in terminal`}
+                title={isReviewStep ? 'Open in terminal (read-only, does not change the verdict)' : 'Open in terminal'}
+                onClick={() => void onOpenStepInTerminal(step)}
+                className={`size-7 shrink-0 focus-visible:opacity-100 group-hover:opacity-100 ${isOpening ? '' : 'opacity-0'}`}
+              >
+                {isOpening ? (
+                  <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
+                ) : (
+                  <Terminal aria-hidden="true" className="size-4" />
+                )}
+              </Button>
             )}
           </li>
         )

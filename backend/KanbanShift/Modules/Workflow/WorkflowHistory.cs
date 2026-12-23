@@ -1,13 +1,12 @@
-using Dapper;
 using KanbanShift.Modules.Tickets.Contracts;
 using KanbanShift.Modules.Workflow.Contracts;
 
 namespace KanbanShift.Modules.Workflow;
 
-/// <summary>D23: ticket history compares stored text only (requirement, acceptance criteria, plan). Code is always the current workspace.</summary>
+/// <summary>D23: ticket history compares stored text only (requirement and acceptance criteria). Only the current plan is kept, so plans are not compared (D16).</summary>
 internal sealed partial class WorkflowEngine
 {
-    internal sealed record VersionView(RequirementDto Requirement, string? Plan);
+    internal sealed record VersionView(RequirementDto Requirement);
     internal sealed record Comparison(VersionView Before, VersionView After);
 
     internal async Task<Comparison> CompareAsync(string ticketId, int from, int to, CancellationToken ct) =>
@@ -17,10 +16,6 @@ internal sealed partial class WorkflowEngine
     {
         var requirement = await tickets.VersionAsync(ticketId, number, ct).ConfigureAwait(false)
             ?? throw new WorkflowException("not_found", "Ticket version not found.");
-        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
-        var plan = await c.ExecuteScalarAsync<string>(new CommandDefinition(
-            "SELECT markdown FROM plans WHERE ticket_id=@ticketId AND ticket_version=@number ORDER BY version DESC LIMIT 1",
-            new { ticketId, number }, cancellationToken: ct)).ConfigureAwait(false);
-        return new(requirement, plan);
+        return new(requirement);
     }
 }

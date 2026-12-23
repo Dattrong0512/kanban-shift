@@ -304,6 +304,7 @@ public class TicketsApiTests
         var compare = await ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{ticketId}/workflow/compare?from=1&to=2");
         Assert.DoesNotContain("Export the audit log", compare.GetProperty("before").GetProperty("requirement").GetProperty("description").GetString(), StringComparison.Ordinal);
         Assert.Contains("Export the audit log", compare.GetProperty("after").GetProperty("requirement").GetProperty("description").GetString(), StringComparison.Ordinal);
+        Assert.False(compare.GetProperty("before").TryGetProperty("plan", out var _));
         Assert.False(compare.TryGetProperty("patch", out var _));
         Assert.False(compare.TryGetProperty("warning", out var _));
         await ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{ticketId}/workflow/compare?from=1&to=999", expected: HttpStatusCode.NotFound);

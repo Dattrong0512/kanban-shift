@@ -6,7 +6,8 @@ using KanbanShift.Modules.Projects.Contracts;
 namespace KanbanShift.Modules.Git;
 
 internal sealed record CheckoutRequest(string? Message, string? Scope, bool Push, string? PreviewToken, bool AcknowledgeSecrets,
-    string? RemoteBranch, string? Token, bool AllowMergeCommit, bool DeleteMergedBranch, string[]? Paths);
+    string? RemoteBranch, string? Token, bool AllowMergeCommit, bool DeleteMergedBranch, string[]? Paths,
+    string? Branch = null, string? AmendHead = null, string? StashSha = null);
 
 internal sealed class CheckoutService(GitService git, WorktreeService worktrees, GitDiffService diff, ICheckoutTickets tickets)
 {
@@ -74,6 +75,7 @@ internal sealed class CheckoutService(GitService git, WorktreeService worktrees,
             ?? throw new GitOperationException("no_base", "Configure a base branch first.");
         await using (await tickets.HoldAsync(p.Id, [new(primary.Path, CheckoutWork.ChangeFiles)], ct).ConfigureAwait(false))
         {
+            ct = CancellationToken.None;
             if (!(await git.GetStatusAsync(primary.Path, ct).ConfigureAwait(false)).IsClean)
             {
                 throw new GitOperationException("dirty", "Commit local changes in the main folder first.");
@@ -110,6 +112,9 @@ internal sealed class CheckoutService(GitService git, WorktreeService worktrees,
         return action switch
         {
             null or "" => await StateAsync(p, t, ct).ConfigureAwait(false),
+            "branches" => await git.GetBranchesAsync(t.Path, p.DefaultBaseBranch, ct).ConfigureAwait(false),
+            "stashes" => await GitService.StashesAsync(t.Path, ct).ConfigureAwait(false),
+            "lock" => IndexLock.Read(t.Path, DateTime.UtcNow),
             "changes" => await diff.GetChangesAsync(t.Path, mode, p.DefaultBaseBranch, ct: ct).ConfigureAwait(false),
             "push/preview" => await git.PreviewPublishAsync(t.Path, null, ct).ConfigureAwait(false),
             "sync/preview" => (await SyncPreviewAsync(t, ct).ConfigureAwait(false)).Preview,
@@ -144,7 +149,7 @@ internal sealed class CheckoutService(GitService git, WorktreeService worktrees,
         var folders = new List<CheckoutHold> { new(t.Path, key switch
         {
             "removeWorktree" => CheckoutWork.Remove,
-            "merge" or "pull" or "sync" or "updateFromBase" => CheckoutWork.ChangeFiles,
+            "merge" or "pull" or "sync" or "updateFromBase" or "switch" or "create" or "stash" or "apply-stash" or "discard" => CheckoutWork.ChangeFiles,
             _ => CheckoutWork.Commit,
         }) };
         if (key == "merge")
@@ -156,15 +161,43 @@ internal sealed class CheckoutService(GitService git, WorktreeService worktrees,
         string? pushError = null;
         await using (await tickets.HoldAsync(p.Id, folders, ct).ConfigureAwait(false))
         {
+            // The user started this action, so it finishes even when the browser goes away.
+            ct = CancellationToken.None;
             t = await FindAsync(p, id, ct).ConfigureAwait(false);
             var path = t.Path;
-            if (folders[0].Work != CheckoutWork.Commit && !(await git.GetStatusAsync(path, ct).ConfigureAwait(false)).IsClean)
+            if (key is not ("stash" or "create" or "discard") && folders[0].Work != CheckoutWork.Commit && !(await git.GetStatusAsync(path, ct).ConfigureAwait(false)).IsClean)
             {
                 throw new GitOperationException("dirty", "Commit local changes first.");
             }
 
             switch (key)
             {
+                case "switch":
+                case "create":
+                    if (t.Locked is not null)
+                    {
+                        throw new GitOperationException("locked", t.Locked);
+                    }
+
+                    if (action == "create")
+                    {
+                        await git.CreateBranchAsync(path, body.Branch, ct).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await git.SwitchAsync(path, body.Branch ?? "", body.RemoteBranch, ct).ConfigureAwait(false);
+                    }
+
+                    break;
+                case "stash":
+                case "apply-stash":
+                    if (t.Locked is not null)
+                    {
+                        throw new GitOperationException("locked", t.Locked);
+                    }
+
+                    await git.ChangeStashAsync(path, action == "stash" ? null : body.StashSha ?? "", body.Message, ct).ConfigureAwait(false);
+                    break;
                 case "fetch":
                     await git.FetchAsync(path, ct: ct).ConfigureAwait(false);
                     break;
@@ -177,11 +210,27 @@ internal sealed class CheckoutService(GitService git, WorktreeService worktrees,
                 case "unstage":
                     await git.UnstageAsync(path, body.Paths ?? [], ct).ConfigureAwait(false);
                     break;
+                case "discard":
+                    if (t.Locked is not null)
+                    {
+                        throw new GitOperationException("locked", t.Locked);
+                    }
+
+                    await git.DiscardAsync(path, body.Paths ?? [], ct).ConfigureAwait(false);
+                    break;
+                case "remove-lock":
+                    IndexLock.Remove(path, DateTime.UtcNow);
+                    break;
                 case "push":
                     CheckToken(body.PreviewToken, (await git.PreviewPublishAsync(path, null, ct).ConfigureAwait(false)).PreviewToken);
                     await git.PushAsync(path, null, body.AcknowledgeSecrets, body.PreviewToken, ct).ConfigureAwait(false);
                     break;
                 case "commit":
+                    if (body.AmendHead is not null && (body.Push || t.HeadSha != body.AmendHead))
+                    {
+                        throw new GitOperationException("preview_stale", "Amend only the reviewed local commit, without pushing.");
+                    }
+
                     if (body.Push)
                     {
                         CheckToken(body.PreviewToken, (await git.PreviewPublishAsync(path, null, ct).ConfigureAwait(false)).PreviewToken);
@@ -189,8 +238,8 @@ internal sealed class CheckoutService(GitService git, WorktreeService worktrees,
 
                     sha = body.Scope switch
                     {
-                        "all" => (await git.CommitAllAsync(path, body.Message ?? "", ct).ConfigureAwait(false)).Sha,
-                        "staged" => (await git.CommitStagedAsync(path, body.Message ?? "", ct).ConfigureAwait(false)).Sha,
+                        "all" => (await git.CommitAllAsync(path, body.Message ?? "", body.AmendHead, ct).ConfigureAwait(false)).Sha,
+                        "staged" => (await git.CommitStagedAsync(path, body.Message ?? "", body.AmendHead, ct).ConfigureAwait(false)).Sha,
                         _ => throw new GitOperationException("invalid_scope", "Choose staged files or all changes."),
                     };
                     if (body.Push)
@@ -270,6 +319,12 @@ internal sealed class CheckoutService(GitService git, WorktreeService worktrees,
         if (key == "removeWorktree")
         {
             return await ListAsync(p, ct).ConfigureAwait(false);
+        }
+
+        if (action is "create" or "switch")
+        {
+            var current = (await ListAsync(p, ct).ConfigureAwait(false)).Single(c => c.Path == t.Path);
+            return await StateAsync(p, current, ct).ConfigureAwait(false);
         }
 
         state = await StateAsync(p, await FindAsync(p, id, ct).ConfigureAwait(false), ct).ConfigureAwait(false);

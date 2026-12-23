@@ -1,5 +1,5 @@
 import { api } from '../../lib/api'
-import type { MergePreview, PublishPreview, WorkingTreeStatus, WorkspaceChangesDto } from './gitApi'
+import type { BranchList, MergePreview, PublishPreview, WorkingTreeStatus, WorkspaceChangesDto } from './gitApi'
 
 /** One registered checkout of the project repository: the primary folder or a worktree. The server issues the id; it is never a path. */
 export interface GitCheckout {
@@ -92,10 +92,26 @@ export const stagePaths = (projectId: string, checkoutId: string, paths: string[
 export const unstagePaths = (projectId: string, checkoutId: string, paths: string[]) =>
   post<CheckoutState>(projectId, checkoutId, 'unstage', { paths })
 
+/** Restores tracked files from the index and moves new files to the Recycle Bin. */
+export const discardPaths = (projectId: string, checkoutId: string, paths: string[]) =>
+  post<CheckoutState>(projectId, checkoutId, 'discard', { paths })
+
+/** The index.lock of a checkout. */
+export interface IndexLock {
+  exists: boolean
+  ageSeconds: number
+  /** Why it cannot be removed now; null when it can. */
+  reason: string | null
+}
+
+export const getIndexLock = (projectId: string, checkoutId: string) => api<IndexLock>(`${base(projectId, checkoutId)}/lock`)
+
+export const removeIndexLock = (projectId: string, checkoutId: string) => post<CheckoutState>(projectId, checkoutId, 'remove-lock')
+
 export const commitCheckout = (
   projectId: string,
   checkoutId: string,
-  body: { message: string; scope: 'staged' | 'all'; push: boolean; acknowledgeSecrets?: boolean; previewToken?: string | null },
+  body: { message: string; amendHead?: string; scope: 'staged' | 'all'; push: boolean; acknowledgeSecrets?: boolean; previewToken?: string | null },
 ) => post<CommitResult>(projectId, checkoutId, 'commit', body)
 
 export const previewPush = (projectId: string, checkoutId: string) => api<PublishPreview>(`${base(projectId, checkoutId)}/push/preview`)
@@ -126,3 +142,21 @@ export const removeCheckout = (projectId: string, checkoutId: string, deleteMerg
 
 /** Opens the base branch in the primary folder when no checkout holds it. Refused with unsaved work or a running agent there. */
 export const openMain = (projectId: string) => api<CheckoutState>(`${base(projectId)}/main`, { method: 'POST', body: {} })
+
+export const checkoutBranches = (project: string, id: string) => api<BranchList>(`${base(project, id)}/branches`)
+
+export const switchBranch = (project: string, id: string, branch: string, create: boolean, remoteBranch?: string) =>
+  post<CheckoutState>(project, id, create ? 'create' : 'switch', { branch, remoteBranch })
+
+export interface StashEntry {
+  sha: string
+  subject: string
+}
+
+export const listStashes = (project: string, id: string) => api<StashEntry[]>(`${base(project, id)}/stashes`)
+
+export const saveStash = (project: string, id: string, message: string) =>
+  post<CheckoutState>(project, id, 'stash', { message })
+
+export const applyStash = (project: string, id: string, stashSha: string) =>
+  post<CheckoutState>(project, id, 'apply-stash', { stashSha })

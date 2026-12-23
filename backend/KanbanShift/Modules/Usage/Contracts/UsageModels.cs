@@ -168,7 +168,10 @@ public sealed record RecentTurnStatDto(
     double? CacheHitPercent,
     long? TtftMs);
 
-/// <summary>Per-session or per-ticket compact telemetry statistics returned by <c>/api/sessions/{id}/stats</c> and <c>/api/tickets/{id}/stats</c>.</summary>
+/// <summary>
+/// Per-session or per-ticket compact telemetry statistics returned by <c>/api/sessions/{id}/stats</c> and <c>/api/tickets/{id}/stats</c>.
+/// <c>ContextUsedTokens</c> is the latest known context size, <c>ContextStartTokens</c> the size after the first turn that reported one.
+/// </summary>
 public sealed record SessionStatsDto(
     int Turns,
     int Steps,
@@ -202,8 +205,10 @@ public sealed record SessionStatsDto(
     decimal? SubagentEstCostUsd,
     decimal? CombinedEstCostUsd,
     string StreamMode,
-    ContextBreakdown? ContextBreakdown = null);
+    ContextBreakdown? ContextBreakdown = null,
+    long? ContextStartTokens = null);
 
+/// <summary>Tokens of the latest request: new input (cache writes included), input read from the cache, and output.</summary>
 public sealed record ContextBreakdown(long Input, long Cached, long Output);
 
 /// <summary>Terminal session metadata consumed by Usage to locate CLI JSONL logs and deduplicate resumed sessions.</summary>

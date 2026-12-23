@@ -31,6 +31,8 @@ export interface StartChatSessionRequest {
   continueConversation?: boolean
   /** Give the agent a summary of the chat messages it has not seen. */
   includeSummary?: boolean
+  /** The "Auto-compact at" size the previous conversation reached; the new one starts with a saved notice about it. */
+  autoCompactedAt?: number
 }
 
 export interface SendChatMessageRequest {

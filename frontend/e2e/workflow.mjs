@@ -110,7 +110,11 @@ try {
   // Board shows the slim running-terminals pill once the surviving terminal finishes syncing after reload.
   await page.getByTestId('running-terminals-pill').waitFor()
   // Open PROJ-1 (Backlog) workspace and verify strict per-ticket terminal isolation (zero PROJ-2 leakage, zero Activity/Logs).
-  await page.locator('[data-card]').filter({ hasText: 'PROJ-1' }).first().click()
+  const backlogCard = page.locator('[data-card]').filter({ hasText: 'PROJ-1' }).first()
+  await backlogCard.click()
+  await page.getByRole('complementary', { name: 'Ticket panel' }).getByText('PROJ-1', { exact: true }).first().waitFor()
+  assert.equal(await workspace.count(), 0)
+  await backlogCard.dblclick()
   await workspace.waitFor()
   await workspace.getByRole('complementary', { name: 'Ticket panel' }).waitFor()
   assert.equal(await workspaceTab('Ticket').getAttribute('aria-selected'), 'true', 'A Backlog ticket opens on its requirements')
@@ -123,7 +127,7 @@ try {
   await workspace.waitFor({ state: 'detached' })
 
   // The Terminal tab of PROJ-2 restores the exact running PTY with bracketed paste preserved.
-  await button(/^PROJ-2 .*Explain/).click()
+  await button(/^PROJ-2 .*Explain/).dblclick()
   await workspace.waitFor()
   await Promise.all([
     page.waitForResponse(
@@ -286,7 +290,8 @@ try {
   await panel.getByRole('button', { name: 'Hand back to workflow' }).click()
   const explainReady = workspace.getByRole('region', { name: 'Explain ready' })
   await explainReady.waitFor({ timeout: 30000 })
-  await explainReady.getByRole('button', { name: 'Move to Plan' }).click()
+  await explainReady.getByRole('button', { name: 'Open Plan' }).click()
+  await workspace.getByRole('region', { name: 'Move to Plan' }).getByRole('button', { name: 'Move to Plan' }).click()
 
   // The workflow stops after Plan Review: no code changes before the user approves the plan.
   await workspace.getByRole('region', { name: 'Plan ready' }).getByRole('button', { name: 'Open Plan' }).click({ timeout: 60000 })
@@ -299,7 +304,7 @@ try {
   await workspace.getByRole('button', { name: 'Back to board' }).click()
   await workspace.waitFor({ state: 'detached' })
   await page.locator('[data-column="done"] [data-card]').filter({ hasText: 'PROJ-2' }).waitFor({ timeout: 90000 })
-  await page.locator('[data-column="done"] [data-card]').filter({ hasText: 'PROJ-2' }).click()
+  await page.locator('[data-column="done"] [data-card]').filter({ hasText: 'PROJ-2' }).dblclick()
   await workspace.waitFor()
 
   // A finished ticket opens on Changes, paired with the file tree and Git card.
@@ -313,10 +318,30 @@ try {
     await page.screenshot({ path: process.env.KANBANSHIFT_E2E_WORKSPACE_SCREENSHOT })
   }
 
+  // The checkout picker shows only the folder name, and Discard asks before it does anything.
+  const gitCard = doneSidebar.getByRole('region', { name: 'Git changes' })
+  await gitCard.getByRole('button', { name: /^Checkout: / }).click()
+  await gitCard.getByRole('listbox', { name: 'Checkout' }).getByRole('option', { selected: true }).getByText(/PROJ-2 · /).waitFor()
+  await page.keyboard.press('Escape')
+  await gitCard.getByRole('listbox', { name: 'Checkout' }).waitFor({ state: 'detached' })
+  await gitCard.getByRole('button', { name: 'Discard changes in login.txt' }).click()
+  const discard = page.getByRole('alertdialog', { name: 'Discard the changes in this file?' })
+  await discard.getByText('1 new file will move to the Recycle Bin.').waitFor()
+  await discard.getByRole('button', { name: 'Cancel' }).press('Enter')
+
   // Stage login.txt in MultiFileDiffFeed, fill commit message, and commit via Git changes without pushing.
   await changes.getByRole('checkbox', { name: 'Stage login.txt' }).click()
   await changes.getByRole('checkbox', { name: 'Unstage login.txt' }).waitFor()
-  const gitCard = doneSidebar.getByRole('region', { name: 'Git changes' })
+  await gitCard.getByRole('button', { name: 'Switch branch' }).click()
+  const filter = gitCard.getByRole('textbox', { name: 'Filter branches' })
+  await filter.fill('no-such-branch')
+  await gitCard.getByText('No branches found.').waitFor()
+  await gitCard.getByRole('button', { name: 'Remotes', exact: true }).click()
+  await gitCard.getByRole('button', { name: 'Locals', exact: true }).click()
+  await gitCard.getByRole('button', { name: 'New Branch' }).click()
+  await gitCard.getByRole('textbox', { name: 'Branch name' }).press('Escape')
+  await gitCard.getByRole('checkbox', { name: 'Amend' }).waitFor()
+  await gitCard.getByText(/^Stashes \(0\)$/).waitFor()
   await gitCard.getByRole('textbox', { name: 'Commit message' }).fill('PROJ-2: Add email validation')
   const committed = page.waitForResponse((r) => r.request().method() === 'POST' && /\/git\/checkouts\/[^/]+\/commit$/.test(r.url()))
   await gitCard.getByRole('button', { name: 'Commit staged', exact: true }).click()

@@ -476,6 +476,8 @@ describe('UsageView', () => {
     expect(within(healthRegion).getByText('claude-sonnet-5-5')).toBeInTheDocument()
     expect(within(healthRegion).getByText('gpt-6.2-sol')).toBeInTheDocument()
 
+    expect(healthRegion.querySelector('time')).toHaveAttribute('datetime', new Date(GENERATED_AT - 3 * 3_600_000).toISOString())
+
     // Token and Cost distribution donuts
     const tokenDonutRegion = screen.getByRole('region', { name: 'Token distribution' })
     expect(within(tokenDonutRegion).getByRole('img', { name: 'Token distribution by model' })).toBeInTheDocument()

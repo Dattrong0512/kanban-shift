@@ -66,7 +66,7 @@ Built-in deny rules (Git history, credentials, writes outside workspace) apply a
 
 ## D16. Explain and Plan as SQLite artifacts
 
-Explain and plans live in SQLite, not the workspace; approved plans are immutable. → [D16](decisions/D16-explain-and-plan-as-sqlite.md)
+Explain and plans live in SQLite, not the workspace; approved plans are immutable and only the current plan is kept. → [D16](decisions/D16-explain-and-plan-as-sqlite.md)
 
 ## D17. Concurrency and workspace locking
 

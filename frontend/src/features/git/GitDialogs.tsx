@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type ReactNode } from 'react'
-import { AlertTriangle, ArrowUp, FolderMinus, GitBranch, GitMerge, History, Link2, Loader2, RefreshCw, type LucideIcon } from 'lucide-react'
+import { AlertTriangle, ArrowUp, FolderMinus, GitBranch, GitMerge, History, Link2, Loader2, LockOpen, RefreshCw, Undo2, type LucideIcon } from 'lucide-react'
 import { apiErrorMessage } from '../../lib/api'
 import { Button } from '../../shared/ui/Button'
 import { CalmError } from '../../shared/ui/CalmError'
@@ -305,6 +305,56 @@ export function TrackDialog({
           </select>
         </Field>
       )}
+    </GitDialog>
+  )
+}
+
+export function DiscardDialog({
+  checkout,
+  tracked,
+  untracked,
+  onConfirm,
+  onClose,
+}: {
+  checkout: GitCheckout
+  tracked: readonly string[]
+  untracked: readonly string[]
+  onConfirm: () => void
+  onClose: () => void
+}) {
+  const files = [...tracked, ...untracked]
+
+  return (
+    <GitDialog
+      title={files.length === 1 ? 'Discard the changes in this file?' : `Discard the changes in ${files.length} files?`}
+      icon={Undo2}
+      confirmLabel="Discard changes"
+      onConfirm={onConfirm}
+      onClose={onClose}
+    >
+      <p>
+        {count(files.length, 'file')} in <Code>{checkout.name}</Code>:
+      </p>
+      <FileNames files={files} />
+      {tracked.length > 0 && (
+        <Warning>
+          <p>Unstaged edits in {count(tracked.length, 'tracked file')} are lost. This cannot be undone. Staged changes stay.</p>
+        </Warning>
+      )}
+      {untracked.length > 0 && <p>{count(untracked.length, 'new file')} will move to the Recycle Bin.</p>}
+    </GitDialog>
+  )
+}
+
+export function RemoveLockDialog({ checkout, age, onConfirm, onClose }: { checkout: GitCheckout; age: string; onConfirm: () => void; onClose: () => void }) {
+  return (
+    <GitDialog title="Remove the Git lock?" icon={LockOpen} confirmLabel="Remove lock" onConfirm={onConfirm} onClose={onClose}>
+      <p>
+        <Code>index.lock</Code> in <Code>{checkout.name}</Code> is {age} old. A stopped Git command can leave it behind.
+      </p>
+      <Warning>
+        <p>First make sure that no Git command is running in this folder, for example a commit in a terminal or an editor.</p>
+      </Warning>
     </GitDialog>
   )
 }

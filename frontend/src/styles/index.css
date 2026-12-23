@@ -22,6 +22,14 @@
   --status-danger: #BF2C2C;
   --status-warning: #95570A;
   --status-running: #1F6F86;
+  /* Board column accents that no status token covers. */
+  --column-explain: #1F5BBF;
+  --column-plan: #7A3FC4;
+  --tint-blue: #E6EEFD;
+  --tint-violet: #F1EAFD;
+  --tint-amber: #FDF2DD;
+  --tint-teal: #DFF4F6;
+  --tint-green: #E1F6E8;
 
   /* CSP-safe diff highlight tokens (D12: class-driven, zero inline style colors). */
   --diff-add-bg: #DCFCE7;
@@ -64,6 +72,13 @@
   --status-danger: #F08A80;
   --status-warning: #E3B25C;
   --status-running: #6CC3D9;
+  --column-explain: #7FB0F5;
+  --column-plan: #C0A0F5;
+  --tint-blue: #22304A;
+  --tint-violet: #33284A;
+  --tint-amber: #3A2F1C;
+  --tint-teal: #1D353B;
+  --tint-green: #1F3628;
 
   --diff-add-bg: #152E20;
   --diff-add-gutter: #12261B;
@@ -94,6 +109,13 @@
   --color-danger: var(--status-danger);
   --color-warning: var(--status-warning);
   --color-running: var(--status-running);
+  --color-column-explain: var(--column-explain);
+  --color-column-plan: var(--column-plan);
+  --color-tint-blue: var(--tint-blue);
+  --color-tint-violet: var(--tint-violet);
+  --color-tint-amber: var(--tint-amber);
+  --color-tint-teal: var(--tint-teal);
+  --color-tint-green: var(--tint-green);
   --color-diff-add-bg: var(--diff-add-bg);
   --color-diff-add-gutter: var(--diff-add-gutter);
   --color-diff-add-word: var(--diff-add-word);
@@ -220,7 +242,7 @@ input[type='radio'] {
   accent-color: var(--primary);
 }
 
-/* Phase 2 board agent cards: inset warning edge and warning-tinted live activity box. */
+/* Board cards: warning edge when the ticket needs the user, light indigo tint when selected. */
 .card-needs-user {
   box-shadow: inset 3px 0 0 var(--status-warning), var(--shadow-card);
 }
@@ -229,9 +251,8 @@ input[type='radio'] {
   box-shadow: inset 3px 0 0 var(--status-warning), var(--shadow-card-drag);
 }
 
-.agent-live-ask {
-  background: color-mix(in oklab, var(--status-warning) 10%, var(--muted));
-  color: var(--foreground);
+.card-selected {
+  background: color-mix(in oklab, var(--primary) 5%, var(--card));
 }
 
 /* Redesigned terminal dock: thin horizontal tab scrollbar so narrow viewports (< 1100px) scroll cleanly without clipping actions. */

@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Info,
   Loader2,
   RotateCw,
   UnfoldVertical,
@@ -46,8 +47,11 @@ import {
   canLoadPaths,
   collapseAllDiffPaths,
   expandAllDiffPaths,
+  flushDiffStoreUpdates,
+  hasFileDiff,
   loadOmittedFileContent,
   loadTicketChanges,
+  refreshTicketChangesForPaths,
   setActiveFileInView,
   setDiffPathCollapsed,
   setTicketChangesSnapshot,
@@ -98,6 +102,8 @@ export interface MultiFileDiffFeedProps {
   onToggleStage?: (file: WorkspaceFileChangeDto, nextStaged: boolean) => void | Promise<void>
   onLoadFullDiff?: (path: string) => void | Promise<void>
   onActiveFileChange?: (path: string | null) => void
+  /** Says why a file that was picked has no diff here, after the diffs were read again. */
+  explainMissing?: (path: string) => Promise<string>
   className?: string
 }
 
@@ -116,6 +122,7 @@ export function MultiFileDiffFeed({
   onToggleStage,
   onLoadFullDiff,
   onActiveFileChange,
+  explainMissing,
   className,
 }: MultiFileDiffFeedProps) {
   const prefs = useDiffViewPrefs()
@@ -261,16 +268,17 @@ export function MultiFileDiffFeed({
     virtualizer.shouldAdjustScrollPositionOnItemSizeChange = () => false
   }, [virtualizer])
 
-  /** A file that was picked before its diff arrived. */
+  /** A file that was picked but has no diff yet. */
   const waitingPathRef = useRef<string | null>(null)
+  const checkingPathRef = useRef<string | null>(null)
+  const [missing, setMissing] = useState<{ path: string; reason: string } | null>(null)
 
-  const scrollToFile = useCallback(
-    (path: string) => {
+  const showFile = useCallback(
+    (path: string): boolean => {
       const index = effectiveFiles.findIndex((file) => file.path === path)
 
       if (index < 0) {
-        waitingPathRef.current = path
-        return
+        return false
       }
 
       waitingPathRef.current = null
@@ -280,15 +288,68 @@ export function MultiFileDiffFeed({
       onActiveFileChange?.(path)
 
       virtualizer.scrollToIndex(index, { align: 'start' })
+      return true
     },
     [effectiveFiles, viewKey, scrollSync, onActiveFileChange, virtualizer],
   )
 
+  /** The list the file was picked from can be older or newer than the diffs. Read them once more, then say why it is not here. */
+  const lookAgain = useCallback(
+    async (path: string) => {
+      if (checkingPathRef.current === path) {
+        return
+      }
+
+      checkingPathRef.current = path
+
+      if (!isControlled) {
+        await refreshTicketChangesForPaths(viewKey, null)
+        flushDiffStoreUpdates(viewKey)
+      }
+
+      const found = !isControlled && hasFileDiff(viewKey, path)
+      const reason = found ? null : await (explainMissing?.(path).catch(() => null) ?? null)
+
+      if (checkingPathRef.current === path) {
+        checkingPathRef.current = null
+      }
+
+      // When it was found, the next render shows it. The user may also have picked another file by now.
+      if (!found && waitingPathRef.current === path) {
+        waitingPathRef.current = null
+        setMissing({ path, reason: reason ?? `${path} has no changes to show here.` })
+      }
+    },
+    [isControlled, viewKey, explainMissing],
+  )
+
+  const loaded = effectiveChanges !== null
+  const scrollToFile = useCallback(
+    (picked: string) => {
+      // Git lists a nested repository with a slash at the end.
+      const path = picked.replace(/\/+$/, '')
+      setMissing(null)
+
+      if (showFile(path)) {
+        return
+      }
+
+      waitingPathRef.current = path
+
+      if (loaded) {
+        void lookAgain(path)
+      }
+    },
+    [showFile, lookAgain, loaded],
+  )
+
   useEffect(() => {
-    if (waitingPathRef.current) {
-      scrollToFile(waitingPathRef.current)
+    const path = waitingPathRef.current
+
+    if (path && loaded && !showFile(path)) {
+      void lookAgain(path)
     }
-  }, [scrollToFile])
+  }, [showFile, lookAgain, loaded])
 
   const expandAll = useCallback(() => {
     expandAllDiffPaths(viewKey)
@@ -394,13 +455,32 @@ export function MultiFileDiffFeed({
     )
   }
 
+  const missingNotice = missing && !effectiveFiles.some((file) => file.path === missing.path) && (
+    <div
+      role="status"
+      data-testid="diff-missing-file"
+      className="flex shrink-0 items-start gap-1.5 border-b border-border bg-card px-3 py-1.5 text-meta text-foreground"
+    >
+      <Info aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-running" />
+      <span className="min-w-0 flex-1 wrap-anywhere">{missing.reason}</span>
+      <button
+        type="button"
+        aria-label="Dismiss notice"
+        onClick={() => setMissing(null)}
+        className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-muted"
+      >
+        <X aria-hidden="true" className="size-3.5" />
+      </button>
+    </div>
+  )
+
   if (effectiveFiles.length === 0) {
     return (
-      <div
-        data-testid="diff-feed-empty"
-        className={`flex min-h-0 flex-1 items-center justify-center bg-surface p-6 ${className ?? ''}`}
-      >
-        <p className="text-ui text-muted-foreground">{emptyText}</p>
+      <div data-testid="diff-feed-empty" className={`flex min-h-0 flex-1 flex-col bg-surface ${className ?? ''}`}>
+        {missingNotice}
+        <div className="flex min-h-0 flex-1 items-center justify-center p-6">
+          <p className="text-ui text-muted-foreground">{emptyText}</p>
+        </div>
       </div>
     )
   }
@@ -419,6 +499,7 @@ export function MultiFileDiffFeed({
 
   return (
     <div className={`flex min-h-0 flex-1 flex-col bg-surface ${className ?? ''}`}>
+      {missingNotice}
       {stageError && (
         <div
           role="alert"

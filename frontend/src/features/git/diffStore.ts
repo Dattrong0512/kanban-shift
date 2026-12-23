@@ -866,6 +866,10 @@ export function collapseAllDiffPaths(ticketId: string): void {
   })
 }
 
+export function hasFileDiff(key: string, path: string): boolean {
+  return ticketEntries.get(key)?.store.getState().files.some((file) => file.path === path) ?? false
+}
+
 /** Atomic selector for a ticket's workspace changes and file list. */
 export function useWorkspaceChanges(ticketId: string | null): WorkspaceChangesSlice {
   const store = getTicketStore(ticketId)

@@ -57,7 +57,7 @@ const agent = (over: Partial<AgentSummary> = {}): AgentSummary => ({
 })
 
 describe('TicketCardView agent enhancements', () => {
-  it('shows running spinner in top meta row, 2-line monospace box, footer, context bar, and no checkboxes', () => {
+  it('shows one live status, the agent and the context bar, and keeps the last output line in the tooltip', () => {
     const { container } = render(
       <Board
         tickets={[ticket()]}
@@ -67,15 +67,13 @@ describe('TicketCardView agent enhancements', () => {
     )
 
     const implement = screen.getByRole('region', { name: 'Implement' })
-    const spinner = within(implement).getByLabelText('Agent running')
-    expect(spinner.getAttribute('class')).toContain('animate-spin')
-    expect(spinner.parentElement?.className).toContain('text-running')
+    expect(within(implement).getAllByText('Running')).toHaveLength(1)
+    expect(container.querySelectorAll('[data-card-status]')).toHaveLength(1)
+    expect(container.querySelector('[data-card-status="running"] .animate-pulse')).not.toBeNull()
 
-    const liveBox = container.querySelector('[data-agent-line]')
-    expect(liveBox).not.toBeNull()
-    expect(liveBox?.className).toContain('font-mono')
-    expect(liveBox?.className).toContain('bg-muted')
-    expect(liveBox).toHaveTextContent('Edited DiscountRules.cs (+42 -8). Running dotnet build…')
+    const line = 'Edited DiscountRules.cs (+42 -8). Running dotnet build…'
+    expect(implement).not.toHaveTextContent(line)
+    expect(within(implement).getByRole('button', { name: /^SHOP-1054/ }).getAttribute('title')).toContain(line)
 
     expect(implement).toHaveTextContent('Claude Code · Sonnet 5.5 · Medium')
     expect(within(implement).getByLabelText('Context 61%')).toHaveTextContent('61%')
@@ -83,14 +81,14 @@ describe('TicketCardView agent enhancements', () => {
     const bar = container.querySelector<HTMLElement>('[data-context-bar]')
     expect(bar).not.toBeNull()
     expect(bar?.dataset.hot).toBe('false')
-    expect(bar?.className).toContain('bg-running')
+    expect(bar?.className).toContain('bg-primary')
     expect(bar?.style.width).toBe('61%')
 
     // Strict check: zero checkboxes on cards.
     expect(container.querySelectorAll('input[type="checkbox"]').length).toBe(0)
   })
 
-  it('switches context bar to warning color above 70% and shows needsUser chip, warning-tinted live box, and inset warning border', () => {
+  it('switches context bar to warning color above 70% and shows why the ticket needs the user with an inset warning border', () => {
     const { container } = render(
       <TicketCardView
         ticket={ticket({ id: 't6', issueKey: 'SHOP-1040', title: 'Dark mode choice is not saved' })}
@@ -115,16 +113,15 @@ describe('TicketCardView agent enhancements', () => {
     expect(cardRoot.className).toContain('card-needs-user')
     expect(screen.getByText('Approval needed')).toBeInTheDocument()
 
-    const liveBox = container.querySelector('[data-agent-line]')
-    expect(liveBox?.className).toContain('agent-live-ask')
-    expect(liveBox).toHaveTextContent('Wants to run: git stash push -m "kanbanshift"')
+    expect(container.querySelector('[data-card-status="warning"]')).toHaveTextContent('Approval needed')
+    expect(container).not.toHaveTextContent('Wants to run')
 
     const bar = container.querySelector<HTMLElement>('[data-context-bar]')
     expect(bar?.dataset.hot).toBe('true')
     expect(bar?.className).toContain('bg-warning')
     expect(bar?.style.width).toBe('78%')
     expect(screen.getByLabelText('Context 78%')).toHaveTextContent('78%')
-    expect(screen.queryByLabelText('Agent running')).not.toBeInTheDocument()
+    expect(screen.queryByText('Running')).not.toBeInTheDocument()
     expect(container.querySelectorAll('input[type="checkbox"]').length).toBe(0)
   })
 
@@ -171,7 +168,23 @@ describe('TicketCardView agent enhancements', () => {
     )
 
     expect(screen.getByText('Terminal open · workflow paused')).toBeInTheDocument()
-    expect(screen.getByText('Waiting at interactive prompt')).toBeInTheDocument()
+  })
+
+  it('shows a short Failed status in Backlog and never the error text', () => {
+    const { container, rerender } = render(
+      <TicketCardView
+        ticket={ticket({ column: 'backlog', substate: 'idle' })}
+        workflow={null}
+        agentSummary={agent({ status: 'failed', lastLine: 'Failed to authenticate: OAuth session expired', contextPercent: null })}
+        selected={false}
+      />,
+    )
+
+    expect(container.querySelector('[data-card-status="danger"]')).toHaveTextContent('Failed')
+    expect(container).not.toHaveTextContent('Failed to authenticate')
+
+    rerender(<TicketCardView ticket={ticket({ column: 'backlog', substate: 'idle' })} workflow={null} selected={false} />)
+    expect(container.querySelector('[data-card-status]')).toBeNull()
   })
 })
 

@@ -98,7 +98,7 @@ internal sealed partial class WorkflowEngine
             decisions);
     }
 
-    /// <summary>Highest F-n id given to any finding of this ticket so far.</summary>
+    /// <summary>Highest F-n id given to any finding of this ticket so far. Step runs still name findings of deleted plan reviews (D16).</summary>
     private async Task<int> LastFindingNumberAsync(string ticketId)
     {
         await using var c = await db.OpenReadAsync().ConfigureAwait(false);
@@ -106,7 +106,13 @@ internal sealed partial class WorkflowEngine
         {
             ticketId,
         })).ConfigureAwait(false);
-        return ReviewDialogue.LastNumber(all.SelectMany(j => Parse<List<ReviewFindingDto>>(j)).Select(f => f.Id));
+        var threads = await c.QueryAsync<string>(new CommandDefinition(
+            "SELECT open_findings_json FROM step_runs WHERE ticket_id = @ticketId AND open_findings_json <> '[]'", new
+            {
+                ticketId,
+            })).ConfigureAwait(false);
+        return ReviewDialogue.LastNumber(all.SelectMany(j => Parse<List<ReviewFindingDto>>(j)).Select(f => f.Id)
+            .Concat(threads.SelectMany(Threads).Select(t => t.Finding.Id)));
     }
 
     private Task<int> SaveResponsesAsync(string runId, IReadOnlyList<FindingResponseDto> responses) =>

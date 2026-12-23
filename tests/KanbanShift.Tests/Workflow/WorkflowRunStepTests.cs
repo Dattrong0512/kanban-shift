@@ -39,7 +39,7 @@ public sealed class WorkflowRunStepTests
 
         await MoveToPlanAfterExplainAsync(env);
         var plan = await WaitAsync(env, "plan/running");
-        Assert.Single(plan.GetProperty("steps").EnumerateArray(), step => step.GetProperty("step").GetString() == "explain");
+        Assert.Single(await StepRunsAsync(env), step => step.GetProperty("step").GetString() == "explain");
         await env.Ctx.JsonAsync(HttpMethod.Post, $"{ticket}/workflow/cancel");
     }
 
@@ -53,7 +53,7 @@ public sealed class WorkflowRunStepTests
         var ticket = $"/api/tickets/{env.Tickets[0]}";
         await StartAsync(env);
         var explained = await WaitAsync(env, "explain/idle");
-        Assert.Single(explained.GetProperty("steps").EnumerateArray(), s => s.GetProperty("step").GetString() == "explain");
+        Assert.Single(await StepRunsAsync(env), s => s.GetProperty("step").GetString() == "explain");
 
         var terminal = await env.Ctx.JsonAsync(HttpMethod.Post, $"{ticket}/terminals", new
         {
@@ -68,7 +68,7 @@ public sealed class WorkflowRunStepTests
         await Task.Delay(300);
         var afterHandBack = await GetAsync(env);
         Assert.Equal("explain/idle", State(afterHandBack));
-        Assert.Single(afterHandBack.GetProperty("steps").EnumerateArray(), s => s.GetProperty("step").GetString() == "explain");
+        Assert.Single(await StepRunsAsync(env), s => s.GetProperty("step").GetString() == "explain");
     }
 
     [Fact]

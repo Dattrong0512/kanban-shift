@@ -34,6 +34,7 @@ internal sealed record GitResult(int ExitCode, string Stdout, string Stderr)
 /// <summary>
 /// Runs git with fixed, non-shell arguments. Every call:
 /// - has a timeout and kills the process tree when it expires;
+/// - is stopped on cancellation only when it changes nothing: a killed write would leave a stale index.lock behind;
 /// - uses the D4 allowlisted child environment plus narrow Git/SSH/proxy variables (never inheriting parent API keys or GIT_DIR/GIT_INDEX_FILE);
 /// - never prompts in a terminal (GIT_TERMINAL_PROMPT=0) and prints English messages (LC_ALL=C) so output is parseable;
 /// - enables long paths for this invocation only (D29: never written to the user's config).
@@ -64,6 +65,20 @@ internal static class GitRunner
     /// </summary>
     private static readonly Lazy<string?> ReadOnlyGitPath = new(() => WithoutWrapper(GitPath.Value));
     private static readonly AsyncLocal<Action<string, IReadOnlyList<string>>?> SpawnObserver = new();
+
+    private static int _activeWrites;
+
+    /// <summary>
+    /// Waits until no command that changes a repository runs. The app-level job kills every child when the host exits (D9),
+    /// and Git killed during a write leaves its lock file.
+    /// </summary>
+    internal static async Task WritesFinishedAsync(CancellationToken ct)
+    {
+        while (Volatile.Read(ref _activeWrites) > 0)
+        {
+            await Task.Delay(25, ct).ConfigureAwait(false);
+        }
+    }
 
     /// <summary>Git for Windows puts <c>cmd\git.exe</c> on PATH, which only starts the real program: two processes per call.</summary>
     internal static string? WithoutWrapper(string? found)
@@ -108,6 +123,9 @@ internal static class GitRunner
     {
         ct.ThrowIfCancellationRequested();
 
+        // A private index (D6) belongs to one run, so that run may be stopped like a read.
+        var ownIndex = environment?.ContainsKey("GIT_INDEX_FILE") == true;
+        var isWrite = !readOnly && !ownIndex;
         var git = (readOnly ? ReadOnlyGitPath : GitPath).Value
             ?? throw new GitOperationException("git_missing", "Git is not installed or not on PATH.");
         var argList = args as IReadOnlyList<string> ?? [.. args];
@@ -156,12 +174,56 @@ internal static class GitRunner
 
         ct.ThrowIfCancellationRequested();
 
-        using var process = Process.Start(psi) ?? throw new GitOperationException("git_failed", "Could not start git.");
-        SpawnObserver.Value?.Invoke(workingDirectory, argList);
-        process.StandardInput.Close();
+        if (isWrite)
+        {
+            Interlocked.Increment(ref _activeWrites);
+        }
 
+        try
+        {
+            using var process = Process.Start(psi) ?? throw new GitOperationException("git_failed", "Could not start git.");
+            SpawnObserver.Value?.Invoke(workingDirectory, argList);
+            process.StandardInput.Close();
+
+            var result = await WaitAsync(process, timeout ?? DefaultTimeout, isWrite ? CancellationToken.None : ct).ConfigureAwait(false);
+
+            if (!result.Ok && !ownIndex && IsIndexLocked(workingDirectory, result.Stderr))
+            {
+                throw new GitOperationException("index_locked",
+                    $"An index.lock file blocks Git in {Path.GetFileName(Path.TrimEndingDirectorySeparator(workingDirectory))}. "
+                    + "Another Git command may be running there. Wait for it to finish and try again.",
+                    result.Stderr);
+            }
+
+            return result;
+        }
+        finally
+        {
+            if (isWrite)
+            {
+                Interlocked.Decrement(ref _activeWrites);
+            }
+        }
+    }
+
+    private static bool IsIndexLocked(string workingDirectory, string stderr)
+    {
+        bool Has(string text) => stderr.Contains(text, StringComparison.OrdinalIgnoreCase);
+
+        if (Has("index.lock") && Has("File exists"))
+        {
+            return true;
+        }
+
+        // Some commands, such as stash, do not name the lock. Without a lock file the cause is something else.
+        return (Has("index.lock") || Has("could not write index") || Has("unable to write new index file") || Has("unable to write new_index file"))
+            && IndexLock.Exists(workingDirectory);
+    }
+
+    private static async Task<GitResult> WaitAsync(Process process, TimeSpan timeout, CancellationToken ct)
+    {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(timeout ?? DefaultTimeout);
+        cts.CancelAfter(timeout);
 
         var stdoutTask = process.StandardOutput.ReadToEndAsync(cts.Token);
         var stderrTask = process.StandardError.ReadToEndAsync(cts.Token);
@@ -200,14 +262,25 @@ internal static class GitRunner
         bool literalPathspecs = false,
         CancellationToken ct = default)
     {
-        var result = await RunAsync(workingDirectory, args, timeout, environment, readOnly, literalPathspecs, ct).ConfigureAwait(false);
-
-        if (!result.Ok)
+        // Retry only idempotent index operations, never commits, hooks or network commands.
+        var retryIndex = errorCode is "stage_failed" or "unstage_failed";
+        for (var attempt = 0; ; attempt++)
         {
-            throw new GitOperationException(errorCode, result.Message, result.Stderr);
-        }
+            try
+            {
+                var result = await RunAsync(workingDirectory, args, timeout, environment, readOnly, literalPathspecs, ct).ConfigureAwait(false);
+                if (!result.Ok)
+                {
+                    throw new GitOperationException(errorCode, result.Message, result.Stderr);
+                }
 
-        return result.Stdout;
+                return result.Stdout;
+            }
+            catch (GitOperationException ex) when (retryIndex && ex.Code == "index_locked" && attempt < 4)
+            {
+                await Task.Delay(100 << attempt, ct).ConfigureAwait(false);
+            }
+        }
     }
 
     /// <summary>

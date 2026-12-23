@@ -362,6 +362,12 @@ internal sealed partial class SessionManager(
         var requestedModel = ValidateModel(request.Model);
         var requestedEffort = ValidateEffort(request.Effort);
         var requestedCliSessionId = ValidateCliSessionId(request.ResumeCliSessionId);
+        if (request.AutoCompactedAt is { } compactedAt
+            && (!AutoCompactChoices.IsValid(compactedAt) || request.ContinueConversation || !request.IncludeSummary || !string.IsNullOrWhiteSpace(request.WorkflowStep)))
+        {
+            throw new SessionException("invalid_request", "An automatic compaction starts a new chat conversation with a summary.");
+        }
+
         var text = redactor.Redact(ValidateText(request.Text));
         var ticket = await tickets.GetAsync(request.TicketId, ct).ConfigureAwait(false)
                      ?? throw new SessionException("not_found", "Ticket not found.");
@@ -457,6 +463,8 @@ internal sealed partial class SessionManager(
             }
         }
 
+        // The notice of an automatic compaction comes before the message that triggered it.
+        var messageSeq = request.AutoCompactedAt is null ? 1 : 2;
         var id = string.IsNullOrWhiteSpace(request.SessionId) ? Ulid.NewUlid(time.GetUtcNow()) : request.SessionId;
         var now = Now();
         try
@@ -479,7 +487,7 @@ internal sealed partial class SessionManager(
                     INSERT INTO agent_sessions(id, project_id, ticket_id, provider_kind, profile_id, model, effort, mode, approval_mode, workspace_path,
                                                expected_branch, workflow_step, system_prompt, output_schema, cli_session_id, status, last_seq, created_at, queued_at)
                     VALUES (@id, @project, @ticket, @kind, @profile, @model, @effort, @mode, @approvalMode, @workspace,
-                            @expectedBranch, @workflowStep, @prompt, @schema, @cliSessionId, 'queued', 1, @now, @now)
+                            @expectedBranch, @workflowStep, @prompt, @schema, @cliSessionId, 'queued', @lastSeq, @now, @now)
                     """, new
                     {
                         id,
@@ -497,9 +505,15 @@ internal sealed partial class SessionManager(
                         prompt,
                         schema = request.OutputJsonSchema,
                         cliSessionId,
+                        lastSeq = messageSeq,
                         now,
                     }, tx, cancellationToken: ct)).ConfigureAwait(false);
-                await InsertMessageAsync(c, tx, Ulid.NewUlid(time.GetUtcNow()), id, 1, "user", text, "queued", now, ct).ConfigureAwait(false);
+                if (request.AutoCompactedAt is { } threshold)
+                {
+                    await InsertCompactionNoticeAsync(c, tx, id, threshold, now, ct).ConfigureAwait(false);
+                }
+
+                await InsertMessageAsync(c, tx, Ulid.NewUlid(time.GetUtcNow()), id, messageSeq, "user", text, "queued", now, ct).ConfigureAwait(false);
                 await AppendChangedAsync(c, tx, id, ticket.ProjectId, ticket.Id, "queued", null, ct).ConfigureAwait(false);
             }, ct).ConfigureAwait(false);
         }
@@ -517,6 +531,22 @@ internal sealed partial class SessionManager(
     }
 
     internal const string SwitchedAgentCode = "switched_agent";
+
+    /// <summary>Marks a conversation that began with an automatic compaction, so the chat does not compact it again and again.</summary>
+    internal const string ContextCompactedCode = "context_compacted";
+
+    private static Task<int> InsertCompactionNoticeAsync(SqliteConnection c, SqliteTransaction tx, string sessionId, long threshold, long now, CancellationToken ct) =>
+        c.ExecuteAsync(new CommandDefinition(
+            "INSERT INTO session_events(session_id, seq, type, payload_json, at) VALUES (@sessionId, 1, 'notice', @payload, @now)", new
+            {
+                sessionId,
+                payload = JsonSerializer.Serialize(new
+                {
+                    code = ContextCompactedCode,
+                    message = $"Context reached {AutoCompactChoices.Label(threshold)}, so older messages were summarized.",
+                }),
+                now,
+            }, tx, cancellationToken: ct));
 
     private sealed record BusySession(string Id, string? Workflow_Step);
 

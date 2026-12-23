@@ -20,6 +20,7 @@ public sealed class GitModule : IAppModule
         services.AddSingleton<IWorkspaces, Workspaces>();
         services.AddSingleton<RepoWatcher>();
         services.AddHostedService(sp => sp.GetRequiredService<RepoWatcher>());
+        services.AddHostedService<GitShutdown>();
         services.AddSingleton<IEventHandler>(sp => sp.GetRequiredService<RepoWatcher>());
     }
 

@@ -42,7 +42,7 @@ import { StartTicketModal } from '../workflow/StartTicketModal'
 import { StepProgressBar } from '../workflow/StepProgressBar'
 import { SummaryRows } from '../workflow/SummaryRows'
 import { ticketStatusMeta } from '../workflow/WorkflowBadge'
-import { StepHistoryList } from '../workflow/WorkflowResults'
+import { StepTimeline } from '../workflow/WorkflowResults'
 import { CompareVersions } from './CompareVersions'
 import { isJiraConnectedEvent, RequirementsSection, TicketAlert, type PanelAlert } from './RequirementsSection'
 import { TicketOverflowMenu } from './TicketOverflowMenu'
@@ -936,10 +936,10 @@ export function TicketPanel({
               )}
             </section>
 
-            {ticket.versions.length > 0 && (
+            {ticket.versions.length > 1 && (
               <section aria-label="Versions" className="flex flex-col gap-2">
                 <h4 className="text-ui font-semibold text-muted-foreground">Versions</h4>
-                {ticket.versions.length > 1 && <CompareVersions key={ticket.version} ticket={ticket} />}
+                <CompareVersions key={ticket.version} ticket={ticket} />
                 <ol className="flex flex-col gap-1 text-meta">
                   {ticket.versions.map((v) => (
                     <li key={v.number} className="flex gap-2">
@@ -955,10 +955,11 @@ export function TicketPanel({
             )}
 
             {workflow && workflow.steps.length > 0 && (
-              <section aria-label="Step history" className="flex flex-col gap-2">
-                <h4 className="text-ui font-semibold text-muted-foreground">Step history</h4>
-                <StepHistoryList
+              <section aria-label="Activity" className="flex flex-col gap-2">
+                <h4 className="text-ui font-semibold text-muted-foreground">Activity</h4>
+                <StepTimeline
                   steps={workflow.steps}
+                  reviews={workflow.reviews}
                   onOpenStepInTerminal={onResumeSessionInTerminal ? handleOpenStepInTerminal : undefined}
                 />
               </section>

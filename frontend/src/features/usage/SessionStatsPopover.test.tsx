@@ -1,6 +1,7 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionStatsTrigger } from './SessionStatsPopover'
+import { autoCompactOptions, contextLimit, formatContextTokens, loadAutoCompact } from './autoCompactApi'
 import type { SessionStatsDto } from './usageApi'
 
 function sampleSessionStats(overrides: Partial<SessionStatsDto> = {}): SessionStatsDto {
@@ -46,11 +47,14 @@ function sampleSessionStats(overrides: Partial<SessionStatsDto> = {}): SessionSt
 }
 
 describe('SessionStatsTrigger and SessionStatsPopover', () => {
-  afterEach(() => {
+  afterEach(async () => {
+    // The saved size is shared by all popovers: put it back to Default.
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(Response.json({ thresholdTokens: null }))))
+    await loadAutoCompact()
     vi.unstubAllGlobals()
   })
 
-  it('opens popover, fetches session stats, renders dual-series sparkline, expands More statistics, and shows subagents', async () => {
+  it('opens on the context, and keeps speed, cost, cache and subagents under More statistics', async () => {
     const fetchMock = vi.fn(() => Promise.resolve(Response.json(sampleSessionStats())))
     vi.stubGlobal('fetch', fetchMock)
 
@@ -67,10 +71,20 @@ describe('SessionStatsTrigger and SessionStatsPopover', () => {
     expect(dialog.className).toContain('overflow-y-auto')
     expect(dialog.className).toContain('w-[348px]')
     expect(dialog.className).toContain('max-w-[calc(100vw-32px)]')
-    expect(within(dialog).getByRole('heading', { name: 'Session statistics' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('heading', { name: 'Context' })).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledWith('/api/sessions/sess-42/stats', expect.objectContaining({ method: 'GET' }))
 
-    expect(await within(dialog).findByText('40 / 2076')).toBeInTheDocument()
+    expect(await within(dialog).findByText('120K / 200K')).toBeInTheDocument()
+
+    // More statistics starts collapsed and expands on click
+    for (const hidden of ['40 / 2076', '159.4 tok/s', '94.4%', 'Throughput & cache', 'Subagents / Workflow steps', 'Model time']) {
+      expect(within(dialog).queryByText(hidden)).not.toBeInTheDocument()
+    }
+
+    const moreBtn = within(dialog).getByRole('button', { name: 'More statistics' })
+    fireEvent.click(moreBtn)
+    expect(moreBtn).toHaveAttribute('aria-expanded', 'true')
+    expect(within(dialog).getByText('40 / 2076')).toBeInTheDocument()
     expect(within(dialog).getByText('claude-opus-4-6')).toBeInTheDocument()
     expect(within(dialog).getByText('189.6M')).toBeInTheDocument()
     expect(within(dialog).getByText('$49.60')).toBeInTheDocument()
@@ -90,11 +104,6 @@ describe('SessionStatsTrigger and SessionStatsPopover', () => {
     expect(within(dialog).getByText('Speed (tok/s)')).toBeInTheDocument()
     expect(within(dialog).getByText('Cache hit rate (%)')).toBeInTheDocument()
 
-    // More statistics starts collapsed and expands on click
-    expect(within(dialog).queryByText('Model time')).not.toBeInTheDocument()
-    const moreBtn = within(dialog).getByRole('button', { name: 'More statistics' })
-    fireEvent.click(moreBtn)
-    expect(moreBtn).toHaveAttribute('aria-expanded', 'true')
     expect(within(dialog).getByText('Model time')).toBeInTheDocument()
     expect(within(dialog).getByText('1h 50m 6s')).toBeInTheDocument()
     expect(within(dialog).getByText('1h 5m 55s')).toBeInTheDocument()
@@ -113,7 +122,7 @@ describe('SessionStatsTrigger and SessionStatsPopover', () => {
     expect(document.activeElement).toBe(trigger)
   })
 
-  it('displays em-dashes cleanly for null metrics without fabricating numbers', async () => {
+  it('leaves out rows without a value instead of showing dashes', async () => {
     const sparse = sampleSessionStats({
       turns: 2,
       steps: 5,
@@ -146,20 +155,21 @@ describe('SessionStatsTrigger and SessionStatsPopover', () => {
 
     expect(fetchMock).toHaveBeenCalledWith('/api/tickets/t-9/stats', expect.objectContaining({ method: 'GET' }))
     expect(await within(dialog).findByText('2 / 5')).toBeInTheDocument()
-    expect(within(dialog).getByTestId('throughput-sparkline-empty')).toBeInTheDocument()
+    expect(within(dialog).queryByText('Throughput & cache')).not.toBeInTheDocument()
     expect(within(dialog).getByText('Terminal')).toBeInTheDocument()
     expect(within(dialog).queryByText('Subagents / Workflow steps')).not.toBeInTheDocument()
 
-    // Every unavailable metric renders cleanly as '—'
-    const dashes = within(dialog).getAllByText('—')
-    expect(dashes.length).toBeGreaterThanOrEqual(8)
+    expect(within(dialog).queryByText(/—/)).not.toBeInTheDocument()
+    for (const missing of ['Actual model', 'Average speed', 'Cache hit', 'API equivalent', 'Tool time']) {
+      expect(within(dialog).queryByText(missing)).not.toBeInTheDocument()
+    }
   })
 
   it('shows the context meter and lets an idle chat compact on demand', () => {
     const onCompact = vi.fn()
     render(<SessionStatsTrigger contextPercent={45} onCompact={onCompact} />)
     fireEvent.click(screen.getByTestId('session-stats-trigger'))
-    expect(screen.getByRole('progressbar', { name: 'Context used' })).toHaveAttribute('value', '45')
+    expect(screen.getByRole('progressbar', { name: 'Context used' })).toHaveAttribute('aria-valuenow', '45')
     fireEvent.click(screen.getByRole('button', { name: 'Compact on next message' }))
     expect(onCompact).toHaveBeenCalledOnce()
   })
@@ -192,7 +202,104 @@ describe('SessionStatsTrigger and SessionStatsPopover', () => {
 
     fireEvent.click(screen.getByTestId('session-stats-trigger'))
     const dialog = screen.getByRole('dialog', { name: 'Session statistics' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'More statistics' }))
     expect(within(dialog).getByText('claude-sonnet-5-5')).toBeInTheDocument()
     expect(within(dialog).getByText('$0.12')).toBeInTheDocument()
+  })
+
+  function stubSetting(stats: SessionStatsDto, saved: number | null, save?: (tokens: number | null) => Response) {
+    const puts: unknown[] = []
+    let stored = saved
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        if (url !== '/api/settings/auto-compact') {
+          return Promise.resolve(Response.json(stats))
+        }
+
+        if (init?.method === 'PUT') {
+          const body = JSON.parse(String(init.body)) as { thresholdTokens: number | null }
+          puts.push(body)
+
+          if (save) {
+            return Promise.resolve(save(body.thresholdTokens))
+          }
+
+          stored = body.thresholdTokens
+        }
+
+        return Promise.resolve(Response.json({ thresholdTokens: stored }))
+      }),
+    )
+    return puts
+  }
+
+  it('measures the context against the chosen size, lists only reported parts, and saves a new choice', async () => {
+    const puts = stubSetting(
+      sampleSessionStats({
+        contextUsedTokens: 153_200,
+        contextWindow: 1_000_000,
+        contextBreakdown: { input: 3_000, cached: 150_000, output: 200 },
+      }),
+      500_000,
+    )
+    render(<SessionStatsTrigger sessionId="sess-1" />)
+    fireEvent.click(screen.getByTestId('session-stats-trigger'))
+    const dialog = screen.getByRole('dialog', { name: 'Session statistics' })
+
+    expect(await within(dialog).findByText('153.2K / 500K')).toBeInTheDocument()
+    expect(within(dialog).getByText('Used 31%')).toBeInTheDocument()
+    const bar = within(dialog).getByRole('progressbar', { name: 'Context used' })
+    expect(bar).toHaveAttribute('aria-valuenow', '31')
+    const rows = within(within(dialog).getByRole('list', { name: 'Context details' })).getAllByRole('listitem')
+    expect(rows.map((row) => row.textContent)).toEqual([
+      'Cached input150K30.0%',
+      'New input3K0.6%',
+      'Output2000.0%',
+      'Free space346.8K69.4%',
+    ])
+
+    const select = within(dialog).getByRole('combobox', { name: 'Auto-compact at' })
+    expect(select).toHaveValue('500000')
+    expect(select).toHaveAccessibleDescription('A lower value uses less of your limits. Older messages are summarized sooner.')
+    fireEvent.change(select, { target: { value: '200000' } })
+    expect(await within(dialog).findByText('153.2K / 200K')).toBeInTheDocument()
+    fireEvent.change(select, { target: { value: '' } })
+    expect(await within(dialog).findByText('153.2K / 1M')).toBeInTheDocument()
+    expect(puts).toEqual([{ thresholdTokens: 200_000 }, { thresholdTokens: null }])
+  })
+
+  it('says that the size is unknown and still lets the user choose', async () => {
+    const puts = stubSetting(sampleSessionStats({ contextUsedTokens: null, contextWindow: null }), null)
+    render(<SessionStatsTrigger sessionId="sess-1" />)
+    fireEvent.click(screen.getByTestId('session-stats-trigger'))
+    expect(screen.getByText('The agent has not reported its context size yet.')).toBeInTheDocument()
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+    const select = screen.getByRole('combobox', { name: 'Auto-compact at' })
+    expect(within(select).getAllByRole('option').map((option) => option.textContent)).toEqual([
+      'Default', '100K', '200K', '300K', '400K', '500K', '750K', '1M',
+    ])
+    fireEvent.change(select, { target: { value: '750000' } })
+    await waitFor(() => expect(select).toHaveValue('750000'))
+    expect(puts).toEqual([{ thresholdTokens: 750_000 }])
+  })
+
+  it('keeps the saved choice and shows the reason when saving fails', async () => {
+    stubSetting(sampleSessionStats(), 100_000, () => Response.json({ error: 'The database is busy.' }, { status: 500 }))
+    render(<SessionStatsTrigger sessionId="sess-1" />)
+    fireEvent.click(screen.getByTestId('session-stats-trigger'))
+    expect(await screen.findByText('120K / 100K')).toBeInTheDocument()
+    const select = screen.getByRole('combobox', { name: 'Auto-compact at' })
+    fireEvent.change(select, { target: { value: '200000' } })
+    expect(await screen.findByRole('alert')).toHaveTextContent('The database is busy.')
+    expect(select).toHaveValue('100000')
+  })
+
+  it('offers sizes up to the window plus the saved one, and never measures beyond the window', () => {
+    expect(autoCompactOptions(200_000, null)).toEqual([100_000, 200_000])
+    expect(autoCompactOptions(200_000, 500_000)).toEqual([100_000, 200_000, 500_000])
+    expect(contextLimit(200_000, 500_000)).toBe(200_000)
+    expect(contextLimit(null, null)).toBeNull()
+    expect([999, 1_000, 153_249, 999_999, 1_000_000].map(formatContextTokens)).toEqual(['999', '1K', '153.2K', '1M', '1M'])
   })
 })

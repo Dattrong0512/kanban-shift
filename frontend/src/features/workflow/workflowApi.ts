@@ -44,8 +44,14 @@ export interface StepRun {
   /** Plan/Implement: findings to answer. Reviews: findings re-checked, with the producer's response. */
   openFindings: FindingThread[]
   findingResponses: FindingResponse[]
-  /** Set when note is the user's own text: the action it came with. */
-  requestedAs?: 'changeCode' | 'changeScope' | 'drag' | null
+}
+
+/** The user's own text that started a step. */
+export interface UserRequest {
+  stepRunId: string
+  action: 'changeCode' | 'changeScope' | 'drag'
+  text: string
+  at: number
 }
 
 /** D11 review dialogue: the producer's answer to one finding. */
@@ -130,7 +136,7 @@ export interface Plan {
   markdown: string
   acMapping: { criterionId: string; approach: string }[]
   hash: string
-  status: 'draft' | 'approved' | 'superseded'
+  status: 'draft' | 'approved'
   createdBy: 'agent' | 'user'
   createdAt: number
   approvedAt: number | null
@@ -145,6 +151,18 @@ export function planStatusLabel(plan: Plan): string {
   }
 
   return plan.userApprovedAt ? 'Approved by you' : 'Reviewed by AI'
+}
+
+/** The Explain result that waits for the user to move the ticket to Plan (D16), or null. */
+export function readyExplain(workflow: Workflow | null): ExplainResult | null {
+  const isReady = workflow?.column === 'explain' && workflow.substate === 'idle' && workflow.allowedActions.includes('startPlan')
+  return isReady ? workflow.explain ?? null : null
+}
+
+/** Reviews of the current plan, newest first. A review of the plan before it stays stored until the next one replaces it. */
+export function currentPlanReviews(workflow: Workflow | null): ReviewResult[] {
+  const version = workflow?.plan?.version
+  return workflow?.reviews.filter((r) => r.kind === 'plan' && (version === undefined || r.planVersion === version)) ?? []
 }
 
 export interface ReviewFinding {
@@ -243,7 +261,10 @@ export interface Workflow {
   branch: string | null
   codeProvider: ProviderKind | null
   reviewProvider: ProviderKind | null
+  /** The latest run of each step, newest first. */
   steps: StepRun[]
+  /** Newest first. */
+  requests?: UserRequest[]
   acceptanceCriteria: WorkflowAc | null
   explain?: ExplainResult | null
   plan: Plan | null

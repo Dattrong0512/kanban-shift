@@ -9,7 +9,6 @@ import {
   CloudDownload,
   FolderMinus,
   FolderX,
-  GitBranch,
   GitCommitHorizontal,
   GitMerge,
   GitPullRequestArrow,
@@ -17,6 +16,7 @@ import {
   Info,
   Link2,
   Loader2,
+  LockOpen,
   MoreHorizontal,
   RefreshCw,
   RotateCw,
@@ -27,6 +27,12 @@ import { Button } from '../../shared/ui/Button'
 import { CalmError } from '../../shared/ui/CalmError'
 import { refreshWorkflowCards } from '../board/useWorkflowCards'
 import {
+  applyStash,
+  discardPaths,
+  getIndexLock,
+  removeIndexLock,
+  saveStash,
+  switchBranch,
   commitCheckout,
   fetchCheckout,
   openMain,
@@ -44,6 +50,7 @@ import {
   type CheckoutAction,
   type CheckoutState,
   type GitCheckout,
+  type IndexLock,
   type QuickMergePreview,
   type SyncPreview,
 } from './checkoutApi'
@@ -66,9 +73,11 @@ import {
   type CheckoutWork,
 } from './checkoutStore'
 import { useActiveFileInView, useWorkspaceChanges } from './diffStore'
-import { HistoryDialog, MergeDialog, OpenMainDialog, PushDialog, RemoveWorktreeDialog, SyncDialog, TrackDialog } from './GitDialogs'
+import { DiscardDialog, HistoryDialog, MergeDialog, OpenMainDialog, PushDialog, RemoveLockDialog, RemoveWorktreeDialog, SyncDialog, TrackDialog } from './GitDialogs'
+import { BranchPicker, CheckoutPicker, Stashes } from './CheckoutTools'
 import { GitFileList } from './GitFileList'
 import { GitMenu, type GitMenuItem } from './GitMenu'
+import { PICKER_BUTTON_CLASS } from './OptionPicker'
 import { changedPaths, gitGenerateCommitMessage, gitRevertCommit, type CommitInfo, type DiffMode, type PublishPreview } from './gitApi'
 
 type CommitScope = 'staged' | 'all'
@@ -77,9 +86,15 @@ type OpenDialog =
   | { kind: 'push'; preview: PublishPreview; scope: CommitScope | null }
   | { kind: 'sync'; preview: SyncPreview }
   | { kind: 'merge'; preview: QuickMergePreview }
+  | { kind: 'discard'; paths: string[] }
+  | { kind: 'removeLock'; age: string }
   | { kind: 'openMain' | 'track' | 'removeWorktree' | 'history' }
 
 const WORKING_TEXT: Record<CheckoutWork, string> = {
+  branch: 'Switching branches…',
+  stash: 'Updating the working tree…',
+  discard: 'Discarding changes…',
+  unlock: 'Removing the lock…',
   preview: 'Checking…',
   generate: 'Writing a message…',
   stage: 'Updating the staged files…',
@@ -98,14 +113,12 @@ const WORKING_TEXT: Record<CheckoutWork, string> = {
 
 const shortSha = (sha: string) => sha.slice(0, 7)
 
-/** What to call a checkout: the ticket it belongs to, "Main" for the base branch, else its folder. */
-export function checkoutLabel(checkout: GitCheckout): string {
-  return checkout.ticketKey ?? (checkout.holdsBase ? 'Main' : checkout.primary ? 'Main folder' : checkout.name)
-}
-
-function optionText(checkout: GitCheckout, own: boolean): string {
-  const marks = [own ? 'this ticket' : null, checkout.missing ? 'folder missing' : checkout.busy ? 'in use' : null].filter(Boolean)
-  return `${checkoutLabel(checkout)} · ${checkout.branch ?? 'detached'}${marks.length > 0 ? ` (${marks.join(', ')})` : ''}`
+/** Rounded down to the largest unit, such as "3 hours". */
+function ageText(seconds: number): string {
+  const [value, unit] =
+    seconds < 60 ? [seconds, 'second'] : seconds < 3600 ? [seconds / 60, 'minute'] : seconds < 86_400 ? [seconds / 3600, 'hour'] : [seconds / 86_400, 'day']
+  const whole = Math.floor(value)
+  return `${whole} ${unit}${whole === 1 ? '' : 's'}`
 }
 
 export interface GitPanelProps {
@@ -182,6 +195,7 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
   /** The last button that could not run. Its reason goes away when the checkout changes. */
   const [blocked, setBlocked] = useState<{ action: ActionState; at: CheckoutState | null } | null>(null)
   const messageId = useId()
+  const [amendHead, setAmendHead] = useState<string | undefined>()
 
   useEffect(() => {
     void refreshCheckout(projectId, checkout.id)
@@ -190,6 +204,7 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
   const main = list.find((c) => c.holdsBase) ?? null
   const base = state?.base ?? main?.branch ?? null
   const status = state?.status ?? null
+  const amend = !!amendHead && amendHead === status?.headSha
   const files = status?.files ?? []
   const stagedCount = files.filter((f) => f.kind === 'staged').length
   const allCount = status ? changedPaths(status).length : 0
@@ -232,8 +247,9 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
 
   const commit = (scope: CommitScope, pushWith: { acknowledgeSecrets: boolean; previewToken: string | null } | null) =>
     run('commit', 'The commit failed.', async () => {
-      const result = await commitCheckout(projectId, checkout.id, { message, scope, push: pushWith !== null, ...pushWith })
+      const result = await commitCheckout(projectId, checkout.id, { message, scope, amendHead: amend ? amendHead : undefined, push: pushWith !== null, ...pushWith })
 
+      setAmendHead(undefined)
       // Keep what was typed while the commit was running.
       if (getCommitDraft(projectId, checkout.id).trim() === message) {
         setCommitDraft(projectId, checkout.id, '')
@@ -300,7 +316,7 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
 
       if (next) {
         reportInCheckout(projectId, next.id, {
-          notice: `Removed the worktree ${checkoutLabel(checkout)}. ${deleteMergedBranch ? 'Its branch was deleted.' : 'Its branch is kept.'}`,
+          notice: `Removed the worktree ${checkout.name}. ${deleteMergedBranch ? 'Its branch was deleted.' : 'Its branch is kept.'}`,
         })
       }
     })
@@ -328,6 +344,16 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
     [projectId, checkout],
   )
 
+  const askDiscard = useCallback((paths: string[]) => setDialog({ kind: 'discard', paths }), [])
+
+  const discard = (paths: string[]) =>
+    change(
+      'discard',
+      'Could not discard the changes.',
+      () => discardPaths(projectId, checkout.id, paths),
+      paths.length === 1 ? `Discarded the changes in ${paths[0]}.` : `Discarded the changes in ${paths.length} files.`,
+    )
+
   const stateOf = (action: CheckoutAction): ActionState => {
     if (!state) {
       return { enabled: false, reason: 'This checkout is not read yet.', fix: null }
@@ -346,6 +372,10 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
 
     if (scope === 'staged' && stagedCount === 0) {
       return refuse('Nothing is staged.')
+    }
+
+    if (andPush && amend) {
+      return refuse('Review the amended commit before pushing.')
     }
 
     if (andPush && status?.hasRemote === false) {
@@ -430,7 +460,6 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
   )
 
   const more: GitMenuItem[] = [
-    ...(narrow ? [menuItem('fetch', 'Fetch', CloudDownload), menuItem('sync', 'Sync', RefreshCw)] : []),
     menuItem('track', 'Track a remote branch', Link2),
     ...(checkout.holdsBase ? [] : [menuItem('updateFromBase', `Update from ${base ?? 'the base branch'}`, GitPullRequestArrow)]),
     ...(hasTextRoutes && !checkout.missing
@@ -453,43 +482,39 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
   return (
     <>
       <div className="flex flex-col gap-2 border-b border-border p-3">
-        <div className="flex items-center gap-1.5">
-          <label htmlFor="git-checkout" className="sr-only">
-            Checkout
-          </label>
-          <select
-            id="git-checkout"
-            value={checkout.id}
-            title={checkout.path}
-            onChange={(e) => selectCheckout(ticketId, e.target.value)}
-            className="h-8 min-w-0 flex-1 cursor-pointer truncate rounded-input border border-input bg-card px-2 text-ui text-foreground"
-          >
-            {list.map((c) => (
-              <option key={c.id} value={c.id}>
-                {optionText(c, c.ticketId === ticketId)}
-              </option>
-            ))}
-          </select>
-          <Button
-            variant="secondary"
-            aria-pressed={checkout.holdsBase}
-            aria-disabled={mainBlocked || undefined}
-            title={main ? main.path : (openMainState.reason ?? 'No checkout has the base branch open')}
-            onClick={() => (main ? selectCheckout(ticketId, main.id) : start('openMain'))}
-            className="h-8 px-3 aria-disabled:opacity-50 aria-pressed:bg-muted"
-          >
-            Main
-          </Button>
+        <div className="relative flex items-center gap-1.5">
+          <CheckoutPicker list={list} checkout={checkout} onChoose={(id) => selectCheckout(ticketId, id)} />
+          {!checkout.holdsBase && (
+            <button
+              type="button"
+              aria-disabled={mainBlocked || undefined}
+              title={main ? main.path : (openMainState.reason ?? 'No checkout has the base branch open')}
+              onClick={() => (main ? selectCheckout(ticketId, main.id) : start('openMain'))}
+              className={`${PICKER_BUTTON_CLASS} shrink-0 px-2 aria-disabled:opacity-50`}
+            >
+              Main
+            </button>
+          )}
         </div>
 
         <div className="flex flex-col gap-0.5 text-meta text-muted-foreground">
-          <p className="flex items-center gap-1.5">
-            <GitBranch aria-hidden="true" className="size-3.5 shrink-0" />
-            <span className="sr-only">Branch</span>
-            <span className="min-w-0 truncate font-mono text-code text-foreground" title={checkout.branch ?? undefined}>
-              {checkout.branch ?? `Detached at ${shortSha(checkout.headSha ?? '')}`}
-            </span>
-          </p>
+          <BranchPicker
+            project={projectId}
+            checkout={checkout}
+            disabled={!!working || !!checkout.busy || !!checkout.locked}
+            onChoose={(branch, create, remote) => {
+              const existing = list.find((c) => c.branch === branch && !c.missing)
+              if (existing && !create && !remote) {
+                selectCheckout(ticketId, existing.id)
+                return
+              }
+              void run('branch', 'Could not switch branches.', async () => {
+                const next = await switchBranch(projectId, checkout.id, branch, create, remote)
+                apply(next)
+                selectCheckout(ticketId, next.checkout.id)
+              })
+            }}
+          />
           {state && <Remote state={state} />}
           {state?.merged && !checkout.holdsBase && (
             <p className="flex items-center gap-1.5">
@@ -500,7 +525,7 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
         </div>
 
         {!checkout.missing && (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1">
             {state?.upstream && !state.upstream.gone && status && (
               <p className="flex min-w-0 items-center gap-2 text-meta text-muted-foreground">
                 <Count icon={ArrowUp} value={status.ahead} noun="outgoing" narrow={narrow} />
@@ -508,10 +533,10 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
               </p>
             )}
             <div role="toolbar" aria-label="Remote" className="ml-auto flex shrink-0 items-center">
-              {!narrow && <ToolButton label="Fetch" icon={CloudDownload} action={stateOf('fetch')} onClick={() => start('fetch')} />}
+              <ToolButton label="Fetch" icon={CloudDownload} action={stateOf('fetch')} onClick={() => start('fetch')} />
               <ToolButton label="Pull" icon={ArrowDown} action={stateOf('pull')} onClick={() => start('pull')} />
               <ToolButton label="Push" icon={ArrowUp} action={stateOf('push')} onClick={() => start('push')} />
-              {!narrow && <ToolButton label="Sync" icon={RefreshCw} action={stateOf('sync')} onClick={() => start('sync')} />}
+              <ToolButton label="Sync" icon={RefreshCw} action={stateOf('sync')} onClick={() => start('sync')} />
             </div>
           </div>
         )}
@@ -562,6 +587,10 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
                 Retry push
               </Button>
             )}
+            {failure.locked && (
+              <LockRecovery key={failure.message} projectId={projectId} checkoutId={checkout.id} disabled={!!working}
+                onRemove={(age) => setDialog({ kind: 'removeLock', age })} />
+            )}
           </div>
         )}
 
@@ -574,7 +603,7 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
               id={messageId}
               rows={3}
               value={draft}
-              placeholder="Commit message"
+              placeholder="Commit message or optional stash message"
               title="Ctrl+Enter commits"
               onChange={(e) => {
                 setBlocked(null)
@@ -583,25 +612,30 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
               onKeyDown={onMessageKeyDown}
               className="w-full resize-y rounded-input border border-input bg-card px-2.5 py-1.5 text-ui text-foreground placeholder:text-muted-foreground"
             />
-            <div className="relative flex items-center gap-1.5">
+            <div className="relative flex flex-wrap items-center gap-1.5">
               <div className="flex min-w-0">
-                <Button
-                  variant="primary"
-                  aria-disabled={!primaryCommit.enabled || undefined}
-                  title={primaryCommit.enabled ? undefined : (primaryCommit.reason ?? undefined)}
+                <button
+                  type="button"
+                  disabled={!primaryCommit.enabled}
+                  title={primaryCommit.reason ?? undefined}
                   onClick={() => startCommit(scope, false)}
-                  className="h-8 min-w-0 shrink rounded-r-none px-3 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+                  className="h-7 cursor-pointer whitespace-nowrap rounded-l-control border border-input bg-card px-2 font-sans text-meta font-normal text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:text-muted-foreground"
                 >
-                  <span className="truncate">Commit {scope}</span>
-                </Button>
+                  {amend ? 'Amend' : 'Commit'} {scope === 'all' ? 'All' : 'staged'}
+                </button>
                 <GitMenu
                   label="More ways to commit"
                   items={[commitItem('staged', false), commitItem('all', false), commitItem('staged', true), commitItem('all', true)]}
-                  className="inline-flex h-8 w-7 shrink-0 cursor-pointer items-center justify-center rounded-r-pill border-l border-primary-foreground/30 bg-primary text-primary-foreground hover:opacity-92"
+                  className="inline-flex h-7 w-6 shrink-0 cursor-pointer items-center justify-center rounded-r-control border border-l-0 border-input bg-card text-foreground hover:bg-muted"
                 >
                   <ChevronDown aria-hidden="true" className="size-4" />
                 </GitMenu>
               </div>
+              <label className="flex items-center gap-1 text-meta" title="Replace the latest commit. This rewrites local history.">
+                <input type="checkbox" checked={amend} disabled={!status?.headSha || !!working}
+                  onChange={(e) => setAmendHead(e.target.checked ? status?.headSha ?? undefined : undefined)} />
+                Amend
+              </label>
               {hasTextRoutes && (
                 <Button
                   variant="ghost"
@@ -611,7 +645,7 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
                   className="ml-auto h-8 min-w-0 shrink px-2 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
                 >
                   <Sparkles aria-hidden="true" className="size-3.5 shrink-0" />
-                  <span className="truncate">Generate</span>
+                  <span className={narrow ? 'sr-only' : 'truncate'}>Generate</span>
                 </Button>
               )}
             </div>
@@ -638,9 +672,16 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
             branchFiles={view.mode === 'base' ? diff.files : null}
             baseRef={diff.changes?.baseRef ?? null}
             activePath={activePath}
-            stageBlocked={checkout.busy}
+            stageBlocked={working ? 'Wait for the current operation.' : checkout.busy ?? checkout.locked}
             onStage={stage}
+            onDiscard={askDiscard}
             onOpen={onSelectFile}
+          />
+        )}
+        {state && !checkout.missing && (
+          <Stashes project={projectId} state={state} disabled={!!working || !!checkout.busy || !!checkout.locked}
+            onSave={() => change('stash', 'Could not stash changes.', () => saveStash(projectId, checkout.id, message), 'Stashed changes.')}
+            onApply={(sha) => change('stash', 'Could not apply stash.', () => applyStash(projectId, checkout.id, sha), 'Applied changes. The stash was kept.')}
           />
         )}
       </div>
@@ -708,6 +749,29 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
           }}
         />
       )}
+      {dialog?.kind === 'discard' && (
+        <DiscardDialog
+          checkout={checkout}
+          tracked={dialog.paths.filter((path) => !files.some((f) => f.path === path && f.kind === 'untracked'))}
+          untracked={dialog.paths.filter((path) => files.some((f) => f.path === path && f.kind === 'untracked'))}
+          onClose={closeDialog}
+          onConfirm={() => {
+            closeDialog()
+            void discard(dialog.paths)
+          }}
+        />
+      )}
+      {dialog?.kind === 'removeLock' && (
+        <RemoveLockDialog
+          checkout={checkout}
+          age={dialog.age}
+          onClose={closeDialog}
+          onConfirm={() => {
+            closeDialog()
+            void change('unlock', 'Could not remove the lock.', () => removeIndexLock(projectId, checkout.id), 'Removed the lock. Try your last action again.')
+          }}
+        />
+      )}
       {dialog?.kind === 'openMain' && (
         <OpenMainDialog
           base={base ?? 'the base branch'}
@@ -761,6 +825,52 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
         />
       )}
     </>
+  )
+}
+
+/** How old the lock is that blocked Git. A lock is only removed after the user confirms it. */
+function LockRecovery({ projectId, checkoutId, disabled, onRemove }: {
+  projectId: string
+  checkoutId: string
+  disabled: boolean
+  onRemove: (age: string) => void
+}) {
+  const [lock, setLock] = useState<IndexLock | null>(null)
+  const [unread, setUnread] = useState(false)
+
+  const read = useCallback(
+    () =>
+      getIndexLock(projectId, checkoutId).then(
+        (next) => {
+          setLock(next)
+          setUnread(false)
+        },
+        () => setUnread(true),
+      ),
+    [projectId, checkoutId],
+  )
+
+  useEffect(() => {
+    void read()
+  }, [read])
+
+  if (!lock && !unread) {
+    return null
+  }
+
+  const age = ageText(lock?.ageSeconds ?? 0)
+  const removable = !unread && lock?.exists && !lock.reason
+
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 text-meta text-foreground">
+      <span role="status" className="min-w-0 break-words">
+        {unread ? 'Could not check the lock.' : removable ? `The lock is ${age} old.` : lock?.reason}
+      </span>
+      <Button variant="secondary" disabled={disabled} onClick={() => (removable ? onRemove(age) : void read())} className="h-7 px-2.5 text-meta">
+        {removable ? <LockOpen aria-hidden="true" className="size-3.5" /> : <RotateCw aria-hidden="true" className="size-3.5" />}
+        {removable ? 'Remove lock' : 'Check again'}
+      </Button>
+    </div>
   )
 }
 

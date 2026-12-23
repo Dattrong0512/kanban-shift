@@ -23,6 +23,20 @@ public sealed record UpdateConcurrencyLimitsRequest(
     int? MaxConcurrentAgents,
     int? MaxPerSubscription);
 
+/// <summary>Context sizes the user can pick for "Auto-compact at" (D8). No choice means the CLI decides.</summary>
+public static class AutoCompactChoices
+{
+    public static readonly IReadOnlyList<long> Tokens = [100_000, 200_000, 300_000, 400_000, 500_000, 750_000, 1_000_000];
+
+    public static bool IsValid(long tokens) => Tokens.Contains(tokens);
+
+    /// <summary>The size as the chat shows it: 200K, 1M.</summary>
+    public static string Label(long tokens) => tokens >= 1_000_000 ? $"{tokens / 1_000_000}M" : $"{tokens / 1_000}K";
+}
+
+/// <summary>"Auto-compact at" for every chat; <c>null</c> = the CLI decides.</summary>
+public sealed record AutoCompactDto(long? ThresholdTokens);
+
 /// <summary>
 /// Public facade for application-wide settings stored in <c>app_settings</c> (owned exclusively by Sessions, D21).
 /// </summary>
@@ -31,6 +45,11 @@ public interface IAppSettings
     Task<ConcurrencyLimitsDto> GetConcurrencyLimitsAsync(CancellationToken ct = default);
 
     Task<ConcurrencyLimitsDto> UpdateConcurrencyLimitsAsync(int maxConcurrentAgents, int maxPerSubscription, CancellationToken ct = default);
+
+    Task<AutoCompactDto> GetAutoCompactAsync(CancellationToken ct = default);
+
+    /// <summary>Saves one of <see cref="AutoCompactChoices"/>, or <c>null</c> to let the CLI decide.</summary>
+    Task<AutoCompactDto> UpdateAutoCompactAsync(long? thresholdTokens, CancellationToken ct = default);
 
     Task<string?> GetValueAsync(string key, CancellationToken ct = default);
 

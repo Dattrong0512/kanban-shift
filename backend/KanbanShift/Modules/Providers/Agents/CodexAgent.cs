@@ -154,7 +154,7 @@ internal sealed class CodexAgent : IAgentSession
             ["approvalPolicy"] = approvalPolicy,
             ["approvalsReviewer"] = "user",
             ["developerInstructions"] = spec.SystemPrompt,
-            ["config"] = McpConfig(spec),
+            ["config"] = ThreadConfig(spec),
         };
     }
 
@@ -200,8 +200,10 @@ internal sealed class CodexAgent : IAgentSession
         return parameters;
     }
 
-    /// <summary>D14: the only MCP server is the KanbanShift proxy, authenticated with the session's bearer token.</summary>
-    private static JsonObject McpConfig(AgentSessionSpec spec)
+    /// <summary>
+    /// Config overrides of one thread. D14: the only MCP server is the KanbanShift proxy, authenticated with the session's bearer token.
+    /// </summary>
+    private static JsonObject ThreadConfig(AgentSessionSpec spec)
     {
         var servers = new JsonObject();
         if (spec.McpEndpoint is not null && spec.McpToken is not null)
@@ -216,10 +218,17 @@ internal sealed class CodexAgent : IAgentSession
             };
         }
 
-        return new JsonObject
+        var config = new JsonObject
         {
             ["mcp_servers"] = servers,
         };
+        if (spec.AutoCompactAtTokens is { } limit)
+        {
+            // https://developers.openai.com/codex/config-reference: "Token threshold that triggers automatic history compaction".
+            config["model_auto_compact_token_limit"] = limit;
+        }
+
+        return config;
     }
 
     public async Task SendAsync(string text, CancellationToken ct = default)

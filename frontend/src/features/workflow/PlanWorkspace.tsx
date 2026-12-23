@@ -1,14 +1,27 @@
+import { useEffect } from 'react'
 import { CheckCircle2, FileText, Loader2, XCircle } from 'lucide-react'
 import type { Realtime } from '../../lib/realtime'
 import { Button } from '../../shared/ui/Button'
 import { Chip, type ChipTone } from '../../shared/ui/Chip'
 import { terminalProviderLabel, type StartTerminalRequest } from '../agents/terminalApi'
+import { ExplainQuestions } from './ExplainQuestions'
 import { InlineRework } from './InlineRework'
 import { PlanSection } from './PlanSection'
 import { ReviewQuestions } from './ReviewQuestions'
 import { planRowStatus } from './SummaryRows'
 import { useTicketWorkflow } from './useTicketWorkflow'
-import { answerReview, columnLabel, editPlan, markFinding, workflowAction, type ReviewResult, type StepRun } from './workflowApi'
+import {
+  answerReview,
+  columnLabel,
+  currentPlanReviews,
+  dragTicket,
+  editPlan,
+  markFinding,
+  readyExplain,
+  workflowAction,
+  type ReviewResult,
+  type StepRun,
+} from './workflowApi'
 import { ReviewRunList } from './WorkflowResults'
 
 const CHIP_TONE: Record<string, ChipTone> = {
@@ -24,20 +37,38 @@ interface Props {
   realtime: Realtime | null
   requestingChanges: boolean
   onRequestingChangesChange: (open: boolean) => void
+  /** Explain finished and waits here for the user's answers. */
+  onExplainReady?: () => void
   onResumeSessionInTerminal?: (request: StartTerminalRequest) => void
 }
 
-/** D16: the plan as a document to read, with the decision always visible below it. */
-export function PlanWorkspace({ projectId, ticketId, realtime, requestingChanges, onRequestingChangesChange, onResumeSessionInTerminal }: Props) {
+/** D16: the plan as a document to read, with the decision always visible below it. Before a plan exists: Explain's questions for it. */
+export function PlanWorkspace({
+  projectId,
+  ticketId,
+  realtime,
+  requestingChanges,
+  onRequestingChangesChange,
+  onExplainReady,
+  onResumeSessionInTerminal,
+}: Props) {
   const { workflow, loadError, busy, error, run } = useTicketWorkflow(projectId, ticketId, realtime)
   const plan = workflow?.plan ?? null
-  const reviews = workflow?.reviews.filter((r) => r.kind === 'plan') ?? []
+  const reviews = currentPlanReviews(workflow)
   const can = (action: string) => !!workflow?.allowedActions.includes(action as never)
   const questions = can('answer') ? reviews.find((r) => r.questions.length > 0 && !r.answers) ?? null : null
   const working = workflow?.substate === 'running' && (workflow.column === 'plan' || workflow.column === 'planReview')
   const canApprove = can('approveImplementation')
   const canRequest = can('changeScope') && plan !== null
   const status = planRowStatus(workflow)
+  const explain = readyExplain(workflow)
+  const explainId = explain?.id ?? null
+
+  useEffect(() => {
+    if (explainId) {
+      onExplainReady?.()
+    }
+  }, [explainId, onExplainReady])
 
   const openReview = (_review: ReviewResult, step: StepRun) => {
     if (step.sessionId) {
@@ -48,6 +79,24 @@ export function PlanWorkspace({ projectId, ticketId, realtime, requestingChanges
         resumeSessionId: step.sessionId,
       })
     }
+  }
+
+  const explainQuestions = explain && (
+    <ExplainQuestions
+      key={explain.id}
+      explain={explain}
+      busy={busy}
+      error={error}
+      onMoveToPlan={(answers) => run(() => dragTicket(ticketId, 'plan', answers))}
+    />
+  )
+
+  if (!plan && explainQuestions) {
+    return (
+      <div className="min-h-0 flex-1 overflow-y-auto bg-background">
+        <div className="mx-auto w-full max-w-[760px] px-6 py-6">{explainQuestions}</div>
+      </div>
+    )
   }
 
   if (!plan) {
@@ -70,6 +119,7 @@ export function PlanWorkspace({ projectId, ticketId, realtime, requestingChanges
     <div className="flex min-h-0 flex-1 flex-col bg-background">
       <div data-testid="plan-scroll" className="min-h-0 flex-1 overflow-y-auto">
         <article aria-label="Implementation plan" className="mx-auto flex w-full max-w-[760px] flex-col gap-5 px-6 py-6">
+          {explainQuestions}
           {questions && (
             <ReviewQuestions
               key={questions.id}
@@ -118,10 +168,10 @@ export function PlanWorkspace({ projectId, ticketId, realtime, requestingChanges
         </article>
       </div>
 
-      {(canApprove || canRequest || working || error) && (
+      {(canApprove || canRequest || working || (error && !explain)) && (
         <footer aria-label="Plan decision" role="group" className="shrink-0 border-t border-border bg-surface">
           <div className="mx-auto flex w-full max-w-[760px] flex-col gap-3 px-6 py-3">
-            {error && (
+            {error && !explain && (
               <p role="alert" className="flex items-center gap-2 text-ui text-danger">
                 <XCircle aria-hidden="true" className="size-4 shrink-0" />
                 <span>{error}</span>
