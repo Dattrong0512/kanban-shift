@@ -13,7 +13,9 @@ Folder rules: [`backend/AGENTS.md`](backend/AGENTS.md) for C#, [`frontend/AGENTS
 
 ## Agent permissions (default)
 - You may edit files, build and run tests locally.
-- Do **not** commit, push, merge, tag, publish, rebase, `reset --hard`, delete branches or remove worktrees unless the user asks in this session. `.claude/settings.json` blocks the dangerous ones.
+- **Push to `main`, do not wait for CI.** When a requested change is done and `verify` passes locally, commit it and push it straight to `main`. No pull request and no waiting. Check the CI run in the background from time to time. If it fails, fix the cause and push again. Never force-push.
+- **Only a release needs green CI.** Tag or publish a package only when the user asks, and only on a `main` commit whose `ci` run passed.
+- Do **not** tag, publish, rebase, `reset --hard`, delete branches or remove worktrees you did not create unless the user asks in this session. `.claude/settings.json` blocks the dangerous ones.
 - Releasing is a separate, user-invoked procedure: the `release` skill (`.claude/skills/release/`) and [`docs/release/checklist.md`](docs/release/checklist.md).
 - Product code paths never auto-commit, push or merge (D26).
 
