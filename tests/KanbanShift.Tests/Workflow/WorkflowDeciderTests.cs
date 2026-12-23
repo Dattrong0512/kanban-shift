@@ -201,6 +201,102 @@ public sealed class WorkflowDeciderTests
         Assert.Contains("approveImplementation", WorkflowDecider.AllowedActions(waiting, true, true));
     }
 
+    // ------------------------------------------------------------------ D11: "Answer & implement" and automatic updates
+
+    private static readonly DecideContext Gated = WithAc with { RequirePlanApproval = true, AutoWrite = true, TicketVersion = 4 };
+
+    /// <summary>The planner is running after the user's answer or a watched ticket update, with permission to go on to code.</summary>
+    private static WorkflowState Allowed(string source)
+    {
+        var d = source == ImplementPermission.Answer
+            ? WorkflowDecider.Decide(At(Column.PlanReview, Substate.AwaitingUser) with { Reason = WorkflowReasons.ReviewQuestion }, new AnswerCommand("Decided", 4), Gated)
+            : WorkflowDecider.Decide(At(Column.Plan, Substate.AwaitingUser) with { Reason = WorkflowReasons.TicketChanged }, new AutoPlanCommand(4, Implement: true), Gated);
+        Assert.Null(d.Error);
+        Assert.Equal(Column.Plan, Started(d));
+        Assert.Equal(new ImplementPermission(source, 4, 1), d.State.Implement);
+        return d.State;
+    }
+
+    [Theory]
+    [InlineData(ImplementPermission.Answer)]
+    [InlineData(ImplementPermission.AutoUpdate)]
+    public void Permission_to_implement_starts_one_implementation_when_the_next_review_passes(string source)
+    {
+        var review = Done(Allowed(source), OutcomeKind.Passed, Gated);
+        Assert.Equal(Column.PlanReview, Started(review));
+        Assert.NotNull(review.State.Implement);
+
+        var code = Done(review.State, OutcomeKind.Passed, Gated);
+        Assert.Equal((Column.Implement, Substate.Running, 1), (code.State.Column, code.State.Substate, code.State.Revision));
+        Assert.Equal(Column.Implement, Started(code));
+        Assert.Null(code.State.Implement);
+        Assert.Null(code.State.AutoVersion);
+
+        // It was for this one run: the next reviewed plan waits for the user again.
+        var again = WorkflowDecider.Decide(code.State, new ReworkCommand(true, "More"), Gated);
+        Assert.Equal(Substate.AwaitingUser, Done(Done(again.State, OutcomeKind.Passed, Gated).State, OutcomeKind.Passed, Gated).State.Substate);
+    }
+
+    [Theory]
+    [InlineData(ImplementPermission.Answer)]
+    [InlineData(ImplementPermission.AutoUpdate)]
+    public void Permission_to_implement_ends_when_anything_else_happens_first(string source)
+    {
+        var planning = Allowed(source);
+        var reviewing = Done(planning, OutcomeKind.Passed, Gated).State;
+        var ended = new Dictionary<string, WorkflowState>
+        {
+            ["rejected"] = Done(reviewing, OutcomeKind.Rejected, Gated).State,
+            ["question"] = Done(reviewing, OutcomeKind.NeedsAnswer, Gated).State,
+            ["blocked"] = Done(reviewing, OutcomeKind.Blocked, Gated).State,
+            ["failed"] = Done(planning, OutcomeKind.Failed, Gated).State,
+            ["interrupted"] = Done(planning, OutcomeKind.Interrupted, Gated).State,
+            ["cancelled"] = WorkflowDecider.Decide(planning, new CancelCommand(), Gated).State,
+            ["scope"] = WorkflowDecider.Decide(reviewing, new ReworkCommand(true, "Also export"), Gated).State,
+            ["dragged"] = WorkflowDecider.Decide(reviewing, new DragCommand(Column.Plan), Gated).State,
+            ["ticket"] = WorkflowDecider.Decide(planning, new TicketChangedCommand(5), Gated).State,
+        };
+        Assert.All(ended, e => Assert.True(e.Value.Implement is null, e.Key));
+
+        // Taking the plan up again does not bring the permission back.
+        var retried = WorkflowDecider.Decide(ended["cancelled"], new RetryCommand(), Gated).State;
+        Assert.Equal(Substate.AwaitingUser, Done(Done(retried, OutcomeKind.Passed, Gated).State, OutcomeKind.Passed, Gated).State.Substate);
+        var edited = WorkflowDecider.Decide(ended["question"], new PlanEditedCommand(), Gated).State;
+        Assert.Equal((Column.PlanReview, Substate.AwaitingUser), (Done(edited, OutcomeKind.Passed, Gated).State.Column, Done(edited, OutcomeKind.Passed, Gated).State.Substate));
+    }
+
+    [Fact]
+    public void Permission_to_implement_does_not_count_for_another_ticket_version_or_a_changed_workspace()
+    {
+        var answered = Done(Allowed(ImplementPermission.Answer), OutcomeKind.Passed, Gated).State;
+        Assert.Equal(WorkflowReasons.ApproveImplementation, Done(answered, OutcomeKind.Passed, Gated with { TicketVersion = 5 }).State.Reason);
+        Assert.Equal(WorkflowReasons.ApproveImplementation, Done(answered with { Revision = 2 }, OutcomeKind.Passed, Gated).State.Reason);
+
+        var watched = Done(Allowed(ImplementPermission.AutoUpdate), OutcomeKind.Passed, Gated).State;
+        Assert.Equal(WorkflowReasons.ApproveImplementation, Done(watched, OutcomeKind.Passed, Gated with { AutoWriteProblem = "Dirty" }).State.Reason);
+    }
+
+    [Fact]
+    public void Repeated_answer_format_errors_keep_the_permission_until_the_step_is_blocked()
+    {
+        var retried = Done(Allowed(ImplementPermission.Answer), OutcomeKind.Invalid, Gated);
+        Assert.NotNull(retried.State.Implement);
+        Assert.NotNull(Done(retried.State, OutcomeKind.AuthRetry, Gated).State.Implement);
+        Assert.Null(Done(retried.State, OutcomeKind.Invalid, Gated).State.Implement);
+    }
+
+    [Fact]
+    public void Only_a_current_plan_answer_can_allow_the_implementation()
+    {
+        var question = At(Column.PlanReview, Substate.AwaitingUser) with { Reason = WorkflowReasons.ReviewQuestion };
+        Assert.Equal("stale_answer", WorkflowDecider.Decide(question, new AnswerCommand("Decided", 3), Gated).Error);
+        Assert.Equal("invalid_answer", WorkflowDecider.Decide(question with { Column = Column.CodeReview }, new AnswerCommand("Decided", 4), Gated).Error);
+
+        var plain = WorkflowDecider.Decide(question, new AnswerCommand("Decided"), Gated).State;
+        Assert.Null(plain.Implement);
+        Assert.Equal(WorkflowReasons.ApproveImplementation, Done(Done(plain, OutcomeKind.Passed, Gated).State, OutcomeKind.Passed, Gated).State.Reason);
+    }
+
     [Fact]
     public void Test_and_code_review_failures_share_the_implementation_budget()
     {
@@ -349,9 +445,9 @@ public sealed class WorkflowDeciderTests
     [Fact]
     public void Ticket_change_waits_for_the_running_step_then_starts_a_new_revision_that_runs_only_after_continue()
     {
-        // Idle: applied at once, new revision, nothing runs (Auto Update off).
+        // Manual updates invalidate evidence. Applying the update starts the new revision.
         var idle = WorkflowDecider.Decide(At(Column.Done, Substate.Idle), new TicketChangedCommand(2), WithAc);
-        Assert.Equal((Column.Plan, Substate.AwaitingUser, WorkflowReasons.TicketChanged, 2), (idle.State.Column, idle.State.Substate, idle.State.Reason, idle.State.Revision));
+        Assert.Equal((Column.Testing, Substate.AwaitingUser, WorkflowReasons.TicketChanged, 1), (idle.State.Column, idle.State.Substate, idle.State.Reason, idle.State.Revision));
         Assert.Contains(idle.Effects, e => e is InvalidateResultsEffect);
         Assert.DoesNotContain(idle.Effects, e => e is StartStepEffect);
         Assert.Contains("continue", WorkflowDecider.AllowedActions(idle.State));
@@ -362,7 +458,7 @@ public sealed class WorkflowDeciderTests
         Assert.Equal((Column.Implement, Substate.Running, 3), (running.State.Column, running.State.Substate, running.State.PendingTicketVersion));
         Assert.Empty(running.Effects);
         var completed = Done(running.State, OutcomeKind.Passed);
-        Assert.Equal((Column.Plan, Substate.AwaitingUser, 2, (int?)null),
+        Assert.Equal((Column.Implement, Substate.AwaitingUser, 1, (int?)3),
             (completed.State.Column, completed.State.Substate, completed.State.Revision, completed.State.PendingTicketVersion));
         Assert.Null(Started(completed));
 
@@ -372,7 +468,10 @@ public sealed class WorkflowDeciderTests
         Assert.Contains(cancelled.Effects, e => e is StopStepEffect);
 
         // Continue: Plan when AC are confirmed, Explain otherwise.
-        Assert.Equal(Column.Plan, Started(WorkflowDecider.Decide(idle.State, new ContinueCommand(), WithAc)));
+        var applied = WorkflowDecider.Decide(idle.State, new ContinueCommand(), WithAc);
+        Assert.Equal(Column.Plan, Started(applied));
+        Assert.Equal(2, applied.State.Revision);
+        Assert.Null(applied.State.PendingTicketVersion);
         Assert.Equal(Column.Explain, Started(WorkflowDecider.Decide(idle.State, new ContinueCommand(), NoAc)));
         Assert.Equal("not_awaiting_change", WorkflowDecider.Decide(At(Column.Plan, Substate.Blocked), new ContinueCommand(), WithAc).Error);
     }
@@ -394,7 +493,7 @@ public sealed class WorkflowDeciderTests
 
         // Loophole B: TicketChanged from Explain stays in Explain/AwaitingUser and Continue runs a fresh Explain.
         var changedFromExplainIdle = WorkflowDecider.Decide(At(Column.Explain, Substate.Idle), new TicketChangedCommand(2), WithAc);
-        Assert.Equal((Column.Explain, Substate.AwaitingUser, WorkflowReasons.TicketChanged, 2),
+        Assert.Equal((Column.Explain, Substate.AwaitingUser, WorkflowReasons.TicketChanged, 1),
             (changedFromExplainIdle.State.Column, changedFromExplainIdle.State.Substate, changedFromExplainIdle.State.Reason, changedFromExplainIdle.State.Revision));
         Assert.Empty(changedFromExplainIdle.Effects);
 
@@ -407,7 +506,7 @@ public sealed class WorkflowDeciderTests
 
         var pendingDuringExplain = WorkflowDecider.Decide(At(Column.Explain, Substate.Running), new TicketChangedCommand(3), WithAc);
         var explainCompletedWithPending = Done(pendingDuringExplain.State, OutcomeKind.Passed);
-        Assert.Equal((Column.Explain, Substate.AwaitingUser, WorkflowReasons.TicketChanged, 2),
+        Assert.Equal((Column.Explain, Substate.AwaitingUser, WorkflowReasons.TicketChanged, 1),
             (explainCompletedWithPending.State.Column, explainCompletedWithPending.State.Substate, explainCompletedWithPending.State.Reason, explainCompletedWithPending.State.Revision));
 
         // Loophole C: Rework(changeCode) from Explain requires HasPassedExplain even if an approved plan already exists.

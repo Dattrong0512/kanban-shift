@@ -471,6 +471,8 @@ describe('UsageView', () => {
 
     // Model health timeline
     const healthRegion = screen.getByRole('region', { name: 'Model health timeline' })
+    expect(within(healthRegion).getByText(/Requests over time/)).toBeInTheDocument()
+    expect(within(overviewRegion).getByText(/API cost estimate/)).toBeInTheDocument()
     expect(within(healthRegion).getByText('claude-sonnet-5-5')).toBeInTheDocument()
     expect(within(healthRegion).getByText('gpt-6.2-sol')).toBeInTheDocument()
 

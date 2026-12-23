@@ -71,7 +71,9 @@ internal sealed class UsageService(
 
         public decimal? ReportedCost => Reported_Cost_Usd is { } r ? (decimal)r : null;
 
-        public decimal? EstimatedCost => Estimated_Cost_Usd is { } e ? (decimal)e : null;
+        public decimal? EstimatedCost => Estimated_Cost_Usd is { } e ? (decimal)e :
+            ModelPricing.EstimateCostUsd(Model, new(Input_Tokens, Output_Tokens, Cache_Read_Tokens, Cache_Creation_Tokens),
+                DateTimeOffset.FromUnixTimeMilliseconds(Started_At), Context_Used_Tokens ?? 0);
     }
 
     public async Task<UsageResponseDto> GetUsageAsync(UsageQueryOptions query, CancellationToken ct = default)
@@ -132,6 +134,16 @@ internal sealed class UsageService(
         }
 
         await ResolveMissingTicketsAsync(rows, ticketsById, ct).ConfigureAwait(false);
+        for (var i = 0; i < rows.Count; i++)
+        {
+            var row = rows[i];
+            var key = row.Ticket_Id is { } id && ticketsById.TryGetValue(id, out var ticket) ? ticket.IssueKey : row.Ticket_Key;
+            var model = StructuredUsageParser.NormalizeModel(row.Model);
+            if (model.Length == 0 || key != row.Ticket_Key)
+            {
+                rows[i] = row with { Model = model.Length == 0 ? "Model unavailable" : model, Ticket_Key = key };
+            }
+        }
 
         return BuildUsageResponse(
             clampedDays,
@@ -526,7 +538,7 @@ internal sealed class UsageService(
                     }
 
                     var resolvedId = lookup?.Id ?? row.Ticket_Id ?? row.Ticket_Key!;
-                    var resolvedKey = lookup?.IssueKey ?? row.Ticket_Key ?? row.Ticket_Id!;
+                    var resolvedKey = lookup?.IssueKey ?? row.Ticket_Key ?? "Unavailable ticket";
                     var resolvedTitle = lookup?.Title ?? string.Empty;
                     var tKey = (resolvedId, provider, row.Model);
                     if (!ticketBuckets.TryGetValue(tKey, out var tBucket))
@@ -893,7 +905,8 @@ internal sealed class UsageService(
             row.TotalTokens,
             cost is { } c ? Math.Round(c, 4) : null,
             durationMs,
-            ttftMs);
+            ttftMs,
+            row.Ticket_Key);
     }
 
     private static SessionStatsDto ComputeSessionStats(
@@ -927,6 +940,7 @@ internal sealed class UsageService(
         long? latestTtftMs = null;
 
         long? contextUsed = null;
+        ContextBreakdown? breakdown = null;
         long? contextWindow = null;
         string? actualModel = null;
         ProviderKind? provider = null;
@@ -934,9 +948,9 @@ internal sealed class UsageService(
         foreach (var t in mainTurns)
         {
             provider = t.ProviderKind;
-            if (!string.IsNullOrWhiteSpace(t.Model))
+            if (StructuredUsageParser.NormalizeModel(t.Model) is { Length: > 0 } name)
             {
-                actualModel = t.Model;
+                actualModel = name;
             }
 
             inputTokens += t.Input_Tokens;
@@ -952,6 +966,15 @@ internal sealed class UsageService(
             else if (t.TotalTokens > 0)
             {
                 contextUsed = t.TotalTokens;
+            }
+
+            if (t.Context_Used_Tokens is > 0 || t.TotalTokens > 0)
+            {
+                // Some CLIs report cumulative input but only the last request's context.
+                var cached = Math.Clamp(t.Cache_Read_Tokens, 0, t.Input_Tokens);
+                breakdown = contextUsed == t.TotalTokens
+                    ? new ContextBreakdown(t.Input_Tokens - cached, cached, t.Output_Tokens)
+                    : null;
             }
 
             if (t.Context_Window is > 0)
@@ -1106,7 +1129,8 @@ internal sealed class UsageService(
             SubagentCacheHitPercent: subagentCacheHit,
             SubagentEstCostUsd: subagentEstCostUsd,
             CombinedEstCostUsd: combinedEstCostUsd,
-            StreamMode: streamMode);
+            StreamMode: streamMode,
+            ContextBreakdown: breakdown);
     }
 
     private static (double? SpeedTokPerSec, long? GenMs) ComputeTurnSpeed(UsageTurnRow turn)

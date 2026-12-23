@@ -75,7 +75,7 @@ export function PlanWorkspace({ projectId, ticketId, realtime, requestingChanges
               key={questions.id}
               review={questions}
               busy={busy}
-              onAnswer={(answers) => run(() => answerReview(ticketId, answers))}
+              onAnswer={(answers, target) => run(() => answerReview(ticketId, answers, target))}
             />
           )}
 
@@ -99,7 +99,7 @@ export function PlanWorkspace({ projectId, ticketId, realtime, requestingChanges
             }
             canEdit={workflow?.substate !== 'running'}
             busy={busy}
-            onSave={(markdown) => run(() => editPlan(ticketId, markdown))}
+            onSave={(markdown) => run(() => editPlan(ticketId, markdown, plan.version))}
           />
 
           {reviews.length > 0 && (

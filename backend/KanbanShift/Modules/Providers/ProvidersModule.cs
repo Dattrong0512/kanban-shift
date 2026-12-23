@@ -26,6 +26,9 @@ internal sealed class ProviderOptions
     public string? PathVariableOverride { get; init; }
 
     public string? UserProfileOverride { get; init; }
+
+    /// <summary>How long a CLI's sign-in file must stay unchanged before the CLI is asked again.</summary>
+    public TimeSpan SignInQuietPeriod { get; init; } = TimeSpan.FromSeconds(1);
 }
 
 internal sealed class ProviderStartupDetector(
@@ -81,11 +84,13 @@ public sealed class ProvidersModule : IAppModule
             sp.GetService<AdditionalCli>(),
             sp.GetService<ProviderOptions>()));
         services.TryAddSingleton<ITerminalLauncher, TerminalLauncher>();
+        services.AddSingleton<ISignInFiles, SignInFiles>();
         services.AddSingleton<ProviderService>();
         services.AddSingleton<IProviderRegistry>(sp => sp.GetRequiredService<ProviderService>());
         services.AddSingleton<IProviderQuotaReader>(sp => sp.GetRequiredService<ProviderService>());
         services.AddSingleton<IAgentLauncher, Agents.AgentLauncher>();
         services.AddHostedService<ProviderStartupDetector>();
+        services.AddHostedService<SignInWatcher>();
     }
 
     public void MapEndpoints(IEndpointRouteBuilder api)
@@ -97,7 +102,13 @@ public sealed class ProvidersModule : IAppModule
             WithAdditionalKind(kind, k => probes.SetPathAsync(k, body.Path, ct)));
         g.MapGet("", (ProviderService s, CancellationToken ct) => Run(() => s.ListAsync(ct)));
         g.MapPost("/{kind}/refresh", (string kind, ProviderService s, CancellationToken ct) => WithKind(kind, k => s.RefreshAsync(k, ct)));
-        g.MapPost("/{kind}/quota/refresh", (string kind, ProviderService s, CancellationToken ct) => WithQuotaKind(kind, k => s.RefreshQuotaAsync(k, ct)));
+        g.MapPost("/recheck", async (ProviderService s, AdditionalCli probes, CancellationToken ct) =>
+        {
+            await s.RecheckOnReturnAsync(ct).ConfigureAwait(false);
+            await probes.ListAsync(ct).ConfigureAwait(false);
+            return Results.NoContent();
+        });
+        g.MapPost("/{kind}/quota/refresh", (string kind, ProviderService s, CancellationToken ct) => WithAnyKind(kind, k => s.RefreshQuotaAsync(k, ct)));
         g.MapPut("/{kind}/path", (string kind, ProviderPathRequest body, ProviderService s, CancellationToken ct) =>
             WithKind(kind, k => s.SetPathAsync(k, body.Path, ct)));
         g.MapPost("/{kind}/login", (string kind, ProviderService s, CancellationToken ct) => WithKind(kind, async k =>
@@ -146,7 +157,8 @@ public sealed class ProvidersModule : IAppModule
         return Run(() => action(k));
     }
 
-    private static Task<IResult> WithQuotaKind<T>(string kind, Func<ProviderKind, Task<T>> action)
+    /// <summary>Includes Gemini CLI, which has no stored profiles.</summary>
+    private static Task<IResult> WithAnyKind<T>(string kind, Func<ProviderKind, Task<T>> action)
     {
         if (!ProviderWireNames.TryParse(kind, out var k))
         {
@@ -188,5 +200,5 @@ public sealed class ProvidersModule : IAppModule
     {
         error = ex.Message,
         code = ex.Code,
-    }, statusCode: ex.Code is "not_installed" or "default_profile" or "duplicate" ? StatusCodes.Status409Conflict : StatusCodes.Status400BadRequest);
+    }, statusCode: ex.Code is "not_installed" or "default_profile" or "duplicate" or "provider_busy" or "not_supported" ? StatusCodes.Status409Conflict : StatusCodes.Status400BadRequest);
 }

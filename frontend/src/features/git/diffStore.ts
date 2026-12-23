@@ -1,6 +1,7 @@
 import { apiErrorMessage } from '../../lib/api'
 import { createStore, preserveArrayItems, preserveItem, shallowEqual, useStore, type Store } from '../../lib/store'
-import { shouldAutoCollapse, sortDiffs } from './fileTreeModel'
+import { getCheckoutChanges } from './checkoutApi'
+import { shouldAutoCollapse, sortDiffs } from './diffFiles'
 import {
   getTicketChanges,
   normalizeRepoPathKey,
@@ -128,8 +129,6 @@ export interface TicketDiffState {
   loading: boolean
   refreshing: boolean
   error: string | null
-  mode: DiffMode
-  baseRef: string
   activeFilePath: string | null
   collapsedPaths: ReadonlySet<string>
   userToggledPaths: ReadonlyMap<string, boolean>
@@ -143,9 +142,53 @@ export interface WorkspaceChangesSlice {
   loading: boolean
   refreshing: boolean
   error: string | null
-  mode: DiffMode
-  baseRef: string
   loadingPaths: ReadonlySet<string>
+}
+
+/** What one diff store holds: the files of a ticket's own workspace, or of a checkout without a ticket. */
+type DiffSource = { mode: DiffMode; ticketId: string } | { mode: DiffMode; projectId: string; checkoutId: string }
+
+const CHECKOUT_KEY = 'checkout:'
+const BASE_KEY = ':base'
+
+/**
+ * The store key of a view. Every checkout and mode has its own store, so a late answer can only reach the view that asked for it.
+ * The uncommitted files of a ticket keep the plain ticket id as their key.
+ */
+export function diffViewKey(source: { ticketId: string } | { projectId: string; checkoutId: string }, mode: DiffMode): string {
+  const owner =
+    'ticketId' in source
+      ? source.ticketId
+      : `${CHECKOUT_KEY}${encodeURIComponent(source.projectId)}:${encodeURIComponent(source.checkoutId)}`
+  return mode === 'base' ? `${owner}${BASE_KEY}` : owner
+}
+
+function diffSource(key: string): DiffSource {
+  const mode: DiffMode = key.endsWith(BASE_KEY) ? 'base' : 'current'
+  const owner = mode === 'base' ? key.slice(0, -BASE_KEY.length) : key
+
+  if (!owner.startsWith(CHECKOUT_KEY)) {
+    return { mode, ticketId: owner }
+  }
+
+  const [projectId, checkoutId] = owner.slice(CHECKOUT_KEY.length).split(':')
+  return { mode, projectId: decodeURIComponent(projectId!), checkoutId: decodeURIComponent(checkoutId!) }
+}
+
+/** Only ticket workspaces can answer for some paths, or with the full text of a file that was left out. */
+export function canLoadPaths(key: string): boolean {
+  return !key.startsWith(CHECKOUT_KEY)
+}
+
+function requestChanges(
+  key: string,
+  options: { paths?: readonly string[]; force?: boolean; signal?: AbortSignal } = {},
+): Promise<WorkspaceChangesDto> {
+  const source = diffSource(key)
+
+  return 'ticketId' in source
+    ? getTicketChanges(source.ticketId, { mode: source.mode, includeContent: true, ...options })
+    : getCheckoutChanges(source.projectId, source.checkoutId, source.mode, options.signal)
 }
 
 const EMPTY_FILES: readonly WorkspaceFileChangeDto[] = []
@@ -160,8 +203,6 @@ function createInitialTicketDiffState(): TicketDiffState {
     loading: false,
     refreshing: false,
     error: null,
-    mode: 'current',
-    baseRef: '',
     activeFilePath: null,
     collapsedPaths: EMPTY_COLLAPSED,
     userToggledPaths: EMPTY_USER_TOGGLED,
@@ -388,8 +429,6 @@ function computeNextCollapsedPaths(
 function applySnapshotToState(
   prev: TicketDiffState,
   incoming: WorkspaceChangesDto,
-  mode: DiffMode,
-  baseRef: string,
 ): TicketDiffState {
   const sortedIncoming = sortDiffs(incoming.files)
   const files = preserveArrayItems(prev.files, sortedIncoming, (file) => file.path)
@@ -415,8 +454,6 @@ function applySnapshotToState(
     loading: false,
     refreshing: false,
     error: null,
-    mode,
-    baseRef,
     activeFilePath,
     collapsedPaths,
     lastUpdatedAt: Date.now(),
@@ -512,8 +549,7 @@ export function setTicketChangesSnapshot(
   changes: WorkspaceChangesDto,
   opts?: { immediate?: boolean },
 ): void {
-  const updater = (prev: TicketDiffState) =>
-    applySnapshotToState(prev, changes, changes.mode, changes.baseRef)
+  const updater = (prev: TicketDiffState) => applySnapshotToState(prev, changes)
 
   if (opts?.immediate) {
     const entry = getOrCreateEntry(ticketId)
@@ -525,22 +561,14 @@ export function setTicketChangesSnapshot(
   enqueueCoalescedUpdate(ticketId, updater)
 }
 
-/** Loads the full batched diff snapshot for a ticket via `GET /api/tickets/{ticketId}/workflow/git/changes`. */
+/** Loads every changed file of a view (see `diffViewKey`) in one request. */
 export async function loadTicketChanges(
   ticketId: string,
   opts?: {
-    mode?: DiffMode
-    base?: string
-    includeContent?: boolean
-    force?: boolean
     silent?: boolean
   },
 ): Promise<WorkspaceChangesDto | null> {
   const entry = getOrCreateEntry(ticketId)
-  const current = entry.store.getState()
-  const mode: DiffMode = opts?.mode ?? current.mode ?? 'current'
-  const baseRef = opts?.base ?? (opts?.mode !== undefined ? '' : current.baseRef)
-
   entry.abortController?.abort()
   const controller = new AbortController()
   entry.abortController = controller
@@ -551,18 +579,10 @@ export async function loadTicketChanges(
     loading: !opts?.silent && prev.changes === null,
     refreshing: prev.changes !== null,
     error: prev.changes === null ? null : prev.error,
-    mode,
-    baseRef,
   }))
 
   try {
-    const incoming = await getTicketChanges(ticketId, {
-      mode,
-      base: baseRef || undefined,
-      includeContent: opts?.includeContent ?? true,
-      force: opts?.force,
-      signal: controller.signal,
-    })
+    const incoming = await requestChanges(ticketId, { signal: controller.signal })
 
     if (requestId !== entry.requestId || controller.signal.aborted) {
       return null
@@ -572,7 +592,7 @@ export async function loadTicketChanges(
       entry.abortController = null
     }
 
-    enqueueCoalescedUpdate(ticketId, (prev) => applySnapshotToState(prev, incoming, mode, baseRef))
+    enqueueCoalescedUpdate(ticketId, (prev) => applySnapshotToState(prev, incoming))
     return incoming
   } catch (error) {
     if (requestId !== entry.requestId || controller.signal.aborted) {
@@ -606,35 +626,22 @@ async function executeRefreshTicketChangesForPaths(
 
   const state = entry.store.getState()
 
-  if (!paths || paths.length === 0 || state.changes === null) {
-    await loadTicketChanges(ticketId, {
-      mode: state.mode,
-      base: state.baseRef || undefined,
-      silent: true,
-    })
+  if (!paths || paths.length === 0 || state.changes === null || !canLoadPaths(ticketId)) {
+    await loadTicketChanges(ticketId, { silent: true })
     return
   }
 
   const uniquePaths = [...new Set(paths.map((p) => normalizeRepoPathKey(p)).filter(Boolean))]
 
   if (uniquePaths.length === 0) {
-    await loadTicketChanges(ticketId, {
-      mode: state.mode,
-      base: state.baseRef || undefined,
-      silent: true,
-    })
+    await loadTicketChanges(ticketId, { silent: true })
     return
   }
 
   const requestId = entry.requestId
 
   try {
-    const partial = await getTicketChanges(ticketId, {
-      mode: state.mode,
-      base: state.baseRef || undefined,
-      includeContent: true,
-      paths: uniquePaths,
-    })
+    const partial = await requestChanges(ticketId, { paths: uniquePaths })
 
     if (requestId !== entry.requestId) {
       return
@@ -645,11 +652,7 @@ async function executeRefreshTicketChangesForPaths(
       (state.changes.headSha && partial.headSha && state.changes.headSha !== partial.headSha) ||
       (state.changes.mergeBaseSha && partial.mergeBaseSha && state.changes.mergeBaseSha !== partial.mergeBaseSha)
     ) {
-      await loadTicketChanges(ticketId, {
-        mode: state.mode,
-        base: state.baseRef || undefined,
-        silent: true,
-      })
+      await loadTicketChanges(ticketId, { silent: true })
       return
     }
 
@@ -730,7 +733,6 @@ export function refreshTicketChangesForPaths(
 /** Loads full content for a single file whose content was omitted by the batch byte budget (`force=true`). */
 export async function loadOmittedFileContent(ticketId: string, path: string): Promise<void> {
   const entry = getOrCreateEntry(ticketId)
-  const state = entry.store.getState()
 
   entry.store.setState((prev) => {
     const nextLoading = new Set(prev.loadingPaths)
@@ -742,13 +744,7 @@ export async function loadOmittedFileContent(ticketId: string, path: string): Pr
   })
 
   try {
-    const partial = await getTicketChanges(ticketId, {
-      mode: state.mode,
-      base: state.baseRef || undefined,
-      includeContent: true,
-      paths: [path],
-      force: true,
-    })
+    const partial = await requestChanges(ticketId, { paths: [path], force: true })
 
     entry.store.setState((prev) => {
       const nextLoading = new Set(prev.loadingPaths)
@@ -881,8 +877,6 @@ export function useWorkspaceChanges(ticketId: string | null): WorkspaceChangesSl
       loading: state.loading,
       refreshing: state.refreshing,
       error: state.error,
-      mode: state.mode,
-      baseRef: state.baseRef,
       loadingPaths: state.loadingPaths,
     }),
     shallowEqual,

@@ -392,12 +392,30 @@ internal sealed partial class AdditionalCli(
         }
     }
 
+    private volatile bool _signInRequired;
+
+    internal async Task SetSignInRequiredAsync(bool required)
+    {
+        if (_signInRequired == required)
+        {
+            return;
+        }
+
+        _signInRequired = required;
+        await PublishChangedAsync(ProviderKind.GeminiCli, _shutdown.Token).ConfigureAwait(false);
+    }
+
+    private CliReadiness DisplayState(CliReadiness result) =>
+        _signInRequired && result.ReadyForAsk
+            ? result with { ReadyForAsk = false, BlockedReason = "Sign in to Gemini CLI again." }
+            : result;
+
     public async Task<CliReadiness[]> ListAsync(CancellationToken ct = default)
     {
         if (_state.TryGetValue(ProviderKind.GeminiCli, out var gemini))
         {
             RefreshIfStale(gemini);
-            return [gemini];
+            return [DisplayState(gemini)];
         }
 
         return await CheckInternalAsync(publish: false, isStartup: false, ct).ConfigureAwait(false);
@@ -420,7 +438,7 @@ internal sealed partial class AdditionalCli(
             {
                 if (!publish && _state.TryGetValue(ProviderKind.GeminiCli, out var existing))
                 {
-                    return [existing];
+                    return [DisplayState(existing)];
                 }
 
                 if (!publish && await ReadCacheAsync(linked.Token).ConfigureAwait(false) is { } cache)
@@ -429,7 +447,7 @@ internal sealed partial class AdditionalCli(
                     _cached = cache;
                     _state[cached.Kind] = cached;
                     RefreshIfStale(cached);
-                    return [cached];
+                    return [DisplayState(cached)];
                 }
 
                 var result = await CheckOneAsync(ProviderKind.GeminiCli, linked.Token).ConfigureAwait(false);
@@ -447,7 +465,7 @@ internal sealed partial class AdditionalCli(
                     await PublishChangedAsync(result.Kind, linked.Token).ConfigureAwait(false);
                 }
 
-                return [result];
+                return [DisplayState(result)];
             }
             finally
             {
@@ -616,6 +634,7 @@ internal sealed partial class AdditionalCli(
             return GeminiCliAgent.CreateCapabilities(ready: false, resume: false, strictMcp: false, UncheckedReason);
         }
 
+        readiness = DisplayState(readiness);
         return GeminiCliAgent.CreateCapabilities(
             readiness.ReadyForAsk,
             readiness.Capabilities.Resume,
@@ -636,6 +655,7 @@ internal sealed partial class AdditionalCli(
             throw new ProviderException("provider_blocked", UncheckedReason);
         }
 
+        readiness = DisplayState(readiness);
         if (!readiness.ReadyForAsk || readiness.BlockedReason is not null)
         {
             throw new ProviderException("provider_blocked", readiness.BlockedReason ?? "CLI is blocked.");

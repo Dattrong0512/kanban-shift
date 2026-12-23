@@ -69,7 +69,7 @@ internal sealed partial class WorkflowEngine
             var diffMode = DiffModeOf(mode);
             var resolvedBase = await ResolveEffectiveBaseRefAsync(row, path, diffMode, baseRef, ct).ConfigureAwait(false);
             return await workspaces.ChangesAsync(path, diffMode, resolvedBase, includeContent, paths, force, ct).ConfigureAwait(false);
-        }, ct);
+        }, ct, readCurrentFolder: DiffModeOf(mode) == DiffMode.Current);
 
     public Task<FileDiff> WorkspaceDiffAsync(string ticketId, string path, string? mode, string? baseRef, bool force = false,
         CancellationToken ct = default) =>
@@ -83,10 +83,16 @@ internal sealed partial class WorkflowEngine
     private Task<T> ReadWorkspaceAsync<T>(string ticketId, Func<string, Task<T>> action, CancellationToken ct) =>
         ReadWorkspaceAsync(ticketId, (_, path) => action(path), ct);
 
-    private async Task<T> ReadWorkspaceAsync<T>(string ticketId, Func<Row, string, Task<T>> action, CancellationToken ct)
+    private async Task<T> ReadWorkspaceAsync<T>(string ticketId, Func<Row, string, Task<T>> action, CancellationToken ct,
+        bool readCurrentFolder = false)
     {
         var (row, path) = await DeliveryWorkspaceAsync(ticketId, ct).ConfigureAwait(false);
-        await EnsureTicketBranchAsync(row, path, ct).ConfigureAwait(false);
+        // Local Branch shares Visual Studio's working folder. Current changes follow its actual checkout.
+        if (!readCurrentFolder || row.Workspace_Mode != "localBranch")
+        {
+            await EnsureTicketBranchAsync(row, path, ct).ConfigureAwait(false);
+        }
+
         return await DeliveryGitAsync(() => action(row, path)).ConfigureAwait(false);
     }
 

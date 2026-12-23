@@ -306,20 +306,20 @@ try {
   const doneSidebar = workspace.getByTestId('workspace-right-sidebar')
   const changes = workspace.getByRole('region', { name: 'Workspace changes' })
   await changes.waitFor()
-  const fileTree = doneSidebar.getByRole('tree', { name: 'Changed files' })
-  await fileTree.getByRole('button', { name: /login\.txt/ }).click()
+  const fileTree = doneSidebar.getByRole('group', { name: 'Changed files' })
+  await fileTree.getByRole('button', { name: 'login.txt, new', exact: true }).click()
   await changes.getByText(/validate email/).first().waitFor()
   if (process.env.KANBANSHIFT_E2E_WORKSPACE_SCREENSHOT) {
     await page.screenshot({ path: process.env.KANBANSHIFT_E2E_WORKSPACE_SCREENSHOT })
   }
 
-  // Stage login.txt in MultiFileDiffFeed, fill commit message, and commit via RightSidebarGitCard without pushing.
+  // Stage login.txt in MultiFileDiffFeed, fill commit message, and commit via Git changes without pushing.
   await changes.getByRole('checkbox', { name: 'Stage login.txt' }).click()
   await changes.getByRole('checkbox', { name: 'Unstage login.txt' }).waitFor()
-  const gitCard = doneSidebar.getByTestId('right-sidebar-git-repo-card')
+  const gitCard = doneSidebar.getByRole('region', { name: 'Git changes' })
   await gitCard.getByRole('textbox', { name: 'Commit message' }).fill('PROJ-2: Add email validation')
-  const committed = page.waitForResponse((r) => r.url().endsWith('/delivery/commit'))
-  await gitCard.getByRole('button', { name: 'Commit', exact: true }).click()
+  const committed = page.waitForResponse((r) => r.request().method() === 'POST' && /\/git\/checkouts\/[^/]+\/commit$/.test(r.url()))
+  await gitCard.getByRole('button', { name: 'Commit staged', exact: true }).click()
   assert.equal((await committed).status(), 200)
   await gitCard.getByRole('status').filter({ hasText: /^Committed [a-f0-9]{7}/ }).waitFor()
 

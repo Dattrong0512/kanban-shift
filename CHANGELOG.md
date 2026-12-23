@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.0
+
+- Ask follow-up questions during planning without granting write access. Answer & implement starts one implementation after the revised plan passes review.
+- Answer with yes/no, single or multiple choices, a dropdown or text. Click a plan paragraph to edit at that position.
+- Compare ticket requirements across versions and see code changes in the current checkout. Jira updates can notify you or trigger a reviewed implementation.
+- Switch between Main and worktrees in Git Changes. Stage, commit, track, fetch, pull, push, sync, quick merge and remove a worktree without a pull request.
+- Detect CLI account changes and refresh model choices. Usage shows ticket keys, estimated API costs and model health. Inspect context usage and compact on the next message.
+
 ## 0.9.1
 
 - **Faster ticket start.** The worktree is checked out in parallel, and the setup preview runs its checks at the same time.

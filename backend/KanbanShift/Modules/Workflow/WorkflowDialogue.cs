@@ -2,6 +2,7 @@ using System.Text.Json;
 using Dapper;
 using KanbanShift.Infrastructure.Events;
 using KanbanShift.Modules.Workflow.Contracts;
+using Microsoft.Data.Sqlite;
 
 namespace KanbanShift.Modules.Workflow;
 
@@ -115,8 +116,34 @@ internal sealed partial class WorkflowEngine
             json = StepContracts.Json(responses),
         }, tx)));
 
-    /// <summary>D11: the user answers the open review questions; the producing step runs again with the feedback and the decisions.</summary>
-    public async Task<WorkflowDto> AnswerAsync(string ticketId, IReadOnlyList<ReviewAnswerDto>? answers, CancellationToken ct = default)
+    /// <summary>
+    /// D11: the user answers the open review questions; the producing step runs again with the feedback and the decisions. With
+    /// <see cref="AnswerReviewRequest.Implement"/> the revised plan may also go straight to code once its review passes. The answer counts only
+    /// for what the user was looking at; sending the same one twice changes nothing the second time.
+    /// </summary>
+    public async Task<WorkflowDto> AnswerAsync(string ticketId, AnswerReviewRequest request, CancellationToken ct = default)
+    {
+        if (request is { Implement: true, Target: null })
+        {
+            throw new WorkflowException("invalid_answer", "Say which plan and review the answers are for before allowing the implementation.");
+        }
+
+        try
+        {
+            await SubmitAnswerAsync(ticketId, request, ct).ConfigureAwait(false);
+        }
+        catch (WorkflowException) when (request.Implement)
+        {
+            if (!await AlreadyAnsweredAsync(ticketId, request, ct).ConfigureAwait(false))
+            {
+                throw;
+            }
+        }
+
+        return (await GetAsync(ticketId, ct).ConfigureAwait(false))!;
+    }
+
+    private async Task SubmitAnswerAsync(string ticketId, AnswerReviewRequest request, CancellationToken ct)
     {
         var row = await ReadRowAsync(ticketId, ct).ConfigureAwait(false) ?? throw new WorkflowException("not_started", "This ticket has not been started.");
         QuestionRow? pending;
@@ -132,20 +159,87 @@ internal sealed partial class WorkflowEngine
                 }, cancellationToken: ct)).ConfigureAwait(false);
         }
 
+        var target = request.Target;
+        if (target is not null && (target.ReviewId != pending?.Id || target.Revision != row.Revision))
+        {
+            throw new WorkflowException("stale_answer", WorkflowDecider.StaleAnswer);
+        }
+
         if (pending is null || pending.Revision != row.Revision)
         {
             throw new WorkflowException("not_awaiting_answer", "This ticket is not waiting for answers to review questions.");
         }
 
-        var valid = ReviewDialogue.ValidateAnswers(Parse<List<ReviewQuestionDto>>(pending.Questions_Json), answers);
+        var valid = ReviewDialogue.ValidateAnswers(Parse<List<ReviewQuestionDto>>(pending.Questions_Json), request.Answers);
         var note = StepContracts.Feedback(pending.Summary ?? "", Parse<List<string>>(pending.Gate_Problems_Json));
-        await ExecuteAsync(ticketId, new AnswerCommand(note), "answer", "user", (c, tx, _) => c.ExecuteAsync(new CommandDefinition(
-            "UPDATE review_results SET answers_json = @json WHERE id = @id AND answers_json IS NULL", new
+        var command = new AnswerCommand(note, request.Implement ? target?.TicketVersion : null);
+        await ExecuteAsync(ticketId, command, request.Implement ? "answerImplement" : "answer", "user", async (c, tx, current) =>
+        {
+            // Checked again under the write lock: the ticket, the plan or another tab may have moved on in the meantime.
+            if (target is not null && (current.Revision != target.Revision || !await IsCurrentTargetAsync(c, tx, ticketId, target, ct).ConfigureAwait(false)))
             {
-                id = pending.Id,
-                json = StepContracts.Json(valid),
-            }, tx, cancellationToken: ct)), ct).ConfigureAwait(false);
-        return (await GetAsync(ticketId, ct).ConfigureAwait(false))!;
+                throw new WorkflowException("stale_answer", WorkflowDecider.StaleAnswer);
+            }
+
+            var saved = await c.ExecuteAsync(new CommandDefinition(
+                "UPDATE review_results SET answers_json = @json WHERE id = @id AND answers_json IS NULL", new
+                {
+                    id = pending.Id,
+                    json = StepContracts.Json(valid),
+                }, tx, cancellationToken: ct)).ConfigureAwait(false);
+            if (saved != 1)
+            {
+                throw new WorkflowException("not_awaiting_answer", "These review questions are already answered.");
+            }
+        }, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The review judged the plan the user saw, for the ticket version the user saw, and that plan is still the latest one.</summary>
+    private static async Task<bool> IsCurrentTargetAsync(SqliteConnection c, SqliteTransaction tx, string ticketId, AnswerTargetDto target, CancellationToken ct) =>
+        await c.ExecuteScalarAsync<long>(new CommandDefinition(
+            """
+            SELECT COUNT(*) FROM review_results r
+            WHERE r.id = @ReviewId AND r.ticket_id = @ticketId AND r.ticket_version = @TicketVersion AND r.plan_version = @PlanVersion
+                AND (r.kind = 'code' OR r.plan_version = (SELECT MAX(version) FROM plans WHERE ticket_id = @ticketId AND status <> 'superseded'))
+            """, new
+            {
+                ticketId,
+                target.ReviewId,
+                target.TicketVersion,
+                target.PlanVersion,
+            }, tx, cancellationToken: ct)).ConfigureAwait(false) == 1;
+
+    /// <summary>A repeated submit (double click, retried request): these answers already started the plan with permission to implement.</summary>
+    private async Task<bool> AlreadyAnsweredAsync(string ticketId, AnswerReviewRequest request, CancellationToken ct)
+    {
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        var answered = await c.QueryFirstOrDefaultAsync<AnsweredRow>(new CommandDefinition(
+            """
+            SELECT questions_json, answers_json FROM review_results r
+            WHERE r.id = @ReviewId AND r.ticket_id = @ticketId AND r.revision = @Revision AND r.ticket_version = @TicketVersion
+                AND r.plan_version = @PlanVersion AND r.answers_json IS NOT NULL
+                AND EXISTS(SELECT 1 FROM workflow_transitions t WHERE t.ticket_id = r.ticket_id AND t.revision = r.revision AND t.cause = 'answerImplement')
+            """, new
+            {
+                ticketId,
+                request.Target!.ReviewId,
+                request.Target.Revision,
+                request.Target.TicketVersion,
+                request.Target.PlanVersion,
+            }, cancellationToken: ct)).ConfigureAwait(false);
+        if (answered is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            return StepContracts.Json(ReviewDialogue.ValidateAnswers(Parse<List<ReviewQuestionDto>>(answered.Questions_Json), request.Answers)) == answered.Answers_Json;
+        }
+        catch (WorkflowException)
+        {
+            return false;
+        }
     }
 
     private static List<FindingThreadDto> Threads(string json) => JsonSerializer.Deserialize<List<FindingThreadDto>>(json, EventEnvelope.Json) ?? [];

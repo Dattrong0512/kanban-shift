@@ -615,38 +615,27 @@ public sealed class UsageTests
     public void ModelPricing_estimates_known_models_and_returns_null_for_unknown()
     {
         // Claude Sonnet 4.6: 1M uncached input ($3) + 1M cache read ($0.30) + 1M cache create ($3.75) + 1M output ($15) = $22.05
-        var claudeCost = ModelPricing.EstimateCostUsd(
-            ProviderKind.ClaudeCode,
-            "claude-sonnet-4-6",
-            inputTokens: 3_000_000,
-            outputTokens: 1_000_000,
-            cacheReadTokens: 1_000_000,
-            cacheCreationTokens: 1_000_000);
+        var claudeCost = ModelPricing.EstimateCostUsd("claude-sonnet-4-6", new(3_000_000, 1_000_000, 1_000_000, 1_000_000), FixedNow, 0);
         Assert.Equal(22.05m, claudeCost);
 
         // Codex gpt-5.2-codex: 600k uncached ($1.05) + 400k cached ($0.07) + 100k output ($1.40) = $2.52
-        var codexCost = ModelPricing.EstimateCostUsd(
-            ProviderKind.Codex,
-            "gpt-5.2-codex",
-            inputTokens: 1_000_000,
-            outputTokens: 100_000,
-            cacheReadTokens: 400_000,
-            cacheCreationTokens: 0);
+        var codexCost = ModelPricing.EstimateCostUsd("gpt-5.2-codex", new(1_000_000, 100_000, 400_000, 0), FixedNow, 0);
         Assert.Equal(2.52m, codexCost);
 
         // Gemini 2.5 Pro: 500k uncached ($0.625) + 500k cached ($0.0625) + 100k output ($1.00) = $1.6875
-        var geminiCost = ModelPricing.EstimateCostUsd(
-            ProviderKind.GeminiCli,
-            "gemini-2.5-pro",
-            inputTokens: 1_000_000,
-            outputTokens: 100_000,
-            cacheReadTokens: 500_000,
-            cacheCreationTokens: 0);
+        var geminiCost = ModelPricing.EstimateCostUsd("gemini-2.5-pro", new(1_000_000, 100_000, 500_000, 0),
+            new DateTimeOffset(2026, 11, 30, 0, 0, 0, TimeSpan.Zero), 0);
+        Assert.Equal(0.7875m, ModelPricing.EstimateCostUsd("gemini-2.5-pro", new(1_000_000, 100_000, 500_000, 0),
+            new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero), 0));
         Assert.Equal(1.6875m, geminiCost);
 
+        Assert.Equal(8m, ModelPricing.EstimateCostUsd("gpt-6.3-astra", new(1_000_000, 0), FixedNow, 272_000));
+        Assert.Equal(16m, ModelPricing.EstimateCostUsd("gpt-6.3-astra", new(1_000_000, 0), FixedNow, 272_001));
+        Assert.Empty(StructuredUsageParser.NormalizeModel("<synthetic>"));
+
         // Unknown models must honestly return null.
-        Assert.Null(ModelPricing.EstimateCostUsd(ProviderKind.Codex, "unknown-future-model", 10_000, 1_000, 0, 0));
-        Assert.Null(ModelPricing.EstimateCostUsd(ProviderKind.ClaudeCode, "", 10_000, 1_000, 0, 0));
+        Assert.Null(ModelPricing.EstimateCostUsd("unknown-future-model", new(10_000, 1_000), FixedNow, 0));
+        Assert.Null(ModelPricing.EstimateCostUsd("", new(10_000, 1_000), FixedNow, 0));
         Assert.Equal("reported", ModelPricing.ResolveCostSource(true, false));
         Assert.Equal("estimated", ModelPricing.ResolveCostSource(false, true));
         Assert.Equal("mixed", ModelPricing.ResolveCostSource(true, true));
@@ -913,6 +902,8 @@ public sealed class UsageTests
         Assert.Equal(1, projectRow.GetProperty("ticketCount").GetInt32());
 
         Assert.Equal(3, allRes.GetProperty("recentRequests").GetArrayLength());
+        Assert.All(allRes.GetProperty("recentRequests").EnumerateArray(),
+            row => Assert.Equal("DSDR-8001", row.GetProperty("ticketKey").GetString()));
         var errRow = Assert.Single(allRes.GetProperty("recentErrors").EnumerateArray());
         Assert.Equal("rate_limited", errRow.GetProperty("status").GetString());
         Assert.Equal("rate_limited", errRow.GetProperty("errorCode").GetString());

@@ -101,7 +101,8 @@ describe('UpdateButton', () => {
     const buttons = screen.getAllByTestId('app-update-button')
     expect(buttons).toHaveLength(2)
     expect(buttons[0]).toHaveAttribute('aria-label', 'Check for updates')
-    expect(buttons[0]).toHaveClass('h-9', 'w-9')
+    expect(buttons[0]).toHaveClass('h-9', 'w-9', 'md:w-auto')
+    expect(buttons[0]).toHaveTextContent('Check for updates')
     expect(buttons[1]).toHaveAttribute('aria-label', 'Check for updates')
     expect(buttons[1]).toHaveClass('size-7', 'rounded-md')
 

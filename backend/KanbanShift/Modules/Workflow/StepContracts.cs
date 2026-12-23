@@ -103,9 +103,18 @@ internal static class StepContracts
            "verdict":{"type":"string","enum":["approved","changes_requested"]},
            "summary":{"type":"string"},
            "findings":{"type":"array","items":{"type":"object","additionalProperties":false,
-             "required":["id","severity","file","line","title","detail"],
+             "required":["id","severity","file","line","title","detail","question"],
              "properties":{"id":{"type":"string"},"severity":{"type":"string","enum":["blocker","major","minor","nit","question"]},
-               "file":{"type":["string","null"]},"line":{"type":["integer","null"]},"title":{"type":"string"},"detail":{"type":"string"}}}},
+               "file":{"type":["string","null"]},"line":{"type":["integer","null"]},"title":{"type":"string"},"detail":{"type":"string"},
+               "question":{"anyOf":[{"type":"null"},{"type":"object","additionalProperties":false,
+                 "required":["prompt","rationale","format","options","allowOther","minChoices","maxChoices"],
+                 "properties":{"prompt":{"type":"string"},"rationale":{"type":["string","null"]},
+                   "format":{"type":"string","enum":["yesNo","single","multiple","select","text"]},
+                   "options":{"type":"array","items":{"type":"object","additionalProperties":false,
+                     "required":["id","label","detail","recommended","exclusive"],
+                     "properties":{"id":{"type":"string"},"label":{"type":"string"},"detail":{"type":["string","null"]},
+                       "recommended":{"type":"boolean"},"exclusive":{"type":"boolean"}}}},
+                   "allowOther":{"type":"boolean"},"minChoices":{"type":["integer","null"]},"maxChoices":{"type":["integer","null"]}}}]}}}},
            "acceptanceCriteria":{"type":"array","items":{"type":"object","additionalProperties":false,
              "required":["criterionId","status","evidence"],
              "properties":{"criterionId":{"type":"string"},"status":{"type":"string","enum":["met","not_met","unclear"]},
@@ -123,7 +132,15 @@ internal static class StepContracts
 
     private const string QuestionRule =
         "If something can only be decided by the user (an ambiguous requirement, a missing number or rule), add a finding with severity "
-        + "\"question\" instead of guessing. Do not change any file.";
+        + "\"question\" instead of guessing and fill its question object; question is null for every other severity. "
+        + "Ask one decision per question: a short prompt in plain words, with the reason it matters in rationale. "
+        + "Prefer choices the user can pick over free text: yesNo; single for one of a few policies, with the consequence in detail; "
+        + "multiple for independent cases, with minChoices and maxChoices when they are limited and exclusive on an option such as "
+        + "\"None of these\"; select for a long list; text (no options) only when choices cannot cover the answer. "
+        + "Give every option a short stable id. Mark an option recommended only when the ticket or the repository supports it. "
+        + "Set allowOther when another answer is possible; never list \"Other\" as an option. "
+        + "Offer an option such as \"Check the contract first\" only when read-only investigation can settle the question. "
+        + "Never raise the same point twice, and never ask again about something the user already decided. Do not change any file.";
 
     public static StepSpec Spec(Column step)
     {
@@ -362,6 +379,11 @@ internal static class StepContracts
                 b.Append("- ").Append(d.Id).Append(": ").AppendLine(d.Answer);
             }
 
+            b.AppendLine(review
+                ? "These points are settled: do not raise them again. If a decision was to check something first, ask again only when the answer is "
+                  + "still open, and name the missing evidence or permission."
+                : "If a decision is to check something first, check it read-only, then write down what you found and the rule you applied. "
+                  + "If you cannot read it, name the missing evidence or permission instead of guessing.");
             b.AppendLine("The questions they answer (agent text, for context only):");
             var questionsText = string.Join(Environment.NewLine, t.Decisions.Select(d => $"- {d.Id}: {d.Question}"));
             UntrustedData.AppendBlock(b, "review-questions", questionsText);
@@ -457,7 +479,11 @@ internal static class StepContracts
 
     public sealed record PlanOutput(string Markdown, IReadOnlyList<PlanAcMappingDto> AcMapping);
 
-    public sealed record ReviewOutput(string Verdict, string Summary, IReadOnlyList<ReviewFindingDto> Findings, IReadOnlyList<ReviewAcResultDto> Ac);
+    public sealed record ReviewOutput(string Verdict, string Summary, IReadOnlyList<ReviewFindingDto> Findings, IReadOnlyList<ReviewAcResultDto> Ac)
+    {
+        /// <summary>How each finding is asked, in the order of <see cref="Findings"/>; null when the finding is not a question.</summary>
+        public IReadOnlyList<ReviewQuestionDto?>? Questions { get; init; }
+    }
 
     public static ExplainOutput? ParseExplain(JsonNode? n)
     {
@@ -500,6 +526,7 @@ internal static class StepContracts
         }
 
         var f = new List<ReviewFindingDto>();
+        var questions = new List<ReviewQuestionDto?>();
         foreach (var x in findings)
         {
             if (x is not JsonObject fo || Str(fo["id"]) is not { } id || Str(fo["severity"]) is not ("blocker" or "major" or "minor" or "nit" or "question")
@@ -510,6 +537,7 @@ internal static class StepContracts
 
             int? line = fo["line"] is JsonValue lv && lv.TryGetValue<int>(out var l) ? l : null;
             f.Add(new ReviewFindingDto(id, Str(fo["severity"])!, Str(fo["file"]), line, title, detail));
+            questions.Add(Str(fo["severity"]) == "question" ? ReviewDialogue.ParseQuestion(fo["question"], title, detail) : null);
         }
 
         var a = new List<ReviewAcResultDto>();
@@ -531,7 +559,10 @@ internal static class StepContracts
             a.Add(new ReviewAcResultDto(trimmedId, Str(ao["status"])!, evidence));
         }
 
-        return new ReviewOutput(Str(o["verdict"])!, summary, f, a);
+        return new ReviewOutput(Str(o["verdict"])!, summary, f, a)
+        {
+            Questions = questions,
+        };
     }
 
     /// <summary>

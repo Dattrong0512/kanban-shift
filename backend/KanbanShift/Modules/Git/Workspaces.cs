@@ -32,10 +32,6 @@ internal sealed class Workspaces(
     public IDisposable WatchWorkspace(string projectId, string workspaceId, string path) =>
         watcher.WatchWorkspace(projectId, workspaceId, path);
 
-    public Task<string> CompareTreesAsync(string workspacePath, string before, string after, CancellationToken ct = default) =>
-        Wrap(() => GitRunner.RunCheckedAsync(workspacePath, ["diff", "--no-ext-diff", "--no-textconv", before, after, "--"],
-            "diff_failed", readOnly: true, ct: ct));
-
     public Task<DiffSummary> DiffSummaryAsync(string workspacePath, DiffMode mode, string? baseRef, CancellationToken ct = default) =>
         Wrap(() => diff.GetSummaryAsync(workspacePath, mode, baseRef, ct));
 
@@ -80,11 +76,19 @@ internal sealed class Workspaces(
     public Task<PushResult> PushAsync(string workspacePath, bool acknowledgeSecrets, string? previewToken = null, CancellationToken ct = default) =>
         Wrap(() => git.PushAsync(workspacePath, null, acknowledgeSecrets, previewToken, ct));
 
-    public Task<MergePreview> PreviewMergeAsync(string repoPath, string sourceBranch, CancellationToken ct = default) =>
-        Wrap(() => git.PreviewMergeAsync(repoPath, sourceBranch, ct));
+    public Task<MergePreview> PreviewMergeAsync(string repoPath, string sourceBranch, string? preferredBase, CancellationToken ct = default) =>
+        Wrap(async () =>
+        {
+            var target = await worktrees.RequireBaseCheckoutAsync(repoPath, preferredBase, ct).ConfigureAwait(false);
+            return await git.PreviewMergeAsync(target.Path, sourceBranch, target.Branch, ct).ConfigureAwait(false);
+        });
 
-    public Task<MergeResult> MergeAsync(string repoPath, string sourceBranch, CancellationToken ct = default) =>
-        Wrap(() => git.MergeAsync(repoPath, sourceBranch, ct));
+    public Task<MergeResult> MergeAsync(string repoPath, string sourceBranch, string? preferredBase, CancellationToken ct = default) =>
+        Wrap(async () =>
+        {
+            var target = await worktrees.RequireBaseCheckoutAsync(repoPath, preferredBase, ct).ConfigureAwait(false);
+            return await git.MergeAsync(target.Path, sourceBranch, new GitService.MergeExpectation(target.Branch!), ct).ConfigureAwait(false);
+        });
 
     public Task<CleanupResult> CleanupWorkspaceAsync(
         string repoPath,
@@ -92,7 +96,7 @@ internal sealed class Workspaces(
         string? branchName,
         bool deleteBranch = true,
         CancellationToken ct = default) =>
-        Wrap(() => worktrees.CleanupAsync(repoPath, worktreePath, branchName, deleteBranch, ct));
+        Wrap(() => worktrees.CleanupAsync(repoPath, worktreePath, branchName, deleteBranch, ct: ct));
 
     public Task<SyncResult> SyncFromBaseAsync(
         string workspacePath,

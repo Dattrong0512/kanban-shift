@@ -11,8 +11,11 @@ internal sealed partial class WorkflowEngine
 {
     public const int MaxPlanChars = 100_000;
 
-    /// <summary>Saves the user's plan as a new draft version (AC mapping kept from the current plan) and runs Plan Review on it.</summary>
-    public async Task<WorkflowDto> EditPlanAsync(string ticketId, string markdown, CancellationToken ct = default)
+    /// <summary>
+    /// Saves the user's plan as a new draft version (AC mapping kept from the current plan) and runs Plan Review on it.
+    /// <paramref name="baseVersion"/> is the version the user edited: a newer plan is never overwritten.
+    /// </summary>
+    public async Task<WorkflowDto> EditPlanAsync(string ticketId, string markdown, int? baseVersion = null, CancellationToken ct = default)
     {
         var text = (markdown ?? "").Trim();
         if (text.Length == 0 || text.Length > MaxPlanChars)
@@ -36,6 +39,18 @@ internal sealed partial class WorkflowEngine
                 {
                     ticketId,
                 }, tx, cancellationToken: ct)).ConfigureAwait(false) + 1;
+            if (baseVersion is not null)
+            {
+                var latest = await c.ExecuteScalarAsync<long>(new CommandDefinition(
+                    "SELECT COALESCE(MAX(version), 0) FROM plans WHERE ticket_id = @ticketId AND status <> 'superseded'", new
+                    {
+                        ticketId,
+                    }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                if (latest != baseVersion)
+                {
+                    throw new WorkflowException("plan_changed", $"The plan is now v{latest}, but you edited v{baseVersion}. Your changes were not saved.");
+                }
+            }
 
             // The approved plan stays immutable (trigger); the edit supersedes it and any draft.
             await c.ExecuteAsync(new CommandDefinition(

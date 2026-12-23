@@ -254,7 +254,7 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
 
         if (normalizedPaths is { Count: > 0 })
         {
-            var filter = new HashSet<string>(normalizedPaths, StringComparer.Ordinal);
+            var filter = new HashSet<string>(normalizedPaths, StringComparer.OrdinalIgnoreCase);
             targetCandidates = candidates.Values
                 .Where(c => filter.Contains(c.Path) || (c.OldPath is not null && filter.Contains(c.OldPath)))
                 .OrderBy(c => c.Path, StringComparer.OrdinalIgnoreCase)
@@ -816,11 +816,22 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
 
         foreach (var raw in paths)
         {
+            // Ignore option-like watcher entries in a batch without dropping its valid paths.
+            if (raw.StartsWith('-') && paths.Count > 1)
+            {
+                continue;
+            }
+
             var relative = GitRefs.NormalizeRelativePath(repo, raw);
             if (seen.Add(relative))
             {
                 normalized.Add(relative);
             }
+        }
+
+        if (normalized.Count == 0)
+        {
+            throw new GitOperationException("invalid_path", "No valid paths were supplied.");
         }
 
         normalized.Sort(StringComparer.Ordinal);

@@ -8,6 +8,8 @@ const JIRA_EVENTS = ['JiraConnectionChanged'] as const
 
 export interface TicketWatchSettings {
   mode: 'disabled' | 'notify' | 'auto'
+  autoWrite?: boolean
+  paused?: string | null
   minutes: number
   dailyLimit: number
   outcome?: string | null
@@ -77,7 +79,7 @@ export function TicketWatch({ ticketId, realtime = null, onReconnectChange }: Pr
 
     try {
       const { mode, minutes, dailyLimit } = value
-      const saved = await api<TicketWatchSettings>(path, { method: 'PUT', body: { mode, minutes, dailyLimit } })
+      const saved = await api<TicketWatchSettings>(path, { method: 'PUT', body: { mode, minutes, dailyLimit, autoWrite: mode === 'auto' && !!value.autoWrite } })
       setSettings(saved)
       setDraft(null)
       onReconnectChange?.(saved?.outcome === 'Reconnect required')
@@ -95,7 +97,7 @@ export function TicketWatch({ ticketId, realtime = null, onReconnectChange }: Pr
       <summary className="cursor-pointer font-medium text-foreground">
         <span className="inline-flex flex-wrap items-center gap-1.5 align-middle">
           <Bell aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-          <span>Jira watcher · {settings?.mode}</span>
+          <span>Jira watcher · {settings?.autoWrite ? 'Auto change code' : settings?.mode}</span>
           {needsReconnect && (
             <span
               role="alert"
@@ -110,12 +112,13 @@ export function TicketWatch({ ticketId, realtime = null, onReconnectChange }: Pr
         <select
           aria-label="Watch mode"
           className="h-9 rounded-input border border-input bg-card px-2.5 text-ui text-foreground"
-          value={value.mode}
-          onChange={(e) => setDraft({ ...value, mode: e.target.value as TicketWatchSettings['mode'] })}
+          value={value.autoWrite ? 'write' : value.mode}
+          onChange={(e) => setDraft({ ...value, autoWrite: e.target.value === 'write', mode: e.target.value === 'write' ? 'auto' : e.target.value as TicketWatchSettings['mode'] })}
         >
           <option value="disabled">Disabled</option>
-          <option value="notify">Notify only</option>
+          <option value="notify">Manual · Notify only</option>
           <option value="auto">Auto update through Plan Review</option>
+          <option value="write">Auto change code</option>
         </select>
         {value.mode !== 'disabled' && (
           <label className="flex items-center gap-2 text-ui">
@@ -133,7 +136,7 @@ export function TicketWatch({ ticketId, realtime = null, onReconnectChange }: Pr
         )}
         {value.mode === 'auto' && (
           <>
-            <p className="text-meta text-warning">Uses agent quota after 15 minutes without changes; code changes still need your approval.</p>
+            <p className="text-meta text-warning">{value.autoWrite ? 'Applies Jira changes after plan review, then tests and reviews the code. Git delivery stays manual.' : 'Uses agent quota after 15 minutes without changes. Code changes still need your approval.'}</p>
             <label className="flex items-center gap-2 text-ui">
               <span>Maximum plans per UTC day</span>
               <input
@@ -162,6 +165,7 @@ export function TicketWatch({ ticketId, realtime = null, onReconnectChange }: Pr
         ) : settings?.outcome ? (
           <p className="text-muted-foreground">{settings.outcome}</p>
         ) : null}
+        {settings?.paused && <p role="status">{settings.paused}</p>}
         {settings?.nextCheck && <p className="text-muted-foreground">Next check {new Date(settings.nextCheck).toLocaleString()}</p>}
         {error && (
           <p role="alert" className="flex items-center gap-1.5 text-danger">

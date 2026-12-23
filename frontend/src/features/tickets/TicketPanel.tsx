@@ -838,7 +838,7 @@ export function TicketPanel({
           onStart={async () => false}
           onCancelStart={() => undefined}
           onConfirmAc={(items) => runWorkflow(() => confirmAc(ticketId, items))}
-          onAnswerReview={(answers) => runWorkflow(() => answerReview(ticketId, answers))}
+          onAnswerReview={(answers, target) => runWorkflow(() => answerReview(ticketId, answers, target))}
           onRework={(scope, text) => runWorkflow(() => workflowAction(ticketId, scope ? 'changeScope' : 'changeCode', text))}
           onResolveApproval={handleResolveApproval}
           onOpenTerminal={onOpenTerminal}
@@ -856,7 +856,7 @@ export function TicketPanel({
           workflow={workflow}
           busy={busy}
           exportRequested={exportRequested}
-          onSavePlan={(markdown) => runWorkflow(() => editPlan(ticketId, markdown))}
+          onSavePlan={(markdown) => runWorkflow(() => editPlan(ticketId, markdown, workflow?.plan?.version))}
           onMarkFinding={(reviewId, findingId, resolved) => void runWorkflow(() => markFinding(ticketId, reviewId, findingId, resolved))}
           onOpenReviewInTerminal={onResumeSessionInTerminal ? handleOpenReviewInTerminal : undefined}
           explainOnly={embedded}

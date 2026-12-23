@@ -100,11 +100,45 @@ public sealed record FindingFollowupDto(string Id, string Status, string Note, s
 public sealed record FindingThreadDto(ReviewFindingDto Finding, FindingResponseDto? Response);
 
 /// <summary>Something only the user can decide: a reviewer question, or the two agents disagreeing on a finding.</summary>
-public sealed record ReviewQuestionDto(string Id, string Kind, string Text);
+public sealed record ReviewQuestionDto(string Id, string Kind, string Text)
+{
+    /// <summary>How the user answers: one of <see cref="QuestionFormats"/>. Reviews stored before formats existed stay free text.</summary>
+    public string Format { get; init; } = QuestionFormats.Text;
 
-public sealed record ReviewAnswerDto(string FindingId, string Answer);
+    public IReadOnlyList<QuestionOptionDto> Options { get; init; } = [];
 
-public sealed record AnswerReviewRequest(IReadOnlyList<ReviewAnswerDto>? Answers);
+    /// <summary>The user may write their own answer instead of, or next to, the options.</summary>
+    public bool AllowOther { get; init; }
+
+    /// <summary>Selection limits of <see cref="QuestionFormats.Multiple"/>.</summary>
+    public int MinChoices { get; init; } = 1;
+
+    public int? MaxChoices { get; init; }
+
+    /// <summary>Why the reviewer asks, shown under the question.</summary>
+    public string? Rationale { get; init; }
+}
+
+public static class QuestionFormats
+{
+    public const string Text = "text";
+    public const string YesNo = "yesNo";
+    public const string SingleChoice = "single";
+    public const string Multiple = "multiple";
+    public const string Select = "select";
+}
+
+/// <summary>One choice. The id is stable within its question; an exclusive choice cannot be combined with another one.</summary>
+public sealed record QuestionOptionDto(string Id, string Label, string? Detail = null, bool Recommended = false, bool Exclusive = false);
+
+/// <summary>Answer is the user's own text (may be empty when options were picked). Once validated it holds the full readable answer.</summary>
+public sealed record ReviewAnswerDto(string FindingId, string Answer, IReadOnlyList<string>? OptionIds = null);
+
+/// <summary>Implement: also allow one implementation of the revised plan once its review passes. It needs <paramref name="Target"/>.</summary>
+public sealed record AnswerReviewRequest(IReadOnlyList<ReviewAnswerDto>? Answers, bool Implement = false, AnswerTargetDto? Target = null);
+
+/// <summary>What the user was looking at when answering; a mismatch means the answer is stale and is refused.</summary>
+public sealed record AnswerTargetDto(int TicketVersion, int Revision, int PlanVersion, string ReviewId);
 
 public sealed record AcItemDto(string Key, string Text);
 
@@ -204,6 +238,11 @@ public sealed record WorkflowDto(
 
     public string? WaitingDetail { get; init; }
 
+    /// <summary>D11: why the plan being written or reviewed goes straight to code when its review passes ("answer" or "autoUpdate"), or null.</summary>
+    public string? ImplementAfterReview { get; init; }
+    /// <summary>D23: a newer ticket version that waits until it is applied; the work above belongs to an older one.</summary>
+    public int? PendingTicketVersion { get; init; }
+
     /// <summary>Persisted base branch and commit SHA resolved when the ticket started (null for pre-0038 tickets).</summary>
     public string? BaseBranch { get; init; }
 
@@ -265,6 +304,9 @@ public static class WorkflowWaiting
     public const string WorkspaceBusy = "workspaceBusy";
     public const string SubscriptionLimit = "subscriptionLimit";
     public const string AgentSlot = "agentSlot";
+
+    /// <summary>D8: the agent is still answering the user's question about the plan; the step starts right after.</summary>
+    public const string UserQuestion = "userQuestion";
 }
 
 /// <summary>Public facade of the Workflow module (M5).</summary>

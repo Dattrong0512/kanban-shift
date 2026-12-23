@@ -39,14 +39,20 @@ public static class EffortLevels
     }
 }
 
-/// <summary>A model the CLI offers, with the reasoning effort levels it accepts (empty = no effort choice), default level, and optional description.</summary>
+/// <summary>
+/// A model the CLI offers, with the reasoning effort levels it accepts (empty = no effort choice), default level, and optional description.
+/// <see cref="ResolvedId"/> is the full id behind an alias such as <c>opus</c>. <see cref="Older"/> means the same list has a newer
+/// generation of this family: pickers show it only where it is already in use.
+/// </summary>
 public sealed record ModelDto(
     string Id,
     string DisplayName,
     bool IsDefault,
     IReadOnlyList<string>? Efforts = null,
     string? DefaultEffort = null,
-    string? Description = null);
+    string? Description = null,
+    string? ResolvedId = null,
+    bool Older = false);
 
 public sealed record ProfileDto(string Id, ProviderKind Provider, string Name, ProfileAuthMode AuthMode, bool HasKey, string? DefaultModel, bool IsDefault);
 

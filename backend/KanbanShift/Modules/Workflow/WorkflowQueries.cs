@@ -149,6 +149,8 @@ internal sealed partial class WorkflowEngine
             SignInRestored = state.Reason == WorkflowReasons.AuthExpired && state.Detail == SignedInRetryDetail,
             Waiting = waiting.Waiting,
             WaitingDetail = waiting.Detail,
+            ImplementAfterReview = state.Implement?.Source,
+            PendingTicketVersion = state.PendingTicketVersion,
             BaseBranch = row.Base_Branch,
             BaseSha = row.Base_Sha,
             CodeModel = row.Code_Model,

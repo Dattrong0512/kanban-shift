@@ -28,14 +28,14 @@ public sealed class TicketWatcherTest
         await env.Ctx.JsonAsync(HttpMethod.Put, watch, new { mode = "auto", minutes = 5, dailyLimit = 1 });
         env.Ctx.Fake.AddIssue("PROJ-1", "Updated login", WithAc);
         await watcher.CheckDueAsync(default);
-        var update = await WaitAsync(env, "plan/awaitingUser");
+        var update = await WaitAsync(env, "testing/awaitingUser");
         var revision = update.GetProperty("revision").GetInt32();
         env.Ctx.Fake.Calls.Clear();
         env.Ctx.F.Time.Advance(TimeSpan.FromMinutes(10));
         await watcher.CheckDueAsync(default);
         var poll = Assert.Single(env.Ctx.Fake.Calls, call => call.Tool == "searchJiraIssuesUsingJql");
         Assert.Equal("key in (PROJ-1) AND updated >= \"-11m\"", poll.Args.GetProperty("jql").GetString());
-        Assert.Equal("plan/awaitingUser", State(await GetAsync(env)));
+        Assert.Equal("testing/awaitingUser", State(await GetAsync(env)));
         env.Ctx.F.Time.Advance(TimeSpan.FromMinutes(6));
         await watcher.CheckDueAsync(default);
         var ready = await WaitAsync(env, "planReview/awaitingUser");
@@ -44,7 +44,7 @@ public sealed class TicketWatcherTest
         Assert.Equal("approval_required", blocked.GetProperty("code").GetString());
         var approved = await env.Ctx.JsonAsync(HttpMethod.Post, path + "/approveImplementation");
         Assert.Equal("implement/running", State(approved));
-        Assert.Equal(revision, approved.GetProperty("revision").GetInt32());
+        Assert.Equal(revision + 1, approved.GetProperty("revision").GetInt32());
         await WaitAsync(env, "testing/blocked");
         await env.Ctx.JsonAsync(HttpMethod.Put, watch, new { mode = "disabled", minutes = 5, dailyLimit = 1 });
         env.Ctx.Fake.AddIssue("PROJ-1", "Not imported", WithAc);
