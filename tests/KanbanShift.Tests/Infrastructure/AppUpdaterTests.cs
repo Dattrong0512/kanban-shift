@@ -984,7 +984,16 @@ public class AppUpdaterTests
         {
             if (File.Exists(outFile))
             {
-                return (await File.ReadAllTextAsync(outFile)).Trim();
+                try
+                {
+                    return (await File.ReadAllTextAsync(outFile)).Trim();
+                }
+                catch (IOException)
+                {
+                    // The helper created the file and is still writing it.
+                    await Task.Delay(50);
+                    continue;
+                }
             }
 
             if (child.HasExited)
