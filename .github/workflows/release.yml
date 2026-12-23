@@ -10,10 +10,9 @@ name: release
 on:
   push:
     tags: ['v*.*.*']
+# Only the release job can write. The other jobs, which also run third-party code, read.
 permissions:
-  contents: write
-  actions: read # read the ci run of the tagged commit
-  id-token: write # npm provenance
+  contents: read
 jobs:
   secret-scan:
     runs-on: ubuntu-latest
@@ -22,12 +21,15 @@ jobs:
         with:
           fetch-depth: 0
       - name: Secret scan (gitleaks, config in .gitleaks.toml)
-        uses: gitleaks/gitleaks-action@v3
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3, pinned: third-party code
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   # Waits for the ci run of the tagged commit (up to 45 minutes) and refuses to release unless it passed.
   ci-gate:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read # read the ci run of the tagged commit
     outputs:
       tested: ${{ steps.gate.outputs.tested }}
     steps:
@@ -98,6 +100,9 @@ jobs:
   release:
     needs: [secret-scan, ci-gate]
     runs-on: windows-latest
+    permissions:
+      contents: write # GitHub Release
+      id-token: write # npm provenance
     env:
       CI: "true"
       DOTNET_NOLOGO: "true"
