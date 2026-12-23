@@ -75,7 +75,7 @@ internal sealed partial class WorkflowEngine
 
         var project = await projects.GetAsync(row.Project_Id, ct).ConfigureAwait(false)
                       ?? throw new WorkflowException("not_found", "Project not found.");
-        return await DeliveryGitAsync(() => workspaces.PreviewMergeAsync(project.RepoPath, row.Branch, ct)).ConfigureAwait(false);
+        return await DeliveryGitAsync(() => workspaces.PreviewMergeAsync(project.RepoPath, row.Branch, row.Base_Branch ?? project.DefaultBaseBranch, ct)).ConfigureAwait(false);
     }
 
     public async Task<MergeResult> MergeDeliveryAsync(
@@ -105,7 +105,7 @@ internal sealed partial class WorkflowEngine
 
                 var project = await projects.GetAsync(row.Project_Id, ct).ConfigureAwait(false)
                               ?? throw new WorkflowException("not_found", "Project not found.");
-                var mergeResult = await DeliveryGitAsync(() => workspaces.MergeAsync(project.RepoPath, row.Branch, ct)).ConfigureAwait(false);
+                var mergeResult = await DeliveryGitAsync(() => workspaces.MergeAsync(project.RepoPath, row.Branch, row.Base_Branch ?? project.DefaultBaseBranch, ct)).ConfigureAwait(false);
 
                 if (!cleanupAfterMerge)
                 {
@@ -246,6 +246,12 @@ internal sealed partial class WorkflowEngine
                 workspaces.CleanupWorkspaceAsync(project.RepoPath, worktreePath, branchName, deleteBranch, ct))
             .ConfigureAwait(false);
 
+        await SaveCleanupAsync(row, result, ct).ConfigureAwait(false);
+        return result;
+    }
+
+    private async Task SaveCleanupAsync(Row row, CleanupResult result, CancellationToken ct)
+    {
         if (result.WorktreeRemoved)
         {
             ReleaseWorkspaceWatch(row.Ticket_Id);
@@ -283,8 +289,6 @@ internal sealed partial class WorkflowEngine
 
             outbox.Notify();
         }
-
-        return result;
     }
 
     private async Task<T> RunWorkspaceMutationAsync<T>(

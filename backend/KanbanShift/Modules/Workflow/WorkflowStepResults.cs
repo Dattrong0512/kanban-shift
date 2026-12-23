@@ -588,7 +588,7 @@ internal sealed partial class WorkflowEngine
         var ac = await ReadAcAsync(run.Ticket_Id, confirmedOnly: true, ticketVersion: (int)run.Ticket_Version).ConfigureAwait(false);
         var problems = StepContracts.ReviewGate(review, ac?.Items ?? [], allowZeroAc);
         problems.AddRange(ReviewDialogue.RecheckProblems(recheck, followups!));
-        var questions = ReviewDialogue.Questions(review.Findings, recheck, followups!);
+        var questions = ReviewDialogue.Questions(review.Findings, recheck, followups!, review.Questions);
 
         // D11: the review only counts if nothing changed while it ran and it reviewed the current plan / ticket version.
         if (run.Fingerprint_Start is null || fingerprintEnd is null || run.Fingerprint_Start != fingerprintEnd)

@@ -39,6 +39,7 @@ export interface ChatComposerProps {
   model: string | null
   effort: string | null
   approvalMode: ApprovalMode
+  planning?: boolean
   intent: ChatIntent
   diffStats: TicketDiffStats
   tokenUsage: AgentTokenUsage | null
@@ -251,6 +252,7 @@ export function ChatComposer({
   model,
   effort,
   approvalMode,
+  planning,
   intent,
   diffStats,
   tokenUsage,
@@ -386,7 +388,7 @@ export function ChatComposer({
     disabled && disabledHint
       ? disabledHint
       : intent === 'ask'
-        ? 'Ask about this ticket (read-only)...'
+        ? planning ? 'Ask about the plan (read-only)...' : 'Ask about this ticket (read-only)...'
         : intent === 'changeScope'
           ? 'Describe the scope change to re-plan...'
           : 'Continue working on this task...'
@@ -570,7 +572,7 @@ export function ChatComposer({
 
                       <div className="my-1 border-t border-border" />
                       <p className="px-2.5 py-1 text-meta font-semibold text-muted-foreground">Intent mode</p>
-                      {INTENT_OPTIONS.map((opt) => {
+                      {INTENT_OPTIONS.filter((opt) => !planning || opt.id !== 'changeCode').map((opt) => {
                         const Icon = opt.icon
                         const selected = intent === opt.id
                         return (
@@ -603,10 +605,10 @@ export function ChatComposer({
                   )}
                 </div>
 
-                {intent !== 'changeCode' && (
+                {planning && intent === 'ask' ? <span className="text-meta text-muted-foreground">Ask · Read only</span> : intent !== 'changeCode' && (
                   <button
                     type="button"
-                    onClick={() => onIntentChange('changeCode')}
+                    onClick={() => onIntentChange(planning ? 'ask' : 'changeCode')}
                     title="Click to reset intent to Change code"
                     className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md bg-muted px-2 text-meta font-medium text-foreground transition-colors duration-150 hover:bg-border/60"
                   >

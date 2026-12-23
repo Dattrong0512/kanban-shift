@@ -6,9 +6,9 @@ import { InlineCodeText } from '../shared/ui/InlineCodeText'
 import { Tabs, type TabItem } from '../shared/ui/Tabs'
 import { Board } from '../features/board/Board'
 import { getAgentSummariesSnapshot, getAgentSummariesStore } from '../features/board/useAgentSummaries'
-import { getWorkflowCardsSnapshot, getWorkflowCardsStore, useWorkflowCard } from '../features/board/useWorkflowCards'
+import { getWorkflowCardsSnapshot, getWorkflowCardsStore } from '../features/board/useWorkflowCards'
 import { useGitChangedFileCount } from '../features/git/useGitStatus'
-import { getTicketsSnapshot, getTicketsStore, refreshTickets, useTicket, useTicketsError } from '../features/tickets/useTickets'
+import { getTicketsSnapshot, getTicketsStore, refreshTickets, useTicketsError } from '../features/tickets/useTickets'
 import type { TicketCard } from '../features/jira/jiraApi'
 import { shallowEqual, useMultiStore, type ReadonlyStore } from '../lib/store'
 import type { Project } from '../lib/types'
@@ -73,7 +73,6 @@ interface BoardToolbarProps {
   projectId: string | null
   mainTab: MainTab
   onMainTabChange: (tab: MainTab) => void
-  selectedTicketId: string | null
   boardFilter: BoardFilter
   onBoardFilterChange: (filter: BoardFilter) => void
   onResetFilters: () => void
@@ -83,7 +82,6 @@ const BoardToolbar = memo(function BoardToolbar({
   projectId,
   mainTab,
   onMainTabChange,
-  selectedTicketId,
   boardFilter,
   onBoardFilterChange,
   onResetFilters,
@@ -92,11 +90,8 @@ const BoardToolbar = memo(function BoardToolbar({
   const filterMenuRef = useRef<HTMLDivElement>(null)
   const filterTriggerRef = useRef<HTMLButtonElement>(null)
 
-  const selectedWorkflow = useWorkflowCard(projectId, selectedTicketId)
-  const ticketBranch = selectedWorkflow?.column !== 'backlog' ? selectedWorkflow?.branch : null
-  const changedFileCount = useGitChangedFileCount(ticketBranch ? null : projectId)
-  const projectChangesBadge = !ticketBranch && changedFileCount > 0 ? changedFileCount : undefined
-  const selectedTicket = useTicket(mainTab === 'changes' ? projectId : null, selectedTicketId)
+  const changedFileCount = useGitChangedFileCount(projectId)
+  const projectChangesBadge = changedFileCount > 0 ? changedFileCount : undefined
 
   const mainTabItems = useMemo<readonly [TabItem<MainTab>, TabItem<MainTab>]>(
     () => [
@@ -193,12 +188,6 @@ const BoardToolbar = memo(function BoardToolbar({
           </div>
         )}
       </div>
-
-      {selectedTicket && mainTab === 'changes' && (
-        <span className="ml-auto min-w-0 truncate font-mono text-code text-muted-foreground" title={selectedTicket.title}>
-          {selectedTicket.issueKey}
-        </span>
-      )}
     </div>
   )
 })
@@ -257,7 +246,6 @@ export const BoardWorkspace = memo(function BoardWorkspace({
         projectId={projectId}
         mainTab={mainTab}
         onMainTabChange={onMainTabChange}
-        selectedTicketId={selectedTicketId}
         boardFilter={boardFilter}
         onBoardFilterChange={setBoardFilter}
         onResetFilters={handleResetFilters}
@@ -307,7 +295,7 @@ export const BoardWorkspace = memo(function BoardWorkspace({
         {mainTab === 'changes' && !overlayOpen && (
           <div className="flex min-h-0 flex-1 flex-col">
             <Suspense fallback={<div className="flex flex-1 items-center justify-center text-ui text-muted-foreground">Loading changes…</div>}>
-              <LazyChangesWorkspace currentProject={currentProject} selectedTicketId={selectedTicketId} onAddProject={onAddProject} />
+              <LazyChangesWorkspace currentProject={currentProject} onAddProject={onAddProject} />
             </Suspense>
           </div>
         )}

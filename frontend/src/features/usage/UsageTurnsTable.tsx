@@ -70,7 +70,7 @@ export function UsageTurnsTable({
         return true
       }
 
-      const ticketLabel = row.ticketKey ?? (row.ticketId ? ticketKeysById?.get(row.ticketId) ?? row.ticketId : '')
+      const ticketLabel = row.ticketKey ?? (row.ticketId ? ticketKeysById?.get(row.ticketId) : '')
       const haystack = [
         formatAgentLabel(row.provider, row.model),
         ticketLabel,
@@ -193,7 +193,7 @@ export function UsageTurnsTable({
               {filtered.map((row) => {
                 const meta = statusMeta(row.status)
                 const resolvedTicketKey =
-                  row.ticketKey ?? (row.ticketId ? ticketKeysById?.get(row.ticketId) ?? row.ticketId : null)
+                  row.ticketKey ?? (row.ticketId ? ticketKeysById?.get(row.ticketId) : null)
 
                 return (
                   <tr key={row.id} className="hover:bg-surface/70">
@@ -213,7 +213,7 @@ export function UsageTurnsTable({
                           {resolvedTicketKey}
                         </button>
                       ) : (
-                        <span>{resolvedTicketKey ?? '—'}</span>
+                        <span>{resolvedTicketKey ?? (row.ticketId ? 'Unavailable ticket' : 'No ticket')}</span>
                       )}
                     </td>
                     <td className="border-b border-border px-2 py-2">
@@ -236,7 +236,7 @@ export function UsageTurnsTable({
                       {formatPercent(row.cacheHitPercent)}
                     </td>
                     <td className="border-b border-border px-2 py-2 text-right font-mono tabular-nums text-foreground">
-                      {formatUsd(row.costUsd)}
+                      {row.costUsd === null ? (row.totalTokens ? 'No list price' : 'No tokens') : formatUsd(row.costUsd)}
                     </td>
                     <td className="whitespace-nowrap border-b border-border px-2 py-2 text-right font-mono text-code tabular-nums text-foreground">
                       <div>{formatDurationMs(row.durationMs)}</div>

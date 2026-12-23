@@ -91,6 +91,11 @@ public sealed class ProviderDetectionRegressionTests
         CopyInto(claude, pathDir.Path);
         CopyInto(codex, pathDir.Path);
 
+        // A folder notification without a sign-in change must not launch a probe after installation.
+        var providers = ctx.F.App.Services.GetRequiredService<ProviderService>();
+        await providers.RecheckSignInAsync(ProviderKind.Codex);
+        Assert.Equal(0, VersionProbes(pathDir.Path));
+
         var claudeRefreshed = await ctx.JsonAsync(HttpMethod.Post, "/api/providers/claudeCode/refresh");
         Assert.True(claudeRefreshed.GetProperty("installed").GetBoolean());
         Assert.Equal(Path.Combine(pathDir.Path, "claude.exe"), claudeRefreshed.GetProperty("executablePath").GetString(), ignoreCase: true);

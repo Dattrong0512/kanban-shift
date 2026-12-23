@@ -39,15 +39,30 @@ public sealed record BranchInfo(
     bool UpstreamGone,
     string? WorktreePath,
     long CommittedAt,
-    string Subject);
+    string Subject)
+{
+    /// <summary>Full ref name, which no tag can shadow.</summary>
+    internal string Ref { get; init; } = "";
 
-public sealed record RemoteBranchInfo(string Name, string Remote, string ShortName, bool HasLocal);
+    internal string Sha { get; init; } = "";
+}
+
+public sealed record RemoteBranchInfo(string Name, string Remote, string ShortName, bool HasLocal)
+{
+    internal string Ref { get; init; } = "";
+
+    internal string Sha { get; init; } = "";
+}
 
 public sealed record BranchList(
     string? Current,
     IReadOnlyList<BranchInfo> Local,
     IReadOnlyList<RemoteBranchInfo> Remote,
-    string? DefaultBase = null);
+    string? DefaultBase = null)
+{
+    /// <summary>Full ref name of <see cref="DefaultBase"/>, or null when it is not a branch.</summary>
+    internal string? DefaultBaseRef { get; init; }
+}
 
 public sealed record PublishPreview(
     string Branch,
@@ -77,7 +92,7 @@ public sealed record CleanupResult(
     bool WorktreeRemoved,
     bool BranchDeleted);
 
-public sealed record MergePreview(
+public record MergePreview(
     string SourceBranch,
     string TargetBranch,
     bool CanMerge,
@@ -170,7 +185,8 @@ public sealed record LargeFile(string Path, long Bytes);
 
 public sealed record Fingerprint(string Tree, long ComputedAt, IReadOnlyList<LargeFile> LargeUntracked);
 
-public sealed record WorktreeInfo(string Path, string? Branch, string? HeadSha, bool IsMain, bool Locked, bool Prunable);
+public sealed record WorktreeInfo(string Path, string? Branch, string? HeadSha, bool IsMain, bool Locked, bool Prunable, string? LockReason = null,
+    bool Bare = false);
 
 public enum WorkspaceMode
 {

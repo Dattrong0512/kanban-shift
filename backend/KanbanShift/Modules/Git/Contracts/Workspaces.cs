@@ -21,8 +21,6 @@ public interface IWorkspaces
     /// <summary>Registers a workspace directory with the Git file watcher so <c>GitChanged</c> emits for <paramref name="workspaceId"/>.</summary>
     IDisposable WatchWorkspace(string projectId, string workspaceId, string path);
 
-    Task<string> CompareTreesAsync(string workspacePath, string before, string after, CancellationToken ct = default);
-
     Task<DiffSummary> DiffSummaryAsync(string workspacePath, DiffMode mode, string? baseRef, CancellationToken ct = default);
 
     /// <summary>Batched tracked and untracked changes with bounded inline before/after content.</summary>
@@ -67,10 +65,10 @@ public interface IWorkspaces
     Task<PushResult> PushAsync(string workspacePath, bool acknowledgeSecrets, string? previewToken = null, CancellationToken ct = default);
 
     /// <summary>Read-only pre-merge preview checking ahead/behind counts and conflicts without touching the working tree (D26).</summary>
-    Task<MergePreview> PreviewMergeAsync(string repoPath, string sourceBranch, CancellationToken ct = default);
+    Task<MergePreview> PreviewMergeAsync(string repoPath, string sourceBranch, string? preferredBase, CancellationToken ct = default);
 
     /// <summary>Merges a local branch into the repository's current branch; refuses cleanly on dirty working trees or conflicts (D26).</summary>
-    Task<MergeResult> MergeAsync(string repoPath, string sourceBranch, CancellationToken ct = default);
+    Task<MergeResult> MergeAsync(string repoPath, string sourceBranch, string? preferredBase, CancellationToken ct = default);
 
     /// <summary>Safely removes a merged/pushed worktree and optionally deletes its merged local branch (D26).</summary>
     Task<CleanupResult> CleanupWorkspaceAsync(string repoPath, string? worktreePath, string? branchName, bool deleteBranch = true, CancellationToken ct = default);

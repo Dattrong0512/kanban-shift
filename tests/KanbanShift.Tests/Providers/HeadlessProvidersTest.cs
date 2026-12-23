@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using KanbanShift.Infrastructure;
+using KanbanShift.Modules.Providers;
 using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions;
 using KanbanShift.Modules.Sessions.Contracts;
@@ -81,6 +82,32 @@ public sealed class HeadlessProvidersTest
             mode,
             text,
         }, expected);
+
+    private static async Task SignInAgainAsync(Env env)
+    {
+        var blocked = await StartAsync(env, "geminiCli", "Before sign-in", expected: HttpStatusCode.BadRequest);
+        Assert.Equal("provider_blocked", blocked.GetProperty("code").GetString());
+
+        // Simulate a new sign-in in the fixture's isolated Gemini home. Exercise the real file watcher.
+        var services = env.Ctx.F.App.Services;
+        var home = AdditionalCli.ProviderHome(ProviderKind.GeminiCli, services.GetRequiredService<AppPaths>());
+        var folder = Directory.CreateDirectory(Path.Combine(home, ".gemini"));
+        var ct = TestContext.Current.CancellationToken;
+        await File.AppendAllTextAsync(Path.Combine(folder.FullName, "oauth_creds.json"), " ", ct);
+        var cli = services.GetRequiredService<AdditionalCli>();
+        var deadline = DateTime.UtcNow + WaitLimit;
+        while (DateTime.UtcNow < deadline)
+        {
+            if ((await cli.ListAsync(ct)).Single().ReadyForAsk)
+            {
+                return;
+            }
+
+            await Task.Delay(100, ct);
+        }
+
+        throw new TimeoutException("Gemini did not detect the simulated sign-in.");
+    }
 
     private static Task<JsonElement> DetailAsync(Env env, string sessionId) =>
         env.Ctx.JsonAsync(HttpMethod.Get, $"/api/sessions/{sessionId}");
@@ -358,6 +385,8 @@ public sealed class HeadlessProvidersTest
         Assert.Equal("auth_expired", authTurn.GetProperty("data").GetProperty("code").GetString());
         Assert.False(string.IsNullOrWhiteSpace(authTurn.GetProperty("data").GetProperty("message").GetString()));
 
+        await SignInAgainAsync(env);
+
         // D5: at most 1 concurrent subscription session per provider.
         var first = (await StartAsync(env, Provider, "[slow] hold slot", ticket: 0)).GetProperty("id").GetString()!;
         await WaitAsync(env, first, d => Status(d) == "running", "first running");
@@ -443,6 +472,10 @@ public sealed class HeadlessProvidersTest
             var detail = await WaitAsync(env, id, d => Status(d) == "failed", $"rapid failure {i}");
             var expectedCode = directives[i] == "[auth-expired]" ? "auth_expired" : "rate_limited";
             Assert.Equal(expectedCode, detail.GetProperty("session").GetProperty("statusCode").GetString());
+            if (expectedCode == "auth_expired")
+            {
+                await SignInAgainAsync(env);
+            }
         }
 
         // Concurrent interrupt and stop during an active slow turn must also finish cleanly without hanging.

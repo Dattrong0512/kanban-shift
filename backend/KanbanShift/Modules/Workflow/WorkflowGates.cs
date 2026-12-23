@@ -28,6 +28,8 @@ internal sealed partial class WorkflowEngine
         string? Fingerprint_End,
         string Gate_Problems_Json);
 
+    private sealed record CheckedContent(string? Fingerprint_Start, string Fingerprint_End);
+
     /// <summary>
     /// Called by <see cref="ManualChangeWatcher"/> after files changed in a verified ticket's workspace. Only a real content change
     /// (fingerprint ≠ the last tested/reviewed one) counts; the decider ignores it while tests run or when already waiting for the user.
@@ -73,24 +75,7 @@ internal sealed partial class WorkflowEngine
                 return;
             }
 
-            string? baseline;
-            await using (var c = await db.OpenReadAsync().ConfigureAwait(false))
-            {
-                baseline = await c.ExecuteScalarAsync<string?>(new CommandDefinition(
-                    """
-                    SELECT fp FROM (
-                        SELECT fingerprint_end AS fp, COALESCE(ended_at, started_at) AS at FROM test_results
-                        WHERE ticket_id = @ticketId AND fingerprint_end IS NOT NULL
-                        UNION ALL
-                        SELECT fingerprint_end, created_at FROM review_results
-                        WHERE ticket_id = @ticketId AND kind = 'code' AND fingerprint_end IS NOT NULL
-                    ) ORDER BY at DESC LIMIT 1
-                    """, new
-                    {
-                        ticketId,
-                    })).ConfigureAwait(false);
-            }
-
+            var baseline = (await LastCheckedContentAsync(ticketId, default).ConfigureAwait(false))?.Fingerprint_End;
             if (baseline is null)
             {
                 return; // Nothing verified yet: there is nothing to invalidate.
@@ -121,6 +106,25 @@ internal sealed partial class WorkflowEngine
         {
             repoLock?.Release();
         }
+    }
+
+    /// <summary>The workspace content of the latest test run or code review. The two differ when files changed while it ran.</summary>
+    private async Task<CheckedContent?> LastCheckedContentAsync(string ticketId, CancellationToken ct)
+    {
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        return await c.QueryFirstOrDefaultAsync<CheckedContent>(new CommandDefinition(
+            """
+            SELECT fingerprint_start, fingerprint_end FROM (
+                SELECT fingerprint_start, fingerprint_end, COALESCE(ended_at, started_at) AS at FROM test_results
+                WHERE ticket_id = @ticketId AND fingerprint_end IS NOT NULL
+                UNION ALL
+                SELECT fingerprint_start, fingerprint_end, created_at FROM review_results
+                WHERE ticket_id = @ticketId AND kind = 'code' AND fingerprint_end IS NOT NULL
+            ) ORDER BY at DESC LIMIT 1
+            """, new
+            {
+                ticketId,
+            }, cancellationToken: ct)).ConfigureAwait(false);
     }
 
     internal async Task<bool> IsWorkspaceOnTicketBranchAsync(Row row, string path, CancellationToken ct = default)

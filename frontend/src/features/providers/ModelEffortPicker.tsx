@@ -36,7 +36,7 @@ export function isSyntheticDefaultModel(model: ProviderModel): boolean {
 
 /** Filters out redundant synthetic "default" entries reported by CLIs. */
 export function filterVisibleModels(models: readonly ProviderModel[]): ProviderModel[] {
-  return models.filter((m) => !isSyntheticDefaultModel(m))
+  return models.filter((m) => !m.older && !isSyntheticDefaultModel(m))
 }
 
 /** Formats a concrete model option with its full versioned name and ID when not already included. */

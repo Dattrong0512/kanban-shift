@@ -70,7 +70,8 @@ internal sealed partial class WorkflowEngine(
     private const string Columns = """
         ticket_id, project_id, col, substate, reason, detail, revision, used_plan_review, used_testing, used_code_review, used_implementation,
         invalid_retries, workspace_path, workspace_mode, branch, code_provider, code_profile_id, review_provider, review_profile_id, started_at, updated_at,
-        pending_ticket_version, auto_version, code_model, code_effort, review_model, review_effort, base_branch, base_sha
+        pending_ticket_version, auto_version, code_model, code_effort, review_model, review_effort, base_branch, base_sha,
+        implement_source, implement_ticket_version, implement_revision
         """;
 
     internal sealed record Row(
@@ -101,11 +102,17 @@ internal sealed partial class WorkflowEngine(
         string? Review_Model = null,
         string? Review_Effort = null,
         string? Base_Branch = null,
-        string? Base_Sha = null)
+        string? Base_Sha = null,
+        string? Implement_Source = null,
+        long? Implement_Ticket_Version = null,
+        long? Implement_Revision = null)
     {
         public WorkflowState State => new(ColumnOf(Col), SubstateOf(Substate), Reason, Detail, (int)Revision,
             new Budget((int)Used_Plan_Review, (int)Used_Testing, (int)Used_Code_Review, (int)Used_Implementation), (int)Invalid_Retries,
-            (int?)Pending_Ticket_Version, (int?)Auto_Version);
+            (int?)Pending_Ticket_Version, (int?)Auto_Version,
+            Implement_Source is { } source && Implement_Ticket_Version is { } version && Implement_Revision is { } revision
+                ? new ImplementPermission(source, (int)version, (int)revision)
+                : null);
     }
 
     // ================================================================ hosted service: crash recovery (D9)
@@ -132,8 +139,10 @@ internal sealed partial class WorkflowEngine(
             foreach (var row in rows)
             {
                 var state = row.State;
-                var next = state.To(state.Column, Contracts.Substate.Interrupted, WorkflowReasons.AppRestarted,
-                    "KanbanShift was closed while this step was running. Retry it when you are ready.");
+                var next = state.PendingTicketVersion is null
+                    ? state.To(state.Column, Contracts.Substate.Interrupted, WorkflowReasons.AppRestarted,
+                        "KanbanShift was closed while this step was running. Retry it when you are ready.")
+                    : WorkflowDecider.Hold(state).State;
                 await SaveAsync(c, tx, row, state, next, "appRestarted", "system", cancellationToken).ConfigureAwait(false);
             }
 
@@ -515,6 +524,7 @@ internal sealed partial class WorkflowEngine(
                         """
                         UPDATE ticket_workflow SET col = 'backlog', substate = 'idle', reason = 'ticketRemoved', detail = NULL,
                             pending_ticket_version = NULL, auto_version = NULL, waiting = NULL, waiting_detail = NULL, delivery = NULL,
+                            implement_source = NULL, implement_ticket_version = NULL, implement_revision = NULL,
                             updated_at = @now
                         WHERE ticket_id = @ticketId
                         """, new
@@ -851,17 +861,17 @@ internal sealed partial class WorkflowEngine(
             }
         }
 
-        // D23: an automatic re-plan also needs an unchanged workspace. A plan the user asked for may sit on top of earlier code changes.
+        // D23: a plan from an automatic update also needs the workspace its review saw.
         if (command is ApproveImplementationCommand && await ReadRowAsync(ticketId, ct).ConfigureAwait(false) is { Auto_Version: not null } row)
         {
             var ticket = await tickets.GetAsync(ticketId, ct).ConfigureAwait(false);
             var plan = await ReadPlanAsync(ticketId, "approved", ct).ConfigureAwait(false);
-            if (ticket is null || row.Auto_Version != ticket.Version || plan?.TicketVersion != ticket.Version
-                || row.Workspace_Path is not { } path || !(await TicketTreeAsync(row, path, ct).ConfigureAwait(false)).IsClean)
+            if (ticket is null || row.Auto_Version != ticket.Version || plan?.TicketVersion != ticket.Version || row.Workspace_Path is not { } path)
             {
                 throw new WorkflowException("stale_plan", "Check the ticket version, approved plan and workspace before implementing.");
             }
 
+            await EnsureTicketBranchAsync(row, path, ct).ConfigureAwait(false);
             before = async (c, tx, current) =>
             {
                 var fingerprint = await c.ExecuteScalarAsync<string>(new CommandDefinition("""
@@ -1011,6 +1021,9 @@ internal sealed partial class WorkflowEngine(
             var allowZeroAc = ticket is not null && AllowsZeroAc(ticket);
             var projectId = ensureRow?.ProjectId ?? ticket?.ProjectId;
             var requirePlanApproval = projectId is null || (await GetWorkflowSettingsAsync(projectId, ct).ConfigureAwait(false)).RequirePlanApproval;
+            var autoWriteProblem = command is StepCompletedCommand { Step: Column.PlanReview, Outcome.Kind: OutcomeKind.Passed }
+                ? await AutoWriteProblemAsync(ticketId, ct).ConfigureAwait(false)
+                : null;
             try
             {
                 decision = await db.WriteAsync(async (c, tx) =>
@@ -1067,6 +1080,10 @@ internal sealed partial class WorkflowEngine(
                     {
                         RequirePlanApproval = requirePlanApproval,
                         PlanApprovedByUser = hasApprovedPlan && await UserApprovedPlanAtAsync(c, tx, ticketId, ct).ConfigureAwait(false) is not null,
+                        TicketVersion = ticketVersion,
+                        WorkVersion = await WorkVersionAsync(c, tx, ticketId, ct).ConfigureAwait(false),
+                        AutoWrite = await AutoWriteAsync(c, tx, ticketId, ct).ConfigureAwait(false),
+                        AutoWriteProblem = autoWriteProblem,
                     });
                     if (d.Error is not null)
                     {
@@ -1157,7 +1174,8 @@ internal sealed partial class WorkflowEngine(
             """
             UPDATE ticket_workflow SET col = @col, substate = @substate, reason = @reason, detail = @detail, revision = @revision,
                 used_plan_review = @pr, used_testing = @te, used_code_review = @cr, used_implementation = @im, invalid_retries = @inv,
-                pending_ticket_version = @pending, auto_version = @automatic, waiting = NULL, waiting_detail = NULL, updated_at = @now
+                pending_ticket_version = @pending, auto_version = @automatic, waiting = NULL, waiting_detail = NULL, updated_at = @now,
+                implement_source = @implementSource, implement_ticket_version = @implementVersion, implement_revision = @implementRevision
             WHERE ticket_id = @ticketId
             """, new
             {
@@ -1174,6 +1192,9 @@ internal sealed partial class WorkflowEngine(
                 inv = to.InvalidRetries,
                 pending = to.PendingTicketVersion,
                 automatic = to.AutoVersion,
+                implementSource = to.Implement?.Source,
+                implementVersion = to.Implement?.TicketVersion,
+                implementRevision = to.Implement?.Revision,
                 now,
             }, tx, cancellationToken: ct)).ConfigureAwait(false);
         if (from.Column != to.Column || from.Substate != to.Substate || from.Reason != to.Reason || from.Revision != to.Revision)

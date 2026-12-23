@@ -97,18 +97,18 @@ function healthBucketTone(bucket: ModelHealthBucket): { className: string; statu
   const total = bucket.okCount + bucket.errorCount + bucket.rateLimitCount
 
   if (total <= 0) {
-    return { className: 'bg-muted/80', status: 'Idle' }
+    return { className: 'text-muted-foreground', status: 'Idle' }
   }
 
   if (bucket.errorCount === 0 && bucket.rateLimitCount === 0) {
-    return { className: 'bg-success', status: 'Healthy' }
+    return { className: 'text-success', status: 'Healthy' }
   }
 
   if (bucket.okCount === 0 && bucket.rateLimitCount === 0 && bucket.errorCount > 0) {
-    return { className: 'bg-danger', status: 'Error' }
+    return { className: 'text-danger', status: 'Error' }
   }
 
-  return { className: 'bg-warning', status: 'Mixed / rate-limited' }
+  return { className: 'text-warning', status: 'Mixed / rate-limited' }
 }
 
 const MAX_HEALTH_BUCKETS = 40
@@ -435,6 +435,7 @@ export function UsageOverviewTab({
           </div>
 
           <div className="text-meta tabular-nums text-muted-foreground">
+            <div>API cost estimate · Subscription charges may differ.</div>
             Priced {overview.pricedRequests.toLocaleString()} / {overview.totalRequests.toLocaleString()} requests
           </div>
 
@@ -535,8 +536,11 @@ export function UsageOverviewTab({
           </p>
         ) : (
           <>
+            <p className="text-meta text-muted-foreground">Requests over time · Each row scales to its busiest interval.</p>
             <div className="flex flex-col gap-2.5">
               {modelHealth.map((row) => {
+                const buckets = downsampleHealthBuckets(row.buckets)
+                const peak = Math.max(1, ...buckets.map((bucket) => bucket.okCount + bucket.errorCount + bucket.rateLimitCount))
                 const rowKey = `${row.provider}:${row.model}`
 
                 return (
@@ -552,7 +556,9 @@ export function UsageOverviewTab({
                       aria-label={`${row.model} health buckets`}
                       className="flex flex-1 items-center gap-[3px] overflow-hidden"
                     >
-                      {downsampleHealthBuckets(row.buckets).map((bucket, idx) => {
+                      {buckets.map((bucket, idx) => {
+                        const requests = bucket.okCount + bucket.errorCount + bucket.rateLimitCount
+                        const height = requests ? Math.max(4, Math.round(40 * requests / peak)) : 1
                         const { className, status } = healthBucketTone(bucket)
                         const summary = `${row.model} ${formatShortDateTime(bucket.bucketStartMs)}: ${status} (${bucket.okCount} ok, ${bucket.errorCount} error, ${bucket.rateLimitCount} rate-limited)`
 
@@ -562,8 +568,12 @@ export function UsageOverviewTab({
                             role="listitem"
                             title={summary}
                             aria-label={summary}
-                            className={`block h-[14px] min-w-[5px] flex-1 rounded-[3px] ${className}`}
-                          />
+                            className="min-w-0 flex-1"
+                          >
+                            <svg aria-hidden="true" viewBox="0 0 10 40" preserveAspectRatio="none" className="h-10 w-full">
+                              <rect x="0" y={40 - height} width="10" height={height} rx="1" fill="currentColor" className={className} />
+                            </svg>
+                          </span>
                         )
                       })}
                     </div>

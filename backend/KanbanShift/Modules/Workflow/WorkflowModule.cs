@@ -16,7 +16,7 @@ public sealed record ConfirmAcRequest(IReadOnlyList<string> Items);
 
 public sealed record WorkflowActionRequest(string? Text, Column? Column);
 
-public sealed record EditPlanRequest(string? Markdown);
+public sealed record EditPlanRequest(string? Markdown, int? BaseVersion = null);
 
 public sealed record UpdateTicketModelsRequest(string? CodeModel, string? CodeEffort, string? ReviewModel, string? ReviewEffort);
 
@@ -31,6 +31,7 @@ public sealed class WorkflowModule : IAppModule
         services.AddSingleton<IApprovedCommandSource, ApprovedVerificationCommands>();
         services.AddSingleton<ITicketWorkspaceLookup, TicketWorkspaceLookup>();
         services.AddSingleton<WorkflowEngine>();
+        services.AddSingleton<Git.Contracts.ICheckoutTickets>(sp => sp.GetRequiredService<WorkflowEngine>());
         services.AddSingleton<IWorkflow>(sp => sp.GetRequiredService<WorkflowEngine>());
         services.AddSingleton<IEventHandler>(sp => sp.GetRequiredService<WorkflowEngine>());
         services.AddSingleton<ITicketRemovalHook>(sp => sp.GetRequiredService<WorkflowEngine>());
@@ -108,7 +109,7 @@ public sealed class WorkflowModule : IAppModule
         g.MapPost("/confirm-ac", (string ticketId, ConfirmAcRequest body, WorkflowEngine engine, CancellationToken ct) =>
             Run(() => engine.ConfirmAcAsync(ticketId, body.Items ?? [], ct)));
         g.MapPost("/answer", (string ticketId, AnswerReviewRequest body, WorkflowEngine engine, CancellationToken ct) =>
-            Run(() => engine.AnswerAsync(ticketId, body.Answers, ct)));
+            Run(() => engine.AnswerAsync(ticketId, body, ct)));
         g.MapPut("/reviews/{reviewId}/findings/{findingId}", (string ticketId, string reviewId, string findingId, FindingMarkRequest body,
             WorkflowEngine engine, CancellationToken ct) => Run(() => engine.MarkFindingAsync(ticketId, reviewId, findingId, body.Resolved, ct)));
         g.MapGet("/watch", (string ticketId, TicketWatcher watcher, CancellationToken ct) => watcher.GetAsync(ticketId, ct));
@@ -180,7 +181,7 @@ public sealed class WorkflowModule : IAppModule
         g.MapGet("/diff", (string ticketId, string? path, string? mode, string? @base, bool? force, WorkflowEngine engine, CancellationToken ct) =>
             Run(() => engine.WorkspaceDiffAsync(ticketId, path ?? "", mode, @base, force == true, ct)));
         g.MapPut("/plan", (string ticketId, EditPlanRequest body, WorkflowEngine engine, CancellationToken ct) =>
-            Run(() => engine.EditPlanAsync(ticketId, body.Markdown ?? "", ct)));
+            Run(() => engine.EditPlanAsync(ticketId, body.Markdown ?? "", body.BaseVersion, ct)));
         g.MapPut("/models", (string ticketId, UpdateTicketModelsRequest body, WorkflowEngine engine, CancellationToken ct) =>
             Run(() => engine.UpdateModelsAsync(ticketId, body, ct)));
         g.MapPost("/plan/export", (string ticketId, WorkflowEngine engine, CancellationToken ct) =>

@@ -24,21 +24,23 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
         string? path = null;
         string? head = null;
         string? branch = null;
-        var locked = false;
+        string? lockReason = null;
         var prunable = false;
+        var bare = false;
 
         void Flush()
         {
             if (path is not null)
             {
-                result.Add(new WorktreeInfo(path, branch, head, result.Count == 0, locked, prunable));
+                result.Add(new WorktreeInfo(path, branch, head, result.Count == 0, lockReason is not null, prunable, lockReason, bare));
             }
 
             path = null;
             head = null;
             branch = null;
-            locked = false;
+            lockReason = null;
             prunable = false;
+            bare = false;
         }
 
         foreach (var field in output.Split('\0'))
@@ -63,7 +65,11 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
             }
             else if (field.StartsWith("locked", StringComparison.Ordinal))
             {
-                locked = true;
+                lockReason = field[6..].Trim();
+            }
+            else if (field == "bare")
+            {
+                bare = true;
             }
             else if (field.StartsWith("prunable", StringComparison.Ordinal))
             {
@@ -286,20 +292,10 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
         var target = worktrees.FirstOrDefault(w => SamePath(w.Path, worktreePath))
             ?? throw new GitOperationException("unknown_worktree", "That folder is not a worktree of this repository.");
 
-        if (target.IsMain)
-        {
-            throw new GitOperationException("main_worktree", "The main working tree cannot be removed.");
-        }
+        await RequireRemovableAsync(target, ct).ConfigureAwait(false);
 
         if (Directory.Exists(target.Path))
         {
-            var status = await git.GetStatusAsync(target.Path, ct).ConfigureAwait(false);
-
-            if (!status.IsClean)
-            {
-                throw new GitOperationException("dirty", "The worktree has uncommitted changes. Commit or discard them first.");
-            }
-
             var unpushed = await GitRunner
                 .RunAsync(target.Path, ["rev-list", "--count", "HEAD", "--not", "--remotes"], readOnly: true, ct: ct)
                 .ConfigureAwait(false);
@@ -319,15 +315,95 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
             }
         }
 
+        await RemoveFolderAsync(repo, target, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Refuses the main checkout, a locked worktree, uncommitted files and commits that only a detached HEAD keeps.</summary>
+    internal async Task RequireRemovableAsync(WorktreeInfo target, CancellationToken ct = default)
+    {
+        if (target.IsMain)
+        {
+            throw new GitOperationException("main_worktree", "The main working tree cannot be removed.");
+        }
+
+        if (target.Locked)
+        {
+            throw new GitOperationException("locked", LockedText(target)!);
+        }
+
+        if (!Directory.Exists(target.Path))
+        {
+            return;
+        }
+
+        var status = await git.GetStatusAsync(target.Path, ct).ConfigureAwait(false);
+
+        if (!status.IsClean)
+        {
+            throw new GitOperationException("dirty", "The worktree has uncommitted changes. Commit or discard them first.");
+        }
+
+        if (status is { Detached: true, HeadSha: { } head } && await GitService.HasUnreachableCommitsAsync(target.Path, head, ct).ConfigureAwait(false))
+        {
+            throw new GitOperationException("unsaved_commits", UnsavedCommits);
+        }
+    }
+
+    internal const string UnsavedCommits = "Its commits are on no branch. Create a branch for them first.";
+
+    internal static string? LockedText(WorktreeInfo worktree) => worktree switch
+    {
+        { Locked: false } => null,
+        { LockReason: { Length: > 0 } reason } => "Git has locked this worktree: " + reason,
+        _ => "Git has locked this worktree.",
+    };
+
+    /// <summary>Removes a worktree that passed <see cref="RequireRemovableAsync"/>. Never forced, and other worktrees are left alone.</summary>
+    internal async Task RemoveFolderAsync(string repo, WorktreeInfo target, CancellationToken ct = default)
+    {
         watcher?.UnwatchPath(target.Path);
-        await RemoveWorktreeDirectoryAsync(repo, target.Path, ct).ConfigureAwait(false);
-        await GitRunner.RunAsync(repo, ["worktree", "prune"], ct: ct).ConfigureAwait(false);
-        cache?.Invalidate(target.Path);
-        cache?.InvalidateRepository(repo);
+
+        try
+        {
+            await RemoveWorktreeDirectoryAsync(repo, target.Path, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            cache?.Invalidate(target.Path);
+            cache?.InvalidateRepository(repo);
+        }
+    }
+
+    /// <summary>The project's base branch and the worktree that has it checked out, or null for the folder when none has.</summary>
+    internal async Task<(BranchList Branches, BaseBranch? Base, WorktreeInfo? Holder)> FindBaseAsync(string repo, string? preferredBase, CancellationToken ct = default)
+    {
+        var branchesTask = git.GetBranchesAsync(repo, preferredBase, ct);
+        var worktreesTask = ListAsync(repo, ct);
+        await Task.WhenAll(branchesTask, worktreesTask).ConfigureAwait(false);
+
+        var branches = await branchesTask.ConfigureAwait(false);
+        var worktrees = await worktreesTask.ConfigureAwait(false);
+        var target = GitService.FindBase(branches);
+        return (branches, target, target is null ? null : worktrees.FirstOrDefault(w => w.Branch == target.Name && Directory.Exists(w.Path)));
+    }
+
+    /// <summary>The folder a merge into the project's base runs in. Merging anywhere else would change an unrelated branch.</summary>
+    internal async Task<CheckoutPlace> RequireBaseCheckoutAsync(string repo, string? preferredBase, CancellationToken ct = default)
+    {
+        var (_, target, holder) = await FindBaseAsync(repo, preferredBase, ct).ConfigureAwait(false);
+
+        if (target is null)
+        {
+            throw new GitOperationException("no_base", "This project has no base branch.");
+        }
+
+        return holder is null
+            ? throw new GitOperationException("base_not_open", $"No folder has {target.Name} checked out. Open it first.")
+            : new CheckoutPlace(holder.Path, target.Name);
     }
 
     /// <summary>
-    /// Post-merge cleanup (D26): safely removes a clean worktree whose commits are either merged into the main checkout
+    /// Post-merge cleanup (D26): safely removes a clean worktree whose commits are either merged into the project's base
     /// or pushed to a remote, and optionally deletes its merged local branch with <c>git branch -d</c> (never <c>-D</c>).
     /// </summary>
     public async Task<CleanupResult> CleanupAsync(
@@ -335,6 +411,7 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
         string? worktreePath,
         string? branchName,
         bool deleteBranch,
+        string? preferredBase = null,
         CancellationToken ct = default)
     {
         var resolvedBranch = string.IsNullOrWhiteSpace(branchName) ? null : branchName.Trim();
@@ -342,6 +419,7 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
         var worktreeRemoved = false;
         string? deletedBranch = null;
         var branchDeleted = false;
+        var found = await FindBaseAsync(repo, preferredBase, ct).ConfigureAwait(false);
 
         if (deleteBranch && resolvedBranch is not null)
         {
@@ -363,10 +441,7 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
 
             if (target is not null)
             {
-                if (target.IsMain)
-                {
-                    throw new GitOperationException("main_worktree", "The main working tree cannot be removed.");
-                }
+                await RequireRemovableAsync(target, ct).ConfigureAwait(false);
 
                 if (resolvedBranch is null && !string.IsNullOrWhiteSpace(target.Branch))
                 {
@@ -377,11 +452,6 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
                 {
                     var status = await git.GetStatusAsync(target.Path, ct).ConfigureAwait(false);
 
-                    if (!status.IsClean)
-                    {
-                        throw new GitOperationException("dirty", "The worktree has uncommitted changes. Commit or discard them first.");
-                    }
-
                     if (status.HasCommits)
                     {
                         var unpushed = await GitRunner
@@ -390,24 +460,8 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
                         var allPushed = unpushed.Ok
                             && int.TryParse(unpushed.Stdout.Trim(), out var unpushedCount)
                             && unpushedCount == 0;
-
-                        var isMerged = false;
-
-                        if (!allPushed)
-                        {
-                            var mainHead = await GitRunner
-                                .RunAsync(repo, ["rev-parse", "--verify", "--quiet", "HEAD"], readOnly: true, ct: ct)
-                                .ConfigureAwait(false);
-                            var mainHeadSha = mainHead.Ok ? mainHead.Stdout.Trim() : string.Empty;
-
-                            if (mainHeadSha.Length > 0)
-                            {
-                                var ancestor = await GitRunner
-                                    .RunAsync(target.Path, ["merge-base", "--is-ancestor", "HEAD", mainHeadSha], readOnly: true, ct: ct)
-                                    .ConfigureAwait(false);
-                                isMerged = ancestor.Ok;
-                            }
-                        }
+                        var isMerged = !allPushed
+                            && await GitService.IsMergedAsync(repo, found.Branches, target.Branch, [found.Base], null, ct).ConfigureAwait(false) == true;
 
                         if (!allPushed && !isMerged)
                         {
@@ -418,11 +472,7 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
                     }
                 }
 
-                watcher?.UnwatchPath(target.Path);
-                await RemoveWorktreeDirectoryAsync(repo, target.Path, ct).ConfigureAwait(false);
-                await GitRunner.RunAsync(repo, ["worktree", "prune"], ct: ct).ConfigureAwait(false);
-                cache?.Invalidate(target.Path);
-                cache?.InvalidateRepository(repo);
+                await RemoveFolderAsync(repo, target, ct).ConfigureAwait(false);
                 removedPath = target.Path;
                 worktreeRemoved = true;
             }
@@ -449,7 +499,7 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
                     $"Branch '{branch}' is checked out in another worktree and cannot be deleted.");
             }
 
-            await git.DeleteBranchAsync(repo, branch, ct).ConfigureAwait(false);
+            await git.DeleteBranchAsync(found.Holder?.Path ?? repo, branch, ct).ConfigureAwait(false);
             deletedBranch = branch;
             branchDeleted = true;
         }
@@ -457,8 +507,59 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
         return new CleanupResult(removedPath, deletedBranch, worktreeRemoved, branchDeleted);
     }
 
+    /// <summary>
+    /// Windows refuses to rename a folder while a program uses anything in it. Asking first keeps a removal that cannot finish
+    /// from deleting half of the files. Closing shells and watchers get a moment to let go.
+    /// </summary>
+    private static async Task RequireUnusedAsync(string worktreePath, CancellationToken ct)
+    {
+        var aside = worktreePath + ".ks-remove";
+
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                Directory.Move(worktreePath, aside);
+                break;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (attempt >= 10)
+                {
+                    throw new GitOperationException("in_use", "A program is using this folder. Close it, then try again.", ex.Message);
+                }
+
+                await Task.Delay(200, ct).ConfigureAwait(false);
+            }
+        }
+
+        // The folder must get its name back, so a cancelled request does not stop this.
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                Directory.Move(aside, worktreePath);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (attempt >= 50)
+                {
+                    throw new GitOperationException("in_use", $"A program is using this folder. It is now at '{aside}'.", ex.Message);
+                }
+
+                await Task.Delay(200, CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+    }
+
     private static async Task RemoveWorktreeDirectoryAsync(string repo, string worktreePath, CancellationToken ct)
     {
+        if (Directory.Exists(worktreePath))
+        {
+            await RequireUnusedAsync(worktreePath, ct).ConfigureAwait(false);
+        }
+
         // Windows file watchers and exiting shells can hold a directory handle for a few hundred ms after close.
         // Git may unregister .git/worktrees/<name> before failing to rmdir the last locked folder, so a retry can
         // report "is not a working tree" even while the leftover directory still needs removal.

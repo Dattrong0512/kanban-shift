@@ -120,12 +120,8 @@ internal static class StructuredUsageParser
         var turns = Math.Max(1, ExtractTurnCount(usage));
         var reportedCost = session.Provider == ProviderKind.ClaudeCode ? parsed.CostUsd : null;
         var estimatedCost = ModelPricing.EstimateCostUsd(
-            session.Provider,
-            resolvedModel,
-            parsed.InputTokens,
-            parsed.OutputTokens,
-            parsed.CacheReadTokens,
-            parsed.CacheCreationTokens);
+            resolvedModel, new(parsed.InputTokens, parsed.OutputTokens, parsed.CacheReadTokens, parsed.CacheCreationTokens),
+            DateTimeOffset.FromUnixTimeMilliseconds(session.StartedAt ?? fallbackTimestamp), parsed.ContextUsedTokens ?? 0);
 
         var status = sessionOutcomeStatus is "error" or "rate_limited" or "interrupted" ? sessionOutcomeStatus : "ok";
         var sample = new UsageTurnSample(
@@ -274,7 +270,8 @@ internal static class StructuredUsageParser
             var cacheCreate = parsed?.CacheCreationTokens ?? 0;
             var reportedCost = session.Provider == ProviderKind.ClaudeCode ? parsed?.CostUsd : null;
             var estimatedCost = inputTokens > 0 || outputTokens > 0
-                ? ModelPricing.EstimateCostUsd(session.Provider, resolvedModel, inputTokens, outputTokens, cacheRead, cacheCreate)
+                ? ModelPricing.EstimateCostUsd(resolvedModel, new(inputTokens, outputTokens, cacheRead, cacheCreate),
+                    DateTimeOffset.FromUnixTimeMilliseconds(effectiveStartedAt), parsed?.ContextUsedTokens ?? 0)
                 : null;
 
             var sourceKey = seq is { } eventSeq
@@ -525,7 +522,8 @@ internal static class StructuredUsageParser
     }
 
     internal static string NormalizeModel(string? model) =>
-        string.IsNullOrWhiteSpace(model) ? string.Empty : model.Trim();
+        string.IsNullOrWhiteSpace(model) || string.Equals(model.Trim(), "<synthetic>", StringComparison.OrdinalIgnoreCase)
+            ? string.Empty : model.Trim();
 
     internal static string NormalizeStatus(string? status)
     {
@@ -544,7 +542,7 @@ internal static class StructuredUsageParser
     }
 
     private static string? NormalizeOptionalModel(string? model) =>
-        string.IsNullOrWhiteSpace(model) ? null : model.Trim();
+        NormalizeModel(model) is { Length: > 0 } name ? name : null;
 
     private static string? NormalizeOptionalId(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();

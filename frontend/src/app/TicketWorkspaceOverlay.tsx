@@ -37,7 +37,9 @@ import {
   useWorkspaceDiffStats,
 } from '../features/git/diffStore'
 import type { MultiFileDiffFeedHandle } from '../features/git/MultiFileDiffFeed'
-import type { TicketDiffStats } from '../features/git/gitApi'
+import { changeStage, setCheckoutDiffMode, useCheckoutView, useSyncCheckouts } from '../features/git/checkoutStore'
+import { pathsOf } from '../features/git/GitFileList'
+import type { DiffMode, TicketDiffStats } from '../features/git/gitApi'
 import { useTicketDiffStats } from '../features/git/useGitStatus'
 import {
   LEFT_SIDEBAR_AUTO_COLLAPSE_WIDTH,
@@ -182,7 +184,9 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
   const isOpen = open && Boolean(projectId && ticketId)
   const workflow = useWorkflowCard(isOpen ? projectId : null, isOpen ? ticketId : null)
   const hasWorkspace = Boolean(workflow && workflow.column !== 'backlog' && workflow.branch)
-  const activeDiffTicketId = isOpen && hasWorkspace ? ticketId : null
+  const checkoutView = useCheckoutView(isOpen ? projectId : null, isOpen ? ticketId : null, hasWorkspace)
+  useSyncCheckouts(isOpen ? projectId : null, checkoutView.checkout, realtime)
+  const activeDiffTicketId = checkoutView.diffKey
   const workspaceChanges = useWorkspaceChanges(activeDiffTicketId)
   const workspaceDiffStats = useWorkspaceDiffStats(activeDiffTicketId)
   const activeFileInView = useActiveFileInView(activeDiffTicketId)
@@ -550,11 +554,18 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
   }, [activeDiffTicketId, workspaceChanges.files.length, allDiffsCollapsed])
 
   const handleSelectFileFromTree = useCallback(
-    (path: string) => {
+    (path: string, mode: DiffMode = 'current') => {
+      if (ticketId && checkoutView.mode !== mode) {
+        setCheckoutDiffMode(ticketId, mode)
+        pendingScrollPathRef.current = path
+        setRightMainMode(ticketId, 'changes')
+        return
+      }
+
       setSelectedFilePath(path)
 
       if (ticketId) {
-        setActiveFileInView(ticketId, path, { immediate: true })
+        setActiveFileInView(activeDiffTicketId ?? ticketId, path, { immediate: true })
         setRightMainMode(ticketId, 'changes')
       }
 
@@ -564,7 +575,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
         pendingScrollPathRef.current = path
       }
     },
-    [ticketId, setSelectedFilePath],
+    [ticketId, activeDiffTicketId, checkoutView.mode, setSelectedFilePath],
   )
 
   const handleSplitDragStart = useCallback(() => {
@@ -631,7 +642,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
 
   const resolvedChangesPane =
     changesPanel ??
-      (hasWorkspace ? (
+      (activeDiffTicketId ? (
         <Suspense
           fallback={
             <div className="flex min-h-0 flex-1 items-center justify-center bg-surface p-6 text-ui text-muted-foreground">
@@ -640,14 +651,15 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
           }
         >
           <ChangesScreen
-            key={ticketId}
+            key={activeDiffTicketId}
             ref={attachDiffFeedRef}
-            projectId={projectId}
-            ticketId={ticketId}
+            viewKey={activeDiffTicketId}
+            onToggleStage={checkoutView.checkout && checkoutView.mode === 'current'
+              ? (file, stage) => changeStage(projectId, checkoutView.checkout!, pathsOf(file), stage)
+              : undefined}
             viewMode={diffViewMode}
             wrapText={diffViewPrefs.wrapText}
             disabled={workflow?.substate === 'running'}
-            realtime={realtime}
             onActiveFileChange={setSelectedFilePath}
           />
         </Suspense>
@@ -843,6 +855,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
         {/* Zone 4: Collapsible Right Sidebar (Files | Git) */}
         {rightSidebarOpen && (
           <WorkspaceRightSidebar
+            checkoutView={checkoutView}
             projectId={projectId}
             projectName={projectName}
             ticketId={ticketId}

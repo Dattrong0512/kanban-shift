@@ -421,6 +421,8 @@ export interface UseTicketChatResult {
   dismissAutoSwitchNotice: () => void
   sendMessage: (text: string) => Promise<boolean>
   cancelQueuedFollowUp: (messageId: string) => Promise<string | null>
+  compactNext: boolean
+  toggleCompact: () => void
   stopStreaming: () => Promise<void>
   updateModelEffort: (next: { provider: ProviderKind; model: string; effort: string }) => Promise<void>
   requestApprovalMode: (next: ApprovalMode) => Promise<void>
@@ -461,7 +463,7 @@ export function useTicketChat(
   const [selectedModel, setSelectedModel] = useState<string | null>(null)
   const [selectedEffort, setSelectedEffort] = useState<string | null>(null)
   const [selectedApprovalMode, setSelectedApprovalMode] = useState<ApprovalMode | null>(null)
-  const [intent, setIntent] = useState<ChatIntent>('changeCode')
+  const [selectedIntent, setIntent] = useState<ChatIntent>('changeCode')
 
   const [busy, setBusy] = useState(false)
   const [workflowBusy, setWorkflowBusy] = useState(false)
@@ -486,6 +488,7 @@ export function useTicketChat(
   const pendingFullAccessPromptRef = useRef<string | null>(null)
   /** The user's choice in the switch dialog, used by the next new session. */
   const includeSummaryRef = useRef(true)
+  const [compactSession, setCompactSession] = useState<string | null>(null)
   const snapshotRequestIdRef = useRef(0)
   const sessionsRequestIdRef = useRef(0)
   const queueRequestIdRef = useRef(0)
@@ -1112,6 +1115,8 @@ export function useTicketChat(
     fullAccessConfirmedRef.current = fullAccessConfirmed
   }, [fullAccessConfirmed])
 
+  const planning = [workflow?.column, workflowCard?.column].some((column) => column === 'plan' || column === 'planReview')
+  const intent = planning && selectedIntent === 'changeCode' ? 'ask' : selectedIntent
   const hasStartedBranch = Boolean(workflow?.branch || workflowCard?.branch)
   const effectiveWorkflowColumn = workflowCard?.branch
     ? workflowCard.column
@@ -1350,7 +1355,8 @@ export function useTicketChat(
             : target
               ? resolveApprovalModeForProvider(target.provider, targetMode, providers, approvalDefaults, selectedApprovalMode)
               : effectiveApprovalMode
-        let forceNewSession = target !== undefined
+        const compact = !!session && compactSession === session.id && session.provider === firstTarget.provider
+        let forceNewSession = target !== undefined || compact
 
         while (true) {
           const canReuseSession = Boolean(
@@ -1381,9 +1387,10 @@ export function useTicketChat(
                 effort: attemptEffort,
                 approvalMode: attemptApproval,
                 confirmFullAccess: attemptApproval === 'fullAccess' && isFullAccessConfirmed,
-                continueConversation: true,
-                includeSummary: includeSummaryRef.current,
+                continueConversation: !compact,
+                includeSummary: compact || includeSummaryRef.current,
               })
+              setCompactSession(null)
               includeSummaryRef.current = true
               archiveCurrentSessionIntoHistory()
               setActiveStream({
@@ -1466,6 +1473,7 @@ export function useTicketChat(
     },
     [
       intent,
+      compactSession,
       ticketId,
       onStepStarted,
       effectiveApprovalMode,
@@ -1921,6 +1929,8 @@ export function useTicketChat(
     dismissAutoSwitchNotice,
     sendMessage,
     cancelQueuedFollowUp,
+    compactNext: compactSession !== null && compactSession === session?.id,
+    toggleCompact: () => setCompactSession((id) => (id === session?.id ? null : session?.id ?? null)),
     stopStreaming,
     updateModelEffort,
     requestApprovalMode,

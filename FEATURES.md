@@ -2,6 +2,13 @@
 
 KanbanShift feature history and roadmap.
 
+## v0.10.0
+
+- Read-only plan discussions, structured answers and click-to-edit plans.
+- Manual Jira notifications or automatic code changes after review.
+- Git Changes with checkout selection, upstream tracking, sync and quick merge.
+- CLI sign-in detection, model health, API cost estimates and context controls.
+
 ## v0.9.1
 
 - Faster ticket start, ticket workspace, Changes, and Jira import.

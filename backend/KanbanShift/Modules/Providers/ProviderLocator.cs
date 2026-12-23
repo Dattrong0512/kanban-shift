@@ -22,13 +22,16 @@ internal static class ProviderCatalog
 
     public static string VerifiedVersion(ProviderKind kind) => kind == ProviderKind.ClaudeCode ? ClaudeVerifiedVersion : CodexVerifiedVersion;
 
-    public static string InstallHint(ProviderKind kind) => kind switch
+    /// <summary>The official package of each CLI; also the only name sent to the npm registry when checking for a newer version.</summary>
+    public static string NpmPackage(ProviderKind kind) => kind switch
     {
-        ProviderKind.ClaudeCode => "npm install -g @anthropic-ai/claude-code",
-        ProviderKind.Codex => "npm install -g @openai/codex",
-        ProviderKind.GeminiCli => "npm install -g @google/gemini-cli",
+        ProviderKind.ClaudeCode => "@anthropic-ai/claude-code",
+        ProviderKind.Codex => "@openai/codex",
+        ProviderKind.GeminiCli => "@google/gemini-cli",
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unsupported provider."),
     };
+
+    public static string InstallHint(ProviderKind kind) => "npm install -g " + NpmPackage(kind);
 
     public static string Db(ProviderKind kind) => kind switch
     {
@@ -40,7 +43,8 @@ internal static class ProviderCatalog
     public static ProviderKind FromDb(string value) => value == "codex" ? ProviderKind.Codex : ProviderKind.ClaudeCode;
 
     /// <summary>PoC-Codex F6: Codex always runs with KanbanShift's own CODEX_HOME so user hooks, skills and MCP servers never leak in.</summary>
-    public static string CodexHome(AppPaths paths) => Path.Combine(paths.Providers, "codex");
+    public static string CodexHome(AppPaths paths, ProviderOptions? options = null) =>
+        string.IsNullOrWhiteSpace(options?.CodexHomeOverride) ? Path.Combine(paths.Providers, "codex") : options.CodexHomeOverride;
 
     public static string LoginCommand(ProviderKind kind, AppPaths paths) =>
         kind == ProviderKind.ClaudeCode
