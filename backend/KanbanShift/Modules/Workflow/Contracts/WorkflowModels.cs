@@ -49,6 +49,18 @@ public static class WorkflowReasons
     public const string VerificationError = "verificationError";
     public const string VerificationStale = "verificationStale";
     public const string TestsFailed = "testsFailed";
+
+    /// <summary>D35: existing tests were changed, renamed or deleted; the user reads the changes and decides.</summary>
+    public const string TestProtection = "testProtection";
+
+    /// <summary>D35: a test expects behaviour that the ticket changes; the user decides whether the test or the code changes.</summary>
+    public const string TestOutdated = "testOutdated";
+
+    /// <summary>D35: nobody could tell why the tests failed.</summary>
+    public const string TestCauseUnknown = "testCauseUnknown";
+
+    /// <summary>D35: the computer, not the code, stopped the tests (missing browser, port in use).</summary>
+    public const string TestEnvironment = "testEnvironment";
     public const string TestEvidenceStale = "testEvidenceStale";
     public const string ReviewInvalid = "reviewInvalid";
     public const string TicketChanged = "ticketChanged";
@@ -210,6 +222,14 @@ public sealed record TestCommandResultDto(string Name, string Command, bool Requ
 {
     /// <summary>Totals and notes of the report this command left, or null without one.</summary>
     public TestSummaryDto? Tests { get; init; }
+
+    /// <summary>One of <see cref="TestCauses"/> for a failed command that left no single tests.</summary>
+    public string? Cause { get; init; }
+
+    public string? CauseDetail { get; init; }
+
+    /// <summary>rule, agent or user.</summary>
+    public string? CauseSource { get; init; }
 }
 
 public sealed record TestResultDto(string Id, int Revision, string Status, string? Detail, string? FingerprintStart, string? FingerprintEnd,
@@ -231,6 +251,9 @@ public sealed record TestResultDto(string Id, int Revision, string Status, strin
     public string? Cause { get; init; }
 
     public string? CauseDetail { get; init; }
+
+    /// <summary>rule, agent or user.</summary>
+    public string? CauseSource { get; init; }
 }
 
 public sealed record WorkflowDto(

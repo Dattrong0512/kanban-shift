@@ -260,12 +260,13 @@ public sealed class TestReportFlowTests
 
         await StartAsync(env);
         await MoveToPlanAfterExplainAsync(env);
-        var w = await WaitAsync(env, "testing/blocked");
-        Assert.All(w.GetProperty("tests").EnumerateArray(), t =>
-        {
-            Assert.Equal("failed", t.GetProperty("status").GetString());
-            Assert.Equal(3, t.GetProperty("commands")[0].GetProperty("exitCode").GetInt32());
-        });
+
+        // Nobody named a cause, so the user decides (D35).
+        var w = await WaitAsync(env, "testing/awaitingUser");
+        Assert.Equal("testCauseUnknown", w.GetProperty("reason").GetString());
+        var run = Assert.Single(w.GetProperty("tests").EnumerateArray());
+        Assert.Equal("failed", run.GetProperty("status").GetString());
+        Assert.Equal(3, run.GetProperty("commands")[0].GetProperty("exitCode").GetInt32());
     }
 
     [Fact]

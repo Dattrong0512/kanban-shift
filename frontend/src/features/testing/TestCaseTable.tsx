@@ -16,10 +16,12 @@ interface Props {
   onOpenChange: (id: string | null) => void
   acceptanceCriteria: WorkflowAc | null
   onRunAgain: (() => void) | null
+  /** Null when the failed run is not waiting for the user. */
+  onFix: (() => void) | null
   busy: boolean
 }
 
-export function TestCaseTable({ ticketId, cases, openId, onOpenChange, acceptanceCriteria, onRunAgain, busy }: Props) {
+export function TestCaseTable({ ticketId, cases, openId, onOpenChange, acceptanceCriteria, onRunAgain, onFix, busy }: Props) {
   const [limit, setLimit] = useState(PAGE)
   const left = cases.length - limit
 
@@ -87,6 +89,7 @@ export function TestCaseTable({ ticketId, cases, openId, onOpenChange, acceptanc
                           caseId={test.id}
                           acceptanceCriteria={acceptanceCriteria}
                           onRunAgain={onRunAgain}
+                          onFix={test.status === 'failed' ? onFix : null}
                           busy={busy}
                         />
                       </div>

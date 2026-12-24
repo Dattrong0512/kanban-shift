@@ -13,7 +13,11 @@ internal sealed record TestRunContext(
     string? BaseSha,
     string? Fingerprint,
     string EvidenceRoot,
-    ProjectWorkflowSettingsDto Settings);
+    ProjectWorkflowSettingsDto Settings)
+{
+    /// <summary>D35: asks a read-only agent about the described failures. Null when no agent can run. Throws only when the run was cancelled.</summary>
+    public Func<string, CancellationToken, Task<AgentAnswer>>? AskAgent { get; init; }
+}
 
 /// <summary>What really runs for an approved command: the same command, optionally with reporter options and variables.</summary>
 internal sealed record PreparedTestCommand(string CommandLine, IReadOnlyDictionary<string, string>? Environment, string EvidenceDirectory)
@@ -58,7 +62,14 @@ internal sealed record TriagedCommand(VerificationCommandDto Command, int? ExitC
 internal sealed record CaseCause(string Cause, string? Detail, string Source);
 
 /// <summary><paramref name="CaseCauses"/> is keyed by test case id.</summary>
-internal sealed record TriageResult(StepOutcome Outcome, string? Cause, string? CauseDetail, IReadOnlyDictionary<string, CaseCause> CaseCauses);
+internal sealed record TriageResult(StepOutcome Outcome, string? Cause, string? CauseDetail, IReadOnlyDictionary<string, CaseCause> CaseCauses)
+{
+    /// <summary>rule, agent or user, for <see cref="Cause"/>.</summary>
+    public string? CauseSource { get; init; }
+
+    /// <summary>Causes of failed commands that left no single tests, by command name.</summary>
+    public IReadOnlyDictionary<string, CaseCause> CommandCauses { get; init; } = new Dictionary<string, CaseCause>();
+}
 
 /// <summary>Decides what a failed run leads to: automatic fix, a question for the user, or an environment error.</summary>
 internal interface ITestFailureTriage

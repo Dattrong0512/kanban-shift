@@ -9,6 +9,12 @@ public interface IWorkspaces
 
     Task<Fingerprint> FingerprintAsync(string workspacePath, CancellationToken ct = default);
 
+    /// <summary>D35: existing tests that differ between the ticket's base and one fingerprint. <paramref name="patches"/> adds their diffs.</summary>
+    Task<TestChangeSet> TestChangesAsync(string workspacePath, TestChangesRequest request, bool patches = false, CancellationToken ct = default);
+
+    /// <summary>The unified diff between a commit and a fingerprint, cut after <paramref name="maxLength"/> characters.</summary>
+    Task<string> TreePatchAsync(string workspacePath, string baseSha, string tree, int maxLength, CancellationToken ct = default);
+
     /// <summary>Uncommitted changes of one file in a ticket workspace (HEAD ↔ working tree).</summary>
     Task<FileDiff> FileDiffAsync(string workspacePath, string path, DiffMode mode, string? baseRef, CancellationToken ct = default);
 

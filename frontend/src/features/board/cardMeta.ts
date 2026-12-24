@@ -41,6 +41,10 @@ const REASON_LABEL: Record<WorkflowReason, string> = {
   ticketChanged: 'Requirement changed',
   cancelled: 'Stopped',
   appRestarted: 'App restarted',
+  testProtection: 'Tests changed',
+  testOutdated: 'Test outdated',
+  testCauseUnknown: 'Test cause unclear',
+  testEnvironment: 'Test setup problem',
 }
 
 const DELIVERY_STATUS: Record<DeliveryStatus, CardStatus> = {

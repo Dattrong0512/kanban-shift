@@ -28,6 +28,9 @@ public sealed class WorkflowOptions
     /// <summary>D17: verification runs at the same time across all tickets.</summary>
     public int MaxConcurrentVerifications { get; set; } = 1;
 
+    /// <summary>D35: how long the agent that classifies failed tests may run. After that the cause is unknown.</summary>
+    public TimeSpan TriageTimeout { get; set; } = TimeSpan.FromMinutes(5);
+
     /// <summary>How often a waiting verification run checks the workspace lease again.</summary>
     public TimeSpan LeasePollInterval { get; set; } = TimeSpan.FromMilliseconds(250);
 
@@ -175,7 +178,7 @@ internal sealed partial class WorkflowEngine(
     {
         ReleaseAllWorkspaceWatches();
 
-        foreach (var ticketId in _verifications.Keys)
+        foreach (var ticketId in _verifications.Keys.Concat(_triages.Keys))
         {
             CancelVerification(ticketId);
         }

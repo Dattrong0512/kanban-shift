@@ -89,6 +89,11 @@ public sealed class VerificationTests
         Assert.Equal(("user", "approved", false), (lint.GetProperty("source").GetString(), lint.GetProperty("status").GetString(),
             lint.GetProperty("required").GetBoolean()));
         Script(env.Claude,
+            new
+            {
+                match = "Current step: TestTriage.",
+                structured = new { failures = new[] { new { id = "C1", cause = "codeBug", reason = "login.txt is missing." } } },
+            },
             Explain,
             PlanStep,
             PlanReview,

@@ -51,7 +51,7 @@ export interface TicketChatPaneProps {
   /** Purely promotes/focuses the terminal pane without launching a new terminal (used after session resume succeeds). */
   onPromoteTerminal?: () => void
   /** Opens a tab of the workspace's main pane, optionally with its change request box. */
-  onOpenTab?: (tab: 'plan' | 'changes' | 'ticket', requestChanges?: boolean) => void
+  onOpenTab?: (tab: 'plan' | 'changes' | 'test' | 'ticket', requestChanges?: boolean) => void
   onRequestStart?: (ticketId: string) => void
   onStepStarted?: (ticketId: string, column: Column) => void
   onResumeSessionInTerminal?: (ticketId: string, request: StartTerminalRequest) => Promise<boolean | void>

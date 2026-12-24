@@ -14,9 +14,6 @@ internal static class TestRunStore
         long? Line, string? Browser, string Status, long Regression, long Duration_Ms, long Retries, string? Expected, string? Actual, string? Error,
         string Steps_Json, string Criteria_Json, string? Cause, string? Cause_Detail, string? Cause_Source);
 
-    private sealed record EvidenceRow(string Id, string Test_Result_Id, string? Test_Case_Id, string Kind, string Label, string Content_Type,
-        long Size_Bytes, long? Deleted_At);
-
     public static async Task SaveAsync(SqliteConnection c, SqliteTransaction tx, string resultId, IReadOnlyList<TestCaseRecord> cases,
         IReadOnlyList<TestEvidenceRecord> runEvidence, IReadOnlyDictionary<string, CaseCause> causes, long now)
     {
@@ -85,8 +82,7 @@ internal static class TestRunStore
         }
     }
 
-    public static async Task<(ILookup<string, TestCaseDto> Cases, ILookup<string, TestEvidenceDto> Evidence)> ReadAsync(SqliteConnection c,
-        string[] resultIds, CancellationToken ct)
+    public static async Task<ILookup<string, TestCaseDto>> ReadCasesAsync(SqliteConnection c, SqliteTransaction? tx, string[] resultIds, CancellationToken ct)
     {
         var cases = await c.QueryAsync<CaseRow>(new CommandDefinition(
             """
@@ -96,26 +92,15 @@ internal static class TestRunStore
             """, new
             {
                 resultIds,
-            }, cancellationToken: ct)).ConfigureAwait(false);
-        var evidence = await c.QueryAsync<EvidenceRow>(new CommandDefinition(
-            """
-            SELECT id, test_result_id, test_case_id, kind, label, content_type, size_bytes, deleted_at
-            FROM test_evidence WHERE test_result_id IN @resultIds ORDER BY rowid
-            """, new
-            {
-                resultIds,
-            }, cancellationToken: ct)).ConfigureAwait(false);
-        return (
-            cases.ToLookup(r => r.Test_Result_Id, r => new TestCaseDto(r.Id, r.Test_Key, r.Title, r.Suite, r.File, (int?)r.Line, r.Browser, r.Status,
-                r.Regression == 1, r.Duration_Ms, (int)r.Retries, r.Expected, r.Actual, r.Error, Parse(r.Steps_Json), Parse(r.Criteria_Json))
-            {
-                CommandName = r.Command_Name,
-                Cause = r.Cause,
-                CauseDetail = r.Cause_Detail,
-                CauseSource = r.Cause_Source,
-            }),
-            evidence.ToLookup(r => r.Test_Result_Id, r => new TestEvidenceDto(r.Id, r.Test_Case_Id, r.Kind, r.Label, r.Content_Type, r.Size_Bytes,
-                r.Deleted_At)));
+            }, tx, cancellationToken: ct)).ConfigureAwait(false);
+        return cases.ToLookup(r => r.Test_Result_Id, r => new TestCaseDto(r.Id, r.Test_Key, r.Title, r.Suite, r.File, (int?)r.Line, r.Browser, r.Status,
+            r.Regression == 1, r.Duration_Ms, (int)r.Retries, r.Expected, r.Actual, r.Error, Parse(r.Steps_Json), Parse(r.Criteria_Json))
+        {
+            CommandName = r.Command_Name,
+            Cause = r.Cause,
+            CauseDetail = r.Cause_Detail,
+            CauseSource = r.Cause_Source,
+        });
     }
 
     private static List<string> Parse(string json) => JsonSerializer.Deserialize<List<string>>(json, EventEnvelope.Json) ?? [];

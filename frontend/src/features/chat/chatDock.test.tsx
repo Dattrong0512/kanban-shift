@@ -115,6 +115,26 @@ describe('ChatDock', () => {
     expect(props.onRunAction).toHaveBeenCalledWith('retry')
   })
 
+  it('sends the user to the Test tab for a decision about failed or changed tests', () => {
+    const { onOpenTab } = renderDock({
+      workflow: workflow({ column: 'testing', substate: 'awaitingUser', reason: 'testProtection', allowedActions: ['approveTestChanges', 'fixTests', 'runTests'] }),
+    })
+    expect(screen.getByText('Existing tests changed')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Run tests' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Open Test' }))
+    expect(onOpenTab).toHaveBeenCalledWith('test')
+  })
+
+  it('shows how to repair the computer and can run the tests again', () => {
+    const { onRunAction } = renderDock({
+      workflow: workflow({ column: 'testing', substate: 'blocked', reason: 'testEnvironment', detail: 'Run `npx playwright install`.', allowedActions: ['retry', 'fixTests'] }),
+    })
+    expect(screen.getByText('npx playwright install')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Open Test' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(onRunAction).toHaveBeenCalledWith('retry')
+  })
+
   it('shows a permission request and passes the decision on', () => {
     const props = renderDock({
       pendingApprovals: [{ sessionId: 'c1', approval: { requestId: 'r1', toolName: 'Bash', description: null, input: { command: 'npm test' }, reason: null, canRemember: true, createdAt: 1 } }],

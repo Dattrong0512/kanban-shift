@@ -1,15 +1,16 @@
 import type { ReactNode } from 'react'
 import { AlertTriangle, ArrowRight, ArrowRightLeft, CheckCircle2, CirclePlay, Hand, Hourglass, Loader2, RotateCcw, Square, X, XCircle } from 'lucide-react'
 import { Button } from '../../shared/ui/Button'
+import { InlineCodeText } from '../../shared/ui/InlineCodeText'
 import type { ApprovalChoice, PendingApproval } from '../agents/sessionApi'
 import { terminalProviderLabel } from '../agents/terminalApi'
 import { ProviderSignIn } from '../providers/ProviderSignIn'
 import { ApprovalCard } from '../workflow/ApprovalCard'
 import { columnLabel, readyExplain, type Workflow, type WorkflowAction } from '../workflow/workflowApi'
-import { REASON_TEXT } from '../workflow/workflowReasons'
+import { REASON_TEXT, isTestDecision } from '../workflow/workflowReasons'
 import type { ChatFailure } from './useTicketChat'
 
-type DockTab = 'plan' | 'changes' | 'ticket'
+type DockTab = 'plan' | 'changes' | 'test' | 'ticket'
 type DockAction = 'continue' | 'runStep' | 'runTests' | 'retry'
 
 export interface ChatDockProps {
@@ -61,10 +62,17 @@ function DockRow({ label, icon, title, detail, children }: { label: string; icon
 const needsYou = <Hand aria-hidden="true" className="size-4 text-warning" />
 const warning = <AlertTriangle aria-hidden="true" className="size-4 text-warning" />
 
+const TAB_LABEL: Record<DockTab, string> = {
+  plan: 'Plan',
+  changes: 'Changes',
+  test: 'Test',
+  ticket: 'Ticket',
+}
+
 function OpenButton({ tab, onOpenTab }: { tab: DockTab; onOpenTab: ChatDockProps['onOpenTab'] }) {
   return (
     <Button variant="primary" onClick={() => onOpenTab(tab)}>
-      Open {tab === 'plan' ? 'Plan' : tab === 'changes' ? 'Changes' : 'Ticket'} <ArrowRight aria-hidden="true" className="size-4" />
+      Open {TAB_LABEL[tab]} <ArrowRight aria-hidden="true" className="size-4" />
     </Button>
   )
 }
@@ -169,6 +177,19 @@ function WorkflowRow({
       )
     }
 
+    if (isTestDecision(workflow)) {
+      return (
+        <DockRow
+          label="Needs your input"
+          icon={needsYou}
+          title={reason === 'testProtection' ? 'Existing tests changed' : 'Tests failed and need your decision'}
+          detail={workflow.detail ? <InlineCodeText text={workflow.detail} /> : reason && REASON_TEXT[reason]}
+        >
+          <OpenButton tab="test" onOpenTab={onOpenTab} />
+        </DockRow>
+      )
+    }
+
     return (
       <DockRow label="Needs your input" icon={needsYou} title={`${step} needs you`} detail={workflow.detail ?? (reason ? REASON_TEXT[reason] : undefined)}>
         {can('continue') && (
@@ -202,11 +223,16 @@ function WorkflowRow({
         detail={
           <>
             {text && <p>{text}</p>}
-            {workflow.detail && workflow.detail !== text && reason !== 'retryBudgetExhausted' && <p className="line-clamp-3">{workflow.detail}</p>}
+            {workflow.detail && workflow.detail !== text && reason !== 'retryBudgetExhausted' && <p className="line-clamp-3"><InlineCodeText text={workflow.detail} /></p>}
             {signedOut && provider && <ProviderSignIn key={provider} kind={provider} />}
           </>
         }
       >
+        {isTestDecision(workflow) && (
+          <Button variant="secondary" onClick={() => onOpenTab('test')}>
+            Open Test
+          </Button>
+        )}
         {can('retry') ? (
           <Button variant={signedOut ? 'secondary' : 'primary'} disabled={busy} onClick={() => onRunAction('retry')}>
             <RotateCcw aria-hidden="true" className="size-4" /> Retry

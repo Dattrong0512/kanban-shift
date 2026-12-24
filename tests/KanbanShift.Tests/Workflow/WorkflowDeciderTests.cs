@@ -585,4 +585,70 @@ public sealed class WorkflowDeciderTests
 
         AssertStrict(root);
     }
+
+    [Theory]
+    [InlineData(WorkflowReasons.TestProtection)]
+    [InlineData(WorkflowReasons.TestOutdated)]
+    [InlineData(WorkflowReasons.TestCauseUnknown)]
+    [InlineData(WorkflowReasons.TestsFailed)]
+    public void Test_decisions_wait_for_the_user_and_cost_no_retry(string reason)
+    {
+        var used = At(Column.Testing) with { Used = new Budget(0, 3, 0, 3) };
+        var waiting = Done(used, OutcomeKind.NeedsDecision, code: reason);
+        Assert.Equal((Column.Testing, Substate.AwaitingUser, reason), (waiting.State.Column, waiting.State.Substate, waiting.State.Reason));
+        Assert.Empty(waiting.Effects);
+        Assert.Equal(used.Used, waiting.State.Used);
+        Assert.Contains("fixTests", WorkflowDecider.AllowedActions(waiting.State, hasConfirmedAc: true, hasApprovedPlan: true));
+
+        var fix = WorkflowDecider.Decide(waiting.State, new FixTestsCommand("note"), WithAc);
+        Assert.Equal((Column.Implement, Substate.Running, 1), (fix.State.Column, fix.State.Substate, fix.State.Revision));
+        Assert.Equal(used.Used, fix.State.Used);
+        Assert.Equal("note", Assert.Single(fix.Effects.OfType<StartStepEffect>()).Note);
+        Assert.Equal("ac_required", WorkflowDecider.Decide(waiting.State, new FixTestsCommand("note"), NoAc).Error);
+    }
+
+    [Fact]
+    public void Only_a_protected_change_can_be_approved_and_the_tests_run_next()
+    {
+        var waiting = Done(At(Column.Testing), OutcomeKind.NeedsDecision, code: WorkflowReasons.TestProtection).State;
+        Assert.Contains("approveTestChanges", WorkflowDecider.AllowedActions(waiting, true, true));
+        var approved = WorkflowDecider.Decide(waiting, new ApproveTestChangesCommand(), WithAc);
+        Assert.Equal((Column.Testing, Substate.Running), (approved.State.Column, approved.State.Substate));
+        Assert.Equal(Column.Testing, Started(approved));
+
+        foreach (var other in new[] { At(Column.Testing), At(Column.Done, Substate.Idle), waiting with { Reason = WorkflowReasons.TestOutdated } })
+        {
+            Assert.Equal("not_awaiting_test_changes", WorkflowDecider.Decide(other, new ApproveTestChangesCommand(), WithAc).Error);
+        }
+    }
+
+    [Fact]
+    public void The_last_check_before_done_sends_unapproved_test_changes_back_to_testing()
+    {
+        var d = Done(At(Column.CodeReview), OutcomeKind.NeedsDecision, code: WorkflowReasons.TestProtection);
+        Assert.Equal((Column.Testing, Substate.AwaitingUser, WorkflowReasons.TestProtection), (d.State.Column, d.State.Substate, d.State.Reason));
+        Assert.Empty(d.Effects);
+    }
+
+    [Fact]
+    public void A_corrected_cause_changes_the_reason_and_starts_nothing()
+    {
+        var waiting = Done(At(Column.Testing), OutcomeKind.NeedsDecision, code: WorkflowReasons.TestCauseUnknown).State;
+        var outdated = WorkflowDecider.Decide(waiting, new TestCauseChangedCommand(new StepOutcome(OutcomeKind.NeedsDecision, WorkflowReasons.TestOutdated)), WithAc);
+        Assert.Equal((Substate.AwaitingUser, WorkflowReasons.TestOutdated), (outdated.State.Substate, outdated.State.Reason));
+        Assert.Empty(outdated.Effects);
+        var environment = WorkflowDecider.Decide(waiting, new TestCauseChangedCommand(new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.TestEnvironment)), WithAc);
+        Assert.Equal((Substate.Blocked, WorkflowReasons.TestEnvironment), (environment.State.Substate, environment.State.Reason));
+        Assert.Null(WorkflowDecider.Decide(environment.State, new FixTestsCommand("no, it is the code"), WithAc).Error);
+        Assert.NotNull(WorkflowDecider.Decide(At(Column.Testing), new TestCauseChangedCommand(new StepOutcome(OutcomeKind.NeedsDecision)), WithAc).Error);
+    }
+
+    [Fact]
+    public void A_newer_ticket_version_comes_before_a_test_decision()
+    {
+        var waiting = At(Column.Testing, Substate.AwaitingUser) with { Reason = WorkflowReasons.TestProtection, PendingTicketVersion = 2 };
+        Assert.Equal("ticket_changed", WorkflowDecider.Decide(waiting, new ApproveTestChangesCommand(), WithAc).Error);
+        Assert.Equal("ticket_changed", WorkflowDecider.Decide(waiting, new FixTestsCommand("x"), WithAc).Error);
+        Assert.DoesNotContain("fixTests", WorkflowDecider.AllowedActions(waiting, true, true));
+    }
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { Code2, Loader2, RotateCcw, TrendingDown } from 'lucide-react'
+import { Code2, Loader2, RotateCcw, Sparkles, TrendingDown } from 'lucide-react'
 import { apiErrorMessage } from '../../lib/api'
 import { Button, Disclosure } from '../../shared/ui'
 import { relativeTime } from '../board/cardMeta'
@@ -15,13 +15,15 @@ interface Props {
   acceptanceCriteria: WorkflowAc | null
   /** Null when the tests cannot run now. */
   onRunAgain: (() => void) | null
+  /** Null when this failure is not waiting for the user. */
+  onFix: (() => void) | null
   busy: boolean
 }
 
 const isShort = (text: string) => text.length <= 120 && !text.includes('\n')
 
 /** One test: what went wrong, the evidence and how it did in earlier runs. Mount it with the case id as key. */
-export function TestCaseDetails({ ticketId, caseId, acceptanceCriteria, onRunAgain, busy }: Props) {
+export function TestCaseDetails({ ticketId, caseId, acceptanceCriteria, onRunAgain, onFix, busy }: Props) {
   const [detail, setDetail] = useState<TestCaseDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -132,7 +134,7 @@ export function TestCaseDetails({ ticketId, caseId, acceptanceCriteria, onRunAga
         </Section>
       )}
 
-      <CodeActions ticketId={ticketId} caseId={caseId} hasFile={test.file !== null} onRunAgain={onRunAgain} busy={busy} />
+      <CodeActions ticketId={ticketId} caseId={caseId} hasFile={test.file !== null} onRunAgain={onRunAgain} onFix={onFix} busy={busy} />
     </div>
   )
 }
@@ -155,11 +157,11 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   )
 }
 
-interface CodeActionsProps extends Pick<Props, 'ticketId' | 'caseId' | 'onRunAgain' | 'busy'> {
+interface CodeActionsProps extends Pick<Props, 'ticketId' | 'caseId' | 'onRunAgain' | 'onFix' | 'busy'> {
   hasFile: boolean
 }
 
-function CodeActions({ ticketId, caseId, hasFile, onRunAgain, busy }: CodeActionsProps) {
+function CodeActions({ ticketId, caseId, hasFile, onRunAgain, onFix, busy }: CodeActionsProps) {
   const [code, setCode] = useState<TestCode | null>(null)
   const [open, setOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -183,6 +185,12 @@ function CodeActions({ ticketId, caseId, hasFile, onRunAgain, busy }: CodeAction
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap gap-2">
+        {onFix && (
+          <Button variant="primary" onClick={onFix} disabled={busy} title="The AI fixes the code for all failed tests of this run">
+            <Sparkles aria-hidden="true" className="size-4" />
+            Fix with AI
+          </Button>
+        )}
         <Button onClick={() => onRunAgain?.()} disabled={!onRunAgain || busy} title={onRunAgain ? 'Runs all tests of this ticket' : 'Tests cannot run in this step.'}>
           <RotateCcw aria-hidden="true" className="size-4" />
           Run again

@@ -4,6 +4,7 @@ import { Button, Card, CardHeader, CardTitle, FIELD_INPUT_CLASS, Field } from '.
 import { apiErrorMessage } from '../../../lib/api'
 import { ProjectJsonEditor, ProjectSettingsSplit } from '../ProjectJsonEditor'
 import { AgentItemRow } from './AgentItemRow'
+import { BuiltInHooks } from './BuiltInHooks'
 import { CopyRuleDialog } from './CopyRuleDialog'
 import { FormFeedback } from '../../../shared/ui/FormFeedback'
 import { RepositorySuggestionsSection } from './RepositorySuggestionsSection'
@@ -262,6 +263,8 @@ export function HooksTab({ projectId, externalRefreshKey = 0 }: { projectId: str
               refreshKey={suggestionsRefreshKey + externalRefreshKey}
               onTrusted={handleSuggestionTrusted}
             />
+
+            <BuiltInHooks projectId={projectId} hooks={data?.builtIn ?? []} />
 
             <form onSubmit={(e) => void submit(e)} aria-label="Hook form" className="flex flex-col gap-3 rounded-card border border-border bg-surface p-3.5">
               <fieldset disabled={busy} className="flex min-w-0 flex-col gap-3">

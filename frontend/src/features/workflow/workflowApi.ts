@@ -11,8 +11,9 @@ export type WorkflowReason =
   | 'ticketBusy' | 'noVerificationCommands' | 'verificationError' | 'verificationStale'
   | 'testsFailed' | 'testEvidenceStale' | 'reviewInvalid' | 'reviewQuestion' | 'ticketChanged'
   | 'cancelled' | 'appRestarted' | 'approveImplementation' | 'branch_changed' | 'hookFailed'
+  | 'testProtection' | 'testOutdated' | 'testCauseUnknown' | 'testEnvironment'
 export type WorkspaceMode = 'worktree' | 'localBranch'
-export type WorkflowAction = 'start' | 'startPlan' | 'cancel' | 'retry' | 'approveImplementation' | 'continue' | 'confirmAc' | 'runStep' | 'runTests' | 'changeCode' | 'changeScope' | 'answer'
+export type WorkflowAction = 'start' | 'startPlan' | 'cancel' | 'retry' | 'approveImplementation' | 'continue' | 'confirmAc' | 'runStep' | 'runTests' | 'changeCode' | 'changeScope' | 'answer' | 'approveTestChanges' | 'fixTests'
 
 export const COLUMNS: { id: Column; label: string }[] = [
   { id: 'backlog', label: 'Backlog' },
@@ -194,7 +195,7 @@ export interface ReviewResult {
   stepRunId: string | null
 }
 
-interface TestCommandResult {
+export interface TestCommandResult {
   name: string
   command: string
   required: boolean
@@ -204,6 +205,10 @@ interface TestCommandResult {
   output: string
   /** What the command's report said. Missing without a report. */
   tests?: TestSummary | null
+  /** Set when the failed command left no single tests. */
+  cause?: TestCause | null
+  causeDetail?: string | null
+  causeSource?: CauseSource | null
 }
 
 /** The totals count every test of the report, also those that were not stored. */
@@ -234,10 +239,14 @@ export interface TestResult {
   evidence?: TestEvidence[]
   cause?: TestCause | null
   causeDetail?: string | null
+  causeSource?: CauseSource | null
 }
 
 /** Why a test failed (D34). The cause decides what happens next; it never turns a failure into a pass. */
 export type TestCause = 'codeBug' | 'regression' | 'testOutdated' | 'environment' | 'testProtection' | 'flaky' | 'unknown'
+
+/** Who named the cause: KanbanShift from the output, the AI, or the user. */
+export type CauseSource = 'rule' | 'agent' | 'user'
 
 export interface TestCase {
   id: string
@@ -259,7 +268,7 @@ export interface TestCase {
   commandName: string
   cause?: TestCause | null
   causeDetail?: string | null
-  causeSource?: 'rule' | 'agent' | 'user' | null
+  causeSource?: CauseSource | null
 }
 
 export interface TestEvidence {
@@ -403,8 +412,68 @@ export const answerReview = (ticketId: string, answers: ReviewAnswer[], implemen
 
 export const confirmAc = (ticketId: string, items: string[]) => api<Workflow>(`${base(ticketId)}/confirm-ac`, { method: 'POST', body: { items } })
 
-export const workflowAction = (ticketId: string, action: Exclude<WorkflowAction, 'start' | 'answer' | 'confirmAc'>, text?: string) =>
+export const workflowAction = (ticketId: string, action: Exclude<WorkflowAction, 'start' | 'answer' | 'confirmAc' | 'approveTestChanges' | 'fixTests'>, text?: string) =>
   api<Workflow>(`${base(ticketId)}/${action}`, { method: 'POST', body: text === undefined ? {} : { text } })
+
+/** An existing test, or a test runner setting, that differs from the code the ticket started from. */
+export interface TestFileChange {
+  path: string
+  oldPath: string | null
+  status: 'modified' | 'renamed' | 'deleted'
+  /** Null when the change is too large to show. */
+  patch: string | null
+}
+
+export interface TestChanges {
+  /** unknown: the ticket's start is not recorded, so nobody can say whether existing tests changed. */
+  status: 'off' | 'clean' | 'needsApproval' | 'approved' | 'unknown'
+  baseSha: string | null
+  /** Identifies exactly these changes. The server refuses a decision about older ones. */
+  hash: string | null
+  files: TestFileChange[]
+  approvedSource: 'user' | 'testUpdate' | null
+}
+
+export const getTestChanges = (ticketId: string) => api<TestChanges>(`${base(ticketId)}/test-changes`)
+
+export const approveTestChanges = (ticketId: string, hash: string) =>
+  api<Workflow>(`${base(ticketId)}/test-changes/approve`, { method: 'POST', body: { hash } })
+
+export const rejectTestChanges = (ticketId: string, hash: string) =>
+  api<Workflow>(`${base(ticketId)}/test-changes/reject`, { method: 'POST', body: { hash } })
+
+/** resultId: the run the user looked at. The server refuses a decision about an older run. */
+export const decideTests = (ticketId: string, action: 'fixCode' | 'updateTest', resultId: string) =>
+  api<Workflow>(`${base(ticketId)}/test-decision`, { method: 'POST', body: { action, resultId } })
+
+export type UserTestCause = Exclude<TestCause, 'testProtection' | 'flaky'>
+
+/** Sets the cause of one failed test, or of a failed command that left no single tests. */
+export const setTestCause = (ticketId: string, resultId: string, target: { caseId: string } | { commandName: string }, cause: UserTestCause) =>
+  api<Workflow>(`${base(ticketId)}/test-cause`, { method: 'PUT', body: { resultId, ...target, cause } })
+
+export interface CriterionConfirmation {
+  criterionId: string
+  ticketVersion: number
+  confirmedAt: number
+  /** False once the code or the ticket changed after the user confirmed. */
+  current: boolean
+}
+
+export interface AcceptanceState {
+  /** The code as it is now; null without a workspace. */
+  fingerprint: string | null
+  ticketVersion: number
+  confirmations: CriterionConfirmation[]
+}
+
+export const getAcceptance = (ticketId: string) => api<AcceptanceState>(`${base(ticketId)}/acceptance`)
+
+export const confirmCriterion = (ticketId: string, criterionId: string, confirmed: boolean, seen: AcceptanceState) =>
+  api<AcceptanceState>(`${base(ticketId)}/acceptance/${encodeURIComponent(criterionId)}`, {
+    method: 'PUT',
+    body: { confirmed, fingerprint: seen.fingerprint, ticketVersion: seen.ticketVersion },
+  })
 
 const verification = (projectId: string) => `/api/projects/${encodeURIComponent(projectId)}/verification`
 

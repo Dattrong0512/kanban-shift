@@ -234,12 +234,15 @@ internal sealed partial class WorkflowEngine
             return;
         }
 
+        var protection = await ReadTestProtectionAsync(row, current).ConfigureAwait(false);
         try
         {
             var decision = await ExecuteAsync(ticketId, new ManualRevertCommand(), "manualRevert", "system", null, default,
                 afterDecide: async (c, tx, currentRow, _) =>
                 {
-                    if (currentRow.Revision != row.Revision)
+                    // D35: a restored result must not bring back test changes that nobody approved.
+                    if (currentRow.Revision != row.Revision
+                        || await TestProtectionProblemInTxAsync(c, tx, currentRow, protection, current).ConfigureAwait(false) is not null)
                     {
                         return false;
                     }

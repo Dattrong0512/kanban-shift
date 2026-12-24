@@ -68,7 +68,11 @@ public sealed class FakeAgent : IDisposable
             return [];
         }
 
-        return [.. File.ReadAllLines(path).Where(l => l.Length > 0).Select(l => JsonNode.Parse(l)!.AsObject())];
+        // A fake CLI may be writing right now: do not lock it out, and leave a half-written last line for the next read.
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(stream);
+        var text = reader.ReadToEnd();
+        return [.. text[..(text.LastIndexOf('\n') + 1)].Split('\n').Where(l => l.Length > 0).Select(l => JsonNode.Parse(l)!.AsObject())];
     }
 
     public static string RepoRoot()

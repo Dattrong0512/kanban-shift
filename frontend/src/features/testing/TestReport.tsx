@@ -5,10 +5,9 @@ import { Button, Disclosure, TabPanel, Tabs } from '../../shared/ui'
 import { FormFeedback } from '../../shared/ui/FormFeedback'
 import { relativeTime } from '../board/cardMeta'
 import { TEST_STATUS, TestRunList } from '../workflow/WorkflowResults'
-import { workflowAction, type TestResult, type Workflow } from '../workflow/workflowApi'
+import { decideTests, workflowAction, type TestResult, type Workflow } from '../workflow/workflowApi'
 import { ExportReport } from './ExportReport'
 import type { TestPanelProps } from './panelProps'
-import { setSelectedTest } from './selectedTest'
 import { TestCaseTable } from './TestCaseTable'
 import { CASE_STATUS, runSummary, runTotals, type RunTotals } from './testFormat'
 import { listTestCases, type TestCaseRow } from './testReportApi'
@@ -49,7 +48,8 @@ export function TestReport({ ticketId, ticket }: TestPanelProps) {
         runs={tests}
         workflow={workflow}
         busy={busy}
-        error={error}
+        // The decision card above shows the error next to its own buttons.
+        error={waitsForDecision(workflow) ? null : error}
         onPickRun={setPickedRunId}
         onRunAgain={
           action
@@ -59,10 +59,19 @@ export function TestReport({ ticketId, ticket }: TestPanelProps) {
               }
             : null
         }
+        onFix={
+          shown === tests[0] && shown.status === 'failed' && workflow.allowedActions.includes('fixTests') && (workflow.reason === 'testCauseUnknown' || workflow.reason === 'testsFailed')
+            ? () => void runAction(() => decideTests(ticketId, 'fixCode', shown.id))
+            : null
+        }
       />
     </section>
   )
 }
+
+/** The user has to decide first, in the card above the report. */
+const waitsForDecision = (workflow: Workflow) =>
+  workflow.allowedActions.includes('fixTests') || workflow.allowedActions.includes('approveTestChanges')
 
 /** Null when the server would refuse to run the tests now. */
 function rerunAction(workflow: Workflow): 'runTests' | 'retry' | null {
@@ -82,9 +91,11 @@ interface RunReportProps {
   error: string | null
   onPickRun: (id: string | null) => void
   onRunAgain: (() => void) | null
+  /** Null when the failed run is not waiting for the user. */
+  onFix: (() => void) | null
 }
 
-function RunReport({ ticketId, run, runs, workflow, busy, error, onPickRun, onRunAgain }: RunReportProps) {
+function RunReport({ ticketId, run, runs, workflow, busy, error, onPickRun, onRunAgain, onFix }: RunReportProps) {
   const totals = useMemo(() => runTotals(run), [run])
   const { cases, loading, loadError } = useCases(ticketId, run, totals)
   const [view, setView] = useState<View>('all')
@@ -92,14 +103,6 @@ function RunReport({ ticketId, run, runs, workflow, busy, error, onPickRun, onRu
   const [picked, setPicked] = useState<string | null | undefined>(undefined)
   const firstFailure = cases.find((c) => c.status === 'failed')?.id ?? null
   const openId = picked === undefined ? firstFailure : picked
-  const openTest = cases.find((c) => c.id === openId)
-  const selectedId = openTest && (openTest.status === 'failed' || openTest.status === 'flaky') ? openTest.id : null
-
-  useEffect(() => {
-    setSelectedTest(ticketId, selectedId)
-    return () => setSelectedTest(ticketId, null)
-  }, [ticketId, selectedId])
-
   const visible = useMemo(() => (view === 'failed' || view === 'passed' ? cases.filter((c) => c.status === view) : cases), [cases, view])
   const status = TEST_STATUS[run.status]
   const isLatest = run.id === runs[0]?.id
@@ -183,6 +186,7 @@ function RunReport({ ticketId, run, runs, workflow, busy, error, onPickRun, onRu
             onOpenChange={setPicked}
             acceptanceCriteria={workflow.acceptanceCriteria}
             onRunAgain={onRunAgain}
+            onFix={onFix}
             busy={busy}
           />
         ) : (

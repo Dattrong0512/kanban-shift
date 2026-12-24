@@ -1,8 +1,7 @@
-import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TicketWorkflow } from '../workflow/useTicketWorkflow'
 import type { TestCase, TestResult, Workflow } from '../workflow/workflowApi'
-import { useSelectedTest } from './selectedTest'
 import { TestReport } from './TestReport'
 import type { TestCaseDetail } from './testReportApi'
 
@@ -189,19 +188,22 @@ describe('TestReport', () => {
     expect(screen.queryByRole('button', { expanded: true, name: /^Hide/ })).not.toBeInTheDocument()
   })
 
-  it('tells other panels which failure is open', async () => {
+  it('offers Fix with AI only on a failed test that waits for the user', async () => {
     stubApi()
-    const { result } = renderHook(() => useSelectedTest('t1'))
-    const view = render(report(ticketOf([run('r5', 5, cases)])))
-    await waitFor(() => expect(result.current).toBe('f1'))
-
-    fireEvent.click(screen.getByRole('button', { name: 'View test p1' }))
-    await waitFor(() => expect(result.current).toBeNull())
+    const waiting = ticketOf([run('r5', 5, cases)], { reason: 'testCauseUnknown', allowedActions: ['runTests', 'fixTests'] })
+    const view = render(report(waiting))
+    fireEvent.click(await screen.findByRole('button', { name: 'Fix with AI' }))
+    expect(waiting.run).toHaveBeenCalledOnce()
 
     fireEvent.click(screen.getByRole('button', { name: 'View test k1' }))
-    await waitFor(() => expect(result.current).toBe('k1'))
-    act(() => view.unmount())
-    expect(result.current).toBeNull()
+    await screen.findByText(/This is not a clean pass/)
+    expect(screen.queryByRole('button', { name: 'Fix with AI' })).not.toBeInTheDocument()
+
+    // The AI already works on it, so there is nothing to start.
+    view.rerender(report(ticketOf([run('r5', 5, cases)], { allowedActions: ['cancel'] })))
+    fireEvent.click(screen.getByRole('button', { name: 'View test f1' }))
+    await screen.findByText(/Previously passed/)
+    expect(screen.queryByRole('button', { name: 'Fix with AI' })).not.toBeInTheDocument()
   })
 
   it('opens an older run from the history and loads its tests only then', async () => {

@@ -11,6 +11,9 @@ internal sealed class Workspaces(
     RepoWatcher watcher,
     AppPaths paths) : IWorkspaces
 {
+    /// <summary>A longer diff is not readable in a card; the Changes tab shows it.</summary>
+    private const int MaxTestPatch = 60_000;
+
     public Task<WorkspacePreview> PreviewAsync(string repoPath, string projectId, WorkspaceRequest request, CancellationToken ct = default) =>
         Wrap(() => worktrees.PreviewAsync(repoPath, paths.Worktrees, GitEndpoints.ShortId(projectId), request, ct));
 
@@ -19,6 +22,22 @@ internal sealed class Workspaces(
 
     public Task<Fingerprint> FingerprintAsync(string workspacePath, CancellationToken ct = default) =>
         Wrap(() => fingerprints.ComputeAsync(workspacePath, ct));
+
+    public Task<TestChangeSet> TestChangesAsync(string workspacePath, TestChangesRequest request, bool patches = false, CancellationToken ct = default) =>
+        Wrap(async () =>
+        {
+            var changes = await TestChangeService.GetAsync(workspacePath, request, ct).ConfigureAwait(false);
+            return patches
+                ? await TestChangeService.WithPatchesAsync(workspacePath, changes, request.Tree, MaxTestPatch, ct).ConfigureAwait(false)
+                : changes;
+        });
+
+    public Task<string> TreePatchAsync(string workspacePath, string baseSha, string tree, int maxLength, CancellationToken ct = default) =>
+        Wrap(async () =>
+        {
+            var patch = await TestChangeService.PatchAsync(workspacePath, baseSha, tree, [], ct).ConfigureAwait(false);
+            return patch.Length <= maxLength ? patch : patch[..maxLength] + "\n[cut by KanbanShift]";
+        });
 
     public Task<FileDiff> FileDiffAsync(string workspacePath, string path, DiffMode mode, string? baseRef, CancellationToken ct = default) =>
         Wrap(() => diff.GetFileDiffAsync(workspacePath, mode, baseRef, path, force: false, ct));
