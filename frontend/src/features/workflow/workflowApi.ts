@@ -214,6 +214,49 @@ export interface TestResult {
   startedAt: number
   endedAt: number | null
   commands: TestCommandResult[]
+  /** Missing on servers before 0.13. */
+  runNumber?: number
+  cases?: TestCase[]
+  evidence?: TestEvidence[]
+  cause?: TestCause | null
+  causeDetail?: string | null
+}
+
+/** Why a test failed (D34). The cause decides what happens next; it never turns a failure into a pass. */
+export type TestCause = 'codeBug' | 'regression' | 'testOutdated' | 'environment' | 'testProtection' | 'flaky' | 'unknown'
+
+export interface TestCase {
+  id: string
+  key: string
+  title: string
+  suite: string | null
+  file: string | null
+  line: number | null
+  browser: string | null
+  status: 'passed' | 'failed' | 'flaky' | 'skipped'
+  regression: boolean
+  durationMs: number
+  retries: number
+  expected: string | null
+  actual: string | null
+  error: string | null
+  steps: string[]
+  criterionIds: string[]
+  commandName: string
+  cause?: TestCause | null
+  causeDetail?: string | null
+  causeSource?: 'rule' | 'agent' | 'user' | null
+}
+
+export interface TestEvidence {
+  id: string
+  testCaseId: string | null
+  kind: 'screenshot' | 'video' | 'trace' | 'log' | 'report' | 'other'
+  label: string
+  contentType: string
+  sizeBytes: number
+  /** Set when the user deleted the file; the result stays. */
+  deletedAt: number | null
 }
 
 export interface VerificationCommand {
@@ -457,6 +500,9 @@ export const pushDelivery = (ticketId: string, acknowledgeSecrets: boolean, prev
 export interface ProjectWorkflowSettings {
   /** Stop after Plan Review until the user approves the plan. */
   requirePlanApproval: boolean
+  evidenceMode?: 'all' | 'failures'
+  protectTests?: boolean
+  autoFix?: boolean
 }
 
 export const getProjectWorkflowSettings = (projectId: string) =>

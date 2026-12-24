@@ -7,15 +7,16 @@ export interface TabItem<T extends string = string> {
   disabled?: boolean
 }
 
-export type MaxFourTabs<T extends string = string> =
+export type MaxFiveTabs<T extends string = string> =
   | readonly [TabItem<T>]
   | readonly [TabItem<T>, TabItem<T>]
   | readonly [TabItem<T>, TabItem<T>, TabItem<T>]
   | readonly [TabItem<T>, TabItem<T>, TabItem<T>, TabItem<T>]
+  | readonly [TabItem<T>, TabItem<T>, TabItem<T>, TabItem<T>, TabItem<T>]
 
 export interface TabsProps<T extends string = string> {
   label: string
-  items: MaxFourTabs<T>
+  items: MaxFiveTabs<T>
   value: T
   onChange: (value: T) => void
   idPrefix?: string
@@ -24,13 +25,13 @@ export interface TabsProps<T extends string = string> {
 
 /**
  * Shared Warm Paper horizontal tabs primitive (UI guidelines).
- * Supports up to 4 tabs with a 2px `--primary` active underline and roving keyboard navigation.
+ * Supports up to 5 tabs with a 2px `--primary` active underline and roving keyboard navigation.
  */
 export function Tabs<T extends string>({ label, items, value, onChange, idPrefix, className }: TabsProps<T>) {
   const refs = useRef<(HTMLButtonElement | null)[]>([])
 
-  if (items.length > 4) {
-    throw new Error('Tabs supports at most 4 tabs.')
+  if (items.length > 5) {
+    throw new Error('Tabs supports at most 5 tabs.')
   }
 
   const moveFocus = (startIndex: number, step: 1 | -1) => {

@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
 import { apiErrorMessage } from '../../../lib/api'
 import { Card, CardTitle } from '../../../shared/ui'
-import { getProjectWorkflowSettings, saveProjectWorkflowSettings } from '../../workflow/workflowApi'
+import { getProjectWorkflowSettings, saveProjectWorkflowSettings, type ProjectWorkflowSettings } from '../../workflow/workflowApi'
 
 /** D11: whether tickets of this project stop after Plan Review until the user approves the plan. */
 export function PlanApprovalCard({ projectId }: { projectId: string }) {
-  const [required, setRequired] = useState<boolean | null>(null)
+  const [settings, setSettings] = useState<ProjectWorkflowSettings | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -13,9 +13,9 @@ export function PlanApprovalCard({ projectId }: { projectId: string }) {
     let active = true
 
     getProjectWorkflowSettings(projectId)
-      .then((settings) => {
+      .then((loaded) => {
         if (active) {
-          setRequired(settings.requirePlanApproval)
+          setSettings(loaded)
         }
       })
       .catch((e: unknown) => {
@@ -34,8 +34,9 @@ export function PlanApprovalCard({ projectId }: { projectId: string }) {
     setError(null)
 
     try {
-      const saved = await saveProjectWorkflowSettings(projectId, { requirePlanApproval: next })
-      setRequired(saved.requirePlanApproval)
+      // The server stores the whole object, so read it again: another card may have changed the rest.
+      const current = await getProjectWorkflowSettings(projectId)
+      setSettings(await saveProjectWorkflowSettings(projectId, { ...current, requirePlanApproval: next }))
     } catch (e) {
       setError(apiErrorMessage(e, 'Could not save the plan approval setting.'))
     } finally {
@@ -50,8 +51,8 @@ export function PlanApprovalCard({ projectId }: { projectId: string }) {
         <label className="flex cursor-pointer items-start gap-2.5">
           <input
             type="checkbox"
-            checked={required ?? true}
-            disabled={required === null || saving}
+            checked={settings?.requirePlanApproval ?? true}
+            disabled={settings === null || saving}
             onChange={(e) => void save(e.target.checked)}
             className="mt-1 size-4 accent-primary"
           />

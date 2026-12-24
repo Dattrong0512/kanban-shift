@@ -198,14 +198,32 @@ public sealed record ReviewResultDto(
 }
 
 public sealed record VerificationCommandDto(string Id, string Name, string Command, string Cwd, int TimeoutSeconds, bool Required, string Source,
-    string Status);
+    string Status)
+{
+    /// <summary>A JUnit XML or TRX report (path or glob inside the workspace) this command writes. Not part of the config hash.</summary>
+    public string? ReportPath { get; init; }
+}
 
-public sealed record VerificationCommandRequest(string Name, string Command, string? Cwd, int? TimeoutSeconds, bool? Required);
+public sealed record VerificationCommandRequest(string Name, string Command, string? Cwd, int? TimeoutSeconds, bool? Required, string? ReportPath = null);
 
 public sealed record TestCommandResultDto(string Name, string Command, bool Required, int? ExitCode, bool TimedOut, long DurationMs, string Output);
 
 public sealed record TestResultDto(string Id, int Revision, string Status, string? Detail, string? FingerprintStart, string? FingerprintEnd,
-    long StartedAt, long? EndedAt, IReadOnlyList<TestCommandResultDto> Commands);
+    long StartedAt, long? EndedAt, IReadOnlyList<TestCommandResultDto> Commands)
+{
+    /// <summary>1 for the ticket's first run, counting every run.</summary>
+    public int RunNumber { get; init; }
+
+    /// <summary>Single tests, when the command left a report KanbanShift can read. Empty otherwise.</summary>
+    public IReadOnlyList<TestCaseDto> Cases { get; init; } = [];
+
+    public IReadOnlyList<TestEvidenceDto> Evidence { get; init; } = [];
+
+    /// <summary>One of <see cref="TestCauses"/> for a failed or blocked run that was classified.</summary>
+    public string? Cause { get; init; }
+
+    public string? CauseDetail { get; init; }
+}
 
 public sealed record WorkflowDto(
     string TicketId,
@@ -404,7 +422,17 @@ public sealed record ProjectWorkflowDefaultsDto(
     string? ReviewProfileId);
 
 /// <summary>Per-project workflow options the user controls in Settings.</summary>
-public sealed record ProjectWorkflowSettingsDto(bool RequirePlanApproval = true);
+public sealed record ProjectWorkflowSettingsDto(bool RequirePlanApproval = true)
+{
+    /// <summary>D34: one of <see cref="EvidenceModes"/>.</summary>
+    public string EvidenceMode { get; init; } = EvidenceModes.All;
+
+    /// <summary>D34: existing tests that were changed, renamed or deleted need the user's approval before the tests run.</summary>
+    public bool ProtectTests { get; init; } = true;
+
+    /// <summary>D34: failures caused by the code go back to Implement without asking.</summary>
+    public bool AutoFix { get; init; } = true;
+}
 
 public interface IWorkflow
 {

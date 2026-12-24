@@ -83,9 +83,10 @@ Automated Vitest checks (`contrast.test.ts`) enforce both light and dark themes:
     - `ChatStream`: pure `--background` canvas with hybrid virtualization, borderless Markdown assistant prose, right-aligned `--muted` user bubbles, typed single-line expandable tool-call and reasoning (`Thought`) rows, a single authoritative `LiveStepStream`, queued follow-up cancellation banner, and one row per finished step and per request to the workflow.
     - `ChatDock`: stays above the composer and never scrolls. Shows permission requests, the running step with **Stop**, *Plan is ready for review* with **Open Plan**, *Explain is ready* as one line with **Open Plan**, and every blocked step with its reason and at least one way out.
     - `ChatComposer`: unified 2-tier bordered card (`rounded-lg border border-border bg-surface`) with Tier 1 diff stats pill, `SessionStatsTrigger`, and compact `Open in CLI` action, and Tier 2 auto-growing textarea, `+` menu (Insert ticket brief, Continue terminal in chat, Intent modes: Ask / Change code / Change scope), `ModelEffortPopover`, `PermissionModePopover`, and a rectangular **Send** button that also works while a turn or step runs.
-  - **Zone 3 — Main pane, four tabs.** It opens the tab of the current step; a tab the user picked stays until the next step change.
+  - **Zone 3 — Main pane, five tabs.** It opens the tab of the current step; a tab the user picked stays until the next step change.
     - **Plan** (`PlanWorkspace`): when Explain is ready, its questions with **Move to Plan** (the tab opens by itself unless the user picked another one; drafts are kept); then the plan, its reviews and review questions, with **Request changes** and **Approve** always visible at the bottom.
     - **Changes**: test and code review results above `MultiFileDiffFeed` (lazily loaded). It looks like the compare window of an IDE: side by side on wide screens, full-width red and green lines, code colors, changed words marked, and a hatched gap where the other side has no line. The bar on top has ↑ ↓ for the changes, the totals, **Stage all** and **Undo all**; each file header has its change count, **Stage** and **Undo**. The project's **Changes** view uses the same rows and colors.
+    - **Test** (`TestWorkspace`): opens at the Testing step. What needs a decision comes first, then the latest run, the acceptance criteria and browser QA.
     - **Ticket** (`TicketPanel`): step progress, Explain, requirements, linked issues, comments, and Advanced. Advanced holds the **Activity** timeline (one item per step: status in words, relative time, duration, and an icon-only terminal button on hover or focus) and, from the second ticket version on, **Versions**.
     - **Terminal** (`WorkspaceTerminalPanel`): this ticket's terminals only. **New shell** starts a lock-free PowerShell shell and **Open in CLI** opens the agent; opening the tab starts nothing.
   - **Zone 4 — `WorkspaceRightSidebar`** (`300px`, resizable `240–480px`):
@@ -110,7 +111,7 @@ Automated Vitest checks (`contrast.test.ts`) enforce both light and dark themes:
   - `Button`: `primary`, `secondary`, `ghost`, and `icon` variants (`36px` height, pill radius); icon-only buttons require `aria-label` and `title`.
   - `Chip`: pill badge combining a status-colored Lucide icon with ink-colored text.
   - `Field`: persistent visible label with inline error message directly below the control.
-  - `Tabs` / `TabPanel`: at most four tabs (`MaxFourTabs`), active tab indicated with a `2px` `--primary` underline.
+  - `Tabs` / `TabPanel`: at most five tabs (`MaxFiveTabs`), active tab indicated with a `2px` `--primary` underline.
   - `Card` (`CardHeader`, `CardTitle`), `Disclosure` (collapsible Advanced sections), `CommandPalette`, `FullAccessConfirmDialog`, `Markdown`, `AnsiText`, `QuotaMeter`, and `ResizeHandle`.
 - **Board columns:** each header has a light tint of its step color, with a matching icon and a count. Explain is blue, Plan violet, Implement teal, both reviews amber, Testing and Done green, Backlog neutral.
 - **Board ticket cards:**

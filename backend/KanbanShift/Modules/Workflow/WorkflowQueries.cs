@@ -3,6 +3,7 @@ using Dapper;
 using KanbanShift.Infrastructure.Events;
 using KanbanShift.Modules.Git.Contracts;
 using KanbanShift.Modules.Workflow.Contracts;
+using KanbanShift.Modules.Workflow.TestRuns;
 
 namespace KanbanShift.Modules.Workflow;
 
@@ -24,7 +25,7 @@ internal sealed partial class WorkflowEngine
         string Created_By, long Created_At, long? Approved_At);
 
     private sealed record TestRow(string Id, long Revision, string Status, string? Detail, string? Fingerprint_Start, string? Fingerprint_End,
-        long Started_At, long? Ended_At);
+        long Started_At, long? Ended_At, string? Cause, string? Cause_Detail);
 
     private sealed record TestCommandRow(string Test_Result_Id, string Name, string Command, long Required, long? Exit_Code, long Timed_Out,
         long Duration_Ms, string Output);
@@ -173,7 +174,7 @@ internal sealed partial class WorkflowEngine
     {
         var results = (await c.QueryAsync<TestRow>(new CommandDefinition(
             """
-            SELECT id, revision, status, detail, fingerprint_start, fingerprint_end, started_at, ended_at
+            SELECT id, revision, status, detail, fingerprint_start, fingerprint_end, started_at, ended_at, cause, cause_detail
             FROM test_results WHERE ticket_id = @ticketId ORDER BY started_at DESC, rowid DESC LIMIT 5
             """, new
             {
@@ -192,9 +193,22 @@ internal sealed partial class WorkflowEngine
             {
                 ids = results.Select(r => r.Id).ToArray(),
             }, cancellationToken: ct)).ConfigureAwait(false)).ToLookup(r => r.Test_Result_Id);
-        return [.. results.Select(r => new TestResultDto(r.Id, (int)r.Revision, r.Status, r.Detail, r.Fingerprint_Start, r.Fingerprint_End, r.Started_At,
+        // Newest first, so the newest run has the highest number.
+        var total = await c.ExecuteScalarAsync<int>(new CommandDefinition("SELECT COUNT(*) FROM test_results WHERE ticket_id = @ticketId", new
+        {
+            ticketId,
+        }, cancellationToken: ct)).ConfigureAwait(false);
+        var (cases, evidence) = await TestRunStore.ReadAsync(c, [.. results.Select(r => r.Id)], ct).ConfigureAwait(false);
+        return [.. results.Select((r, index) => new TestResultDto(r.Id, (int)r.Revision, r.Status, r.Detail, r.Fingerprint_Start, r.Fingerprint_End, r.Started_At,
             r.Ended_At, [.. commands[r.Id].Select(x => new TestCommandResultDto(x.Name, x.Command, x.Required == 1, (int?)x.Exit_Code, x.Timed_Out == 1,
-                x.Duration_Ms, x.Output))]))];
+                x.Duration_Ms, x.Output))])
+        {
+            RunNumber = total - index,
+            Cases = [.. cases[r.Id]],
+            Evidence = [.. evidence[r.Id]],
+            Cause = r.Cause,
+            CauseDetail = r.Cause_Detail,
+        })];
     }
 
     private sealed record CardRow(string Ticket_Id, string Col, string Substate, string? Reason, long Revision, string? Branch, string? Code_Provider,

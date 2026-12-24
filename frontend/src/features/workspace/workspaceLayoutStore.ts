@@ -2,7 +2,7 @@ import { useCallback } from 'react'
 import { createStore, shallowEqual, useStore } from '../../lib/store'
 import type { Column } from '../workflow/workflowApi'
 
-export type WorkspaceTab = 'plan' | 'changes' | 'terminal' | 'ticket'
+export type WorkspaceTab = 'plan' | 'changes' | 'test' | 'terminal' | 'ticket'
 /** The open tab of the main pane; null = the pane is hidden. */
 export type RightMainMode = WorkspaceTab | null
 export type DiffViewMode = 'split' | 'unified'
@@ -85,8 +85,9 @@ export function defaultTabFor(step: Column | null): WorkspaceTab {
     case 'plan':
     case 'planReview':
       return 'plan'
-    case 'implement':
     case 'testing':
+      return 'test'
+    case 'implement':
     case 'codeReview':
     case 'done':
       return 'changes'

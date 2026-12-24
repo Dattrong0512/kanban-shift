@@ -4,6 +4,7 @@ using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions.Contracts;
 using KanbanShift.Modules.Tickets.Contracts;
 using KanbanShift.Modules.Workflow.Contracts;
+using KanbanShift.Modules.Workflow.TestRuns;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -27,6 +28,9 @@ public sealed class WorkflowModule : IAppModule
     {
         services.TryAddSingleton(new WorkflowOptions());
         services.AddSingleton<VerificationCommands>();
+        services.AddSingleton<EvidencePaths>();
+        services.AddSingleton<ITestRunCollector, TestRunCollector>();
+        services.AddSingleton<ITestFailureTriage, TestFailureTriage>();
         services.AddSingleton<IVerificationManifestStore>(sp => sp.GetRequiredService<VerificationCommands>());
         services.AddSingleton<IApprovedCommandSource, ApprovedVerificationCommands>();
         services.AddSingleton<ITicketWorkspaceLookup, TicketWorkspaceLookup>();

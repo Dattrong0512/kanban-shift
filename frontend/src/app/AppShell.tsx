@@ -9,6 +9,7 @@ import {
   FolderGit2,
   GitCompare,
   Globe,
+  HardDrive,
   Monitor,
   Moon,
   PanelRightClose,
@@ -186,6 +187,7 @@ const ShellCommandPalette = memo(function ShellCommandPalette({
       { id: 'settings-permissions', label: 'Settings: Permissions', hint: 'Settings · Project', icon: ShieldCheck, run: () => onOpenSettingsSection('permissions') },
       { id: 'settings-memory', label: 'Settings: Memory', hint: 'Settings · Project', icon: BookOpen, run: () => onOpenSettingsSection('memory') },
       { id: 'settings-automation', label: 'Settings: Automation', hint: 'Settings · Project', icon: Blocks, run: () => onOpenSettingsSection('automation') },
+      { id: 'settings-storage', label: 'Settings: Storage', hint: 'Settings', icon: HardDrive, run: () => onOpenSettingsSection('storage') },
       { id: 'settings-diagnostics', label: 'Settings: Diagnostics', hint: 'Settings', icon: Activity, run: () => onOpenSettingsSection('diagnostics') },
     )
 

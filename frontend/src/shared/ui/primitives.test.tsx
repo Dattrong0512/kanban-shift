@@ -161,16 +161,17 @@ describe('Tabs', () => {
     expect(diagnosticsTab).toHaveFocus()
   })
 
-  it('rejects more than 4 tabs at runtime', () => {
-    const fiveTabs = [
+  it('rejects more than 5 tabs at runtime', () => {
+    const sixTabs = [
       { id: 'a', label: 'A' },
       { id: 'b', label: 'B' },
       { id: 'c', label: 'C' },
       { id: 'd', label: 'D' },
       { id: 'e', label: 'E' },
+      { id: 'f', label: 'F' },
     ] as unknown as readonly [TabItem<string>]
 
-    expect(() => render(<Tabs label="Too many" items={fiveTabs} value="a" onChange={() => undefined} />)).toThrow('at most 4 tabs')
+    expect(() => render(<Tabs label="Too many" items={sixTabs} value="a" onChange={() => undefined} />)).toThrow('at most 5 tabs')
   })
 })
 

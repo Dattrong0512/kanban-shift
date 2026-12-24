@@ -14,6 +14,7 @@ using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions.Contracts;
 using KanbanShift.Modules.Tickets.Contracts;
 using KanbanShift.Modules.Workflow.Contracts;
+using KanbanShift.Modules.Workflow.TestRuns;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -54,6 +55,9 @@ internal sealed partial class WorkflowEngine(
     IWorkspaceLeases leases,
     IHookPolicy hookPolicy,
     VerificationCommands verification,
+    ITestRunCollector testCollector,
+    ITestFailureTriage testTriage,
+    EvidencePaths evidencePaths,
     ProcessLauncher launcher,
     SecretRedactor redactor,
     WorkflowOptions options,

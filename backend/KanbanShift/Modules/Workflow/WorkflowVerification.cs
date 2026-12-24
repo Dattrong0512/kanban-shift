@@ -5,6 +5,7 @@ using Dapper;
 using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Processes;
 using KanbanShift.Modules.Workflow.Contracts;
+using KanbanShift.Modules.Workflow.TestRuns;
 using Microsoft.Extensions.Logging;
 
 namespace KanbanShift.Modules.Workflow;
@@ -175,6 +176,10 @@ internal sealed partial class WorkflowEngine
             return; // Superseded: another run of this ticket is running.
         }
 
+        var testRun = new TestRunContext(resultId, row.Project_Id, ticketId, revision, ticket?.Version ?? 1, workspacePath, row.Base_Sha, fingerprintStart,
+            evidencePaths.ForRun(ticketId, resultId), await GetWorkflowSettingsAsync(row.Project_Id).ConfigureAwait(false));
+        var cases = new List<TestCaseRecord>();
+        var runEvidence = new List<TestEvidenceRecord>();
         var runs = new List<CommandRun>();
         var configChanged = false;
         try
@@ -199,7 +204,12 @@ internal sealed partial class WorkflowEngine
                     break;
                 }
 
-                runs.Add(await RunCommandAsync(workspacePath, command, cts.Token).ConfigureAwait(false));
+                var prepared = await testCollector.PrepareAsync(testRun, command, runs.Count, cts.Token).ConfigureAwait(false);
+                var run = await RunCommandAsync(workspacePath, command, prepared, cts.Token).ConfigureAwait(false);
+                runs.Add(run);
+                var collected = await testCollector.CollectAsync(testRun, command, prepared, run.Output, cts.Token).ConfigureAwait(false);
+                cases.AddRange(collected.Cases);
+                runEvidence.AddRange(collected.RunEvidence);
             }
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
@@ -213,6 +223,20 @@ internal sealed partial class WorkflowEngine
 
         var fingerprintEnd = cts.IsCancellationRequested ? null : await TryFingerprintAsync(workspacePath).ConfigureAwait(false);
         var (status, outcome) = Judge(runs, cts.IsCancellationRequested, configChanged, fingerprintStart, fingerprintEnd);
+        var triage = new TriageResult(outcome, null, null, new Dictionary<string, CaseCause>());
+        if (status is "failed" or "blocked")
+        {
+            triage = await testTriage.TriageAsync(testRun,
+                [.. runs.Select(r => new TriagedCommand(r.Command, r.ExitCode, r.TimedOut, r.Output, r.SpawnError))],
+                [.. cases.Select(x => x.Case)], outcome, CancellationToken.None).ConfigureAwait(false);
+            if (triage.Outcome.Kind == OutcomeKind.Passed)
+            {
+                throw new InvalidOperationException("A failed test run can never be triaged into a pass.");
+            }
+
+            outcome = triage.Outcome;
+        }
+
         await db.WriteAsync(async (c, tx) =>
         {
             var sort = 0;
@@ -238,9 +262,12 @@ internal sealed partial class WorkflowEngine
                     }, tx)).ConfigureAwait(false);
             }
 
+            await TestRunStore.SaveAsync(c, tx, resultId, cases, runEvidence, triage.CaseCauses, Now()).ConfigureAwait(false);
             await c.ExecuteAsync(new CommandDefinition(
                 """
-                UPDATE test_results SET status = @status, detail = @detail, fingerprint_end = @fingerprint, ended_at = @now WHERE id = @id
+                UPDATE test_results SET status = @status, detail = @detail, fingerprint_end = @fingerprint, ended_at = @now,
+                    cause = @cause, cause_detail = @causeDetail
+                WHERE id = @id
                 """, new
                 {
                     id = resultId,
@@ -248,6 +275,8 @@ internal sealed partial class WorkflowEngine
                     detail = outcome.Kind == OutcomeKind.Rejected ? "Required commands failed." : outcome.Detail,
                     fingerprint = fingerprintEnd,
                     now = Now(),
+                    cause = triage.Cause,
+                    causeDetail = triage.CauseDetail,
                 }, tx)).ConfigureAwait(false);
             await c.ExecuteAsync(new CommandDefinition("UPDATE step_runs SET fingerprint_end = @fingerprint WHERE id = @runId", new
             {
@@ -321,7 +350,7 @@ internal sealed partial class WorkflowEngine
         return b.ToString();
     }
 
-    private async Task<CommandRun> RunCommandAsync(string workspace, VerificationCommandDto command, CancellationToken ct)
+    private async Task<CommandRun> RunCommandAsync(string workspace, VerificationCommandDto command, PreparedTestCommand prepared, CancellationToken ct)
     {
         var targetCwd = command.Cwd.Length == 0 ? "." : command.Cwd;
         if (!KanbanShift.Infrastructure.Security.PathContainment.TryResolveInsideRoot(workspace, targetCwd, out var cwd, allowRoot: true)
@@ -336,7 +365,7 @@ internal sealed partial class WorkflowEngine
         try
         {
             process = await launcher.StartAsync(new ProcessSpec(Environment.GetEnvironmentVariable("COMSPEC") ?? "cmd.exe", [], cwd, "verification",
-                RedirectStdin: false, NewProcessGroup: true, RawArguments: $"/d /s /c \"{command.Command}\""), ct).ConfigureAwait(false);
+                prepared.Environment, RedirectStdin: false, NewProcessGroup: true, RawArguments: $"/d /s /c \"{prepared.CommandLine}\""), ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
         {

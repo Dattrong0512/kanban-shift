@@ -1088,8 +1088,8 @@ describe('AppShell', () => {
 
     fireEvent.click(runningPill)
     const overlay = await screen.findByRole('dialog')
-    // The four tabs replace the sidebar accordions; Terminal shows strictly this ticket's terminal.
-    expect(within(within(overlay).getByRole('tablist', { name: 'Ticket workspace' })).getAllByRole('tab')).toHaveLength(4)
+    // The five tabs replace the sidebar accordions; Terminal shows strictly this ticket's terminal.
+    expect(within(within(overlay).getByRole('tablist', { name: 'Ticket workspace' })).getAllByRole('tab')).toHaveLength(5)
     fireEvent.click(within(overlay).getByRole('tab', { name: /^Terminal/ }))
     const termTab = await within(overlay).findByRole('tab', { name: /PROJ-42 · Claude Code/ })
     expect(termTab).toHaveAttribute('aria-selected', 'true')

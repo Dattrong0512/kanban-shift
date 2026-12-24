@@ -15,6 +15,9 @@ export const StartTicketScreen = preloadable(() =>
 export const ChangesScreen = preloadable(() =>
   import('../features/git/MultiFileDiffFeed').then((m) => ({ default: m.MultiFileDiffFeed })),
 )
+export const TestScreen = preloadable(() =>
+  import('../features/testing/TestWorkspace').then((m) => ({ default: m.TestWorkspace })),
+)
 
 /** Safari has no idle callback, so a short pause has to do there. */
 function whenIdle(): Promise<void> {
@@ -33,7 +36,7 @@ export function preloadTicketScreens(): () => void {
 
   // One at a time, and only while the page has nothing else to do, so the board itself never waits for this.
   const preloadAll = async () => {
-    for (const screen of [TicketWorkspaceScreen, TicketChatScreen, ChangesScreen, TicketPanelScreen, StartTicketScreen]) {
+    for (const screen of [TicketWorkspaceScreen, TicketChatScreen, ChangesScreen, TestScreen, TicketPanelScreen, StartTicketScreen]) {
       await whenIdle()
 
       if (stopped) {

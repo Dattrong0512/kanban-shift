@@ -1,16 +1,17 @@
-import { Activity, Bot, Cpu, Globe, Plug, SlidersHorizontal } from 'lucide-react'
+import { Activity, Bot, Cpu, Globe, HardDrive, Plug, SlidersHorizontal } from 'lucide-react'
 import { Card, CardHeader, CardTitle } from '../../shared/ui'
 import type { ConnectionStatus, Realtime, SystemStatus } from '../../lib/realtime'
 import type { Theme } from '../../lib/theme'
 import type { Project } from '../../lib/types'
 import { ProvidersSettings } from '../providers/ProvidersSettings'
 import { DiagnosticsSettings } from './DiagnosticsSettings'
+import { EvidenceSettings } from './EvidenceSettings'
 import { GeneralSettings } from './GeneralSettings'
 import { GlobalAgentSettings } from './GlobalAgentSettings'
 import { JiraSettings } from './JiraSettings'
 import { ProjectSettings, isAgentSection, type ProjectSubSection } from './ProjectSettings'
 
-export type SettingsSection = 'general' | 'providers' | 'jira' | 'global' | ProjectSubSection | 'diagnostics'
+export type SettingsSection = 'general' | 'providers' | 'jira' | 'global' | ProjectSubSection | 'storage' | 'diagnostics'
 
 interface Props {
   realtime?: Realtime | null
@@ -30,7 +31,7 @@ interface Props {
 
 /**
  * Unified 2-column Settings view (UI guidelines):
- * Left menu: General · Providers · Jira · Global defaults · AI agent · Diagnostics.
+ * Left menu: General · Providers · Jira · Global defaults · AI agent · Storage · Diagnostics.
  * Right column: max-width 720px with clean Cards and Inter headings; expands on demand when "Edit JSON" is toggled on AI agent tabs.
  */
 export function SettingsView({
@@ -137,6 +138,18 @@ export function SettingsView({
               <li>
                 <button
                   type="button"
+                  aria-current={section === 'storage' ? 'location' : undefined}
+                  onClick={() => onSectionChange('storage')}
+                  className={navItemClass(section === 'storage')}
+                >
+                  <HardDrive aria-hidden="true" className={`size-4 shrink-0 ${section === 'storage' ? 'text-primary' : ''}`} />
+                  <span>Storage</span>
+                </button>
+              </li>
+
+              <li>
+                <button
+                  type="button"
                   aria-current={section === 'diagnostics' ? 'location' : undefined}
                   onClick={() => onSectionChange('diagnostics')}
                   className={navItemClass(section === 'diagnostics')}
@@ -189,6 +202,8 @@ export function SettingsView({
                 onAddProject={onAddProject}
               />
             )}
+
+            {section === 'storage' && <EvidenceSettings />}
 
             {section === 'diagnostics' && <DiagnosticsSettings connection={connection} realtime={realtime} system={system} />}
           </div>

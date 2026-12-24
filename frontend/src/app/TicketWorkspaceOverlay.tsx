@@ -90,7 +90,7 @@ import {
 import { ChangesSummary } from '../features/workflow/ChangesSummary'
 import { PlanWorkspace } from '../features/workflow/PlanWorkspace'
 import type { Column } from '../features/workflow/workflowApi'
-import { ChangesScreen } from './ticketScreens'
+import { ChangesScreen, TestScreen } from './ticketScreens'
 
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
@@ -800,7 +800,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
         </div>
       )}
 
-      {/* 4-Zone Workspace Body: Left Sidebar | Chat | Main pane (Plan / Changes / Ticket / Terminal) | Right Sidebar */}
+      {/* 4-Zone Workspace Body: Left Sidebar | Chat | Main pane (Plan / Changes / Test / Ticket / Terminal) | Right Sidebar */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Zone 1: Collapsible Workspaces Left Sidebar */}
         {leftSidebarOpen && (
@@ -856,6 +856,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
                 items={[
                   { id: 'plan', label: 'Plan' },
                   { id: 'changes', label: 'Changes', badge: diffStats.filesChanged > 0 ? diffStats.filesChanged : undefined },
+                  { id: 'test', label: 'Test' },
                   { id: 'ticket', label: 'Ticket' },
                   { id: 'terminal', label: 'Terminal', badge: activeTerminalCount > 0 ? activeTerminalCount : undefined },
                 ]}
@@ -898,6 +899,12 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
                 {undo && shownCheckout && (
                   <UndoDialog projectId={projectId} checkout={shownCheckout} request={undo} onClose={() => setUndo(null)} />
                 )}
+              </TabPanel>
+
+              <TabPanel idPrefix={tabsId} tabId="test" active={mode === 'test'} className="flex min-h-0 flex-1 flex-col">
+                <Suspense fallback={<p className="p-4 text-ui text-muted-foreground">Loading tests…</p>}>
+                  <TestScreen key={ticketId} projectId={projectId} ticketId={ticketId} realtime={realtime ?? null} />
+                </Suspense>
               </TabPanel>
 
               <TabPanel idPrefix={tabsId} tabId="terminal" active={mode === 'terminal'} className="flex min-h-0 flex-1 flex-col">
