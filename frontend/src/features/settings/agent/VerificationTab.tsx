@@ -108,6 +108,7 @@ export function VerificationTab({ projectId, externalRefreshKey = 0 }: { project
   const [command, setCommand] = useState('')
   const [cwd, setCwd] = useState('')
   const [timeout, setTimeoutSeconds] = useState('600')
+  const [reportPath, setReportPath] = useState('')
   const [required, setRequired] = useState(true)
 
   const load = useCallback(
@@ -159,10 +160,12 @@ export function VerificationTab({ projectId, externalRefreshKey = 0 }: { project
         cwd: cwd.trim() || undefined,
         timeoutSeconds: Number(timeout) || 600,
         required,
+        reportPath: reportPath.trim() || undefined,
       })
       setName('')
       setCommand('')
       setCwd('')
+      setReportPath('')
       await load()
       setSuggestionsRefreshKey((value) => value + 1)
       setSyncToken((value) => value + 1)
@@ -260,6 +263,8 @@ export function VerificationTab({ projectId, externalRefreshKey = 0 }: { project
           cwd: item.cwd || undefined,
           timeoutSeconds: item.timeoutSeconds,
           required: item.required,
+          // The JSON has no report file, so an edited command keeps the one it had.
+          reportPath: current.find((c) => verificationKey(c.command, c.cwd ?? '') === verificationKey(item.command, item.cwd))?.reportPath ?? undefined,
         })
 
         if (item.approved && created && created.status === 'proposed') {
@@ -345,6 +350,11 @@ export function VerificationTab({ projectId, externalRefreshKey = 0 }: { project
                     {c.cwd ? `${c.cwd}> ` : ''}
                     {c.command}
                   </span>
+                  {c.reportPath && (
+                    <span className="min-w-0 truncate text-meta text-muted-foreground" title={c.reportPath}>
+                      report: {c.reportPath}
+                    </span>
+                  )}
                   {!c.required && <span className="text-meta text-muted-foreground">optional</span>}
                   {c.status === 'proposed' && (
                     <Button variant="secondary" disabled={busy} onClick={() => void actList(() => approveVerification(c.id))}>
@@ -385,6 +395,19 @@ export function VerificationTab({ projectId, externalRefreshKey = 0 }: { project
                 value={timeout}
                 onChange={(e) => setTimeoutSeconds(e.target.value)}
                 className={FIELD_INPUT_CLASS}
+              />
+            </Field>
+            <Field
+              id="settings-verify-report"
+              label="Report file (optional)"
+              hint="A JUnit .xml or .trx file that the command writes, inside its folder. You can use *. Keep it in .gitignore. Playwright and most dotnet test commands need none."
+              className="min-w-0 @[480px]:col-span-2"
+            >
+              <input
+                value={reportPath}
+                onChange={(e) => setReportPath(e.target.value)}
+                placeholder="reports/junit.xml"
+                className={`${FIELD_INPUT_CLASS} font-mono text-code`}
               />
             </Field>
             <label className="flex items-center gap-2 text-ui text-foreground @[480px]:col-span-2">
