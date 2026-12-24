@@ -24,6 +24,7 @@ import {
 } from 'lucide-react'
 import { CommandPalette, type Command } from '../shared/ui/CommandPalette'
 import { LOGS_TAB_ID } from '../features/agents/AgentDock'
+import { SkipStepsDialog } from '../features/workflow/SkipStepsDialog'
 import { TerminalConflictDialog, extractConflictTerminalId, type BusyConflict } from '../features/agents/TerminalConflictDialog'
 import {
   findProjectTicketTerminal,
@@ -60,7 +61,7 @@ import type { ConnectionStatus, Realtime, SystemStatus } from '../lib/realtime'
 import { isTerminalActive, type StartTerminalRequest, type TerminalDescriptor } from '../features/agents/terminalApi'
 import { applyTheme, loadTheme, subscribeSystemTheme, type Theme } from '../lib/theme'
 import type { Project } from '../lib/types'
-import { dragTicket, getWorkflow, type Column, type StartTicketBody, type Workflow } from '../features/workflow/workflowApi'
+import { canConfirmSkip, dragTicket, getWorkflow, stepsBetween, type Column, type StartTicketBody, type Workflow } from '../features/workflow/workflowApi'
 import { BoardWorkspace, type MainTab } from './BoardWorkspace'
 import { DockContainer } from './DockContainer'
 import { ALL_NAV, IconRail, TOP_NAV, type View } from './IconRail'
@@ -470,6 +471,8 @@ export function AppShell({
   const [workflowRefreshKey, setWorkflowRefreshKey] = useState(0)
   const [launchDialog, setLaunchDialog] = useState<{ ticketId: string; previous?: TerminalDescriptor } | null>(null)
   const [boardError, setBoardError] = useState<string | null>(null)
+  const [skipRequest, setSkipRequest] = useState<{ ticketId: string; from: Column; target: Column } | null>(null)
+  const [skipping, setSkipping] = useState(false)
   const [selection, setSelection] = useState<{ projectId: string; ticketId: string } | null>(null)
   const [workspaceOverlay, setWorkspaceOverlay] = useState<{ projectId: string; ticketId: string } | null>(null)
   const [autoLaunchNotice, setAutoLaunchNotice] = useState<{ projectId: string; ticketId: string; message: string } | null>(null)
@@ -1107,36 +1110,67 @@ export function AppShell({
     [isConfiguredTicket, reenterExplain, openSetupModal],
   )
 
+  const refreshBoard = useCallback(() => {
+    setWorkflowRefreshKey((n) => n + 1)
+    refreshWorkflowCards(projectId)
+    refreshTickets(projectId)
+  }, [projectId])
+
   // Drag-and-drop and "Move to…" both go through the workflow engine; unconfigured Backlog opens the start dialog.
   const moveTicket = useCallback(
     (ticketId: string, target: Column) => {
-      if (isBacklogTicket(ticketId)) {
-        if (target !== 'explain') {
-          setBoardError('Start the ticket in Explain first; Testing and Code Review are never skipped.')
-          return
-        }
+      const from = getWorkflowCardSnapshot(projectId, ticketId)?.column ?? 'backlog'
+      if (target === 'planReview' && stepsBetween(from, target).length > 0) {
+        setBoardError('There is no plan to review yet. Move the ticket to Plan or Implement.')
+        return
+      }
 
-        if (isConfiguredTicket(ticketId)) {
-          reenterExplain(ticketId)
+      if (isBacklogTicket(ticketId)) {
+        if (target === 'done') {
+          setBoardError('Start the ticket first.')
           return
         }
 
         setBoardError(null)
-        openSetupModal(ticketId, { targetColumn: 'explain', defaultOpenTerminal: false })
+        if (!isConfiguredTicket(ticketId)) {
+          openSetupModal(ticketId, { targetColumn: target, defaultOpenTerminal: false })
+        } else if (target === 'explain') {
+          reenterExplain(ticketId)
+        } else {
+          setSkipRequest({ ticketId, from: 'backlog', target })
+        }
         return
       }
 
       setBoardError(null)
       dragTicket(ticketId, target)
-        .then(() => {
-          setWorkflowRefreshKey((n) => n + 1)
-          refreshWorkflowCards(projectId)
-          refreshTickets(projectId)
+        .then(refreshBoard)
+        .catch((e: unknown) => {
+          if (canConfirmSkip(e) && stepsBetween(from, target).length > 0) {
+            setSkipRequest({ ticketId, from, target })
+            return
+          }
+
+          setBoardError(apiErrorMessage(e, 'Could not move the ticket.'))
         })
-        .catch((e: unknown) => setBoardError(apiErrorMessage(e, 'Could not move the ticket.')))
     },
-    [projectId, isBacklogTicket, isConfiguredTicket, reenterExplain, openSetupModal],
+    [projectId, isBacklogTicket, isConfiguredTicket, reenterExplain, openSetupModal, refreshBoard],
   )
+
+  const confirmSkip = useCallback(() => {
+    if (!skipRequest) {
+      return
+    }
+
+    setSkipping(true)
+    dragTicket(skipRequest.ticketId, skipRequest.target, undefined, true)
+      .then(refreshBoard)
+      .catch((e: unknown) => setBoardError(apiErrorMessage(e, 'Could not move the ticket.')))
+      .finally(() => {
+        setSkipping(false)
+        setSkipRequest(null)
+      })
+  }, [skipRequest, refreshBoard])
 
   const closeStartModal = useCallback(() => {
     setStartModalRequest(null)
@@ -1220,6 +1254,16 @@ export function AppShell({
           }}
           onStopAndResume={() => void replaceConflictingTerminal()}
           onCancel={() => setConflict(null)}
+        />
+      )}
+      {skipRequest && (
+        <SkipStepsDialog
+          ticketKey={getTicketsSnapshot(projectId).byId.get(skipRequest.ticketId)?.issueKey ?? 'this ticket'}
+          target={skipRequest.target}
+          skipped={stepsBetween(skipRequest.from, skipRequest.target)}
+          busy={skipping}
+          onCancel={() => setSkipRequest(null)}
+          onConfirm={confirmSkip}
         />
       )}
       <BoardLiveAnnouncer projectId={projectId} />

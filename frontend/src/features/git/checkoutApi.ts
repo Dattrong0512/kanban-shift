@@ -97,6 +97,10 @@ export const unstagePaths = (projectId: string, checkoutId: string, paths: strin
 export const discardPaths = (projectId: string, checkoutId: string, paths: string[], includeStaged: boolean) =>
   post<CheckoutState>(projectId, checkoutId, 'discard', { paths, includeStaged })
 
+/** Writes an edited file. Refused when the file no longer holds `expected`. Both texts use LF; the file keeps its own line endings. */
+export const saveFile = (projectId: string, checkoutId: string, path: string, expected: string, content: string) =>
+  post<CheckoutState>(projectId, checkoutId, 'save-file', { paths: [path], expected, content })
+
 /** The index.lock of a checkout. */
 export interface IndexLock {
   exists: boolean

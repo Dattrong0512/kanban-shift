@@ -23,6 +23,7 @@ internal sealed record ImplementPermission(string Source, int TicketVersion, int
 
 /// <param name="PendingTicketVersion">D23: a new ticket version that arrived while a step was running; applied at the next step boundary.</param>
 /// <param name="Implement">D11: set while a plan that may go straight to code is being written and reviewed.</param>
+/// <param name="Skipped">D26: earlier steps that the user chose to skip.</param>
 internal sealed record WorkflowState(
     Column Column,
     Substate Substate,
@@ -31,7 +32,7 @@ internal sealed record WorkflowState(
     int Revision,
     Budget Used,
     int InvalidRetries,
-    int? PendingTicketVersion = null, int? AutoVersion = null, ImplementPermission? Implement = null)
+    int? PendingTicketVersion = null, int? AutoVersion = null, ImplementPermission? Implement = null, SkippedSteps Skipped = SkippedSteps.None)
 {
     public static readonly WorkflowState New = new(Column.Backlog, Substate.Idle, null, null, 1, Budget.Fresh, 0);
 
@@ -42,6 +43,7 @@ internal sealed record WorkflowState(
             Substate = substate,
             Reason = reason,
             Detail = detail,
+            Skipped = Skipped.Before(column),
 
             // The one place that ends a permission: it lives only while its own plan is written or reviewed.
             Implement = column is Column.Plan or Column.PlanReview && substate == Substate.Running && PendingTicketVersion is null
@@ -87,7 +89,7 @@ internal sealed record StepOutcome(OutcomeKind Kind, string? Code = null, string
 
 internal abstract record WorkflowCommand;
 
-internal sealed record StartCommand(bool OpenTerminal = false, Column? TargetColumn = null) : WorkflowCommand;
+internal sealed record StartCommand(bool OpenTerminal = false, Column? TargetColumn = null, bool Skip = false) : WorkflowCommand;
 
 internal sealed record StepCompletedCommand(Column Step, int Revision, StepOutcome Outcome, string? RunId = null) : WorkflowCommand;
 
@@ -103,7 +105,8 @@ internal sealed record CancelCommand : WorkflowCommand;
 internal sealed record ReworkCommand(bool Scope, string Note) : WorkflowCommand;
 
 /// <summary>Note: the user's answers to the Explain questions, sent along with Move to Plan.</summary>
-internal sealed record DragCommand(Column Target, string? Note = null) : WorkflowCommand;
+/// <param name="Skip">D26: the user confirmed that the steps in between are skipped.</param>
+internal sealed record DragCommand(Column Target, string? Note = null, bool Skip = false) : WorkflowCommand;
 
 internal sealed record RunTestsCommand : WorkflowCommand;
 
@@ -166,6 +169,14 @@ internal sealed record DecideContext(bool HasConfirmedAc, RetryLimits Limits, bo
 {
     public bool HasScope => HasConfirmedAc || AllowZeroAc;
 
+    /// <summary>D26: a skipped Explain means there may be no confirmed criteria, and a skipped Plan Review that there may be no approved plan.</summary>
+    public DecideContext Without(SkippedSteps skipped) => this with
+    {
+        AllowZeroAc = AllowZeroAc || skipped.Has(SkippedSteps.Explain),
+        HasApprovedPlan = HasApprovedPlan || skipped.Has(SkippedSteps.PlanReview),
+        RequirePlanApproval = RequirePlanApproval && !skipped.Has(SkippedSteps.PlanReview),
+    };
+
     /// <summary>D11: the project asks the user to approve every reviewed plan before code changes start.</summary>
     public bool RequirePlanApproval { get; init; }
 
@@ -199,7 +210,9 @@ internal static class WorkflowDecider
 
     public static int Index(Column c) => Array.IndexOf(Order, c);
 
-    public static Decision Decide(WorkflowState s, WorkflowCommand command, DecideContext ctx) => command switch
+    public static Decision Decide(WorkflowState s, WorkflowCommand command, DecideContext ctx) => Apply(s, command, ctx.Without(s.Skipped));
+
+    private static Decision Apply(WorkflowState s, WorkflowCommand command, DecideContext ctx) => command switch
     {
         RunStepCommand { HandBack: true } when HasUpdate(s) => Decision.Ignore(s),
         _ when HasUpdate(s) && BuildsOnActiveWork(command) =>
@@ -219,7 +232,7 @@ internal static class WorkflowDecider
         RunStepCommand run => RunStep(s, ctx, run.HandBack),
         CancelCommand => Cancel(s),
         ReworkCommand r => Rework(s, r, ctx),
-        DragCommand d => Drag(s, d.Target, d.Note, ctx),
+        DragCommand d => Drag(s, d, ctx),
         RunTestsCommand => RunTests(s),
         ManualChangesCommand => ManualChanges(s),
         TicketChangedCommand t => TicketChanged(s, t.Version, ctx),
@@ -239,6 +252,9 @@ internal static class WorkflowDecider
     public static IReadOnlyList<string> AllowedActions(WorkflowState s, bool hasConfirmedAc = false, bool hasApprovedPlan = false, bool hasPassedExplain = false,
         bool requirePlanApproval = false, bool planApprovedByUser = false)
     {
+        hasConfirmedAc |= s.Skipped.Has(SkippedSteps.Explain);
+        hasApprovedPlan |= s.Skipped.Has(SkippedSteps.PlanReview);
+        requirePlanApproval &= !s.Skipped.Has(SkippedSteps.PlanReview);
         var actions = new List<string>();
         if (s.Column == Column.Backlog)
         {
@@ -321,6 +337,16 @@ internal static class WorkflowDecider
         if (s.Column != Column.Backlog)
         {
             return Decision.Reject(s, "already_started", "This ticket is already in the workflow.");
+        }
+
+        if (cmd is { Skip: true, TargetColumn: { } target0 } && target0 is not (Column.Backlog or Column.Explain))
+        {
+            var skipped = MoveForward(s, target0, null, skip: true, ctx);
+
+            // The user works in the terminal first, so no step starts by itself.
+            return cmd.OpenTerminal && skipped.Error is null && target0 != Column.Done
+                ? new Decision(skipped.State.To(target0, Substate.Idle), [])
+                : skipped;
         }
 
         if (cmd.OpenTerminal)
@@ -604,8 +630,63 @@ internal static class WorkflowDecider
         return new Decision(next, effects);
     }
 
-    private static Decision Drag(WorkflowState s, Column target, string? note, DecideContext ctx)
+    /// <summary>
+    /// D26: the user moves a ticket forward past steps that did not pass. It needs an explicit confirmation, and the ticket remembers
+    /// what was skipped, so Done never looks verified when it is not.
+    /// </summary>
+    private static Decision MoveForward(WorkflowState s, Column target, string? note, bool skip, DecideContext ctx)
     {
+        if (IsAwaitingApproval(s) && target == Column.Implement)
+        {
+            return Decision.Reject(s, "forward_drag", "Approve the plan to start Implement.");
+        }
+
+        var skipped = SkippedSteps.None;
+        for (var i = Math.Max(Index(s.Column), Index(Column.Explain)); i < Index(target); i++)
+        {
+            var passed = Order[i] == s.Column
+                && ((s.Column == Column.Explain && ctx.HasPassedExplain) || (s.Column == Column.PlanReview && ctx.HasApprovedPlan));
+            skipped |= passed ? SkippedSteps.None : Order[i].Flag();
+        }
+
+        if (!skip)
+        {
+            return Decision.Reject(s, "forward_drag", skipped == SkippedSteps.None
+                ? "This ticket moves on when its step passes."
+                : $"This skips {skipped.Names()}. Confirm to continue.");
+        }
+
+        if (target == Column.PlanReview)
+        {
+            return Decision.Reject(s, "no_plan", "There is no plan to review yet. Move the ticket to Plan or Implement.");
+        }
+
+        var next = s with { InvalidRetries = 0, AutoVersion = null, Implement = null, Skipped = s.Skipped | skipped };
+        ctx = ctx.Without(next.Skipped);
+        if (target == Column.Plan && RequireConfirmedAcForPlan(s, ctx) is { } noAc)
+        {
+            return noAc;
+        }
+
+        var effects = new List<WorkflowEffect>();
+        if (s.Substate == Substate.Running)
+        {
+            effects.Add(new StopStepEffect("superseded"));
+        }
+
+        if (target == Column.Done)
+        {
+            return new Decision(next.To(Column.Done, Substate.Idle), effects);
+        }
+
+        effects.Add(new StartStepEffect(target, note));
+        return new Decision(next.To(target, Substate.Running), effects);
+    }
+
+    private static Decision Drag(WorkflowState s, DragCommand drag, DecideContext ctx)
+    {
+        var target = drag.Target;
+
         // D7: moving to Testing confirms "I finished my manual changes".
         if (target == Column.Testing && s is { Column: Column.Testing or Column.CodeReview or Column.Done } && s.Substate != Substate.Running)
         {
@@ -617,7 +698,7 @@ internal static class WorkflowDecider
             return Decision.Ignore(s);
         }
 
-        if (s.Column == Column.Backlog && target == Column.Explain && ctx.IsConfigured)
+        if (s.Column == Column.Backlog && ctx.IsConfigured && (target == Column.Explain || drag.Skip))
         {
             if (s.Substate != Substate.Idle)
             {
@@ -625,10 +706,15 @@ internal static class WorkflowDecider
             }
 
             var reenter = NewRevision(s);
+            if (target != Column.Explain)
+            {
+                return MoveForward(reenter, target, drag.Note, skip: true, ctx with { HasPassedExplain = false });
+            }
+
             return new Decision(reenter.To(Column.Explain, Substate.Running), [new StartStepEffect(Column.Explain)]);
         }
 
-        if (s.Column == Column.Explain && target == Column.Plan)
+        if (s.Column == Column.Explain && target == Column.Plan && !(drag.Skip && (s.Substate != Substate.Idle || !ctx.HasPassedExplain)))
         {
             if (s.Substate != Substate.Idle)
             {
@@ -645,12 +731,13 @@ internal static class WorkflowDecider
                 return planNoAc;
             }
 
-            return Run(s with { InvalidRetries = 0 }, Column.Plan, note);
+            return Run(s with { InvalidRetries = 0 }, Column.Plan, drag.Note);
         }
 
         if (Index(target) > Index(s.Column))
         {
-            return Decision.Reject(s, "forward_drag", "A ticket moves forward only when its step passes; Testing and Code Review are never skipped.");
+            // A Backlog ticket without a workspace is started first.
+            return MoveForward(s, target, drag.Note, drag.Skip && s.Column != Column.Backlog, ctx);
         }
 
         if (target is Column.Plan or Column.PlanReview && RequireConfirmedAcForPlan(s, ctx) is { } noAc)

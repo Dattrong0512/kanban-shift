@@ -7,7 +7,8 @@ namespace KanbanShift.Modules.Git;
 
 internal sealed record CheckoutRequest(string? Message, string? Scope, bool Push, string? PreviewToken, bool AcknowledgeSecrets,
     string? RemoteBranch, string? Token, bool AllowMergeCommit, bool DeleteMergedBranch, string[]? Paths,
-    string? Branch = null, string? AmendHead = null, string? StashSha = null, bool IncludeStaged = false);
+    string? Branch = null, string? AmendHead = null, string? StashSha = null, bool IncludeStaged = false,
+    string? Expected = null, string? Content = null);
 
 internal sealed class CheckoutService(GitService git, WorktreeService worktrees, GitDiffService diff, ICheckoutTickets tickets)
 {
@@ -150,7 +151,7 @@ internal sealed class CheckoutService(GitService git, WorktreeService worktrees,
         {
             "removeWorktree" => CheckoutWork.Remove,
             "merge" or "pull" or "sync" or "updateFromBase" or "switch" or "create" or "stash" or "apply-stash" => CheckoutWork.ChangeFiles,
-            "discard" => CheckoutWork.UndoEdits,
+            "discard" or "save-file" => CheckoutWork.EditFiles,
             _ => CheckoutWork.Commit,
         }) };
         if (key == "merge")
@@ -166,7 +167,7 @@ internal sealed class CheckoutService(GitService git, WorktreeService worktrees,
             ct = CancellationToken.None;
             t = await FindAsync(p, id, ct).ConfigureAwait(false);
             var path = t.Path;
-            if (key is not ("stash" or "create" or "discard") && folders[0].Work != CheckoutWork.Commit && !(await git.GetStatusAsync(path, ct).ConfigureAwait(false)).IsClean)
+            if (key is not ("stash" or "create" or "discard" or "save-file") && folders[0].Work != CheckoutWork.Commit && !(await git.GetStatusAsync(path, ct).ConfigureAwait(false)).IsClean)
             {
                 throw new GitOperationException("dirty", "Commit local changes first.");
             }
@@ -218,6 +219,14 @@ internal sealed class CheckoutService(GitService git, WorktreeService worktrees,
                     }
 
                     await git.DiscardAsync(path, body.Paths ?? [], body.IncludeStaged, ct).ConfigureAwait(false);
+                    break;
+                case "save-file":
+                    if (t.Locked is not null)
+                    {
+                        throw new GitOperationException("locked", t.Locked);
+                    }
+
+                    await git.SaveFileAsync(path, body.Paths is [var file] ? file : null, body.Expected, body.Content, ct).ConfigureAwait(false);
                     break;
                 case "remove-lock":
                     IndexLock.Remove(path, DateTime.UtcNow);

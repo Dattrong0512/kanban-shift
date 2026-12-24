@@ -88,7 +88,14 @@ public sealed class GitTestRepo : IDisposable
         {
             foreach (var file in Directory.EnumerateFiles(_dir.Path, "*", SearchOption.AllDirectories))
             {
-                File.SetAttributes(file, FileAttributes.Normal);
+                try
+                {
+                    File.SetAttributes(file, FileAttributes.Normal);
+                }
+                catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+                {
+                    // A lock file of a Git command that ended just now.
+                }
             }
         }
 

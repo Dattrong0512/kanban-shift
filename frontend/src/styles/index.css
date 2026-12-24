@@ -31,23 +31,13 @@
   --tint-teal: #DFF4F6;
   --tint-green: #E1F6E8;
 
-  /* CSP-safe diff highlight tokens (D12: class-driven, zero inline style colors). */
-  --diff-add-bg: #DCFCE7;
-  --diff-add-gutter: #CCF5DC;
-  --diff-add-word: #A7F3C4;
-  --diff-del-bg: #FEE2E2;
-  --diff-del-gutter: #FAD1D1;
-  --diff-del-word: #FBC9C9;
-
-  /* Code colors, as in a classic IDE. `contrast.test.ts` checks them on every diff background. */
-  --code-keyword: #0000E0;
-  --code-type: #166378;
-  --code-method: #6A4C12;
-  --code-string: #A31515;
-  --code-comment: #0A6B12;
-  --code-number: #08634A;
-  --code-name: #0B5394;
-  --code-tag: #A31515;
+  /* Changed lines, their line numbers and the words that differ, as in Visual Studio. */
+  --diff-add-bg: #DDF3D8;
+  --diff-add-gutter: #C5E8BC;
+  --diff-add-word: #A9DB9B;
+  --diff-del-bg: #FFDEDE;
+  --diff-del-gutter: #FFC9C9;
+  --diff-del-word: #FFBABA;
 
   --font-sans: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --font-serif: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
@@ -90,21 +80,12 @@
   --tint-teal: #1D353B;
   --tint-green: #1F3628;
 
-  --diff-add-bg: #163021;
-  --diff-add-gutter: #1D4029;
-  --diff-add-word: #224C36;
-  --diff-del-bg: #4A1F21;
-  --diff-del-gutter: #582528;
-  --diff-del-word: #732C30;
-
-  --code-keyword: #74BBF3;
-  --code-type: #4EC9B0;
-  --code-method: #DCDCAA;
-  --code-string: #E8B196;
-  --code-comment: #8FC37F;
-  --code-number: #B5CEA8;
-  --code-name: #9CDCFE;
-  --code-tag: #74BBF3;
+  --diff-add-bg: #20361D;
+  --diff-add-gutter: #2A4A26;
+  --diff-add-word: #2D4D28;
+  --diff-del-bg: #4B1C1C;
+  --diff-del-gutter: #5E2323;
+  --diff-del-word: #7A2C2C;
 
   color-scheme: dark;
 }
@@ -284,95 +265,30 @@ input[type='radio'] {
   height: 28px;
 }
 
-/* D12 CSP-safe syntax highlighting: classes only, colors from the theme tokens. */
-.hljs,
-.hljs-punctuation,
-.hljs-subst,
-.hljs-params {
-  color: var(--foreground);
-  background: transparent;
-}
-
-.hljs-keyword,
-.hljs-literal,
-.hljs-built_in,
-.hljs-template-tag,
-.hljs-doctag,
-.hljs-meta,
-.hljs-symbol {
-  color: var(--code-keyword);
-}
-
-.hljs-type,
-.hljs-title,
-.hljs-title.class_,
-.hljs-title.class_.inherited__,
-.hljs-selector-class,
-.hljs-selector-id {
-  color: var(--code-type);
-}
-
-.hljs-title.function_ {
-  color: var(--code-method);
-}
-
-.hljs-string,
-.hljs-regexp,
-.hljs-link,
-.hljs-meta .hljs-string {
-  color: var(--code-string);
-}
-
-.hljs-comment,
-.hljs-quote {
-  color: var(--code-comment);
-}
-
-.hljs-number,
-.hljs-code {
-  color: var(--code-number);
-}
-
-.hljs-attr,
-.hljs-attribute,
-.hljs-property,
-.hljs-variable,
-.hljs-template-variable,
-.hljs-selector-attr,
-.hljs-selector-pseudo,
-.hljs-bullet {
-  color: var(--code-name);
-}
-
-.hljs-tag,
-.hljs-name,
-.hljs-selector-tag {
-  color: var(--code-tag);
-}
-
-.hljs-section {
-  color: var(--code-keyword);
-  font-weight: 600;
-}
-
-.hljs-emphasis {
-  font-style: italic;
-}
-
-.hljs-strong {
-  font-weight: 600;
-}
-
-.hljs-addition {
-  background-color: var(--diff-add-bg);
-}
-
-.hljs-deletion {
-  background-color: var(--diff-del-bg);
-}
-
-/* The empty side of a line that exists only in the other version. */
-.diff-empty {
-  background-color: var(--surface);
-  background-image: repeating-linear-gradient(-45deg, var(--border) 0 1px, transparent 1px 7px);
+/* Colors and font of the diffs that `@pierre/diffs` draws in its own shadow tree. */
+.diff-code {
+  color-scheme: inherit;
+  /* Show the characters that are in the file, not joined ones such as an arrow for =>. */
+  font-variant-ligatures: none;
+  --diffs-font-family: var(--font-mono);
+  --diffs-font-size: 13px;
+  --diffs-line-height: 20px;
+  --diffs-header-font-family: var(--font-sans);
+  --diffs-tab-size: 4;
+  --diffs-addition-color-override: var(--status-success);
+  --diffs-deletion-color-override: var(--status-danger);
+  --diffs-modified-color-override: var(--primary);
+  --diffs-bg-addition-override: var(--diff-add-bg);
+  --diffs-bg-addition-number-override: var(--diff-add-gutter);
+  --diffs-bg-addition-emphasis-override: var(--diff-add-word);
+  --diffs-bg-deletion-override: var(--diff-del-bg);
+  --diffs-bg-deletion-number-override: var(--diff-del-gutter);
+  --diffs-bg-deletion-emphasis-override: var(--diff-del-word);
+  --diffs-fg-number-override: var(--muted-foreground);
+  --diffs-fg-number-addition-override: var(--foreground);
+  --diffs-fg-number-deletion-override: var(--foreground);
+  --diffs-bg-context-override: var(--background);
+  --diffs-bg-context-gutter-override: var(--surface);
+  --diffs-bg-separator-override: var(--surface);
+  --diffs-bg-buffer-override: var(--border);
 }

@@ -85,6 +85,7 @@ public sealed class ProvidersModule : IAppModule
             sp.GetService<ProviderOptions>()));
         services.TryAddSingleton<ITerminalLauncher, TerminalLauncher>();
         services.AddSingleton<ISignInFiles, SignInFiles>();
+        services.AddSingleton<ClaudeSettingsReader>();
         services.AddSingleton<ProviderService>();
         services.AddSingleton<IProviderRegistry>(sp => sp.GetRequiredService<ProviderService>());
         services.AddSingleton<IProviderQuotaReader>(sp => sp.GetRequiredService<ProviderService>());

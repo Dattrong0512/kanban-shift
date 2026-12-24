@@ -1,3 +1,4 @@
+import { drawnLines } from '../../test/diffText'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AcceptanceState, StepRun, TestCase, TestChanges, TestResult, Workflow } from '../workflow/workflowApi'
@@ -270,7 +271,7 @@ describe('Test protection', () => {
 
   it('shows the changes and approves exactly those', async () => {
     const sent = renderTab({ workflow: waiting(), changes: changes() })
-    expect(await screen.findByText(/toBeDefined/)).toBeInTheDocument()
+    expect((await drawnLines()).map((line) => line.text).join()).toContain('toBeDefined')
     fireEvent.click(await button('Approve'))
     await waitFor(() => expect(sent).toEqual([{ method: 'POST', url: 'test-changes/approve', body: { hash: 'hash1' } }]))
   })
@@ -305,7 +306,7 @@ describe('Test protection', () => {
     })
     fireEvent.click(await screen.findByRole('button', { name: /Changes to existing tests/ }))
     expect(screen.getByText('AI updated these tests after you approved the update.')).toBeInTheDocument()
-    expect(screen.getByText(/toBeDefined/)).toBeInTheDocument()
+    expect((await drawnLines()).map((line) => line.text).join()).toContain('toBeDefined')
   })
 })
 

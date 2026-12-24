@@ -613,7 +613,8 @@ internal sealed partial class WorkflowEngine
         }
 
         var ticketForReview = await tickets.GetAsync(run.Ticket_Id).ConfigureAwait(false);
-        var allowZeroAc = AllowsZeroAc(ticketForReview);
+        var skipped = row?.State.Skipped ?? SkippedSteps.None;
+        var allowZeroAc = AllowsZeroAc(ticketForReview) || skipped.Has(SkippedSteps.Explain);
         var ac = await ReadAcAsync(run.Ticket_Id, confirmedOnly: true, ticketVersion: (int)run.Ticket_Version).ConfigureAwait(false);
         var problems = StepContracts.ReviewGate(review, ac?.Items ?? [], allowZeroAc);
         problems.AddRange(ReviewDialogue.RecheckProblems(recheck, followups!));
@@ -629,7 +630,7 @@ internal sealed partial class WorkflowEngine
 
         // D11/D27 final gate: the review counts only on top of matching test evidence. Missing or old evidence is not a code
         // defect: block (Run tests / Retry), never loop back to Implement.
-        if (step == Column.CodeReview && row is not null
+        if (step == Column.CodeReview && row is not null && !skipped.Has(SkippedSteps.Testing)
                                       && await TestEvidenceProblemAsync(run, row.Project_Id, fingerprintEnd).ConfigureAwait(false) is { } evidence)
         {
             await SaveReviewAsync(run, kind, review, "stale", [evidence], output, fingerprintEnd).ConfigureAwait(false);
@@ -649,7 +650,8 @@ internal sealed partial class WorkflowEngine
             {
                 gateProblem = "Confirmed acceptance criteria are required before Done.";
             }
-            else if (currentPlan is not { Status: "approved" } || currentPlan.TicketVersion != ticket.Version || currentPlan.Version != run.Plan_Version)
+            else if (!skipped.Has(SkippedSteps.PlanReview)
+                     && (currentPlan is not { Status: "approved" } || currentPlan.TicketVersion != ticket.Version || currentPlan.Version != run.Plan_Version))
             {
                 gateProblem = "An approved plan for the current ticket version is required before Done.";
             }
@@ -827,7 +829,7 @@ internal sealed partial class WorkflowEngine
                     }
 
                     var evidence = await FinalCodeReviewEvidenceProblemInTxAsync(c, tx, row, revision, runId).ConfigureAwait(false);
-                    var changedTests = evidence is null
+                    var changedTests = evidence is null && !row.State.Skipped.Has(SkippedSteps.Testing)
                         ? await TestProtectionProblemInTxAsync(c, tx, row, protection, protection?.Fingerprint).ConfigureAwait(false)
                         : null;
                     evidence ??= changedTests;

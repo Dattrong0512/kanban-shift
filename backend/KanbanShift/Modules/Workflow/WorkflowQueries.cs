@@ -156,6 +156,7 @@ internal sealed partial class WorkflowEngine
             Requests = requests,
             Tests = tests,
             Explain = explain,
+            SkippedSteps = state.Skipped.Columns(),
             SignInRestored = state.Reason == WorkflowReasons.AuthExpired && state.Detail == SignedInRetryDetail,
             Waiting = waiting.Waiting,
             WaitingDetail = waiting.Detail,
@@ -225,7 +226,7 @@ internal sealed partial class WorkflowEngine
     private sealed record CardRow(string Ticket_Id, string Col, string Substate, string? Reason, long Revision, string? Branch, string? Code_Provider,
         string? Code_Model, string? Code_Effort, string? Review_Provider, string? Review_Model, string? Review_Effort, string? Last_Test,
         string? Last_Review, long Updated_At, string? Delivery, string? Waiting, string? Waiting_Detail, string? Detail,
-        string? Workspace_Mode);
+        string? Workspace_Mode, long Skipped_Steps);
 
     public async Task<IReadOnlyList<WorkflowCardDto>> ListCardsAsync(string projectId, CancellationToken ct = default)
     {
@@ -237,7 +238,7 @@ internal sealed partial class WorkflowEngine
                 (SELECT t.status FROM test_results t WHERE t.ticket_id = w.ticket_id ORDER BY t.started_at DESC, t.rowid DESC LIMIT 1) AS last_test,
                 (SELECT r.effective FROM review_results r WHERE r.ticket_id = w.ticket_id AND r.kind = 'code'
                  ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS last_review,
-                w.updated_at, w.delivery, w.waiting, w.waiting_detail, w.detail, w.workspace_mode
+                w.updated_at, w.delivery, w.waiting, w.waiting_detail, w.detail, w.workspace_mode, w.skipped_steps
             FROM ticket_workflow w WHERE w.project_id = @projectId AND COALESCE(w.reason, '') <> 'ticketRemoved'
             """, new
             {
@@ -247,6 +248,7 @@ internal sealed partial class WorkflowEngine
             KindOf(r.Code_Provider), r.Last_Test, r.Last_Review, r.Updated_At)
         {
             WorkspaceMode = r.Workspace_Mode,
+            SkippedSteps = ((SkippedSteps)r.Skipped_Steps).Columns(),
             Delivery = r.Delivery,
             SignInRestored = r.Reason == WorkflowReasons.AuthExpired && r.Detail == SignedInRetryDetail,
             Waiting = r.Waiting,

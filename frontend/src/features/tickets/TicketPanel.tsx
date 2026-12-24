@@ -545,7 +545,7 @@ export function TicketPanel({
 
   const column = (workflow?.column ?? ticket.column ?? 'backlog') as Column
   const substate = (workflow?.substate ?? ticket.substate ?? 'idle') as Substate
-  const status = ticketStatusMeta(column, substate, !!workflow?.waiting)
+  const status = ticketStatusMeta(column, substate, !!workflow?.waiting, workflow?.skippedSteps)
   const can = (action: WorkflowAction) => !!workflow?.allowedActions.includes(action)
   const colIndex = COLUMNS.findIndex((c) => c.id === column)
   const moveBackTargets = column !== 'backlog' && colIndex > 0 ? COLUMNS.slice(0, colIndex).map((c) => c.id) : []

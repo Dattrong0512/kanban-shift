@@ -348,6 +348,24 @@ try {
   assert.equal((await committed).status(), 200)
   await gitCard.getByRole('status').filter({ hasText: /^Committed [a-f0-9]{7}/ }).waitFor()
 
+  // Edit a file in the diff of the main checkout and save it from the keyboard. The ticket keeps its evidence, because its own files stay as they are.
+  await gitCard.getByRole('button', { name: /^Checkout: / }).click()
+  await gitCard.getByRole('listbox', { name: 'Checkout' }).getByRole('option').filter({ hasNotText: 'PROJ-' }).first().click()
+  await changes.getByRole('button', { name: 'Edit README.md' }).waitFor()
+  await changes.getByText('Changed in the project repository.', { exact: true }).dblclick()
+  await changes.getByRole('button', { name: 'Save README.md' }).waitFor()
+  // The column is narrow, so End would stop where the line wraps.
+  await page.keyboard.press('Control+End')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('Edited in the diff.')
+  await changes.getByText('Unsaved', { exact: true }).waitFor()
+  const fileSaved = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/save-file'))
+  await page.keyboard.press('Control+s')
+  assert.equal((await fileSaved).status(), 200)
+  await changes.getByRole('button', { name: 'Edit README.md' }).waitFor()
+  await changes.getByText('Edited in the diff.', { exact: true }).waitFor()
+  assert.match(readFileSync(join(projectRoot, 'README.md'), 'utf8'), /Changed in the project repository\.\r?\nEdited in the diff\./)
+
   // Verify zero Activity/Logs leakage and Advanced -> Jira watcher in the Ticket tab.
   assert.equal(await workspace.getByRole('tab', { name: 'Activity' }).count(), 0)
   assert.equal(await workspace.getByRole('tab', { name: 'Logs' }).count(), 0)

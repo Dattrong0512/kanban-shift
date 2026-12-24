@@ -100,9 +100,9 @@ public enum CheckoutWork
     Commit,
 
     /// <summary>
-    /// Undoes file edits that the user picked. Like the user's own editor it needs no lease: an agent and terminals may keep working.
+    /// Undoes or saves file edits that the user picked. Like the user's own editor it needs no lease: an agent and terminals may keep working.
     /// </summary>
-    UndoEdits,
+    EditFiles,
 
     /// <summary>Changes files or the checked-out branch.</summary>
     ChangeFiles,

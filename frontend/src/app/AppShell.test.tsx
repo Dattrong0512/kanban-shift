@@ -2015,4 +2015,80 @@ describe('AppShell', () => {
     const overlay = await screen.findByRole('dialog')
     expect(within(overlay).getByRole('button', { name: 'Back to board' })).toBeInTheDocument()
   })
+
+  it('asks once before a move that skips steps, and Cancel leaves the ticket where it is', async () => {
+    const project: Project = { ...sampleProjects[0]!, id: 'p-ws-skip' }
+    const moves: unknown[] = []
+    const card = { column: 'planReview', substate: 'awaitingUser', updatedAt: 1 }
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+
+        if (init?.method === 'POST' && url.endsWith('/tickets/t1/workflow/drag')) {
+          const body = JSON.parse(String(init.body)) as { skip?: boolean }
+          moves.push(body)
+
+          if (!body.skip) {
+            return Promise.resolve(Response.json({ code: 'forward_drag', error: 'This skips Implement. Confirm to continue.' }, { status: 409 }))
+          }
+
+          card.column = 'testing'
+          card.updatedAt = 2
+          return Promise.resolve(Response.json({}))
+        }
+
+        if (url.includes('/workflows')) {
+          return Promise.resolve(
+            Response.json([{ ticketId: 't1', ...card, reason: null, revision: 1, branch: 'b', codeProvider: 'claudeCode', lastTest: null, lastCodeReview: null }]),
+          )
+        }
+
+        if (url.includes('/projects/') && url.endsWith('/tickets')) {
+          return Promise.resolve(
+            Response.json([
+              {
+                id: 't1',
+                issueKey: 'PROJ-42',
+                title: 'Add audit trail',
+                type: 'Story',
+                priority: 'Medium',
+                labels: [],
+                jiraStatus: 'In Progress',
+                column: card.column,
+                substate: card.substate,
+                version: 1,
+                acCount: 1,
+                acFound: true,
+                lastActivityAt: 0,
+              },
+            ]),
+          )
+        }
+
+        return Promise.resolve(Response.json([]))
+      }),
+    )
+
+    render(<AppShell connection="connected" system={system} projects={[project]} currentProject={project} />)
+    await within(screen.getByRole('region', { name: 'Plan Review' })).findByRole('button', { name: /^PROJ-42 Add audit trail/ })
+    const skipToTesting = () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Move PROJ-42 to…' }))
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Skip to Testing' }))
+    }
+
+    skipToTesting()
+    const dialog = await screen.findByRole('alertdialog', { name: 'Move PROJ-42 to Testing?' })
+    expect(dialog).toHaveTextContent('This skips Plan Review, Implement.')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(moves).toHaveLength(1)
+
+    skipToTesting()
+    fireEvent.click(await screen.findByRole('button', { name: 'Skip and move' }))
+    await within(screen.getByRole('region', { name: 'Testing' })).findByRole('button', { name: /^PROJ-42 Add audit trail/ })
+    expect(moves.at(-1)).toMatchObject({ skip: true })
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  })
 })

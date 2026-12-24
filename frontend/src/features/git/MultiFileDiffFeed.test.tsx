@@ -1,3 +1,6 @@
+import { diffLines, diffRoots, drawnLines } from '../../test/diffText'
+import { ApiError } from '../../lib/api'
+import { changeFileEdit, resetFileEdits } from './fileEdits'
 import { gitStage } from './gitApi'
 import { pathsOf } from './GitFileList'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -5,10 +8,8 @@ import { createRef } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   MultiFileDiffFeed,
-  ROWS_PER_BLOCK,
   type MultiFileDiffFeedHandle,
 } from './MultiFileDiffFeed'
-import { clearHighlightCache, highlightCodeLines, registerSyntaxHighlighter } from './diffHighlight'
 import { resetDiffStore, resetDiffViewPrefs } from './diffStore'
 import type { WorkspaceChangesDto, WorkspaceFileChangeDto } from './gitApi'
 
@@ -59,31 +60,6 @@ function makeChanges(files: WorkspaceFileChangeDto[]): WorkspaceChangesDto {
   }
 }
 
-/** Replaces the browser's observer. The returned function reports that an element came near the viewport. */
-function stubIntersectionObserver(): (target: Element) => void {
-  const observed = new Map<Element, () => void>()
-  vi.stubGlobal(
-    'IntersectionObserver',
-    class {
-      private readonly callback: IntersectionObserverCallback
-      constructor(callback: IntersectionObserverCallback) {
-        this.callback = callback
-      }
-      observe(target: Element) {
-        observed.set(target, () => {
-          this.callback(
-            [{ isIntersecting: true, target } as unknown as IntersectionObserverEntry],
-            this as unknown as IntersectionObserver,
-          )
-        })
-      }
-      unobserve() {}
-      disconnect() {}
-    },
-  )
-  return (target) => observed.get(target)?.()
-}
-
 const nativeScrollTo = HTMLElement.prototype.scrollTo
 
 /** jsdom has no layout: gives every file card a height and lets the 700 px high feed scroll. */
@@ -109,8 +85,7 @@ afterEach(() => {
   cleanup()
   resetDiffStore()
   resetDiffViewPrefs()
-  registerSyntaxHighlighter(null)
-  clearHighlightCache()
+  resetFileEdits()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
@@ -173,16 +148,12 @@ describe('MultiFileDiffFeed', () => {
     fireEvent.click(screen.getByLabelText('Stage src/app.ts'))
     expect(onToggleStage).toHaveBeenCalledWith(expect.objectContaining({ path: 'src/app.ts' }), true)
 
-    // Split view defaults to wrapText=true (zero silent clipping), renders 2-column grid, hljs-* spans, word-diff classes, and ZERO inline style colors.
+    // Split view wraps long lines, colors the code and marks the words that changed.
     const splitBody = cards[0]!.querySelector('[data-diff-mode="split"]')!
-    expect(splitBody).toBeInTheDocument()
     expect(splitBody).toHaveAttribute('data-diff-wrap', 'on')
-    expect(cards[0]!.querySelector('.whitespace-pre-wrap')).toBeInTheDocument()
-    expect(cards[0]!.querySelector('.hljs-keyword')).toBeInTheDocument()
-    expect(cards[0]!.querySelector('.bg-\\[var\\(--diff-add-word\\)\\]')).toBeInTheDocument()
-    expect(cards[0]!.querySelector('.bg-\\[var\\(--diff-del-word\\)\\]')).toBeInTheDocument()
-    const styledSpans = [...cards[0]!.querySelectorAll('span')].filter((el) => el.hasAttribute('style'))
-    expect(styledSpans).toHaveLength(0)
+    await drawnLines(cards[0]!)
+    const marked = [...diffRoots(cards[0]!)[0]!.querySelectorAll('[data-diff-span]')].map((span) => span.textContent)
+    expect(marked).toEqual(['old', 'new'])
 
     // Switching to Unified view works cleanly.
     rerender(
@@ -196,31 +167,25 @@ describe('MultiFileDiffFeed', () => {
     expect(cards[0]!.querySelector('[data-diff-mode="unified"]')).toBeInTheDocument()
   })
 
-  it('groups distant changes into hunks and reveals hidden context lines when clicking "Expand N hidden lines"', () => {
-    const oldLines = Array.from({ length: 25 }, (_, i) => `const line${i + 1} = ${i + 1}`)
+  it('hides the lines between distant changes until the user expands them', async () => {
+    const oldLines = Array.from({ length: 45 }, (_, i) => `const line${i + 1} = ${i + 1}`)
     const newLines = [...oldLines]
     newLines[1] = 'const line2 = 200'
-    newLines[23] = 'const line24 = 2400'
+    newLines[43] = 'const line44 = 4400'
 
-    const changes = makeChanges([
-      makeFile('src/hunks.ts', {
-        additions: 2,
-        deletions: 2,
-        oldContent: oldLines.join('\n') + '\n',
-        newContent: newLines.join('\n') + '\n',
-      }),
-    ])
+    render(
+      <MultiFileDiffFeed
+        viewKey="t-hunk"
+        changes={makeChanges([makeFile('src/hunks.ts', { oldContent: oldLines.join('\n') + '\n', newContent: newLines.join('\n') + '\n' })])}
+        viewMode="unified"
+      />,
+    )
 
-    render(<MultiFileDiffFeed viewKey="t-hunk" changes={changes} viewMode="unified" />)
-
-    // Middle lines (lines 6..20 -> 15 hidden lines) are collapsed behind an Expand button.
-    expect(screen.queryByText('line12')).not.toBeInTheDocument()
-    const expandBtn = screen.getByRole('button', { name: /Expand \d+ hidden lines/ })
-    fireEvent.click(expandBtn)
-
-    // Clicking expands the hidden context inline.
-    expect(screen.getByText(/line12/)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Expand \d+ hidden lines/ })).not.toBeInTheDocument()
+    const texts = (await drawnLines()).map((line) => line.text)
+    expect(texts).toContain('const line2 = 200')
+    expect(texts).not.toContain('const line22 = 22')
+    fireEvent.click(diffRoots()[0]!.querySelector('[data-expand-button]')!)
+    await waitFor(() => expect(diffLines().length).toBeGreaterThan(texts.length))
   })
 
   it('auto-collapses omitted/deleted files, supports Load full diff, and honors imperative handle methods', () => {
@@ -321,123 +286,56 @@ describe('MultiFileDiffFeed', () => {
     expect(screen.getByTestId('multi-file-diff-feed').scrollTop).toBe(12 + 3 * 112)
   })
 
-  it('draws a long file block by block as its rows come near the viewport', () => {
-    const comesNear = stubIntersectionObserver()
-    const lineCount = ROWS_PER_BLOCK * 3
-    const content = Array.from({ length: lineCount }, (_, i) => `const line${i + 1} = ${i + 1}`).join('\n') + '\n'
-
-    render(
-      <MultiFileDiffFeed
-        viewKey="t-long"
-        changes={makeChanges([
-          makeFile('src/long.ts', { status: 'added', additions: lineCount, deletions: 0, oldContent: null, newContent: content }),
-        ])}
-        viewMode="unified"
-      />,
-    )
-
-    const lines = () => document.querySelectorAll('[data-diff-line]').length
-    const waiting = () => [...document.querySelectorAll<HTMLElement>('[data-diff-pending]')]
-    expect(lines()).toBe(ROWS_PER_BLOCK)
-    // The rows that are not drawn yet keep their place, so the scrollbar is right from the start.
-    expect(waiting().map((el) => el.style.height)).toEqual(['1000px', '1000px'])
-
-    act(() => {
-      comesNear(waiting()[0]!)
-    })
-    expect(lines()).toBe(ROWS_PER_BLOCK * 2)
-    expect(waiting()).toHaveLength(1)
-    expect(screen.getByText(/line100\b/)).toBeInTheDocument()
-  })
-
-  it('keeps every "Expand hidden lines" button reachable by keyboard before its rows are drawn', () => {
-    const comesNear = stubIntersectionObserver()
-    // A change every 20 lines: a long file with a gap between all of them.
-    const oldLines = Array.from({ length: 400 }, (_, i) => `const line${i + 1} = ${i + 1}`)
-    const newLines = oldLines.map((line, i) => (i % 20 === 10 ? `${line}0` : line))
-
-    render(
-      <MultiFileDiffFeed
-        viewKey="t-gaps"
-        changes={makeChanges([
-          makeFile('src/gaps.ts', { oldContent: oldLines.join('\n') + '\n', newContent: newLines.join('\n') + '\n' }),
-        ])}
-        viewMode="unified"
-      />,
-    )
-
-    const buttons = () => screen.getAllByRole('button', { name: /Expand \d+ hidden lines/ })
-    expect(buttons()).toHaveLength(21)
-
-    // Drawing the rows next to a focused button must not take the focus away.
-    const waiting = () => document.querySelectorAll('[data-diff-pending]')
-    const button = waiting()[0]!.nextElementSibling!.querySelector('button')!
-    const before = waiting().length
-    button.focus()
-    act(() => {
-      comesNear(waiting()[0]!)
-    })
-    expect(waiting()).toHaveLength(before - 1)
-    expect(document.activeElement).toBe(button)
-  })
-
-  it('says when only whitespace changed instead of claiming that nothing did', () => {
+  it('shows a change that is only whitespace', async () => {
     render(
       <MultiFileDiffFeed
         viewKey="t-space"
-        changes={makeChanges([
-          makeFile('src/a.py', { oldContent: 'if x:\n  run()\n', newContent: 'if x:\n    run()\n' }),
-          makeFile('src/b.py', { status: 'renamed', oldPath: 'src/old.py', oldContent: 'if x:\n  run()\n', newContent: 'if x:\n    run()\n' }),
-        ])}
+        changes={makeChanges([makeFile('src/a.py', { oldContent: 'if x:\n  run()\n', newContent: 'if x:\n    run()\n' })])}
+        viewMode="unified"
       />,
     )
-    expect(screen.getByText('Only whitespace changed')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Expand src/b.py' }))
-    expect(screen.getByText('Renamed from src/old.py, only whitespace changed')).toBeInTheDocument()
+    expect(await drawnLines()).toEqual([
+      { type: 'context', text: 'if x:' },
+      { type: 'change-deletion', text: '  run()' },
+      { type: 'change-addition', text: '    run()' },
+    ])
   })
 
-  it('shows a long file at once and colors it when the background work is done', async () => {
-    const requests: { id: number; path: string; lines: string[] }[] = []
-    let answer: ((event: MessageEvent) => void) | undefined
-    vi.stubGlobal(
-      'Worker',
-      class {
-        addEventListener(type: string, listener: (event: MessageEvent) => void) {
-          if (type === 'message') {
-            answer = listener
-          }
-        }
-        postMessage(request: { id: number; path: string; lines: string[] }) {
-          requests.push(request)
-        }
-      },
+  it('edits a file in place: Save sends the start text, a refusal keeps the edit, and Cancel drops it', async () => {
+    const onSaveFile = vi.fn(async () => undefined as void)
+    const file = makeFile('src/app.ts')
+    const feed = (files: WorkspaceFileChangeDto[]) => (
+      <MultiFileDiffFeed viewKey="t-edit" changes={makeChanges(files)} viewMode="unified" onSaveFile={onSaveFile} onUndo={() => undefined} />
     )
-    const content = Array.from({ length: 300 }, (_, i) => `const line${i + 1} = ${i + 1}`).join('\n') + '\n'
-    const feed = (newContent: string) => (
-      <MultiFileDiffFeed
-        viewKey="t-worker"
-        changes={makeChanges([makeFile('src/big.ts', { status: 'added', oldContent: null, newContent, additions: 300, deletions: 0 })])}
-        viewMode="unified"
-      />
-    )
-    const { rerender } = render(feed(content))
+    const { rerender } = render(feed([file, makeFile('src/gone.ts', { status: 'deleted', newContent: null })]))
+    expect(screen.queryByRole('button', { name: 'Edit src/gone.ts' })).not.toBeInTheDocument()
 
-    expect(screen.getByText('const line7 = 7')).toBeInTheDocument()
-    expect(document.querySelector('.hljs-keyword')).toBeNull()
-    expect(requests.map((r) => r.lines.length)).toEqual([0, 300])
+    fireEvent.click(screen.getByRole('button', { name: 'Edit src/app.ts' }))
+    // Undo and Edit make way for Save and Cancel.
+    expect(screen.queryByRole('button', { name: 'Undo changes in src/app.ts' })).not.toBeInTheDocument()
+    act(() => changeFileEdit('t-edit', 'src/app.ts', 'const count = 3\n'))
+    expect(screen.getByText('Unsaved')).toBeInTheDocument()
 
-    await act(async () => {
-      for (const { id, path, lines } of requests) {
-        answer?.({ data: { id, lines: highlightCodeLines(path, lines) } } as MessageEvent)
-      }
-    })
-    expect(document.querySelector('.hljs-keyword')).toHaveTextContent('const')
+    onSaveFile.mockRejectedValueOnce(new ApiError(409, 'It changed on disk.', 'file_changed'))
+    fireEvent.keyDown(screen.getByRole('region', { name: 'Diff of src/app.ts' }), { key: 's', ctrlKey: true })
+    expect(await screen.findByRole('alert')).toHaveTextContent('It changed on disk.')
+    expect(onSaveFile).toHaveBeenCalledWith('src/app.ts', 'const count = 2\n', 'const count = 3\n')
 
-    // An edit shows up at once, and the lines it did not touch keep their colors meanwhile.
-    const colored = document.querySelectorAll('.hljs-keyword').length
-    rerender(feed(content.replace('const line7 = 7', 'let edited = 7')))
-    expect(screen.getByText('let edited = 7')).toBeInTheDocument()
-    expect(document.querySelectorAll('.hljs-keyword')).toHaveLength(colored - 1)
+    // Unsaved text is not lost by Escape, by a new version of the file, or when somebody reverts the file.
+    fireEvent.keyDown(screen.getByRole('region', { name: 'Diff of src/app.ts' }), { key: 'Escape' })
+    rerender(feed([]))
+    expect(screen.getByRole('button', { name: 'Save src/app.ts' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save src/app.ts' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Save src/app.ts' })).not.toBeInTheDocument())
+
+    rerender(feed([file]))
+    fireEvent.click(screen.getByRole('button', { name: 'Edit src/app.ts' }))
+    rerender(feed([{ ...file, newContent: 'from an agent\n' }]))
+    expect(screen.getByRole('alert')).toHaveTextContent('This file changed on disk while you edited it.')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel editing src/app.ts' }))
+    expect(screen.getByRole('button', { name: 'Edit src/app.ts' })).toBeInTheDocument()
+    expect(onSaveFile).toHaveBeenCalledTimes(2)
   })
 
   it('stages both oldPath and path for renamed files and surfaces stage errors inline', async () => {
@@ -494,10 +392,8 @@ describe('MultiFileDiffFeed', () => {
 
     render(<MultiFileDiffFeed onToggleStage={async (file) => { await gitStage("p1", pathsOf(file)) }} viewKey="t-stage" changes={changes} viewMode="split" wrapText={false} />)
 
-    // With wrapText=false, Split view switches to overflow-x-auto horizontal scrolling without overflow-hidden clipping.
     const splitEl = document.querySelector('[data-diff-mode="split"]')!
     expect(splitEl).toHaveAttribute('data-diff-wrap', 'off')
-    expect(splitEl.parentElement).toHaveClass('overflow-x-auto')
 
     // Staging a renamed file sends BOTH [oldPath, path].
     fireEvent.click(screen.getByLabelText('Stage src/new-name.ts'))

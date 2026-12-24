@@ -1,5 +1,6 @@
 /// <reference types="vitest/config" />
-import { defineConfig, type ProxyOptions } from 'vite'
+import { fileURLToPath } from 'node:url'
+import { defineConfig, type Plugin, type ProxyOptions } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
@@ -18,8 +19,24 @@ const proxy: ProxyOptions = {
   },
 }
 
+/** The diff worker gets its languages from the page, so it needs no copy of them. */
+const noLanguagesInWorker: Plugin = {
+  name: 'no-languages-in-worker',
+  enforce: 'pre',
+  load: (id) => (id.replace(/\\/g, '/').endsWith('/features/git/diffLanguages.ts') ? 'export const bundledLanguages = {}' : null),
+}
+
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  resolve: {
+    // The diff library would bring every language and theme of its highlighters.
+    alias: {
+      'shiki/langs': fileURLToPath(new URL('./src/features/git/diffLanguages.ts', import.meta.url)),
+      '@pierre/highlights/themes/loader': fileURLToPath(new URL('./src/features/git/noThemes.ts', import.meta.url)),
+      '@pierre/theming/themes': fileURLToPath(new URL('./src/features/git/noThemes.ts', import.meta.url)),
+    },
+  },
+  worker: { format: 'es', plugins: () => [noLanguagesInWorker] },
   build: {
     outDir: '../backend/KanbanShift/wwwroot',
     emptyOutDir: true,

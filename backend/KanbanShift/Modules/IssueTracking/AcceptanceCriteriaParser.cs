@@ -233,7 +233,7 @@ internal static partial class AcceptanceCriteriaParser
         switch (value.ValueKind)
         {
             case JsonValueKind.String:
-                return value.GetString() ?? "";
+                return HtmlToMarkdown.Convert(value.GetString() ?? "");
             case JsonValueKind.Number:
             case JsonValueKind.True:
             case JsonValueKind.False:

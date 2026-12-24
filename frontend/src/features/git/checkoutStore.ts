@@ -3,7 +3,7 @@ import { ApiError, apiErrorMessage } from '../../lib/api'
 import { useRealtimeEvents, type EventEnvelope, type Realtime } from '../../lib/realtime'
 import { createStore, preserveArrayItems, preserveItem, useStore, type Store } from '../../lib/store'
 import { useTabReturnRefresh } from '../../lib/useTabReturnRefresh'
-import { discardPaths, getCheckout, listCheckouts, stagePaths, unstagePaths, type CheckoutState, type GitCheckout } from './checkoutApi'
+import { discardPaths, getCheckout, listCheckouts, saveFile, stagePaths, unstagePaths, type CheckoutState, type GitCheckout } from './checkoutApi'
 import { diffViewKey, hasActiveTicketDiffStore, refreshTicketChangesForPaths } from './diffStore'
 import type { DiffMode } from './gitApi'
 import { setGitStatusValue } from './useGitStatus'
@@ -171,6 +171,12 @@ export function refreshCheckoutDiffs(projectId: string, checkout: GitCheckout, p
 export async function changeStage(projectId: string, checkout: GitCheckout, paths: string[], stage: boolean): Promise<void> {
   applyCheckoutState(projectId, await (stage ? stagePaths : unstagePaths)(projectId, checkout.id, paths))
   refreshCheckoutDiffs(projectId, checkout, paths)
+}
+
+/** Saves a file that was edited in the diff and updates the lists and the open diff. Throws when it was not written. */
+export async function saveEditedFile(projectId: string, checkout: GitCheckout, path: string, expected: string, content: string): Promise<void> {
+  applyCheckoutState(projectId, await saveFile(projectId, checkout.id, path, expected, content))
+  refreshCheckoutDiffs(projectId, checkout, [path])
 }
 
 /** Files the user wants to undo, after a confirmation. */

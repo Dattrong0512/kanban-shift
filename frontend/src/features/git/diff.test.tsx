@@ -1,16 +1,56 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DiffView, parsePatch, toSplit } from './DiffView'
+import { diffRoots, drawnLines } from '../../test/diffText'
+import { DiffView } from './DiffView'
+import { changeStarts, countLines, diffOfFile, diffOfPatch } from './diffModel'
 import { resetDiffViewPrefs } from './diffStore'
+import type { WorkspaceFileChangeDto } from './gitApi'
 
 const patch = ['diff --git a/a.txt b/a.txt', 'index 1..2 100644', '--- a/a.txt', '+++ a/a.txt', '@@ -1,3 +1,3 @@', ' one', '-two', '+TWO', ' three', ''].join('\n')
 
-function buildLargePatch(lineCount: number): string {
-  const body = Array.from({ length: lineCount }, (_, i) => `+const line_${i + 1} = ${i + 1}`)
-  return ['--- /dev/null', '+++ b/large.ts', `@@ -0,0 +1,${lineCount} @@`, ...body, ''].join('\n')
-}
+afterEach(() => {
+  cleanup()
+  resetDiffViewPrefs()
+})
 
-afterEach(resetDiffViewPrefs)
+const view = (path: string, text: string) => (
+  <DiffView diff={{ path, oldPath: null, binary: false, tooLarge: false, untracked: false, patch: text, lines: 9 }} />
+)
+
+describe('diffModel', () => {
+  const file = (oldContent: string, newContent: string) => ({ path: 'a.txt', oldPath: null, oldContent, newContent }) as WorkspaceFileChangeDto
+
+  it('finds the few changed lines of a very long file instead of showing it as rewritten', () => {
+    const oldLines = Array.from({ length: 9000 }, (_, i) => `line ${i + 1}`)
+    const newLines = oldLines.map((line, i) => (i === 10 || i === 8900 ? `${line} changed` : line))
+    const diff = diffOfFile(file(oldLines.join('\n'), newLines.join('\n')))
+    expect(countLines(diff)).toEqual({ additions: 2, deletions: 2 })
+    expect(changeStarts(diff)).toEqual([
+      { side: 'additions', line: 11 },
+      { side: 'additions', line: 8901 },
+    ])
+  })
+
+  it('counts a change that is only whitespace, as Git does', () => {
+    expect(countLines(diffOfFile(file('if x:\n  run()\n', 'if x:\n    run()\n')))).toEqual({ additions: 1, deletions: 1 })
+    expect(diffOfFile(file('same\n', 'same\n')).hunks).toHaveLength(0)
+  })
+
+  it('reads patches with and without file names, and points at removed lines when nothing replaced them', () => {
+    const two = ['@@ -1,1 +1,2 @@', ' a', '+b', '@@ -9,2 +10,1 @@', '-c', ' d', ''].join('\n')
+    expect(changeStarts(diffOfPatch('a.txt', two)!)).toEqual([
+      { side: 'additions', line: 2 },
+      { side: 'deletions', line: 9 },
+    ])
+    expect(diffOfPatch('a.txt', patch)?.name).toBe('a.txt')
+    expect(diffOfPatch('new.txt', 'new file mode 100644\n')).toBeNull()
+  })
+
+  it('keeps lines that look like patch markers', () => {
+    const tricky = ['--- a/counter.ts', '+++ b/counter.ts', '@@ -1,3 +1,3 @@', ' let counter = 0', '---counter', '+++counter', ' done', ''].join('\n')
+    expect(countLines(diffOfPatch('counter.ts', tricky)!)).toEqual({ additions: 1, deletions: 1 })
+  })
+})
 
 describe('DiffView', () => {
   it('explains renames and empty files when the patch contains only headers', () => {
@@ -23,103 +63,36 @@ describe('DiffView', () => {
     expect(screen.getByText('Empty file')).toBeInTheDocument()
   })
 
-  it('numbers lines and pairs a replaced line with its replacement', () => {
-    const lines = parsePatch(patch)
-    expect(lines.map((l) => [l.kind, l.oldNo, l.newNo])).toEqual([
-      ['hunk', null, null],
-      ['ctx', 1, 1],
-      ['del', 2, null],
-      ['add', null, 2],
-      ['ctx', 3, 3],
-    ])
-    const split = toSplit(lines)
-    expect(split[2]).toEqual({ left: lines[2], right: lines[3] })
-  })
-
-  it('switches between unified and split layouts', () => {
-    render(<DiffView diff={{ path: 'a.txt', oldPath: null, binary: false, tooLarge: false, untracked: false, patch, lines: 9 }} />)
-    // A wide window starts side by side, and the choice is kept for the next file.
+  it('switches between unified and split layouts and keeps the choice', async () => {
+    const { container } = render(view('a.txt', patch))
     expect(screen.getByRole('button', { name: 'Split' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('region', { name: 'Diff of a.txt' })).toBeInTheDocument()
+    await drawnLines(container)
+    expect(diffRoots()[0]!.querySelector('pre')).toHaveAttribute('data-diff-type', 'split')
+
     fireEvent.click(screen.getByRole('button', { name: 'Unified' }))
-    const diff = screen.getByLabelText('Diff of a.txt')
-    expect(diff.querySelector('.grid-cols-2')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Split' }))
-    expect(diff).toHaveTextContent('two')
-    expect(diff).toHaveTextContent('TWO')
-    expect(diff.querySelectorAll('.grid-cols-2')).toHaveLength(3)
-  })
-
-  it('colors changed lines over their full width, with ink foreground and a hatched gap where a side has no line', () => {
-    const added = patch.replace('@@ -1,3 +1,3 @@', '@@ -1,3 +1,4 @@').replace('+TWO', '+TWO\n+more')
-    render(<DiffView diff={{ path: 'a.txt', oldPath: null, binary: false, tooLarge: false, untracked: false, patch: added, lines: 9 }} />)
-    const diff = screen.getByLabelText('Diff of a.txt')
-    expect(diff).toHaveClass('font-mono', 'text-code')
-
-    const addedRow = screen.getByText('TWO').closest('div')
-    expect(addedRow).toHaveClass('bg-diff-add-bg', 'text-foreground')
-
-    const deletedRow = screen.getByText('two').closest('div')
-    expect(deletedRow).toHaveClass('bg-diff-del-bg', 'text-foreground')
-    expect(diff.querySelectorAll('.diff-empty')).toHaveLength(1)
+    await waitFor(() => expect(diffRoots()[0]!.querySelector('pre')).toHaveAttribute('data-diff-type', 'single'))
+    expect(await drawnLines(container)).toEqual([
+      { type: 'context', text: 'one' },
+      { type: 'change-deletion', text: 'two' },
+      { type: 'change-addition', text: 'TWO' },
+      { type: 'context', text: 'three' },
+    ])
     expect(screen.getByText('1 change')).toBeInTheDocument()
-    expect(screen.getByText('+2')).toBeInTheDocument()
+    expect(screen.getByText('+1')).toBeInTheDocument()
     expect(screen.getByText('−1')).toBeInTheDocument()
   })
 
-  it('colors the code of a patch and marks the words that changed', () => {
+  it('colors the code of a patch and marks the words that changed', async () => {
     const code = ['@@ -1,2 +1,2 @@', ' public sealed class Login', '-    private int Tries = 3; // old', '+    private int Tries = Limit(5); // new', ''].join('\n')
-    render(<DiffView diff={{ path: 'Login.cs', oldPath: null, binary: false, tooLarge: false, untracked: false, patch: code, lines: 4 }} />)
+    const { container } = render(view('Login.cs', code))
+    await drawnLines(container)
 
-    const diff = screen.getByLabelText('Diff of Login.cs')
-    const classOf = (text: string) => [...diff.querySelectorAll('span')].find((span) => span.children.length === 0 && span.textContent === text)?.className
-    expect(classOf('public')).toContain('hljs-keyword')
-    expect(classOf('Limit')).toContain('hljs-title function_')
-    expect(classOf('Limit')).toContain('--diff-add-word')
-    expect(classOf('5')).toContain('hljs-number')
-    expect(diff.querySelectorAll('.hljs-comment')).toHaveLength(4)
-    expect([...diff.querySelectorAll('span')].filter((span) => span.hasAttribute('style'))).toHaveLength(0)
-  })
-
-  it('walks through the changes with the arrow buttons', () => {
-    const shown: string[] = []
-    Element.prototype.scrollIntoView = function (this: HTMLElement) {
-      shown.push(this.dataset.diffRow!)
-    }
-    const two = ['@@ -1,1 +1,2 @@', ' a', '+b', '@@ -9,2 +10,1 @@', '-c', ' d', ''].join('\n')
-    render(<DiffView diff={{ path: 'a.txt', oldPath: null, binary: false, tooLarge: false, untracked: false, patch: two, lines: 6 }} />)
-
-    fireEvent.click(screen.getByRole('button', { name: 'Next change' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Next change' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Previous change' }))
-    expect(shown).toEqual(['2', '4', '2'])
-  })
-
-  it('virtualizes a 4,900-line diff under 1,500 DOM nodes in both unified and split modes', () => {
-    const bigPatch = buildLargePatch(4900)
-    const { container } = render(
-      <DiffView
-        diff={{
-          path: 'large.ts',
-          oldPath: null,
-          binary: false,
-          tooLarge: false,
-          untracked: true,
-          patch: bigPatch,
-          lines: 4903,
-        }}
-      />,
-    )
-
-    const diff = screen.getByLabelText('Diff of large.ts')
-    expect(diff).toHaveAttribute('data-virtualized', 'true')
-    expect(screen.getByText('const line_1 = 1')).toBeInTheDocument()
-
-    const unifiedNodeCount = container.querySelectorAll('*').length
-    expect(unifiedNodeCount).toBeLessThan(1500)
-
-    fireEvent.click(screen.getByRole('button', { name: 'Split' }))
-    const splitNodeCount = container.querySelectorAll('*').length
-    expect(splitNodeCount).toBeLessThan(1500)
+    await waitFor(() => expect(diffRoots()[0]!.querySelectorAll('[data-diff-span]').length).toBeGreaterThan(0), { timeout: 5000 })
+    const marked = [...diffRoots()[0]!.querySelectorAll('[data-diff-span]')].map((span) => span.textContent)
+    expect(marked.join(' ')).toContain('Limit(5)')
+    const keyword = [...diffRoots()[0]!.querySelectorAll('[data-line] span')].find((span) => span.textContent === 'public')
+    expect(keyword?.getAttribute('style')).toMatch(/#0000E0/i)
   })
 
   it('renders an inline Load anyway button for too-large diffs and invokes onLoadAnyway', () => {
@@ -143,47 +116,5 @@ describe('DiffView', () => {
     const button = screen.getByRole('button', { name: 'Load anyway' })
     fireEvent.click(button)
     expect(onLoadAnyway).toHaveBeenCalledOnce()
-  })
-
-  it('preserves multi-line text selection across virtualized rows with non-selectable gutters', () => {
-    const bigPatch = buildLargePatch(600)
-    render(
-      <DiffView
-        diff={{
-          path: 'selectable.ts',
-          oldPath: null,
-          binary: false,
-          tooLarge: false,
-          untracked: true,
-          patch: bigPatch,
-          lines: 603,
-        }}
-      />,
-    )
-
-    const diff = screen.getByLabelText('Diff of selectable.ts')
-    // Row 0 is the hunk header.
-    const firstRow = diff.querySelector('[data-diff-row="1"]')!
-    const firstCodeSpan = [...firstRow.querySelectorAll('span')].find((span) => span.textContent === 'const')!
-    const fourthCodeSpan = [...diff.querySelectorAll('[data-diff-row="4"] span')].find((span) => span.textContent === 'const')!
-    const gutters = firstRow.querySelectorAll('.select-none')
-    expect(gutters.length).toBeGreaterThanOrEqual(2)
-    expect(firstCodeSpan).not.toHaveClass('select-none')
-
-    // Simulate a cross-scroll copy where the original mouseDown anchor row differs from the current selection anchor.
-    fireEvent.mouseDown(firstCodeSpan)
-    const setData = vi.fn()
-    vi.spyOn(window, 'getSelection').mockReturnValue({
-      isCollapsed: false,
-      anchorNode: document.createTextNode('detached'),
-      focusNode: fourthCodeSpan.firstChild,
-    } as unknown as Selection)
-
-    fireEvent.copy(diff, { clipboardData: { setData } })
-    expect(setData).toHaveBeenCalledWith(
-      'text/plain',
-      ['const line_1 = 1', 'const line_2 = 2', 'const line_3 = 3', 'const line_4 = 4'].join('\n'),
-    )
-    vi.restoreAllMocks()
   })
 })

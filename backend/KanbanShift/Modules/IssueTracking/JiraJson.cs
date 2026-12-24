@@ -1,4 +1,5 @@
 using System.Text.Json;
+using KanbanShift.Infrastructure.Text;
 using KanbanShift.Modules.IssueTracking.Contracts;
 
 namespace KanbanShift.Modules.IssueTracking;
@@ -327,7 +328,7 @@ internal static class JiraJson
 
         if (value.ValueKind == JsonValueKind.String)
         {
-            return value.GetString();
+            return HtmlToMarkdown.Convert(value.GetString()!);
         }
 
         if (value.ValueKind is JsonValueKind.Object or JsonValueKind.Array)

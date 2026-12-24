@@ -1,3 +1,4 @@
+import { diffLines } from '../../test/diffText'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Realtime, RealtimeContext, type EventEnvelope } from '../../lib/realtime'
@@ -170,7 +171,7 @@ it('subscribes TicketChanges to realtime via context, reloads the open file on e
   )
 
   // Wait for initial status + auto-selected file diff + SignalR project subscription.
-  await waitFor(() => expect(screen.getByText('initial-version')).toBeInTheDocument())
+  await waitFor(() => expect(diffLines().map((line) => line.text)).toEqual(['initial-version']))
   expect(fake.invokes).toContainEqual({ method: 'SubscribeProject', args: ['p1'] })
   expect(statusCalls).toBe(1)
   expect(diffCalls).toBe(1)
@@ -197,7 +198,7 @@ it('subscribes TicketChanges to realtime via context, reloads the open file on e
     fake.emit([{ id: 'update', type: 'GitChanged', at: Date.now(), projectId: 'p1', payload: { projectId: 'p1', workspaceId: 't1', paths: ['TICKET.txt'] } }])
     await Promise.resolve()
   })
-  await waitFor(() => expect(screen.getByText('updated-content')).toBeInTheDocument())
+  await waitFor(() => expect(diffLines().map((line) => line.text)).toEqual(['updated-content']))
   expect(diffCalls).toBe(2)
 
   // GitChanged for matching workspaceId with changed status signature reloads the open file diff.
@@ -206,7 +207,7 @@ it('subscribes TicketChanges to realtime via context, reloads the open file on e
     fake.emit([{ id: 'e3', type: 'GitChanged', at: Date.now(), projectId: 'p1', payload: { projectId: 'p1', workspaceId: 't1', paths: ['other.txt'] } }])
     await Promise.resolve()
   })
-  await waitFor(() => expect(screen.getByText('staged-version')).toBeInTheDocument())
+  await waitFor(() => expect(diffLines().map((line) => line.text)).toEqual(['staged-version']))
   expect(statusCalls).toBe(4)
   expect(diffCalls).toBe(3)
 })

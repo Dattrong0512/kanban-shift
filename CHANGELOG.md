@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **New diffs, drawn by [@pierre/diffs](https://diffs.com).** Visual Studio colors, exact words marked, and every change shown, also in whitespace. Lines between changes open where you need them.
+- **Edit files in the diff.** Double-click a line or press **Edit**, then **Save** or `Ctrl+S`. If the file changed on disk meanwhile, nothing is overwritten and your text stays.
+- **Skip steps when you want.** Drag a ticket to a later column or use **Skip to**. KanbanShift asks once. A ticket that skipped Testing or Code Review shows **Not verified** when it is done.
+- **Claude Code sign-in matches your computer.** A gateway token in your Claude Code settings now works here too, and an expired sign-in no longer shows as signed in.
+- **Jira descriptions are readable** when Jira sends them as HTML.
 - **Test tab.** It opens at the Testing step and lists every test, failed first, with expected and actual values, regressions and history. Playwright tests also get a screenshot, video and trace.
 - **Failed tests lead to the right next step.** AI fixes code bugs. Environment errors show how to repair them. Outdated tests and unclear causes wait for you.
 - **Changes to existing tests need your approval.** KanbanShift shows the diff before the tests run and checks it again before Done.

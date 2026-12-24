@@ -78,7 +78,7 @@ internal sealed partial class WorkflowEngine(
         ticket_id, project_id, col, substate, reason, detail, revision, used_plan_review, used_testing, used_code_review, used_implementation,
         invalid_retries, workspace_path, workspace_mode, branch, code_provider, code_profile_id, review_provider, review_profile_id, started_at, updated_at,
         pending_ticket_version, auto_version, code_model, code_effort, review_model, review_effort, base_branch, base_sha,
-        implement_source, implement_ticket_version, implement_revision
+        implement_source, implement_ticket_version, implement_revision, skipped_steps
         """;
 
     internal sealed record Row(
@@ -112,14 +112,15 @@ internal sealed partial class WorkflowEngine(
         string? Base_Sha = null,
         string? Implement_Source = null,
         long? Implement_Ticket_Version = null,
-        long? Implement_Revision = null)
+        long? Implement_Revision = null,
+        long Skipped_Steps = 0)
     {
         public WorkflowState State => new(ColumnOf(Col), SubstateOf(Substate), Reason, Detail, (int)Revision,
             new Budget((int)Used_Plan_Review, (int)Used_Testing, (int)Used_Code_Review, (int)Used_Implementation), (int)Invalid_Retries,
             (int?)Pending_Ticket_Version, (int?)Auto_Version,
             Implement_Source is { } source && Implement_Ticket_Version is { } version && Implement_Revision is { } revision
                 ? new ImplementPermission(source, (int)version, (int)revision)
-                : null);
+                : null, (SkippedSteps)Skipped_Steps);
     }
 
     // ================================================================ hosted service: crash recovery (D9)
@@ -292,7 +293,7 @@ internal sealed partial class WorkflowEngine(
             throw new WorkflowException("already_started", "This ticket is already in the workflow.");
         }
 
-        if (request.OpenTerminal && request.TargetColumn is { } requestedTarget
+        if (!request.Skip && request.OpenTerminal && request.TargetColumn is { } requestedTarget
             && requestedTarget is not (Column.Backlog or Column.Done or Column.Explain))
         {
             var revision = existing is not null ? (int)existing.Revision : 1;
@@ -354,7 +355,7 @@ internal sealed partial class WorkflowEngine(
             }
 
             var jiraAc = ticket.AcceptanceCriteria.Where(a => a.State != "removed").Select(a => new AcItemDto(a.Key, a.Text)).ToList();
-            await ExecuteAsync(ticketId, new StartCommand(request.OpenTerminal, request.TargetColumn), "start", "user", async (c, tx, row) =>
+            await ExecuteAsync(ticketId, new StartCommand(request.OpenTerminal, request.TargetColumn, request.Skip), "start", "user", async (c, tx, row) =>
             {
                 await c.ExecuteAsync(new CommandDefinition(
                     """
@@ -843,7 +844,7 @@ internal sealed partial class WorkflowEngine(
         return (await GetAsync(ticketId, ct).ConfigureAwait(false))!;
     }
 
-    public async Task<WorkflowDto> CommandAsync(string ticketId, string action, string? text, Column? target, CancellationToken ct = default)
+    public async Task<WorkflowDto> CommandAsync(string ticketId, string action, string? text, Column? target, bool skip = false, CancellationToken ct = default)
     {
         WorkflowCommand command = action switch
         {
@@ -853,18 +854,18 @@ internal sealed partial class WorkflowEngine(
             "runTests" => new RunTestsCommand(),
             "changeCode" => new ReworkCommand(false, RequireText(text)),
             "changeScope" => new ReworkCommand(true, RequireText(text)),
-            "drag" => new DragCommand(target ?? throw new WorkflowException("invalid", "Choose a column."), string.IsNullOrWhiteSpace(text) ? null : RequireText(text)),
+            "drag" => new DragCommand(target ?? throw new WorkflowException("invalid", "Choose a column."), string.IsNullOrWhiteSpace(text) ? null : RequireText(text), skip),
             "continue" => new ContinueCommand(),
             "approveImplementation" => new ApproveImplementationCommand(),
             _ => throw new WorkflowException("unknown_action", "Unknown workflow action."),
         };
         Func<SqliteConnection, SqliteTransaction, Row, Task>? before = null;
-        if (command is DragCommand { Target: Column.Explain })
+        if (command is DragCommand { Target: Column.Explain } or DragCommand { Target: not Column.Backlog, Skip: true })
         {
             var currentRow = await ReadRowAsync(ticketId, ct).ConfigureAwait(false);
             if (currentRow is { Col: "backlog" } && IsPersistedConfigured(currentRow))
             {
-                return await ReenterExplainAsync(ticketId, currentRow, command, action, ct).ConfigureAwait(false);
+                return await ReenterAsync(ticketId, currentRow, command, action, ct).ConfigureAwait(false);
             }
         }
 
@@ -913,7 +914,7 @@ internal sealed partial class WorkflowEngine(
         return (await GetAsync(ticketId, ct).ConfigureAwait(false))!;
     }
 
-    private async Task<WorkflowDto> ReenterExplainAsync(string ticketId, Row initialRow, WorkflowCommand command, string action, CancellationToken ct)
+    private async Task<WorkflowDto> ReenterAsync(string ticketId, Row initialRow, WorkflowCommand command, string action, CancellationToken ct)
     {
         var project = await projects.GetAsync(initialRow.Project_Id, ct).ConfigureAwait(false)
                       ?? throw new WorkflowException("not_found", "The ticket's project no longer exists.");
@@ -1182,7 +1183,8 @@ internal sealed partial class WorkflowEngine(
             UPDATE ticket_workflow SET col = @col, substate = @substate, reason = @reason, detail = @detail, revision = @revision,
                 used_plan_review = @pr, used_testing = @te, used_code_review = @cr, used_implementation = @im, invalid_retries = @inv,
                 pending_ticket_version = @pending, auto_version = @automatic, waiting = NULL, waiting_detail = NULL, updated_at = @now,
-                implement_source = @implementSource, implement_ticket_version = @implementVersion, implement_revision = @implementRevision
+                implement_source = @implementSource, implement_ticket_version = @implementVersion, implement_revision = @implementRevision,
+                skipped_steps = @skipped
             WHERE ticket_id = @ticketId
             """, new
             {
@@ -1202,6 +1204,7 @@ internal sealed partial class WorkflowEngine(
                 implementSource = to.Implement?.Source,
                 implementVersion = to.Implement?.TicketVersion,
                 implementRevision = to.Implement?.Revision,
+                skipped = (int)to.Skipped,
                 now,
             }, tx, cancellationToken: ct)).ConfigureAwait(false);
         if (from.Column != to.Column || from.Substate != to.Substate || from.Reason != to.Reason || from.Revision != to.Revision)

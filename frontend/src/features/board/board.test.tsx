@@ -3,9 +3,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { HubConnectionState } from '@microsoft/signalr'
 import type { TicketCard } from '../jira/jiraApi'
 import { Realtime } from '../../lib/realtime'
-import { moveTargets, type WorkflowCard } from '../workflow/workflowApi'
+import { moveTargets, skipTargets, stepsBetween, type WorkflowCard } from '../workflow/workflowApi'
 import { useSyncTickets, useTicketsError, useTicketsList } from '../tickets/useTickets'
 import { Board, relativeTime } from './Board'
+import { resolveCardStatus } from './cardMeta'
 import { useSyncWorkflowCards, useWorkflowCardsMap } from './useWorkflowCards'
 
 function useLoadedTickets(projectId: string | null, rt: Realtime | null) {
@@ -235,6 +236,7 @@ describe('Board', () => {
       'Plan Review',
       'Implement',
       'Testing (run tests)',
+      'Done',
     ])
     fireEvent.keyDown(menu, { key: 'Escape' })
     expect(screen.queryByRole('menu', { name: 'Move PROJ-1 to' })).not.toBeInTheDocument()
@@ -270,6 +272,20 @@ describe('Board', () => {
     expect(moveTargets('done', 'idle')).toEqual(['backlog', 'explain', 'plan', 'planReview', 'implement', 'testing'])
     expect(moveTargets('testing', 'running')).toEqual(['backlog', 'explain', 'plan', 'planReview', 'implement'])
     expect(relativeTime(0, 90_000)).toBe('2m ago')
+  })
+
+  it('offers later steps to skip to, and marks a Done ticket without tests as not verified', () => {
+    expect(skipTargets('backlog')).toEqual(['plan', 'implement', 'testing', 'codeReview'])
+    expect(skipTargets('explain')).toEqual(['plan', 'implement', 'testing', 'codeReview', 'done'])
+    expect(skipTargets('done')).toEqual([])
+    expect(stepsBetween('backlog', 'implement')).toEqual(['explain', 'plan', 'planReview'])
+    expect(stepsBetween('testing', 'done')).toEqual(['testing', 'codeReview'])
+    expect(stepsBetween('done', 'testing')).toEqual([])
+
+    const done = card({ column: 'done', substate: 'idle', reason: null, delivery: 'pushed' })
+    expect(resolveCardStatus('done', 'idle', done, null, null)?.label).toBe('Pushed')
+    expect(resolveCardStatus('done', 'idle', { ...done, skippedSteps: ['plan'] }, null, null)?.label).toBe('Pushed')
+    expect(resolveCardStatus('done', 'idle', { ...done, skippedSteps: ['testing'] }, null, null)?.label).toBe('Not verified')
   })
 
   it('shows the Jira board CTA only in an empty Backlog when Jira is connected', () => {

@@ -81,6 +81,42 @@ public sealed class VerificationTests
     }
 
     [Fact]
+    public async Task A_ticket_can_start_in_implement_and_skip_testing_and_done_says_so()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WithAc);
+        Script(env.Claude,
+            Implement,
+            new { match = "Current step: CodeReview.", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) });
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/start", new
+        {
+            workspaceMode = "worktree",
+            reuseExisting = false,
+            codeProvider = "claudeCode",
+            targetColumn = "implement",
+            skip = true,
+        });
+
+        // No verification command is configured, so Testing cannot pass here.
+        var blocked = await WaitAsync(env, "testing/blocked");
+        Assert.Equal(["explain", "plan", "planReview"], blocked.GetProperty("skippedSteps").EnumerateArray().Select(s => s.GetString()));
+
+        var refused = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/drag", new
+        {
+            column = "codeReview",
+        }, HttpStatusCode.Conflict);
+        Assert.Equal("forward_drag", refused.GetProperty("code").GetString());
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/drag", new
+        {
+            column = "codeReview",
+            skip = true,
+        });
+
+        var done = await WaitAsync(env, "done/idle");
+        Assert.Equal(["explain", "plan", "planReview", "testing"], done.GetProperty("skippedSteps").EnumerateArray().Select(s => s.GetString()));
+        Assert.DoesNotContain(done.GetProperty("tests").EnumerateArray(), t => t.GetProperty("status").GetString() == "passed");
+    }
+
+    [Fact]
     public async Task Failing_required_command_sends_its_output_back_to_implement_and_a_passing_run_moves_to_code_review_and_done()
     {
         await using var env = await SessionsTests.SetupAsync(description: WithAc);

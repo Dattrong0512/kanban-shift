@@ -6,6 +6,7 @@ using Dapper;
 using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Sqlite;
+using KanbanShift.Infrastructure.Text;
 using KanbanShift.Modules.IssueTracking.Contracts;
 using KanbanShift.Modules.Tickets.Contracts;
 using Microsoft.Data.Sqlite;
@@ -312,6 +313,18 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
             at,
         };
         var resolvedTitle = Title(content);
+        if (current.Content_Hash != hash && await IsSameWithoutHtmlAsync(c, tx, current, content, hash, ct).ConfigureAwait(false))
+        {
+            // An earlier version of the app stored the HTML. The requirement is the same, so this is no new version.
+            await c.ExecuteAsync(new CommandDefinition("UPDATE ticket_versions SET description = @description, content_hash = @hash WHERE id = @id", new
+            {
+                id = current.Id,
+                description = content.Description,
+                hash,
+            }, tx, cancellationToken: ct)).ConfigureAwait(false);
+            current = current with { Description = content.Description, Content_Hash = hash };
+        }
+
         if (current.Content_Hash == hash && string.Equals(ticket.Title, resolvedTitle, StringComparison.Ordinal))
         {
             var changed = ticket.Jira_Status != content.Status
@@ -531,6 +544,23 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
         return char.ToUpperInvariant(text[0]) + text[1..] + ".";
     }
 
+    private static async Task<bool> IsSameWithoutHtmlAsync(SqliteConnection c, SqliteTransaction tx, VersionRow current, JiraIssueContent content,
+        string hash, CancellationToken ct)
+    {
+        var description = HtmlToMarkdown.Convert(current.Description);
+        if (description == current.Description)
+        {
+            return false;
+        }
+
+        var stored = await ReadAcAsync(c, tx, current.Id, ct).ConfigureAwait(false);
+        return hash == ContentHash(content with
+        {
+            Description = description,
+            AcceptanceCriteria = [.. stored.Where(a => a.State != "removed").Select(a => a.Text)],
+        });
+    }
+
     /// <summary>Requirement hash: title, description (line endings and trailing spaces ignored) and normalized AC.</summary>
     internal static string ContentHash(JiraIssueContent content)
     {
@@ -613,7 +643,7 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
         }
 
         var ac = await ReadAcAsync(c, null, version.Id, ct).ConfigureAwait(false);
-        return new RequirementDto(version.Title, version.Description, [.. ac.Where(a => a.State != "removed").Select(a => new AcDto(a.Ac_Key, a.Text, a.State))]);
+        return new RequirementDto(version.Title, HtmlToMarkdown.Convert(version.Description), [.. ac.Where(a => a.State != "removed").Select(a => new AcDto(a.Ac_Key, a.Text, a.State))]);
     }
 
     public async Task<TicketDetailDto?> GetAsync(string ticketId, CancellationToken ct = default)
@@ -659,7 +689,7 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
             ticket.Board_Column,
             ticket.Substate,
             (int)current.Number,
-            current.Description,
+            HtmlToMarkdown.Convert(current.Description),
             ticket.Ac_Found == 1,
             acDtos,
             [.. versions.Select(v => new TicketVersionDto((int)v.Number, v.Change_Summary, v.Created_At))],

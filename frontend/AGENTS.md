@@ -6,7 +6,7 @@ Applies to `frontend/`. The root [`AGENTS.md`](../AGENTS.md) still applies. UI w
 - One statement per line, braces on every `if`. Keep components small and typed.
 - Use design tokens (CSS variables in `src/styles/`), never raw colors. Contrast tests fail on low-contrast pairs.
 - Icons are Lucide. A status always shows an icon **and** text. Everything is keyboard reachable with a visible focus ring.
-- Strict CSP (D12): no inline styles or `unsafe-inline`; use classes or the per-request style nonce.
+- Strict CSP (D12): no inline styles or `unsafe-inline`; use classes or the per-request style nonce. Only `@pierre/diffs` may set `style` attributes.
 
 ## Structure (D21)
 - Each domain lives in `src/features/<feature>/` and owns its API types and request functions.

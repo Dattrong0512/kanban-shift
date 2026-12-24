@@ -93,7 +93,11 @@ public sealed record ResolvedProfile(
     string? ApiKey,
     string? Model,
     string? CodexHome,
-    string? ProviderHome = null);
+    string? ProviderHome = null)
+{
+    /// <summary>D5: the sign-in from the user's own CLI settings, as variables for the CLI process. Holds a token: never log or store it.</summary>
+    public IReadOnlyDictionary<string, string>? SignInEnvironment { get; init; }
+}
 
 /// <summary>Public facade of the Providers module for sessions (M4) and the workflow snapshot (M5).</summary>
 public interface IProviderRegistry

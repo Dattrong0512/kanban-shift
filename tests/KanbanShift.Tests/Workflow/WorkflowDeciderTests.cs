@@ -392,6 +392,60 @@ public sealed class WorkflowDeciderTests
     }
 
     [Fact]
+    public void Confirmed_forward_drag_skips_steps_and_the_ticket_remembers_them()
+    {
+        // Without a plan and confirmed criteria, as when the user goes straight to code.
+        var d = WorkflowDecider.Decide(At(Column.Explain), new DragCommand(Column.Implement, Skip: true), NoAc);
+        Assert.Equal((Column.Implement, Substate.Running, 1), (d.State.Column, d.State.Substate, d.State.Revision));
+        Assert.Contains(d.Effects, e => e is StopStepEffect);
+        Assert.Equal(Column.Implement, Started(d));
+        Assert.Equal([Column.Explain, Column.Plan, Column.PlanReview], d.State.Skipped.Columns());
+
+        // The missing plan does not stop the loops that follow.
+        var retried = WorkflowDecider.Decide(d.State with { Substate = Substate.Blocked }, new RetryCommand(), NoAc);
+        Assert.Equal(Column.Implement, Started(retried));
+        var testing = Done(d.State, OutcomeKind.Passed, NoAc);
+        Assert.Equal(Column.Testing, testing.State.Column);
+        Assert.Equal(Column.Implement, Done(testing.State, OutcomeKind.Rejected, NoAc).State.Column);
+
+        // Skipping Testing after a failed run, then a passing review.
+        var review = WorkflowDecider.Decide(testing.State with { Substate = Substate.AwaitingUser, Reason = WorkflowReasons.TestsFailed },
+            new DragCommand(Column.CodeReview, Skip: true), NoAc);
+        Assert.Equal(Column.CodeReview, Started(review));
+        var done = Done(review.State, OutcomeKind.Passed, NoAc);
+        Assert.Equal((Column.Done, Substate.Idle), (done.State.Column, done.State.Substate));
+        Assert.Contains(Column.Testing, done.State.Skipped.Columns());
+
+        // Running the tests later clears the mark of Testing, not the earlier ones.
+        var retested = WorkflowDecider.Decide(done.State, new RunTestsCommand(), NoAc);
+        Assert.Equal([Column.Explain, Column.Plan, Column.PlanReview], retested.State.Skipped.Columns());
+        Assert.Equal(SkippedSteps.None, WorkflowDecider.Decide(done.State, new DragCommand(Column.Explain), NoAc).State.Skipped);
+    }
+
+    [Fact]
+    public void Skipping_works_from_backlog_and_to_done_but_not_past_a_plan_that_waits_for_approval()
+    {
+        var configured = NoAc with { IsConfigured = true };
+        var started = WorkflowDecider.Decide(At(Column.Backlog, Substate.Idle, revision: 2), new DragCommand(Column.Testing, Skip: true), configured);
+        Assert.Equal((Column.Testing, Substate.Running, 3), (started.State.Column, started.State.Substate, started.State.Revision));
+        Assert.Equal([Column.Explain, Column.Plan, Column.PlanReview, Column.Implement], started.State.Skipped.Columns());
+
+        var fromSetup = WorkflowDecider.Decide(WorkflowState.New, new StartCommand(TargetColumn: Column.Plan, Skip: true), NoAc);
+        Assert.Equal(Column.Plan, Started(fromSetup));
+        var inTerminal = WorkflowDecider.Decide(WorkflowState.New, new StartCommand(true, Column.Implement, true), NoAc);
+        Assert.Equal((Column.Implement, Substate.Idle), (inTerminal.State.Column, inTerminal.State.Substate));
+        Assert.Empty(inTerminal.Effects);
+
+        var done = WorkflowDecider.Decide(At(Column.CodeReview, Substate.Blocked), new DragCommand(Column.Done, Skip: true), WithAc);
+        Assert.Equal((Column.Done, Substate.Idle), (done.State.Column, done.State.Substate));
+        Assert.Equal([Column.CodeReview], done.State.Skipped.Columns());
+
+        var waiting = At(Column.PlanReview, Substate.AwaitingUser) with { Reason = WorkflowReasons.ApproveImplementation };
+        Assert.Equal("forward_drag", WorkflowDecider.Decide(waiting, new DragCommand(Column.Implement, Skip: true), WithAc).Error);
+        Assert.Equal("no_plan", WorkflowDecider.Decide(At(Column.Explain, Substate.Idle), new DragCommand(Column.PlanReview, Skip: true), WithAc).Error);
+    }
+
+    [Fact]
     public void Configured_backlog_ticket_can_reenter_explain_without_repeating_setup()
     {
         var configured = WithAc with { IsConfigured = true };

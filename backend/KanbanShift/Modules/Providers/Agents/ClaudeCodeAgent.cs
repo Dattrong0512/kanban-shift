@@ -227,6 +227,13 @@ internal sealed class ClaudeCodeAgent : IAgentSession
         {
             env["ANTHROPIC_API_KEY"] = key;
         }
+        else if (spec.Profile.SignInEnvironment is { } signIn)
+        {
+            foreach (var (name, value) in signIn)
+            {
+                env[name] = value;
+            }
+        }
 
         if (spec.AutoCompactAtTokens is { } window)
         {

@@ -24,7 +24,7 @@ internal static class FakeClaude
             Console.WriteLine(new JsonObject
             {
                 ["loggedIn"] = loggedIn,
-                ["authMethod"] = loggedIn ? "claude.ai" : "none",
+                ["authMethod"] = loggedIn ? FakeIo.Setting("authMethod") ?? "claude.ai" : "none",
                 ["apiProvider"] = "firstParty",
                 ["subscriptionType"] = loggedIn ? "pro" : null,
                 ["email"] = loggedIn ? "dev@example.com" : null,

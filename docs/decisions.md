@@ -22,7 +22,7 @@ Workflow steps spawn the official CLIs over structured stdio with a strict envir
 
 ## D5. Subscription authentication and safeguards
 
-Never read or store provider subscription tokens; login runs the official CLI; stop on rate limit, never fall back to paid API. → [D05](decisions/D05-subscription-authentication-and-safeguards.md)
+Never store provider subscription tokens; login runs the official CLI; stop on rate limit, never fall back to paid API. → [D05](decisions/D05-subscription-authentication-and-safeguards.md)
 
 ## D6. Workspace content fingerprint
 
@@ -106,7 +106,7 @@ Hooks run inside KanbanShift, trust is bound to the SHA-256 of the definition, a
 
 ## D26. Done means verified; Git delivery is always user-initiated
 
-Done means verified; commit, push and merge in the product are always explicit user actions. → [D26](decisions/D26-done-means-verified-git-delivery.md)
+Done means verified, or it says **Not verified** when the user skipped Testing or Code Review; commit, push and merge in the product are always explicit user actions. → [D26](decisions/D26-done-means-verified-git-delivery.md)
 
 ## D27. Four independent version counters
 

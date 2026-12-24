@@ -283,6 +283,9 @@ public sealed record WorkflowDto(
 
     public ExplainResultDto? Explain { get; init; }
 
+    /// <summary>D26: earlier steps that the user chose to skip. A Done ticket with skipped steps is not verified.</summary>
+    public IReadOnlyList<Column> SkippedSteps { get; init; } = [];
+
     public bool SignInRestored { get; init; }
 
     /// <summary>D17: why the running step has not started yet (<see cref="WorkflowWaiting"/>), or null.</summary>
@@ -327,7 +330,11 @@ public sealed record StartTicketRequest(
     string? ReviewEffort = null,
     string? BranchName = null,
     bool OpenTerminal = false,
-    Column? TargetColumn = null);
+    Column? TargetColumn = null)
+{
+    /// <summary>D26: the user confirmed that the steps before <see cref="TargetColumn"/> are skipped.</summary>
+    public bool Skip { get; init; }
+}
 
 public sealed class WorkflowException(string code, string message, string? detail = null) : Exception(message)
 {
@@ -376,6 +383,9 @@ public sealed record WorkflowCardDto(
     long UpdatedAt)
 {
     public bool SignInRestored { get; init; }
+
+    /// <summary>D26: earlier steps that the user chose to skip.</summary>
+    public IReadOnlyList<Column> SkippedSteps { get; init; } = [];
 
     /// <summary>worktree, localBranch, or null before the ticket starts.</summary>
     public string? WorkspaceMode { get; init; }

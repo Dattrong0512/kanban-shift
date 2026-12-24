@@ -24,6 +24,7 @@ import {
   type StartPreview,
   type StartTicketBody,
   type WorkspaceMode,
+  stepsBetween,
 } from './workflowApi'
 import { permissionModesForProvider } from '../agents/terminalPermissions'
 import { BaseBranchCombobox, resolveRecommendedBase } from '../git/BaseBranchCombobox'
@@ -478,6 +479,8 @@ export function StartTicketForm({
     }
   }
 
+  const skipped = targetColumn ? stepsBetween('backlog', targetColumn) : []
+
   const submit = (e: FormEvent) => {
     e.preventDefault()
 
@@ -503,7 +506,8 @@ export function StartTicketForm({
       reviewEffort: reviewChoice.effort || undefined,
       openTerminal: launchLiveTerminal ? true : undefined,
       permissionMode: canOpenInteractiveTerminal ? permissionMode : undefined,
-      targetColumn: launchLiveTerminal ? (targetColumn ?? 'explain') : undefined,
+      targetColumn: launchLiveTerminal || skipped.length > 0 ? (targetColumn ?? 'explain') : undefined,
+      skip: skipped.length > 0 ? true : undefined,
     })
   }
 
@@ -850,6 +854,13 @@ export function StartTicketForm({
             </li>
           ))}
         </ul>
+      )}
+
+      {skipped.length > 0 && (
+        <p className="flex items-start gap-1.5 text-meta text-warning">
+          <AlertTriangle aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+          <span>This skips {skipped.map(columnLabel).join(', ')}.</span>
+        </p>
       )}
 
       <div className="flex items-center justify-end gap-2 pt-1">

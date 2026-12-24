@@ -1,7 +1,8 @@
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BASE_REF_DEBOUNCE_MS, ChangesPanel } from './ChangesPanel'
-import { DiffView, parsePatch } from './DiffView'
+import { drawnLines } from '../../test/diffText'
+import { DiffView } from './DiffView'
 import { MergeBranchDialog } from './MergeBranchDialog'
 import { statusSignature, useGitStatus, type GitStatusState } from './useGitStatus'
 import { changedPaths, type WorkingTreeStatus } from './gitApi'
@@ -100,7 +101,7 @@ describe('changedPaths', () => {
 })
 
 describe('DiffView', () => {
-  it('renders additions and deletions with +/− marks, hides headers', () => {
+  it('shows removed and added lines without the patch headers', async () => {
     render(
       <DiffView
         diff={{
@@ -114,10 +115,10 @@ describe('DiffView', () => {
         }}
       />,
     )
-    expect(screen.getByText('old')).toBeInTheDocument()
-    expect(screen.getByText('new')).toBeInTheDocument()
-    expect(screen.getByText('−')).toBeInTheDocument()
-    expect(screen.queryByText(/diff --git/)).not.toBeInTheDocument()
+    expect(await drawnLines()).toEqual([
+      { type: 'change-deletion', text: 'old' },
+      { type: 'change-addition', text: 'new' },
+    ])
   })
 
   it('explains binary and too-large files', () => {
@@ -127,7 +128,7 @@ describe('DiffView', () => {
     expect(screen.getByText(/too large/)).toBeInTheDocument()
   })
 
-  it('preserves added ++counter and deleted --counter lines inside hunks with accurate line numbers (R2-17)', () => {
+  it('preserves added ++counter and deleted --counter lines inside hunks (R2-17)', async () => {
     const patch = [
       'diff --git a/counter.ts b/counter.ts',
       'index 1111111..2222222 100644',
@@ -140,34 +141,13 @@ describe('DiffView', () => {
       ' return counter',
       '',
     ].join('\n')
+    render(<DiffView diff={{ path: 'counter.ts', oldPath: null, binary: false, tooLarge: false, untracked: false, lines: 4, patch }} />)
 
-    expect(parsePatch(patch)).toEqual([
-      { kind: 'hunk', text: '@@ -1,3 +1,3 @@', oldNo: null, newNo: null },
-      { kind: 'ctx', text: 'let counter = 0', oldNo: 1, newNo: 1 },
-      { kind: 'del', text: '--counter', oldNo: 2, newNo: null },
-      { kind: 'add', text: '++counter', oldNo: null, newNo: 2 },
-      { kind: 'ctx', text: 'return counter', oldNo: 3, newNo: 3 },
+    const changed = (await drawnLines()).filter((line) => line.type !== 'context')
+    expect(changed).toEqual([
+      { type: 'change-deletion', text: '--counter' },
+      { type: 'change-addition', text: '++counter' },
     ])
-
-    render(
-      <DiffView
-        diff={{
-          path: 'counter.ts',
-          oldPath: null,
-          binary: false,
-          tooLarge: false,
-          untracked: false,
-          lines: 4,
-          patch,
-        }}
-      />,
-    )
-
-    const text = screen.getByLabelText('Diff of counter.ts').textContent
-    expect(text).toContain('--counter')
-    expect(text).toContain('++counter')
-    expect(screen.queryByText(/--- a\/counter\.ts/)).not.toBeInTheDocument()
-    expect(screen.queryByText(/\+\+\+ b\/counter\.ts/)).not.toBeInTheDocument()
   })
 })
 
@@ -356,7 +336,7 @@ describe('ChangesPanel', () => {
     const loadAnyway = await screen.findByRole('button', { name: 'Load anyway' })
     fireEvent.click(loadAnyway)
 
-    await waitFor(() => expect(screen.getByText('forced-line')).toBeInTheDocument())
+    expect((await drawnLines()).map((line) => line.text)).toContain('forced-line')
     expect(urls.some((u) => u.includes('force=true'))).toBe(true)
   })
 
@@ -780,7 +760,7 @@ describe('ChangesPanel', () => {
     expect(screen.queryByText('Loading diff…')).not.toBeInTheDocument()
 
     fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
-    expect(await screen.findByText('after')).toBeInTheDocument()
+    expect((await drawnLines()).map((line) => line.text)).toContain('after')
   })
 
   it('shows Still reading the diff with Cancel after 10 seconds and aborts on Cancel (B02)', async () => {

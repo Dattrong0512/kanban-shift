@@ -139,7 +139,7 @@ export const WorkspaceLeftSidebar = memo(function WorkspaceLeftSidebar({
               const selected = ticket.id === activeTicketId
               const wf = workflows.get(ticket.id)
               const status = wf
-                ? ticketStatusMeta(wf.column, wf.substate, Boolean(wf.waiting))
+                ? ticketStatusMeta(wf.column, wf.substate, Boolean(wf.waiting), wf.skippedSteps)
                 : ticketStatusMeta(ticket.column as Column, (ticket.substate ?? 'idle') as Substate, false)
               const StatusIcon = status.icon
               const relTime = formatRelativeTime(wf?.updatedAt ?? ticket.lastActivityAt)

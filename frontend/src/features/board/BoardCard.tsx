@@ -12,7 +12,7 @@ import {
 import type { ChipTone } from '../../shared/ui/Chip'
 import { formatAgentFooter, type AgentSummary } from '../agents/agentApi'
 import type { TicketCard } from '../jira/jiraApi'
-import { columnLabel, moveTargets, type Column, type Substate, type WorkflowCard } from '../workflow/workflowApi'
+import { columnLabel, moveTargets, skipTargets, type Column, type Substate, type WorkflowCard } from '../workflow/workflowApi'
 import {
   buildCardAriaLabel,
   buildCardTooltip,
@@ -290,6 +290,7 @@ const MoveMenu = memo(function MoveMenu({
   const ref = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const targets: Column[] = column === 'backlog' ? ['explain'] : moveTargets(column, substate)
+  const later = skipTargets(column).filter((c) => !targets.includes(c))
 
   useEffect(() => {
     if (!open) {
@@ -355,6 +356,27 @@ const MoveMenu = memo(function MoveMenu({
                   : c === 'testing' && column !== 'implement'
                     ? 'Testing (run tests)'
                     : columnLabel(c)}
+              </button>
+            </li>
+          ))}
+          {later.length > 0 && (
+            <li role="none" className="mt-1 border-t border-border px-2.5 pb-1 pt-2 text-meta text-muted-foreground">
+              Skip to
+            </li>
+          )}
+          {later.map((c) => (
+            <li key={c} role="none">
+              <button
+                type="button"
+                role="menuitem"
+                aria-label={`Skip to ${columnLabel(c)}`}
+                onClick={() => {
+                  setOpen(false)
+                  onMove(ticket.id, c)
+                }}
+                className="w-full rounded-input px-2.5 py-1.5 text-left text-foreground hover:bg-muted focus-visible:bg-muted"
+              >
+                {columnLabel(c)}
               </button>
             </li>
           ))}

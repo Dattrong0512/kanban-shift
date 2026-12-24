@@ -674,7 +674,7 @@ public sealed partial class TerminalsTests
         using var res = await c.GetAsync("/");
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         var csp = res.Headers.GetValues("Content-Security-Policy").Single();
-        Assert.DoesNotContain("unsafe-inline", csp, StringComparison.Ordinal);
+        Assert.DoesNotContain("unsafe-inline", csp.Replace("style-src-attr 'unsafe-inline'", "", StringComparison.Ordinal), StringComparison.Ordinal);
         var nonceMatch = CspNoncePattern().Match(csp);
         Assert.True(nonceMatch.Success, $"Expected style-src nonce in CSP: {csp}");
         var body = await res.Content.ReadAsStringAsync();

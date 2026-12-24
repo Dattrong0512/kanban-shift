@@ -373,6 +373,11 @@ internal sealed partial class WorkflowEngine
                 return "The workspace changed while the review ran.";
             }
 
+            if (row.State.Skipped.Has(SkippedSteps.Testing))
+            {
+                return null; // The user chose this, and the Done ticket says so (D26).
+            }
+
             return TestEvidenceProblem(test, "passed", revision, review.Ticket_Version, approved.Count, currentConfigHash, review.Fingerprint_End);
         }
 

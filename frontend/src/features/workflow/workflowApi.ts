@@ -1,4 +1,4 @@
-import { api } from '../../lib/api'
+import { api, ApiError } from '../../lib/api'
 import type { FileDiff } from '../git/gitApi'
 import type { ProviderKind } from '../providers/providerApi'
 import type { TerminalPermissionMode } from '../agents/terminalApi'
@@ -339,6 +339,8 @@ export interface Workflow {
   reviews: ReviewResult[]
   tests: TestResult[]
   allowedActions: WorkflowAction[]
+  /** D26: earlier steps that the user chose to skip. */
+  skippedSteps?: Column[]
   /** D17: why the running step has not started yet; null while it runs. */
   waiting?: WorkflowWaiting | null
   waitingDetail?: string | null
@@ -370,6 +372,8 @@ export interface StartTicketBody {
   openTerminal?: boolean
   permissionMode?: TerminalPermissionMode
   targetColumn?: Column
+  /** D26: the user confirmed that the steps before targetColumn are skipped. */
+  skip?: boolean
 }
 
 /** BeforeTicketStart preview: what Start would create and every reason it would be refused. Nothing is created. */
@@ -507,8 +511,30 @@ export const updateTicketModels = (ticketId: string, body: UpdateTicketModelsBod
 export const exportPlan = (ticketId: string) => api<{ path: string }>(`${base(ticketId)}/plan/export`, { method: 'POST' })
 
 /** text: the user's answers to the Explain questions, sent along with Move to Plan. */
-export const dragTicket = (ticketId: string, column: Column, text?: string) =>
-  api<Workflow>(`${base(ticketId)}/drag`, { method: 'POST', body: text === undefined ? { column } : { column, text } })
+export const dragTicket = (ticketId: string, column: Column, text?: string, skip = false) =>
+  api<Workflow>(`${base(ticketId)}/drag`, {
+    method: 'POST',
+    body: { column, ...(text === undefined ? {} : { text }), ...(skip ? { skip } : {}) },
+  })
+
+/** The server refused a move forward that the user may confirm: the steps in between did not pass. */
+export const canConfirmSkip = (e: unknown) => e instanceof ApiError && (e.code === 'forward_drag' || e.code === 'explain_required')
+
+/** The steps that a move from one column to a later one passes over, including a current step that did not pass. */
+export function stepsBetween(from: Column, to: Column): Column[] {
+  const ids = COLUMNS.map((c) => c.id)
+  return ids.slice(Math.max(ids.indexOf(from), 1), Math.max(ids.indexOf(to), 1))
+}
+
+/** Later columns the user may skip to. Plan Review is missing because it needs a plan, which only the Plan step writes. */
+export const skipTargets = (column: Column): Column[] =>
+  COLUMNS.slice(COLUMNS.findIndex((c) => c.id === column) + 1)
+    .map((c) => c.id)
+    .filter((c) => c !== 'planReview' && !(column === 'backlog' && (c === 'explain' || c === 'done')))
+
+/** D26: Done means verified, unless the user skipped Testing or Code Review. */
+export const notVerified = (skipped: readonly Column[] | undefined) =>
+  skipped !== undefined && (skipped.includes('testing') || skipped.includes('codeReview'))
 
 /** UI guidelines: the workflow part of a board card. */
 export interface WorkflowCard {
@@ -526,6 +552,8 @@ export interface WorkflowCard {
   reviewProvider?: ProviderKind | null
   reviewModel?: string | null
   reviewEffort?: string | null
+  /** D26: earlier steps that the user chose to skip. */
+  skippedSteps?: Column[]
   lastTest: TestResult['status'] | null
   lastCodeReview: ReviewResult['effective'] | null
   updatedAt: number

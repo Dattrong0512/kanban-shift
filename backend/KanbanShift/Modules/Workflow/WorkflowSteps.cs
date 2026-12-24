@@ -232,7 +232,8 @@ internal sealed partial class WorkflowEngine : IEventHandler
         }
 
         var spec = StepContracts.Spec(step);
-        var allowZeroAc = AllowsZeroAc(ticket);
+        var skipped = row.State.Skipped;
+        var allowZeroAc = AllowsZeroAc(ticket) || skipped.Has(SkippedSteps.Explain);
         var ac = await ReadAcAsync(ticketId, confirmedOnly: true, ticketVersion: ticket.Version).ConfigureAwait(false);
         var explainResult = await ReadExplainAsync(ticketId).ConfigureAwait(false);
         var plan = step switch
@@ -251,7 +252,12 @@ internal sealed partial class WorkflowEngine : IEventHandler
             }
         }
 
-        if (step is Column.Implement or Column.CodeReview)
+        if (step is Column.Implement or Column.CodeReview && skipped.Has(SkippedSteps.PlanReview))
+        {
+            // A plan for an older ticket version would mislead the agent more than no plan.
+            plan = plan?.TicketVersion == ticket.Version ? plan : null;
+        }
+        else if (step is Column.Implement or Column.CodeReview)
         {
             if (plan is not { Status: "approved" } || plan.TicketVersion != ticket.Version)
             {

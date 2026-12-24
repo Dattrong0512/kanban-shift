@@ -41,6 +41,7 @@ import type { MultiFileDiffFeedHandle } from '../features/git/MultiFileDiffFeed'
 import {
   changeStage,
   explainMissingDiff,
+  saveEditedFile,
   setCheckoutDiffMode,
   useCheckoutView,
   useSyncCheckouts,
@@ -721,6 +722,9 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
               ? (files) => changeStage(projectId, checkoutView.checkout!, files.flatMap(pathsOf), true)
               : undefined}
             onUndo={checkoutView.checkout && checkoutView.mode === 'current' ? handleUndo : undefined}
+            onSaveFile={checkoutView.checkout && checkoutView.mode === 'current'
+              ? (path, expected, content) => saveEditedFile(projectId, checkoutView.checkout!, path, expected, content)
+              : undefined}
             viewMode={diffViewMode}
             wrapText={diffViewPrefs.wrapText}
             disabled={workflow?.substate === 'running'}

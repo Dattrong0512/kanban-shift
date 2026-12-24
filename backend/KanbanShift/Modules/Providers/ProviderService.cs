@@ -24,6 +24,7 @@ internal sealed partial class ProviderService(
     ProcessLauncher launcher,
     AdditionalCli additional,
     ISignInFiles signInFiles,
+    ClaudeSettingsReader claudeSettings,
     CredentialStore credentials,
     ITerminalLauncher terminal,
     AppPaths paths,
@@ -39,6 +40,7 @@ internal sealed partial class ProviderService(
     /// <summary>A sign-in can end on the provider's side without any local change, so an old check is repeated when the user returns.</summary>
     internal static readonly TimeSpan ReturnCheckAge = TimeSpan.FromMinutes(10);
     internal static readonly TimeSpan RuntimeExpiryGuardWindow = TimeSpan.FromMinutes(30);
+    internal const string SettingsMethod = "settings";
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(30);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -218,7 +220,16 @@ internal sealed partial class ProviderService(
     private string? SignInStamp(ProviderKind kind)
     {
         var files = SignInPaths.For(kind, options, paths);
-        return files.Count == 0 ? null : string.Join(' ', files.Select(signInFiles.Stat));
+        if (files.Count == 0)
+        {
+            return null;
+        }
+
+        // Other settings change often. The settings file counts only while it holds the sign-in.
+        var stamp = string.Join(' ', files.Select(signInFiles.Stat));
+        return kind == ProviderKind.ClaudeCode && claudeSettings.Read() is { } signIn
+            ? $"{stamp} {signIn.Endpoint} {signInFiles.Stat(SignInPaths.ClaudeSettings(options)!)}"
+            : stamp;
     }
 
     private bool SignInFileChanged(ProviderKind kind, ProviderRow row) =>
@@ -349,7 +360,7 @@ internal sealed partial class ProviderService(
     public async Task<ProviderStatusDto> RefreshAsync(ProviderKind kind, CancellationToken ct = default)
     {
 
-        // Explicit user-triggered refresh verifies live CLI auth and may clear a runtime 'expired' state once confirmed loggedIn.
+        // An explicit refresh may clear a runtime 'expired' state, but not while the CLI still has the same sign-in that expired.
         await StartOrJoinProbeAsync(kind, force: true, isBackgroundStartup: false, ct, allowClearExpired: true).ConfigureAwait(false);
         return await GetAsync(kind, ct).ConfigureAwait(false);
     }
@@ -661,7 +672,16 @@ internal sealed partial class ProviderService(
             detail = status.TimedOut ? "claude auth status timed out." : "Could not read claude auth status.";
         }
 
-        return new AuthProbeResult(auth, method, plan, account, detail);
+        if (auth != AuthState.LoggedIn || method is null or "claude.ai")
+        {
+            return new AuthProbeResult(auth, method, plan, account, detail);
+        }
+
+        // The status command also counts what the user's settings add. Sessions get only a token from there, so report what they really use.
+        return claudeSettings.Read() is { } signIn
+            ? new AuthProbeResult(AuthState.LoggedIn, SettingsMethod, null, null, $"Uses the token in your Claude Code settings ({signIn.Endpoint}).")
+            : new AuthProbeResult(AuthState.LoggedOut, method, null, null,
+                "Claude Code signs in with a setting that KanbanShift does not use. Sign in with your Claude account, or add an API key profile.");
     }
 
     private async Task<IReadOnlyList<ModelDto>?> ClaudeModelsAsync(string exe, string cwd, CancellationToken ct)
@@ -669,7 +689,8 @@ internal sealed partial class ProviderService(
         try
         {
             await using var p = await launcher.StartAsync(new ProcessSpec(exe,
-                ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--setting-sources", ""], cwd, "probe"), ct)
+                ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--setting-sources", ""], cwd, "probe",
+                claudeSettings.Read()?.Environment), ct)
                 .ConfigureAwait(false);
             await p.Process.StandardInput.WriteLineAsync("""{"type":"control_request","request_id":"ks-init","request":{"subtype":"initialize"}}""")
                 .ConfigureAwait(false);
@@ -828,15 +849,24 @@ internal sealed partial class ProviderService(
     private Task<CommandOutput> RunAsync(string exe, string[] args, string cwd, IReadOnlyDictionary<string, string>? env, CancellationToken ct) =>
         launcher.RunToEndAsync(new ProcessSpec(exe, args, cwd, "probe", env), ProbeTimeout, ct);
 
+    /// <summary>
+    /// The status commands only say that a sign-in exists, not that the provider still accepts it. So an expiry that a session saw
+    /// stays until the CLI writes its sign-in file again, or a session succeeds.
+    /// </summary>
     internal static bool ShouldPreserveRuntimeExpiry(string? existingAuthState, long? existingAuthCheckedAtMs, AuthState detectedAuth,
-        bool allowClearExpired, long nowMs)
+        bool allowClearExpired, long nowMs, bool sameSignIn = false)
     {
-        if (allowClearExpired || detectedAuth != AuthState.LoggedIn)
+        if (detectedAuth != AuthState.LoggedIn || !string.Equals(existingAuthState, "expired", StringComparison.Ordinal))
         {
             return false;
         }
 
-        if (!string.Equals(existingAuthState, "expired", StringComparison.Ordinal))
+        if (sameSignIn)
+        {
+            return true;
+        }
+
+        if (allowClearExpired)
         {
             return false;
         }
@@ -860,6 +890,16 @@ internal sealed partial class ProviderService(
         NewSignIn,
     }
 
+    /// <summary>
+    /// True when the CLI's sign-in file is unchanged since the last detection. A token from the settings does not expire like an account
+    /// sign-in: the endpoint can accept it again without any change here, so it never counts.
+    /// </summary>
+    private static bool IsSameSignIn(ProviderRow? existing, string? stamp, AuthProbeResult auth) =>
+        stamp is not null
+        && !string.Equals(stamp, "none", StringComparison.Ordinal)
+        && !string.Equals(auth.Method, SettingsMethod, StringComparison.Ordinal)
+        && string.Equals(existing?.Signin_Stamp, stamp, StringComparison.Ordinal);
+
     private static bool IsOtherAccount(ProviderRow? existing, AuthProbeResult auth) =>
         auth.QuotaAccount is { } account && existing?.Quota_Account is { } previous && !string.Equals(previous, account, StringComparison.Ordinal);
 
@@ -870,6 +910,7 @@ internal sealed partial class ProviderService(
         var kindDb = ProviderCatalog.Db(kind);
         var result = AuthSave.Same;
         var shouldNotify = false;
+        var stamp = SignInStamp(kind);
 
         await db.WriteAsync(async (c, tx) =>
         {
@@ -884,7 +925,8 @@ internal sealed partial class ProviderService(
             }
 
             if ((auth.Auth == AuthState.Unknown && existing.Auth_State != "unknown")
-                || ShouldPreserveRuntimeExpiry(existing.Auth_State, existing.Auth_Checked_At, auth.Auth, allowClearExpired: false, nowMs))
+                || ShouldPreserveRuntimeExpiry(existing.Auth_State, existing.Auth_Checked_At, auth.Auth, allowClearExpired: false, nowMs,
+                    IsSameSignIn(existing, stamp, auth)))
             {
                 result = AuthSave.Kept;
                 return;
@@ -967,7 +1009,8 @@ internal sealed partial class ProviderService(
             var auth = d.Auth;
             var state = StateDb(auth.Auth);
             var checkedAt = nowMs;
-            if (ShouldPreserveRuntimeExpiry(existing?.Auth_State, existing?.Auth_Checked_At, auth.Auth, allowClearExpired, nowMs))
+            if (ShouldPreserveRuntimeExpiry(existing?.Auth_State, existing?.Auth_Checked_At, auth.Auth, allowClearExpired, nowMs,
+                IsSameSignIn(existing, d.SignInStamp, auth)))
             {
                 auth = new AuthProbeResult(AuthState.Expired, existing!.Auth_Method ?? auth.Method, existing.Auth_Plan ?? auth.Plan,
                     existing.Auth_Account ?? auth.Account, existing.Auth_Detail);
@@ -1457,7 +1500,12 @@ internal sealed partial class ProviderService(
 
         var model = profile.DefaultModel ?? status.Models.FirstOrDefault(m => m.IsDefault)?.Id;
         return new ResolvedProfile(kind, status.ExecutablePath, profile.Id, profile.AuthMode, key, model,
-            kind == ProviderKind.Codex ? EnsureCodexHome() : null);
+            kind == ProviderKind.Codex ? EnsureCodexHome() : null)
+        {
+            SignInEnvironment = kind == ProviderKind.ClaudeCode && profile.AuthMode == ProfileAuthMode.Subscription
+                ? claudeSettings.Read()?.Environment
+                : null,
+        };
     }
 
     public void Dispose()

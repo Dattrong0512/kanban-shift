@@ -2,7 +2,7 @@ import { ChevronsUp, ChevronUp, type LucideIcon } from 'lucide-react'
 import type { ChipTone } from '../../shared/ui/Chip'
 import type { AgentSummary } from '../agents/agentApi'
 import type { TicketCard } from '../jira/jiraApi'
-import { COLUMNS, columnLabel, type Column, type DeliveryStatus, type ReviewResult, type Substate, type WorkflowCard, type WorkflowReason } from '../workflow/workflowApi'
+import { COLUMNS, columnLabel, notVerified, type Column, type DeliveryStatus, type ReviewResult, type Substate, type WorkflowCard, type WorkflowReason } from '../workflow/workflowApi'
 
 export interface CardStatus {
   tone: ChipTone
@@ -140,6 +140,10 @@ export function resolveCardStatus(
   }
 
   if (column === 'done') {
+    if (notVerified(workflow?.skippedSteps)) {
+      return { tone: 'warning', label: 'Not verified' }
+    }
+
     return workflow?.delivery ? DELIVERY_STATUS[workflow.delivery] : null
   }
 
@@ -227,6 +231,10 @@ export function buildCardAriaLabel(
     parts.push(`code review ${REVIEW_LABEL[workflow.lastCodeReview]}`)
   }
 
+  if (workflow?.skippedSteps?.length) {
+    parts.push(`skipped ${workflow.skippedSteps.map(columnLabel).join(' and ')}`)
+  }
+
   if (column === 'done' && workflow?.delivery) {
     parts.push(`delivery ${workflow.delivery}`)
   }
@@ -308,6 +316,10 @@ export function buildCardTooltip(
 
   if (workflow?.lastCodeReview) {
     lines.push(`Code review: ${REVIEW_LABEL[workflow.lastCodeReview]}`)
+  }
+
+  if (workflow?.skippedSteps?.length) {
+    lines.push(`Skipped: ${workflow.skippedSteps.map(columnLabel).join(', ')}`)
   }
 
   if (column === 'done' && workflow?.delivery) {

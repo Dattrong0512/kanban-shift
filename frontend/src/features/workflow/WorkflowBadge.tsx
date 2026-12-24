@@ -1,6 +1,6 @@
 import { AlertTriangle, CheckCircle2, CircleDot, Hand, Hourglass, Loader2, PauseCircle, type LucideIcon } from 'lucide-react'
 import type { ChipTone } from '../../shared/ui/Chip'
-import { columnLabel, type Column, type Substate } from './workflowApi'
+import { columnLabel, notVerified, type Column, type Substate } from './workflowApi'
 
 export interface StatusMeta {
   icon: LucideIcon
@@ -21,14 +21,16 @@ const SUBSTATE_MAP: Record<Substate, StatusMeta> = {
 const WAITING: StatusMeta = { icon: Hourglass, label: 'Waiting', tone: 'neutral', spin: false }
 
 /** Single status chip metadata for the sticky Ticket Panel header (shown once per ticket). */
-export function ticketStatusMeta(column: Column, substate: Substate, waiting = false): StatusMeta {
+export function ticketStatusMeta(column: Column, substate: Substate, waiting = false, skipped?: readonly Column[]): StatusMeta {
   if (substate === 'running' && waiting) {
     return WAITING
   }
 
   if (substate === 'idle') {
     if (column === 'done') {
-      return { icon: CheckCircle2, label: 'Done', tone: 'success' }
+      return notVerified(skipped)
+        ? { icon: AlertTriangle, label: 'Done · Not verified', tone: 'warning' }
+        : { icon: CheckCircle2, label: 'Done', tone: 'success' }
     }
 
     if (column === 'backlog') {

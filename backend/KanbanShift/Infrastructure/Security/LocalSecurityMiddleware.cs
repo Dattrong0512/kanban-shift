@@ -118,7 +118,7 @@ public sealed class LocalSecurityMiddleware(RequestDelegate next, LocalEndpoint 
 
         var h = ctx.Response.Headers;
         h.ContentSecurityPolicy =
-            $"default-src 'self'; script-src 'self'; style-src {styleSrc}; img-src 'self' data:; font-src 'self'; " +
+            $"default-src 'self'; script-src 'self'; style-src {styleSrc}; style-src-attr 'unsafe-inline'; img-src 'self' data:; font-src 'self'; " +
             $"connect-src 'self' ws://{endpoint.Host}; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; " +
             "form-action 'self'; frame-ancestors 'none'";
         h.XContentTypeOptions = "nosniff";

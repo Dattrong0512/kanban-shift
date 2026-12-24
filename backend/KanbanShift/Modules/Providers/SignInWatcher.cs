@@ -37,6 +37,11 @@ internal sealed class SignInWatcher(
             {
                 _watches.Add(files.Watch(path, () => Signal(kind)));
             }
+
+            if (kind == ProviderKind.ClaudeCode && SignInPaths.ClaudeSettings(options) is { } settings)
+            {
+                _watches.Add(files.Watch(settings, () => Signal(kind)));
+            }
         }
 
         return Task.CompletedTask;

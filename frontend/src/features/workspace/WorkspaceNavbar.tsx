@@ -360,7 +360,7 @@ export const WorkspaceNavbar = memo(function WorkspaceNavbar({
   // A question from the agent matters more than the step the ticket is in, even when that step is Done.
   const waitsForUser = Boolean(summary?.needsUser) && workflow?.substate !== 'blocked'
   const workflowStatus = workflow
-    ? ticketStatusMeta(workflow.column, waitsForUser ? 'awaitingUser' : workflow.substate, Boolean(workflow.waiting))
+    ? ticketStatusMeta(workflow.column, waitsForUser ? 'awaitingUser' : workflow.substate, Boolean(workflow.waiting), workflow.skippedSteps)
     : ticket
       ? ticketStatusMeta(ticket.column as Column, (ticket.substate ?? 'idle') as Substate, false)
       : null

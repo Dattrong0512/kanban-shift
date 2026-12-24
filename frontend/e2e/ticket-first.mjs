@@ -306,12 +306,12 @@ try {
   await workspace.getByRole('button', { name: 'Back to board' }).click()
   await workspace.waitFor({ state: 'detached' })
 
-  // 8. Forward drop guard: dragging directly to an adjacent later column must show a short actionable error and keep ticket out of it.
+  // 8. Forward drop guard: dragging directly to an adjacent later column needs a plan first, so it shows a short actionable error.
   const cardForGuard = page.locator('[data-card]').filter({ hasText: 'PROJ-30' }).first()
   const planReviewColumn = page.locator('[data-column="planReview"]').first()
   const guardDrag = await dragCardToColumn(cardForGuard, planReviewColumn, 'Plan Review')
   try {
-    await page.getByRole('alert').filter({ hasText: /Testing and Code Review are never skipped/i }).waitFor({ timeout: 10000 })
+    await page.getByRole('alert').filter({ hasText: /There is no plan to review yet/i }).waitFor({ timeout: 10000 })
   } catch (err) {
     const alerts = await page.getByRole('alert').allInnerTexts()
     throw new Error(`Expected forward-drag guard alert after drag (${JSON.stringify(guardDrag)}), alerts=${JSON.stringify(alerts)}: ${err.message}`)

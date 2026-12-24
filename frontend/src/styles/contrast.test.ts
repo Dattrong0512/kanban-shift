@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { CODE_COLORS } from '../features/git/diffTheme'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const css = readFileSync(resolve(here, 'index.css'), 'utf8')
@@ -90,25 +91,15 @@ const SURFACES = ['--background', '--surface', '--card', '--muted'] as const
 const INPUT_SURFACES = ['--card', '--background', '--surface', '--muted'] as const
 const DIFF_SURFACES = ['--diff-add-bg', '--diff-del-bg'] as const
 const CODE_SURFACES = ['--background', '--card', ...DIFF_SURFACES, '--diff-add-word', '--diff-del-word'] as const
-const CODE_TOKENS = [
-  '--code-keyword',
-  '--code-type',
-  '--code-method',
-  '--code-string',
-  '--code-comment',
-  '--code-number',
-  '--code-name',
-  '--code-tag',
-] as const
 const STATUS_TOKENS = ['--status-success', '--status-danger', '--status-warning', '--status-running', '--column-explain', '--column-plan'] as const
 
 const THEMES = [
-  { name: 'light (3-surface Claude white :root)', tokens: lightTokens },
-  { name: 'dark (neutral engineering .dark)', tokens: darkTokens },
+  { name: 'light (3-surface Claude white :root)', tokens: lightTokens, code: CODE_COLORS.light },
+  { name: 'dark (neutral engineering .dark)', tokens: darkTokens, code: CODE_COLORS.dark },
 ] as const
 
 describe('WCAG 2.x design token contrast', () => {
-  for (const { name, tokens } of THEMES) {
+  for (const { name, tokens, code } of THEMES) {
     describe(name, () => {
       it('meets >= 4.5:1 for primary, body prose, and muted foreground text on all surfaces', () => {
         for (const bg of SURFACES) {
@@ -133,9 +124,13 @@ describe('WCAG 2.x design token contrast', () => {
       })
 
       it('meets >= 4.5:1 for every code color on plain, changed and highlighted lines', () => {
+        const { background, ...colors } = code
+        expect(background).toBe(token(tokens, '--background'))
+        expect(colors.text).toBe(token(tokens, '--foreground'))
+
         for (const bg of CODE_SURFACES) {
-          for (const fg of CODE_TOKENS) {
-            const ratio = contrastRatio(token(tokens, fg), token(tokens, bg))
+          for (const [fg, color] of Object.entries(colors)) {
+            const ratio = contrastRatio(color, token(tokens, bg))
             expect(ratio, `${name}: ${fg} on ${bg} = ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5)
           }
         }
@@ -224,12 +219,12 @@ describe('WCAG 2.x design token contrast', () => {
     expect(lightTokens['--text-normal']).toBe('#2B2A27')
     expect(lightTokens['--muted-foreground']).toBe('#5B5953')
     expect(lightTokens['--primary']).toBe('#4B4FC0')
-    expect(lightTokens['--diff-add-bg']).toBe('#DCFCE7')
-    expect(lightTokens['--diff-add-gutter']).toBe('#CCF5DC')
-    expect(lightTokens['--diff-add-word']).toBe('#A7F3C4')
-    expect(lightTokens['--diff-del-bg']).toBe('#FEE2E2')
-    expect(lightTokens['--diff-del-gutter']).toBe('#FAD1D1')
-    expect(lightTokens['--diff-del-word']).toBe('#FBC9C9')
+    expect(lightTokens['--diff-add-bg']).toBe('#DDF3D8')
+    expect(lightTokens['--diff-add-gutter']).toBe('#C5E8BC')
+    expect(lightTokens['--diff-add-word']).toBe('#A9DB9B')
+    expect(lightTokens['--diff-del-bg']).toBe('#FFDEDE')
+    expect(lightTokens['--diff-del-gutter']).toBe('#FFC9C9')
+    expect(lightTokens['--diff-del-word']).toBe('#FFBABA')
 
     expect(darkTokens['--background']).toBe('#1E1E1E')
     expect(darkTokens['--surface']).toBe('#181818')
@@ -238,12 +233,12 @@ describe('WCAG 2.x design token contrast', () => {
     expect(darkTokens['--border']).toBe('#333333')
     expect(darkTokens['--foreground']).toBe('#F5F5F4')
     expect(darkTokens['--text-normal']).toBe('#D4D3CE')
-    expect(darkTokens['--diff-add-bg']).toBe('#163021')
-    expect(darkTokens['--diff-add-gutter']).toBe('#1D4029')
-    expect(darkTokens['--diff-add-word']).toBe('#224C36')
-    expect(darkTokens['--diff-del-bg']).toBe('#4A1F21')
-    expect(darkTokens['--diff-del-gutter']).toBe('#582528')
-    expect(darkTokens['--diff-del-word']).toBe('#732C30')
+    expect(darkTokens['--diff-add-bg']).toBe('#20361D')
+    expect(darkTokens['--diff-add-gutter']).toBe('#2A4A26')
+    expect(darkTokens['--diff-add-word']).toBe('#2D4D28')
+    expect(darkTokens['--diff-del-bg']).toBe('#4B1C1C')
+    expect(darkTokens['--diff-del-gutter']).toBe('#5E2323')
+    expect(darkTokens['--diff-del-word']).toBe('#7A2C2C')
 
     expect(lightTokens['--layout-topbar']).toBe('52px')
     expect(lightTokens['--layout-rail']).toBe('64px')
@@ -260,38 +255,5 @@ describe('WCAG 2.x design token contrast', () => {
     expect(themeTokens['--radius-dialog']).toBe('16px')
     expect(lightTokens['--shadow-card']).toBe('0 1px 2px rgb(28 27 24 / 0.04)')
     expect(lightTokens['--shadow-card-drag']).toBe('0 8px 24px rgb(28 27 24 / 0.10)')
-  })
-
-  it('defines CSP-safe hljs syntax highlighting rules that take their colors from both themes', () => {
-    const requiredClasses = [
-      'hljs-keyword',
-      'hljs-title',
-      'hljs-title.function_',
-      'hljs-built_in',
-      'hljs-type',
-      'hljs-literal',
-      'hljs-number',
-      'hljs-string',
-      'hljs-attr',
-      'hljs-attribute',
-      'hljs-variable',
-      'hljs-comment',
-      'hljs-doctag',
-      'hljs-tag',
-      'hljs-name',
-      'hljs-meta',
-      'hljs-punctuation',
-      'hljs-addition',
-      'hljs-deletion',
-    ]
-
-    for (const cls of requiredClasses) {
-      expect(css, `Missing rule .${cls}`).toMatch(new RegExp(`^\\.${cls.replace('.', '\\.')}(?: \\{|,)$`, 'm'))
-    }
-
-    for (const name of CODE_TOKENS) {
-      expect(css).toContain(`color: var(${name})`)
-      expect(lightTokens[name]).not.toBe(darkTokens[name])
-    }
   })
 })

@@ -7,7 +7,7 @@ What KanbanShift does today. The [changelog](CHANGELOG.md) lists what changed in
 - Import Jira tickets read-only, by project, board, link or JQL.
 - Eight columns from Backlog to Done, with a color and one short status per card.
 - An agent explains the ticket, plans it, reviews the plan, writes the code, tests it and reviews the code. You approve the plan.
-- Done needs passing tests and a passing review of the exact current code.
+- Done needs passing tests and a passing review of the exact current code. You can skip steps after a confirmation; a ticket without tests or review then shows **Not verified**.
 - Changed, renamed or deleted existing tests need your approval.
 - Optional watcher for Jira updates: notify only, or change the code after a reviewed plan.
 
@@ -31,7 +31,7 @@ What KanbanShift does today. The [changelog](CHANGELOG.md) lists what changed in
 ## Git
 
 - A worktree or branch per ticket.
-- Side-by-side or unified diffs with code colors, marked words and jumps between changes.
+- Side-by-side or unified diffs in Visual Studio colors, with marked words and jumps between changes. Edit a file right in the diff.
 - Stage, undo, commit, amend, stash, push, pull, sync, merge and conflict checks. Nothing is committed, pushed or merged on its own.
 - New files that you undo go to the Recycle Bin.
 

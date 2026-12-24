@@ -16,7 +16,7 @@ namespace KanbanShift.Modules.Workflow;
 
 public sealed record ConfirmAcRequest(IReadOnlyList<string> Items);
 
-public sealed record WorkflowActionRequest(string? Text, Column? Column);
+public sealed record WorkflowActionRequest(string? Text, Column? Column, bool Skip = false);
 
 public sealed record EditPlanRequest(string? Markdown, int? BaseVersion = null);
 
@@ -205,7 +205,7 @@ public sealed class WorkflowModule : IAppModule
         g.MapPost("/{action}", async (string ticketId, string action, HttpRequest request, WorkflowEngine engine, CancellationToken ct) =>
         {
             var body = request.HasJsonContentType() ? await request.ReadFromJsonAsync<WorkflowActionRequest>(ct).ConfigureAwait(false) : null;
-            return await Run(() => engine.CommandAsync(ticketId, action, body?.Text, body?.Column, ct)).ConfigureAwait(false);
+            return await Run(() => engine.CommandAsync(ticketId, action, body?.Text, body?.Column, body?.Skip == true, ct)).ConfigureAwait(false);
         });
     }
 

@@ -31,7 +31,7 @@ internal sealed partial class WorkflowEngine : ICheckoutTickets
             var busy = bound.Any(r => r.Substate == "running") || await leases.HolderAsync(place.Path, ct).ConfigureAwait(false) is not null
                 ? "A session is working here." : null;
             string? tree = null;
-            if (row is { Col: "done" } && ticket is not null)
+            if (row is { Col: "done" } && ticket is not null && !row.State.Skipped.Has(SkippedSteps.Testing | SkippedSteps.CodeReview))
             {
                 await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
                 tree = await c.ExecuteScalarAsync<string>(new CommandDefinition("""
@@ -87,7 +87,7 @@ internal sealed partial class WorkflowEngine : ICheckoutTickets
             var terminals = services?.GetService(typeof(ITerminalsModule)) as ITerminalsModule;
             foreach (var folder in folders.DistinctBy(f => f.Path, StringComparer.OrdinalIgnoreCase))
             {
-                if (folder.Work == CheckoutWork.UndoEdits)
+                if (folder.Work == CheckoutWork.EditFiles)
                 {
                     continue;
                 }

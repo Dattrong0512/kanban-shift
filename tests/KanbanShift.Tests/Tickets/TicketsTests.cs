@@ -1,8 +1,11 @@
 using System.Net;
 using System.Text.Json;
+using Dapper;
+using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Modules.IssueTracking;
 using KanbanShift.Modules.IssueTracking.Contracts;
 using KanbanShift.Modules.Tickets;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace KanbanShift.Tests;
 
@@ -422,6 +425,34 @@ public class TicketLinksAndCommentsTests
         Assert.Equal("ADF body", page.Comments[1].Body);
         Assert.Equal(5, page.Total);
         Assert.False(page.IsLast);
+    }
+
+    [Fact]
+    public async Task Html_descriptions_are_read_as_text_and_html_stored_earlier_is_no_new_version()
+    {
+        await using var ctx = await IssueTrackingTests.SetupAsync();
+        using var repo = await GitTestRepo.CreateAsync();
+        await ctx.ConnectAsync();
+        var project = await ctx.JsonAsync(HttpMethod.Post, "/api/projects", new { path = repo.Path }, HttpStatusCode.Created);
+        const string html = "<p data-local-id=\"x\">Show <strong>net</strong> prices.</p><h2>Acceptance Criteria</h2><ul><li><p>Tax is shown</p></li></ul>";
+        const string text = "Show **net** prices.\n\n## Acceptance Criteria\n\n- Tax is shown";
+        ctx.Fake.Issues["PROJ-5"] = new { key = "PROJ-5", fields = new { summary = "Prices", description = html, status = new { name = "To Do" } } };
+
+        var imported = await ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{project.GetProperty("id").GetString()}/tickets/import",
+            new { issueKeys = new[] { "PROJ-5" } });
+        var ticketId = imported[0].GetProperty("ticketId").GetString();
+        var detail = await ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{ticketId}");
+        Assert.Equal(text, detail.GetProperty("description").GetString());
+        Assert.Equal("Tax is shown", Assert.Single(detail.GetProperty("acceptanceCriteria").EnumerateArray()).GetProperty("text").GetString());
+
+        // As an earlier version of the app stored it.
+        await ctx.F.App.Services.GetRequiredService<SqliteDatabase>().WriteAsync((c, tx) => c.ExecuteAsync(
+            "UPDATE ticket_versions SET description = @html, content_hash = 'old' WHERE ticket_id = @ticketId", new { html, ticketId }, tx));
+        detail = await ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{ticketId}");
+        Assert.Equal(text, detail.GetProperty("description").GetString());
+
+        var refreshed = await ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{ticketId}/refresh");
+        Assert.Equal("unchanged", refreshed.GetProperty("outcome").GetString());
     }
 
     [Fact]

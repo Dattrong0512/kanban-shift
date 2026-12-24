@@ -24,6 +24,16 @@ internal interface ISignInFiles
 
 internal static class SignInPaths
 {
+    /// <summary>The user's Claude Code settings, which can hold a sign-in token (D5).</summary>
+    public static string? ClaudeSettings(ProviderOptions options) =>
+        ClaudeFolder(options) is { } folder ? Path.Combine(folder, "settings.json") : null;
+
+    private static string? ClaudeFolder(ProviderOptions options)
+    {
+        var profile = options.UserProfileOverride ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return string.IsNullOrWhiteSpace(profile) ? null : Path.Combine(profile, ".claude");
+    }
+
     /// <summary>
     /// Files the CLIs rewrite on sign-in, token refresh and sign-out. Claude Code uses the user's own sign-in. Codex and Gemini
     /// CLI run in KanbanShift's isolated homes (D5), so the user's own <c>~/.codex</c> and <c>~/.gemini</c> say nothing about
@@ -34,8 +44,7 @@ internal static class SignInPaths
         switch (kind)
         {
             case ProviderKind.ClaudeCode:
-                var profile = options.UserProfileOverride ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-                return string.IsNullOrWhiteSpace(profile) ? [] : [Path.Combine(profile, ".claude", ".credentials.json")];
+                return ClaudeFolder(options) is { } claude ? [Path.Combine(claude, ".credentials.json")] : [];
 
             case ProviderKind.Codex:
                 return [Path.Combine(ProviderCatalog.CodexHome(paths, options), "auth.json")];

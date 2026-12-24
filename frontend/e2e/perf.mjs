@@ -524,7 +524,7 @@ function createMockServer(distDir, fixtures) {
 
     res.setHeader(
       'Content-Security-Policy',
-      `default-src 'self'; script-src 'self'; style-src ${styleSrc}; img-src 'self' data:; font-src 'self'; ` +
+      `default-src 'self'; script-src 'self'; style-src ${styleSrc}; style-src-attr 'unsafe-inline'; img-src 'self' data:; font-src 'self'; ` +
         `connect-src 'self' ws://${host}; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; ` +
         `form-action 'self'; frame-ancestors 'none'`,
     )
@@ -1368,7 +1368,7 @@ async function main() {
       renderedComponents: window.__PERF_METRICS__.renderedComponents,
     }))
 
-    // 3. Open 4-zone workspace via running-terminals pill: load Changes (MultiFileDiffFeed + highlight.js),
+    // 3. Open 4-zone workspace via running-terminals pill: load Changes (MultiFileDiffFeed),
     // then show ticket terminal term-1 so 1 of 4 running terminals is visible & active.
     const pill = page.getByTestId('running-terminals-pill')
     await pill.waitFor()
@@ -1456,14 +1456,19 @@ async function main() {
     await workspace.getByRole('button', { name: 'Back to board' }).click()
     await workspace.waitFor({ state: 'detached' })
     await page.getByRole('tab', { name: /Changes/ }).click()
-    const diffPre = page.locator('pre[aria-label^="Diff of"]')
-    await diffPre.waitFor({ timeout: 15_000 })
+    // The lines are in the shadow tree of the diff library, which `locator` looks into.
+    const diffCode = page.locator('.diff-code')
+    await diffCode.locator('[data-line]').first().waitFor({ timeout: 15_000 })
     await sleep(300)
-    const diffStats = await diffPre.evaluate((el) => ({
-      domNodes: el.querySelectorAll('*').length,
-      virtualized: el.getAttribute('data-virtualized') === 'true',
-      renderedRows: el.querySelectorAll('[data-diff-row]').length,
+    const diffStats = await diffCode.evaluate((el) => ({
+      domNodes: el.shadowRoot.querySelectorAll('*').length,
+      renderedRows: el.shadowRoot.querySelectorAll('[data-line]').length,
     }))
+    const lineBackground = await diffCode.locator('[data-line-type="change-addition"][data-line]').first().evaluate((el) => getComputedStyle(el).backgroundColor)
+
+    if (lineBackground === 'rgba(0, 0, 0, 0)' || lineBackground === 'rgb(255, 255, 255)') {
+      throw new Error(`Added lines have no color (${lineBackground}). The content security policy may block the styles of the diff.`)
+    }
 
     // Evaluate results against Section 5 budgets.
     const checks = [
@@ -1518,7 +1523,7 @@ async function main() {
       {
         id: 'diffDomNodes',
         label: 'DOM nodes for 4,900-line diff',
-        measured: `${diffStats.domNodes} (${diffStats.renderedRows} rows, virt=${diffStats.virtualized})`,
+        measured: `${diffStats.domNodes} (${diffStats.renderedRows} rows)`,
         budget: `< ${BUDGETS.diffDomNodes}`,
         passed: diffStats.domNodes < BUDGETS.diffDomNodes,
         value: diffStats.domNodes,

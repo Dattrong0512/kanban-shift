@@ -587,6 +587,74 @@ public class GitSafetyTests
     }
 
     [Fact]
+    public async Task Saving_an_edit_keeps_line_endings_and_the_byte_order_mark_and_works_while_an_agent_runs()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        await using var api = await Api.StartAsync(repo);
+        var full = Path.Combine(repo.Path, AppFile);
+        File.WriteAllText(full, "\uFEFFone\r\ntwo\r\nthree\r\n", new System.Text.UTF8Encoding(false));
+        var leases = api.Host.App.Services.GetRequiredService<KanbanShift.Modules.Sessions.Contracts.IWorkspaceLeases>();
+        Assert.Null(await leases.TryAcquireAsync(repo.Path, "session", "agent", null, TestContext.Current.CancellationToken));
+
+        using (var saved = await api.SendAsync(HttpMethod.Post, "save-file", new
+        {
+            paths = new[] { AppFile },
+            expected = "\uFEFFone\ntwo\nthree\n",
+            content = "\uFEFFone\n2\nnew\nthree\n",
+        }))
+        {
+            Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        }
+
+        Assert.Equal("\uFEFFone\r\n2\r\nnew\r\nthree\r\n", new System.Text.UTF8Encoding(false).GetString(File.ReadAllBytes(full)));
+
+        // Somebody else wrote the file after the user started: their text stays.
+        File.WriteAllText(full, "from the agent\n");
+        using var refused = await api.SendAsync(HttpMethod.Post, "save-file", new
+        {
+            paths = new[] { AppFile },
+            expected = "one\n2\nnew\nthree\n",
+            content = "mine\n",
+        });
+        var body = await refused.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("file_changed", body.GetProperty("code").GetString());
+        Assert.Equal("from the agent\n", File.ReadAllText(full));
+        await leases.ReleaseAsync("agent");
+    }
+
+    [Fact]
+    public async Task Saving_refuses_paths_outside_the_checkout_git_files_and_files_that_are_not_text()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        var service = Service();
+        repo.Write("old.txt", "x");
+        File.WriteAllBytes(Path.Combine(repo.Path, "old.txt"), [0x63, 0x61, 0x66, 0xE9]);
+        var config = File.ReadAllText(Path.Combine(repo.Path, ".git", "config"));
+
+        foreach (var (path, code) in new[]
+        {
+            ("../outside.txt", "invalid_path"), (".git/config", "invalid_path"), ("missing.txt", "file_changed"), ("old.txt", "not_text"),
+        })
+        {
+            var error = await Assert.ThrowsAsync<GitOperationException>(() => service.SaveFileAsync(repo.Path, path, config, "changed"));
+            Assert.Equal(code, error.Code);
+        }
+
+        Assert.Equal(config, File.ReadAllText(Path.Combine(repo.Path, ".git", "config")));
+        Assert.False(File.Exists(Path.Combine(repo.Path, "missing.txt")));
+        Assert.Equal(4, new FileInfo(Path.Combine(repo.Path, "old.txt")).Length);
+    }
+
+    [Theory]
+    [InlineData("a\nb\n", "a\nc\n", "a\nc\n")]
+    [InlineData("a\r\nb\r\n", "a\nx\nb\n", "a\r\nx\r\nb\r\n")]
+    [InlineData("a\r\nb\nc\r\nd", "a\nb\nX\nd", "a\r\nb\nX\r\nd")]
+    [InlineData("a\r\nb\r\n", "", "")]
+    [InlineData("a\r\na\r\n", "a\n", "a\r\n")]
+    public void Line_endings_stay_as_they_were(string original, string edited, string expected) =>
+        Assert.Equal(expected, GitService.KeepLineEndings(original, edited));
+
+    [Fact]
     public async Task A_file_that_cannot_be_recycled_stays_and_is_reported()
     {
         using var repo = await GitTestRepo.CreateAsync();

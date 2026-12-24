@@ -19,7 +19,9 @@ KanbanShift is licensed under Apache-2.0. It includes or depends on the followin
 | @xterm/addon-search 0.16.0 | MIT |
 | @xterm/addon-web-links 0.12.0 | MIT |
 | @tanstack/react-virtual 3.15.3, @tanstack/virtual-core | MIT |
-| highlight.js 11.13.0 | BSD-3-Clause |
+| @pierre/diffs 1.7.3, @pierre/theme, @pierre/theming, @pierre/patches, @pierre/highlights | Apache-2.0 |
+| shiki, @shikijs/* 4.8.2 (with the grammars of @shikijs/langs), oniguruma-to-es, lru_map, hast-util-to-html | MIT |
+| diff 9.0.0 | BSD-3-Clause |
 | lucide-react | ISC |
 | @dnd-kit/core, @dnd-kit/accessibility, @dnd-kit/utilities | MIT |
 | tslib (dependency of @dnd-kit) | 0BSD |

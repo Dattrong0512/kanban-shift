@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { computeLineDiff, splitLogicalLines } from '../git/diffCompute'
+import { computeLineDiff, splitLogicalLines } from './lineDiff'
 
 /** More lines than this say little in a small pane. The full error is one click away. */
 const MAX_LINES = 60
