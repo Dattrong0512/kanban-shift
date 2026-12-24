@@ -108,7 +108,7 @@ export interface ChatStepEntry {
   label: string
   summary: string | null
   /** The workspace tab that holds the full result. */
-  tab: 'plan' | 'changes' | null
+  tab: 'plan' | 'changes' | 'test' | null
   at: number
 }
 
@@ -1239,7 +1239,7 @@ function workflowMilestones(workflow: Workflow): ChatTimelineEntry[] {
         title: columnLabel('testing'),
         ...(TEST_OUTCOME[test.status] ?? { outcome: 'neutral', label: test.status }),
         summary: test.detail,
-        tab: 'changes',
+        tab: 'test',
         at: test.endedAt,
       })
     }

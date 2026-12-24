@@ -64,7 +64,7 @@ export interface ChatStreamProps {
   isBacklogUnconfigured?: boolean
   composerRef?: RefObject<HTMLDivElement | null>
   onStartTicket?: () => void
-  onOpenTab?: (tab: 'plan' | 'changes') => void
+  onOpenTab?: (tab: 'plan' | 'changes' | 'test') => void
   onRetryPrompt?: (prompt: string) => void
   onOpenInTerminal?: () => void
   onPromoteAskToCode?: (assistantText: string) => void

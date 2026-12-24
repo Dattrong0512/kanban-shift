@@ -12,9 +12,11 @@ const STEP_ICON = {
 
 const LONG_SUMMARY = 280
 
+const TAB_LABEL = { plan: 'Open Plan', changes: 'Open Changes', test: 'Open Test' } as const
+
 interface Props {
   entry: ChatStepEntry
-  onOpenTab?: (tab: 'plan' | 'changes') => void
+  onOpenTab?: (tab: 'plan' | 'changes' | 'test') => void
   onToggleAccordion?: () => void
 }
 
@@ -38,7 +40,7 @@ export function StepRow({ entry, onOpenTab, onToggleAccordion }: Props) {
             onClick={() => onOpenTab(tab)}
             className="ml-auto cursor-pointer rounded-md px-1.5 font-medium text-link hover:underline"
           >
-            {tab === 'plan' ? 'Open Plan' : 'Open Changes'}
+            {TAB_LABEL[tab]}
           </button>
         )}
       </div>
