@@ -129,6 +129,10 @@ function renderTab(stub: Stub) {
         return Promise.resolve(Response.json(stub.changes ?? changes({ status: 'clean', hash: null, files: [] })))
       }
 
+      if (url.endsWith('/qa')) {
+        return Promise.resolve(Response.json({ setup: { cliFound: false, cliVersion: null, installCommand: 'npm i', browser: null, providers: [] }, settings: null, run: null }))
+      }
+
       const test = stub.workflow.tests.flatMap((run) => run.cases ?? []).find((c) => url.endsWith(`/test-cases/${c.id}`))
 
       if (test) {

@@ -135,3 +135,15 @@ Release is one self-contained `kanban-shift.exe`; native libraries pinned and SH
 ## D33. Interactive terminal sessions
 
 Ticket terminals run official CLIs or allowlisted PowerShell over ConPTY; one writable terminal per ticket; PTY output never stored. → [D33](decisions/D33-interactive-terminal-sessions.md)
+
+## D34. Test reports and evidence
+
+Reports and evidence are added without changing the approved command; only its exit code decides. Evidence lives outside the workspace and is deleted only by the user's choice. → [D34](decisions/D34-test-reports-and-evidence.md)
+
+## D35. Test triage, test protection and acceptance checks
+
+Every failed run gets a cause that picks the next step and never makes a pass. Changed existing tests need approval of the exact diff, checked again before Done. → [D35](decisions/D35-test-triage-protection-and-acceptance.md)
+
+## D36. Browser QA started by the user
+
+The user starts it and it never blocks Done. The host drives a browser that is locked to one loopback address; the agent has no shell. → [D36](decisions/D36-browser-qa.md)

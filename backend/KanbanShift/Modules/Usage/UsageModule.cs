@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using KanbanShift.Infrastructure.Hosting;
 using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Terminals.Contracts;
@@ -79,23 +81,22 @@ public sealed class UsageModule : IAppModule
             int? tzOffsetMinutes,
             IUsageService usage,
             CancellationToken ct) =>
+            Results.Ok(await usage.GetUsageAsync(Query(days, period, projectId, provider, tzOffsetMinutes), ct).ConfigureAwait(false)));
+
+        api.MapGet("/usage/export.csv", async (
+            int? days,
+            string? period,
+            string? projectId,
+            string? provider,
+            int? tzOffsetMinutes,
+            IUsageService usage,
+            TimeProvider time,
+            CancellationToken ct) =>
         {
-            ProviderKind? providerFilter = null;
-            if (!string.IsNullOrWhiteSpace(provider)
-                && !string.Equals(provider.Trim(), "all", StringComparison.OrdinalIgnoreCase)
-                && ProviderWireNames.TryParse(provider, out var parsedProvider))
-            {
-                providerFilter = parsedProvider;
-            }
-
-            var query = new UsageQueryOptions(
-                days ?? UsageService.DefaultDays,
-                period,
-                projectId,
-                providerFilter,
-                tzOffsetMinutes ?? 0);
-
-            return Results.Ok(await usage.GetUsageAsync(query, ct).ConfigureAwait(false));
+            var csv = await usage.ExportCsvAsync(Query(days, period, projectId, provider, tzOffsetMinutes), ct).ConfigureAwait(false);
+            // The byte order mark makes Excel read the file as UTF-8.
+            return Results.File([.. Encoding.UTF8.Preamble, .. Encoding.UTF8.GetBytes(csv)], "text/csv; charset=utf-8",
+                $"kanbanshift-usage-{time.GetUtcNow().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}.csv");
         });
 
         api.MapGet("/sessions/{sessionId}/stats", async (string sessionId, IUsageService usage, CancellationToken ct) =>
@@ -107,6 +108,19 @@ public sealed class UsageModule : IAppModule
             await usage.GetTicketStatsAsync(ticketId, ct).ConfigureAwait(false) is { } stats
                 ? Results.Ok(stats)
                 : NotFound("Ticket not found."));
+    }
+
+    private static UsageQueryOptions Query(int? days, string? period, string? projectId, string? provider, int? tzOffsetMinutes)
+    {
+        ProviderKind? providerFilter = null;
+        if (!string.IsNullOrWhiteSpace(provider)
+            && !string.Equals(provider.Trim(), "all", StringComparison.OrdinalIgnoreCase)
+            && ProviderWireNames.TryParse(provider, out var parsedProvider))
+        {
+            providerFilter = parsedProvider;
+        }
+
+        return new UsageQueryOptions(days ?? UsageService.DefaultDays, period, projectId, providerFilter, tzOffsetMinutes ?? 0);
     }
 
     private static IResult NotFound(string message) => Results.Json(new

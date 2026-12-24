@@ -8,7 +8,16 @@ What KanbanShift does today. The [changelog](CHANGELOG.md) lists what changed in
 - Eight columns from Backlog to Done, with a color and one short status per card.
 - An agent explains the ticket, plans it, reviews the plan, writes the code, tests it and reviews the code. You approve the plan.
 - Done needs passing tests and a passing review of the exact current code.
+- Changed, renamed or deleted existing tests need your approval.
 - Optional watcher for Jira updates: notify only, or change the code after a reviewed plan.
+
+## Tests and evidence
+
+- A Test tab with every test, regressions, history and evidence: screenshot, video and trace for Playwright, results and logs for other runners.
+- A cause for every failed run. AI fixes code bugs, up to three times. Everything unclear waits for you.
+- Acceptance criteria with their tests, review result and your own check.
+- Browser QA on demand with Claude Code and the Playwright CLI.
+- HTML or Markdown report, and a page that shows and deletes stored evidence.
 
 ## Agents and chat
 
@@ -29,6 +38,7 @@ What KanbanShift does today. The [changelog](CHANGELOG.md) lists what changed in
 ## Usage
 
 - Requests, tokens and estimated API cost for the last 24 hours up to 30 days, by model, project and ticket.
+- Cost by workflow step, rework per ticket and CSV export.
 - Quota of your subscriptions, model health and recent errors.
 
 ## Setup

@@ -3,7 +3,11 @@ using System.Text.Json.Serialization;
 namespace KanbanShift.Modules.McpProxy.Contracts;
 
 /// <summary>What an agent process receives in its temporary MCP config: the loopback endpoint and its bearer token.</summary>
-public sealed record AgentMcpAccess(Uri Endpoint, string BearerToken);
+public sealed record AgentMcpAccess(Uri Endpoint, string BearerToken)
+{
+    /// <summary>The tools only this session's step has (<see cref="IAgentStepTools"/>). A read-only CLI must be told to allow them.</summary>
+    public IReadOnlyList<string> StepTools { get; init; } = [];
+}
 
 /// <summary>One parameter accepted by a read-only MCP tool, described in plain English for Settings.</summary>
 public sealed record AgentMcpToolParameter(

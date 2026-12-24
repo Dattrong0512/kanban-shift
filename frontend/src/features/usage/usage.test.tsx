@@ -442,6 +442,7 @@ describe('UsageView', () => {
     render(<UsageView onOpenTicket={onOpenTicket} />)
 
     expect(await screen.findByRole('heading', { name: 'Usage' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Export CSV' })).toHaveAttribute('href', expect.stringContaining('/api/usage/export.csv?days=7&period=weekly'))
 
     // Top 3 KPI cards
     const overviewRegion = await screen.findByRole('region', { name: 'Usage overview' })

@@ -62,13 +62,16 @@ public sealed class McpProxyModule : IAppModule
     public void MapRootEndpoints(IEndpointRouteBuilder app) => app.MapMcp(LocalSecurityMiddleware.AgentPath);
 }
 
-internal sealed class AgentMcpProxy(AgentTokens tokens, LocalEndpoint endpoint, SecretRedactor redactor) : IAgentMcpProxy
+internal sealed class AgentMcpProxy(AgentTokens tokens, LocalEndpoint endpoint, SecretRedactor redactor, IEnumerable<IAgentStepTools> stepTools) : IAgentMcpProxy
 {
     public AgentMcpAccess Grant(string sessionId, string projectId, string? ticketId, string? workflowStep = null, string? provider = null)
     {
         var token = tokens.Issue(sessionId, projectId, ticketId, step: workflowStep, provider: provider);
         redactor.RegisterScope("mcp:" + sessionId, token);
-        return new AgentMcpAccess(new Uri(endpoint.Origin + LocalSecurityMiddleware.AgentPath), token);
+        return new AgentMcpAccess(new Uri(endpoint.Origin + LocalSecurityMiddleware.AgentPath), token)
+        {
+            StepTools = workflowStep is null ? [] : [.. stepTools.Where(s => s.StepName == workflowStep).SelectMany(s => s.Tools).Select(t => t.Name)],
+        };
     }
 
     public int Revoke(string sessionId)

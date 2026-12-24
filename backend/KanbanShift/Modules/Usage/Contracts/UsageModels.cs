@@ -25,7 +25,8 @@ public sealed record UsageResponseDto(
     IReadOnlyList<ProjectUsageDto>? ByProject = null,
     IReadOnlyList<UsageTurnSummaryDto>? RecentRequests = null,
     IReadOnlyList<UsageTurnSummaryDto>? RecentErrors = null,
-    IReadOnlyList<QuotaSnapshotDto>? QuotaSnapshots = null);
+    IReadOnlyList<QuotaSnapshotDto>? QuotaSnapshots = null,
+    UsageBreakdownDto? Breakdown = null);
 
 /// <summary>Headline metrics for the four legacy Usage summary tiles.</summary>
 public sealed record UsageSummaryDto(
@@ -250,6 +251,9 @@ public sealed class UsageOptions
 public interface IUsageService
 {
     Task<UsageResponseDto> GetUsageAsync(UsageQueryOptions query, CancellationToken ct = default);
+
+    /// <summary>The turns of the same query as CSV text.</summary>
+    Task<string> ExportCsvAsync(UsageQueryOptions query, CancellationToken ct = default);
 
     Task<SessionStatsDto?> GetSessionStatsAsync(string sessionId, CancellationToken ct = default);
 

@@ -1,0 +1,221 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json;
+using KanbanShift.Infrastructure.Processes;
+using KanbanShift.Modules.BrowserQa.Contracts;
+
+namespace KanbanShift.Modules.BrowserQa;
+
+internal sealed record PlaywrightResult(bool Ok, string Output);
+
+/// <summary>
+/// One browser of one run, driven through the Playwright CLI. The CLI starts a background process that keeps the browser open between
+/// commands; every command is started inside one Job Object (D9), so closing it ends that process and the browser too.
+/// The browser runs without a profile, and every address except the app's own goes to a proxy that does not exist.
+/// </summary>
+internal sealed class PlaywrightBrowser : IAsyncDisposable
+{
+    private const int MaxOutput = 200_000;
+    private const string DeadProxy = "http://127.0.0.1:1";
+    private static readonly TimeSpan PipeGrace = TimeSpan.FromSeconds(5);
+
+    private readonly ProcessLauncher _launcher;
+    private readonly PlaywrightCommand _command;
+    private readonly TimeSpan _timeout;
+    private readonly JobObject _job = new();
+    private readonly Dictionary<string, string> _environment;
+    private readonly string _configFile;
+
+    public PlaywrightBrowser(ProcessLauncher launcher, PlaywrightCommand command, string channel, Uri app, string folder, string runId, TimeSpan timeout)
+    {
+        _launcher = launcher;
+        _command = command;
+        _timeout = timeout;
+        App = app;
+        Folder = folder;
+        _configFile = Path.Combine(folder, "cli.config.json");
+        _environment = new Dictionary<string, string>
+        {
+            // Without this the CLI asks npm for a newer version.
+            ["NO_UPDATE_NOTIFIER"] = "1",
+            ["PLAYWRIGHT_CLI_SESSION"] = "ks-" + runId[^12..].ToLowerInvariant(),
+            // Keep the CLI's own state in this run's folder, and out of the user's configuration.
+            ["PWTEST_DAEMON_SESSION_DIR"] = Path.Combine(folder, "daemon"),
+            ["PWTEST_CLI_GLOBAL_CONFIG"] = _configFile,
+        };
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(_configFile, Config(channel, app, folder));
+    }
+
+    public Uri App { get; }
+
+    /// <summary>The working folder of the CLI. It is outside the ticket's workspace.</summary>
+    public string Folder { get; }
+
+    /// <summary>The processes that live as long as this browser.</summary>
+    internal int[] ProcessIds() => _job.ProcessIds();
+
+    /// <summary>Opens the browser, proves that it cannot reach another address, and only then opens the app.</summary>
+    public async Task OpenAsync(CancellationToken ct)
+    {
+        var opened = await RunAsync(["open", "--config=" + _configFile], ct).ConfigureAwait(false);
+        if (!opened.Ok)
+        {
+            throw new BrowserQaException("browser_failed", "The browser could not be opened: " + Short(opened.Output));
+        }
+
+        if (await CanReachAnotherAddressAsync(ct).ConfigureAwait(false))
+        {
+            throw new BrowserQaException("not_isolated",
+                "The browser can open other addresses than the app, so QA did not start. A browser policy on this computer may replace its proxy settings.");
+        }
+
+        var page = await RunAsync(["goto", App.AbsoluteUri], ct).ConfigureAwait(false);
+        if (!page.Ok)
+        {
+            throw new BrowserQaException("page_failed", "The browser could not open the app: " + Short(page.Output));
+        }
+    }
+
+    /// <summary>Runs one CLI command. Callers pass fixed command names; text of the agent or the page always comes after "--".</summary>
+    public async Task<PlaywrightResult> RunAsync(IReadOnlyList<string> arguments, CancellationToken ct)
+    {
+        var spec = new ProcessSpec(_command.FileName, [.. _command.Prefix, .. arguments], Folder, "browserQa", _environment, RedirectStdin: false);
+        ManagedProcess process;
+        try
+        {
+            process = await _launcher.StartAsync(spec, (_, started) => _job.Assign(started.SafeHandle), ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        {
+            return new PlaywrightResult(false, "The Playwright CLI could not start.");
+        }
+
+        await using (process)
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(_timeout);
+            var stdout = ReadAsync(process.Process.StandardOutput);
+            var stderr = ReadAsync(process.Process.StandardError);
+            try
+            {
+                await process.Process.WaitForExitAsync(limit.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // Only this command: its own job is empty, because it belongs to the job of the run.
+                KillOnly(process);
+                ct.ThrowIfCancellationRequested();
+                return new PlaywrightResult(false, $"The browser did not answer within {_timeout.TotalSeconds:0} seconds.");
+            }
+
+            var output = "";
+            try
+            {
+                await Task.WhenAll(stdout, stderr).WaitAsync(PipeGrace, CancellationToken.None).ConfigureAwait(false);
+                output = (await stdout.ConfigureAwait(false) + "\n" + await stderr.ConfigureAwait(false)).Trim();
+            }
+            catch (TimeoutException)
+            {
+                output = "The browser kept its output open.";
+            }
+
+            return new PlaywrightResult(process.Process.ExitCode == 0, output.Replace(Folder, "", StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    /// <summary>
+    /// The lock is checked on every run, not assumed: the browser is asked to open a listener on another loopback port. A connection, or a
+    /// page that opens, means the proxy settings did not apply.
+    /// </summary>
+    private async Task<bool> CanReachAnotherAddressAsync(CancellationToken ct)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var opened = await RunAsync(["goto", $"http://127.0.0.1:{port}/"], ct).ConfigureAwait(false);
+        return opened.Ok || listener.Pending();
+    }
+
+    internal static string Config(string channel, Uri app, string folder) => JsonSerializer.Serialize(new
+    {
+        browser = new
+        {
+            browserName = "chromium",
+            isolated = true,
+            launchOptions = new
+            {
+                channel,
+                headless = true,
+                args = new[]
+                {
+                    // <-loopback> removes Chromium's own exception for loopback addresses, so only the app's host and port are left.
+                    "--proxy-server=" + DeadProxy,
+                    $"--proxy-bypass-list=<-loopback>;{app.Host}:{app.Port}",
+                    "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+                },
+            },
+            contextOptions = new
+            {
+                acceptDownloads = false,
+                // Development certificates are self-signed. The address is loopback.
+                ignoreHTTPSErrors = true,
+            },
+        },
+        outputDir = folder,
+    });
+
+    private static void KillOnly(ManagedProcess process)
+    {
+        try
+        {
+            process.Process.Kill();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            // Already gone.
+        }
+    }
+
+    private static async Task<string> ReadAsync(StreamReader reader)
+    {
+        var text = new StringBuilder();
+        var buffer = new char[4096];
+        try
+        {
+            int read;
+            while ((read = await reader.ReadAsync(buffer).ConfigureAwait(false)) > 0)
+            {
+                text.Append(buffer, 0, Math.Min(read, MaxOutput - text.Length));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+        {
+            // The process was killed: keep what was read.
+        }
+
+        return text.ToString();
+    }
+
+    private static string Short(string text) => text.Length > 400 ? text[..400] + "…" : text;
+
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            await RunAsync(["close"], CancellationToken.None).ConfigureAwait(false);
+        }
+        finally
+        {
+            CloseJob();
+        }
+    }
+
+    /// <summary>Ends every process of this browser, also when the CLI does not answer any more.</summary>
+    internal void CloseJob()
+    {
+        _job.Terminate();
+        _job.Dispose();
+    }
+}

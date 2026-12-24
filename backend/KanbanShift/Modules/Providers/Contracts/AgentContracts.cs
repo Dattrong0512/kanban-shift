@@ -95,6 +95,11 @@ public sealed record AgentSessionSpec(
     /// <summary>Built-in D15 rule IDs explicitly turned off for this project's structured runs (null/empty = all ON).</summary>
     public IReadOnlySet<string>? DisabledBuiltInRules { get; init; }
 
+    /// <summary>
+    /// KanbanShift MCP tools a read-only session may call besides reading files. Claude Code denies every tool it is not told to allow.
+    /// </summary>
+    public IReadOnlyList<string> AllowedMcpTools { get; init; } = [];
+
     /// <summary>Context size at which the CLI should compact the conversation by itself, where it documents a setting for that; null = its default.</summary>
     public long? AutoCompactAtTokens { get; init; }
 }

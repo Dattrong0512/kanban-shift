@@ -4,6 +4,7 @@ using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions.Contracts;
 using KanbanShift.Modules.Tickets.Contracts;
 using KanbanShift.Modules.Workflow.Contracts;
+using KanbanShift.Modules.Workflow.Evidence;
 using KanbanShift.Modules.Workflow.TestRuns;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -49,10 +50,14 @@ public sealed class WorkflowModule : IAppModule
         services.AddSingleton<IEventHandler>(sp => sp.GetRequiredService<ManualChangeWatcher>());
         services.AddSingleton<ITicketRemovalHook>(sp => sp.GetRequiredService<ManualChangeWatcher>());
         services.AddHostedService(sp => sp.GetRequiredService<ManualChangeWatcher>());
+        services.AddEvidence();
+        services.AddSingleton<IStepRunHistory, StepRunHistory>();
     }
 
     public void MapEndpoints(IEndpointRouteBuilder api)
     {
+        api.MapEvidence();
+
         // D10: verification commands are project settings; detected ones stay proposed until the user approves them.
         var v = api.MapGroup("/projects/{projectId}/verification");
         v.MapGet("", async (string projectId, VerificationCommands commands, CancellationToken ct) =>

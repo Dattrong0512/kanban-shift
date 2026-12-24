@@ -236,6 +236,133 @@ public sealed class UsageTests
         };
     }
 
+    /// <summary>Two step runs of one session, a chat turn after them, a chat without a step and a session without a ticket.</summary>
+    private static async Task SeedStepsAsync(UsageEnv env, string title = "Usage by step")
+    {
+        var ticket = await env.InsertTicketAsync("t-steps", "SHOP-8001", title);
+        var at = FixedNow.AddHours(-2);
+        const string usage = """{"usage":{"input_tokens":100,"output_tokens":10},"costUsd":0.10001}""";
+        await env.InsertSessionAsync("s-step", ticket, "claudeCode", "claude-sonnet-4-6", "idle", null, null, at, turnEvents:
+        [
+            (at.AddMinutes(1), usage),
+            (at.AddMinutes(11), usage),
+            (at.AddMinutes(12), usage),
+            (at.AddMinutes(30), usage),
+        ]);
+        await env.InsertSessionAsync("s-chat", ticket, "claudeCode", "claude-sonnet-4-6", "idle", null, null, at, turnEvents: [(at.AddMinutes(1), usage)]);
+        await env.InsertSessionAsync("s-old", null, "codex", "unknown-model", "idle", null, null, at, turnEvents:
+            [(at.AddMinutes(1), """{"total":{"inputTokens":500,"outputTokens":7},"last":{"inputTokens":500,"outputTokens":7}}""")]);
+        await env.Db.WriteAsync((c, tx) => c.ExecuteAsync(
+            """
+            UPDATE agent_sessions SET workflow_step = 'implement' WHERE id = 's-step';
+            INSERT INTO ticket_workflow(ticket_id, project_id, col, substate, updated_at) VALUES ('t-steps', @project, 'done', 'idle', 1);
+            INSERT INTO step_runs(id, ticket_id, step, attempt, revision, ticket_version, status, session_id, started_at, ended_at) VALUES
+                ('r1', 't-steps', 'implement', 1, 1, 1, 'succeeded', 's-step', @start, @start + 300000),
+                ('r2', 't-steps', 'implement', 2, 1, 1, 'succeeded', 's-step', @start + 600000, @start + 900000);
+            """, new
+            {
+                project = env.ProjectId,
+                start = at.ToUnixTimeMilliseconds(),
+            }, tx));
+    }
+
+    private static (int Requests, long Tokens) Amount(JsonElement amount) =>
+        (amount.GetProperty("requests").GetInt32(), amount.GetProperty("tokens").GetInt64());
+
+    private static decimal Cost(JsonElement amount) =>
+        amount.TryGetProperty("costUsd", out var cost) && cost.ValueKind == JsonValueKind.Number ? cost.GetDecimal() : 0m;
+
+    [Fact]
+    public async Task Usage_by_step_and_rework_add_up_to_the_totals_and_unmatched_turns_are_unattributed()
+    {
+        await using var env = await CreateEnvAsync();
+        await SeedStepsAsync(env);
+
+        var usage = await env.GetUsageAsync("?period=7d");
+        var overview = usage.GetProperty("overview");
+        var breakdown = usage.GetProperty("breakdown");
+
+        var steps = breakdown.GetProperty("steps").EnumerateArray().ToList();
+        Assert.Equal(["implement", null], steps.Select(s => s.TryGetProperty("step", out var v) ? v.GetString() : null));
+        Assert.Equal((4, 440L), Amount(steps[0].GetProperty("amount")));
+        Assert.Equal((2, 617L), Amount(steps[1].GetProperty("amount")));
+
+        // The turn after both runs belongs to the step, but to no attempt: it is not guessed.
+        var rework = breakdown.GetProperty("rework");
+        Assert.Equal((1, 110L), Amount(rework.GetProperty("firstRuns")));
+        Assert.Equal((2, 220L), Amount(rework.GetProperty("rework")));
+        Assert.Equal((3, 727L), Amount(rework.GetProperty("unattributed")));
+
+        var tickets = breakdown.GetProperty("tickets").EnumerateArray().ToList();
+        Assert.Equal("SHOP-8001", tickets[0].GetProperty("ticketKey").GetString());
+        Assert.Equal((5, 550L), Amount(tickets[0].GetProperty("total")));
+        Assert.Equal((2, 220L), Amount(tickets[0].GetProperty("rework").GetProperty("rework")));
+        Assert.Equal((1, 507L), Amount(tickets[1].GetProperty("total")));
+
+        var parts = new[]
+        {
+            steps.Select(s => s.GetProperty("amount")).ToList(),
+            rework.EnumerateObject().Select(p => p.Value).ToList(),
+            tickets.Select(t => t.GetProperty("total")).ToList(),
+            tickets.SelectMany(t => t.GetProperty("steps").EnumerateArray()).Select(s => s.GetProperty("amount")).ToList(),
+            tickets.SelectMany(t => t.GetProperty("rework").EnumerateObject()).Select(p => p.Value).ToList(),
+        };
+        Assert.All(parts, part =>
+        {
+            Assert.Equal(overview.GetProperty("requestCount").GetInt32(), part.Sum(a => Amount(a).Requests));
+            Assert.Equal(overview.GetProperty("totalTokens").GetInt64(), part.Sum(a => Amount(a).Tokens));
+            Assert.Equal(overview.GetProperty("totalCostUsd").GetDecimal(), Math.Round(part.Sum(Cost), 4));
+        });
+    }
+
+    [Fact]
+    public async Task Csv_export_follows_the_filter_and_escapes_formulas()
+    {
+        await using var env = await CreateEnvAsync();
+        await SeedStepsAsync(env, "=HYPERLINK(\"http://evil\",\"x\")");
+
+        using var client = env.Host.Client();
+        async Task<string[]> ExportAsync(string query)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, "/api/usage/export.csv" + query);
+            req.Headers.Add("Cookie", env.Cookie);
+            using var res = await client.SendAsync(req);
+            Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+            Assert.Equal("text/csv", res.Content.Headers.ContentType!.MediaType);
+            Assert.Equal("kanbanshift-usage-2026-12-18.csv", res.Content.Headers.ContentDisposition!.FileName);
+            return (await res.Content.ReadAsStringAsync()).TrimStart('\uFEFF').Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+        }
+
+        var all = await ExportAsync("?period=7d");
+        Assert.Equal(7, all.Length);
+        Assert.StartsWith("\"Time (UTC)\",\"Project\",\"Ticket\"", all[0], StringComparison.Ordinal);
+        Assert.Contains("\"Estimated API cost (USD)\"", all[0], StringComparison.Ordinal);
+        Assert.Equal(5, all.Count(l => l.Contains("\"'=HYPERLINK(\"\"http://evil\"\",\"\"x\"\")\"", StringComparison.Ordinal)));
+        Assert.Single(all, l => l.Contains("\"First run\"", StringComparison.Ordinal));
+        Assert.Equal(2, all.Count(l => l.Contains("\"Rework (run 2)\"", StringComparison.Ordinal)));
+        Assert.Contains(all, l => l.StartsWith("2026-12-18T10:01:00.000Z,", StringComparison.Ordinal));
+
+        var codex = await ExportAsync("?period=7d&provider=codex");
+        Assert.Equal(2, codex.Length);
+        Assert.Contains(",\"codex\",\"unknown-model\",\"ok\",500,7,507,", codex[1], StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("=1+1", "\"'=1+1\"")]
+    [InlineData("+1", "\"'+1\"")]
+    [InlineData("-1", "\"'-1\"")]
+    [InlineData("@SUM(A1)", "\"'@SUM(A1)\"")]
+    [InlineData("\t=1", "\"'\t=1\"")]
+    [InlineData("  =1", "\"'  =1\"")]
+    [InlineData("a, \"b\"", "\"a, \"\"b\"\"\"")]
+    [InlineData("Fix = sign", "\"Fix = sign\"")]
+    public void Csv_text_cells_are_quoted_and_never_a_formula(string text, string expected)
+    {
+        var csv = new CsvWriter();
+        csv.WriteRow(text, 5, null, 0.5m);
+        Assert.Equal(expected + ",5,,0.5\r\n", csv.ToString());
+    }
+
     [Fact]
     public async Task GetUsage_requires_authentication()
     {

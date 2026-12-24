@@ -27,6 +27,7 @@ internal sealed class AgentMcpHandlers(
     KanbanShift.Modules.Memory.Contracts.IMemory memory,
     IWorkflow workflow,
     IHttpContextAccessor http,
+    IEnumerable<IAgentStepTools> stepTools,
     SecretRedactor redactor,
     TimeProvider time,
     ILogger<AgentMcpHandlers> log) : IEventHandler, IAgentMcpToolCatalog
@@ -293,6 +294,12 @@ internal sealed class AgentMcpHandlers(
             .ToList();
         if (http.HttpContext?.Items[typeof(AgentGrant)] is AgentGrant grant)
         {
+            tools.AddRange(stepTools.Where(s => s.StepName == grant.Step).SelectMany(s => s.Tools).Select(t => new Tool
+            {
+                Name = t.Name,
+                Description = t.Description,
+                InputSchema = JsonElement.Parse(t.InputSchema),
+            }));
             var projectTools = await ProjectToolDescriptorsAsync(grant.ProjectId, http.HttpContext.RequestAborted).ConfigureAwait(false);
             foreach (var desc in projectTools)
             {
@@ -356,6 +363,13 @@ internal sealed class AgentMcpHandlers(
                     outcome = "upstream_error";
                     return Error("Project tool unavailable.");
                 }
+            }
+
+            if (stepTools.FirstOrDefault(s => s.StepName == grant.Step && s.Tools.Any(t => t.Name == name)) is { } step)
+            {
+                var stepResult = await step.CallAsync(grant.SessionId, name, request?.Arguments?.ToDictionary() ?? [], ct).ConfigureAwait(false);
+                outcome = stepResult.IsError ? "failed" : "ok";
+                return stepResult.IsError ? Error(Wrap(name, null, stepResult.Text)) : Ok(Wrap(name, null, stepResult.Text));
             }
 
             if (name == GetSkillTool)

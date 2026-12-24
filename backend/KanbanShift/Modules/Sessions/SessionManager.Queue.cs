@@ -223,6 +223,7 @@ internal sealed partial class SessionManager
             {
                 DisabledBuiltInRules = disabledBuiltInRules,
                 AutoCompactAtTokens = autoCompact,
+                AllowedMcpTools = access.StepTools,
             };
             agent = await launcher.StartAsync(spec, ct).ConfigureAwait(false);
         }

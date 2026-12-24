@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **Test tab.** It opens at the Testing step and lists every test, failed first, with expected and actual values, regressions and history. Playwright tests also get a screenshot, video and trace.
+- **Failed tests lead to the right next step.** AI fixes code bugs. Environment errors show how to repair them. Outdated tests and unclear causes wait for you.
+- **Changes to existing tests need your approval.** KanbanShift shows the diff before the tests run and checks it again before Done.
+- **Acceptance criteria in one list** with their tests, the review result and your own check. Unchecked ones show a warning and never block Done.
+- **Browser QA.** Press **Run QA** and Claude Code tests your running app in a locked browser, then reports bugs with steps and screenshots.
+- **Export a test report** as HTML or Markdown.
+- **Settings → Storage** shows how much space evidence uses and deletes it when you choose.
+- **Usage by step,** the share spent on rework per ticket, and CSV export.
+- **Report file** on a test command reads JUnit XML and TRX results.
+
 ## 0.12.0
 
 - **Full access works at once.** A new permission level counts for the running step, the later steps and the question that is open. Full access asks nothing more. The built-in denials stay.

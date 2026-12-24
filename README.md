@@ -14,9 +14,13 @@
 
 ## Why
 
+- **Starts from your Jira ticket.** Its acceptance criteria follow the work from the plan to the tests and the review.
+- **Verified before Done.** Your approved tests and a code review must pass on the exact current code. Changes to existing tests need your approval.
+- **Evidence you can check.** Every test with its result, screenshot, video and trace, and a report you can export.
 - **Isolated local worktrees.** Each ticket gets a local Git worktree or branch.
-- **Verified before Done.** Approved tests and code review must pass on the exact current workspace fingerprint.
 - **Your agent, your machine.** Runs Claude Code, Codex, or Gemini CLI on your machine and imports Jira tickets read-only.
+
+"Verified" means that these checks passed on this exact code. It does not prove that the code is correct: tests can miss a case, and the review is done by an AI agent. Read the diff before you merge.
 
 ## Try it in the browser
 

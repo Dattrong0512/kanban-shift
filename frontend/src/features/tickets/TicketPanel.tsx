@@ -466,7 +466,7 @@ export function TicketPanel({
   }, [ticketId, loadTicket, loadWorkflow])
 
   const handleRemoveTicket = useCallback(async () => {
-    if (!window.confirm('Remove this ticket from the board? Jira is not changed.')) {
+    if (!window.confirm('Remove this ticket from the board and delete its evidence files? Jira is not changed.')) {
       return
     }
 

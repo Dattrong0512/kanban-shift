@@ -10,7 +10,17 @@ internal static class Program
             return 0;
         }
 
+        if (args.Length == 2 && args[0] == "--serve")
+        {
+            return await FakePlaywright.ServeAsync(int.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture)).ConfigureAwait(false);
+        }
+
         FakeIo.LogInvocation(args);
+        if (FakePlaywright.IsActive)
+        {
+            return await FakePlaywright.RunAsync(args).ConfigureAwait(false);
+        }
+
         var name = typeof(Program).Assembly.GetName().Name;
         return name switch
         {
