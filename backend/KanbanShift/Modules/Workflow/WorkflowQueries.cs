@@ -28,7 +28,7 @@ internal sealed partial class WorkflowEngine
         long Started_At, long? Ended_At, string? Cause, string? Cause_Detail);
 
     private sealed record TestCommandRow(string Test_Result_Id, string Name, string Command, long Required, long? Exit_Code, long Timed_Out,
-        long Duration_Ms, string Output);
+        long Duration_Ms, string Output, string? Tests_Json);
 
     private sealed record ReviewRow(string Id, string Kind, long Revision, long Ticket_Version, long? Plan_Version, string? Ai_Verdict, string Effective,
         string? Summary, string Findings_Json, string Ac_Json, string Gate_Problems_Json, long Created_At, string Followups_Json, string Questions_Json,
@@ -187,7 +187,7 @@ internal sealed partial class WorkflowEngine
 
         var commands = (await c.QueryAsync<TestCommandRow>(new CommandDefinition(
             """
-            SELECT test_result_id, name, command, required, exit_code, timed_out, duration_ms, output
+            SELECT test_result_id, name, command, required, exit_code, timed_out, duration_ms, output, tests_json
             FROM test_command_results WHERE test_result_id IN @ids ORDER BY sort
             """, new
             {
@@ -198,14 +198,20 @@ internal sealed partial class WorkflowEngine
         {
             ticketId,
         }, cancellationToken: ct)).ConfigureAwait(false);
-        var (cases, evidence) = await TestRunStore.ReadAsync(c, [.. results.Select(r => r.Id)], ct).ConfigureAwait(false);
+        // Every workflow change sends this payload, so only the latest finished run brings tests, and not all of them.
+        var latest = results.FirstOrDefault(r => r.Status != "running")?.Id;
+        var cases = latest is null ? [] : await TestReportQueries.PayloadCasesAsync(c, latest, ct).ConfigureAwait(false);
+        var evidence = latest is null ? [] : await TestReportQueries.RunEvidenceAsync(c, latest, ct).ConfigureAwait(false);
         return [.. results.Select((r, index) => new TestResultDto(r.Id, (int)r.Revision, r.Status, r.Detail, r.Fingerprint_Start, r.Fingerprint_End, r.Started_At,
             r.Ended_At, [.. commands[r.Id].Select(x => new TestCommandResultDto(x.Name, x.Command, x.Required == 1, (int?)x.Exit_Code, x.Timed_Out == 1,
-                x.Duration_Ms, x.Output))])
+                x.Duration_Ms, x.Output)
+            {
+                Tests = TestReportQueries.Summary(x.Tests_Json),
+            })])
         {
             RunNumber = total - index,
-            Cases = [.. cases[r.Id]],
-            Evidence = [.. evidence[r.Id]],
+            Cases = r.Id == latest ? cases : [],
+            Evidence = r.Id == latest ? evidence : [],
             Cause = r.Cause,
             CauseDetail = r.Cause_Detail,
         })];

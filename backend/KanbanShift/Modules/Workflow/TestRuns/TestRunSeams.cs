@@ -16,7 +16,14 @@ internal sealed record TestRunContext(
     ProjectWorkflowSettingsDto Settings);
 
 /// <summary>What really runs for an approved command: the same command, optionally with reporter options and variables.</summary>
-internal sealed record PreparedTestCommand(string CommandLine, IReadOnlyDictionary<string, string>? Environment, string EvidenceDirectory);
+internal sealed record PreparedTestCommand(string CommandLine, IReadOnlyDictionary<string, string>? Environment, string EvidenceDirectory)
+{
+    /// <summary>Which report to read afterwards; null when the command runs without one.</summary>
+    public ReportPlan? Report { get; init; }
+
+    /// <summary>Why the command runs without evidence, in plain words.</summary>
+    public string? Note { get; init; }
+}
 
 internal sealed record TestCaseRecord(TestCaseDto Case, IReadOnlyList<TestEvidenceRecord> Evidence);
 
@@ -26,6 +33,14 @@ internal sealed record TestEvidenceRecord(string Kind, string Label, string Rela
 internal sealed record CollectedTests(IReadOnlyList<TestCaseRecord> Cases, IReadOnlyList<TestEvidenceRecord> RunEvidence)
 {
     public static readonly CollectedTests Empty = new([], []);
+
+    public TestSummaryDto? Summary { get; init; }
+
+    /// <summary>
+    /// The added options may be the reason for a failure (no test ran, or a test clashed with the recording). When the command failed,
+    /// the approved command runs once more without them and only that result counts.
+    /// </summary>
+    public bool RunUnchanged { get; init; }
 }
 
 /// <summary>Adds machine-readable reports and evidence to a test command and reads them afterwards.</summary>

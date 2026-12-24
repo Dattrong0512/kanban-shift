@@ -30,6 +30,7 @@ public sealed class WorkflowModule : IAppModule
         services.AddSingleton<VerificationCommands>();
         services.AddSingleton<EvidencePaths>();
         services.AddSingleton<ITestRunCollector, TestRunCollector>();
+        services.AddSingleton<VerificationReport>();
         services.AddSingleton<ITestFailureTriage, TestFailureTriage>();
         services.AddSingleton<IVerificationManifestStore>(sp => sp.GetRequiredService<VerificationCommands>());
         services.AddSingleton<IApprovedCommandSource, ApprovedVerificationCommands>();
@@ -97,6 +98,7 @@ public sealed class WorkflowModule : IAppModule
         api.MapPut("/projects/{projectId}/workflow-settings", (string projectId, ProjectWorkflowSettingsDto body, WorkflowEngine engine, CancellationToken ct) =>
             Run(() => engine.SaveWorkflowSettingsAsync(projectId, body, ct)));
 
+        api.MapTestReportEndpoints();
         var g = api.MapGroup("/tickets/{ticketId}/workflow");
         g.MapGet("", async (string ticketId, WorkflowEngine engine, CancellationToken ct) =>
             await engine.GetAsync(ticketId, ct).ConfigureAwait(false) is { } dto ? Results.Ok(dto) : NotFound());

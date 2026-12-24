@@ -24,7 +24,8 @@ internal sealed class VerificationCommands(
     private const string NpmPlaceholder = "no test specified";
     private const string ForbiddenCommandMessage = "This command is blocked by KanbanShift's always-denied command policy (D15/D26).";
 
-    private sealed record Row(string Id, string Name, string Command, string Cwd, long Timeout_S, long Required, string Source, string Status, string? Source_Hash);
+    private sealed record Row(string Id, string Name, string Command, string Cwd, long Timeout_S, long Required, string Source, string Status, string? Source_Hash,
+        string? Report_Path);
 
     private sealed record ApprovalRow(string Project_Id, string Name, string Command, string Cwd, long Timeout_S, long Required, string Source, string Status, string? Source_Hash);
 
@@ -33,7 +34,7 @@ internal sealed class VerificationCommands(
         var rows = await LoadRowsWithRevocationAsync(projectId, ct).ConfigureAwait(false);
         return [.. rows
             .Where(r => !approvedOnly || r.Status == "approved")
-            .Select(r => new VerificationCommandDto(r.Id, r.Name, r.Command, r.Cwd, (int)r.Timeout_S, r.Required == 1, r.Source, r.Status))];
+            .Select(ToDto)];
     }
 
     public async Task<IReadOnlyList<VerificationManifestCommand>> ListForManifestAsync(string projectId, CancellationToken ct = default)
@@ -49,7 +50,7 @@ internal sealed class VerificationCommands(
         {
             rows = [.. await c.QueryAsync<Row>(new CommandDefinition(
                 """
-                SELECT id, name, command, cwd, timeout_s, required, source, status, source_hash FROM verification_commands
+                SELECT id, name, command, cwd, timeout_s, required, source, status, source_hash, report_path FROM verification_commands
                 WHERE project_id = @projectId ORDER BY sort, created_at, rowid
                 """, new
                 {
@@ -108,14 +109,20 @@ internal sealed class VerificationCommands(
     {
         var rows = await c.QueryAsync<Row>(new CommandDefinition(
             $"""
-             SELECT id, name, command, cwd, timeout_s, required, source, status, source_hash FROM verification_commands
+             SELECT id, name, command, cwd, timeout_s, required, source, status, source_hash, report_path FROM verification_commands
              WHERE project_id = @projectId {(approvedOnly ? "AND status = 'approved'" : "")} ORDER BY sort, created_at, rowid
              """, new
             {
                 projectId,
             }, tx, cancellationToken: ct)).ConfigureAwait(false);
-        return [.. rows.Select(r => new VerificationCommandDto(r.Id, r.Name, r.Command, r.Cwd, (int)r.Timeout_S, r.Required == 1, r.Source, r.Status))];
+        return [.. rows.Select(ToDto)];
     }
+
+    private static VerificationCommandDto ToDto(Row r) =>
+        new(r.Id, r.Name, r.Command, r.Cwd, (int)r.Timeout_S, r.Required == 1, r.Source, r.Status)
+        {
+            ReportPath = r.Report_Path,
+        };
 
     /// <summary>D11/D27: what the tests ran with. Changing any approved command invalidates earlier results.</summary>
     public static string ConfigHash(IReadOnlyList<VerificationCommandDto> approved) =>
@@ -167,6 +174,7 @@ internal sealed class VerificationCommands(
             throw new WorkflowException("invalid", "Give the command a name, one line of command text and a timeout between 5 s and 2 h.");
         }
 
+        var reportPath = NormalizeReportPath(request.ReportPath);
         if (!hookPolicy.CanRun(command, project.RepoPath))
         {
             throw new WorkflowException("forbidden_command", ForbiddenCommandMessage);
@@ -178,9 +186,11 @@ internal sealed class VerificationCommands(
         {
             await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
                 """
-                INSERT INTO verification_commands(id, project_id, name, command, cwd, timeout_s, required, sort, source, status, created_at, approved_at)
+                INSERT INTO verification_commands(id, project_id, name, command, cwd, timeout_s, required, sort, source, status, created_at, approved_at,
+                    report_path)
                 VALUES (@id, @projectId, @name, @command, @cwd, @timeout, @required,
-                        (SELECT COALESCE(MAX(sort), 0) + 1 FROM verification_commands WHERE project_id = @projectId), 'user', 'approved', @now, @now)
+                        (SELECT COALESCE(MAX(sort), 0) + 1 FROM verification_commands WHERE project_id = @projectId), 'user', 'approved', @now, @now,
+                        @reportPath)
                 """, new
                 {
                     id,
@@ -191,6 +201,7 @@ internal sealed class VerificationCommands(
                     timeout,
                     required = request.Required == false ? 0 : 1,
                     now,
+                    reportPath,
                 }, tx, cancellationToken: ct)), ct).ConfigureAwait(false);
         }
         catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
@@ -229,7 +240,7 @@ internal sealed class VerificationCommands(
             {
                 var existing = (await c.QueryAsync<Row>(new CommandDefinition(
                     """
-                    SELECT id, name, command, cwd, timeout_s, required, source, status, source_hash FROM verification_commands
+                    SELECT id, name, command, cwd, timeout_s, required, source, status, source_hash, report_path FROM verification_commands
                     WHERE project_id = @projectId ORDER BY sort, created_at, rowid
                     """, new
                     {
@@ -387,7 +398,7 @@ internal sealed class VerificationCommands(
         {
             row = await c.QueryFirstOrDefaultAsync<Row>(new CommandDefinition(
                 """
-                SELECT id, name, command, cwd, timeout_s, required, source, status, source_hash FROM verification_commands
+                SELECT id, name, command, cwd, timeout_s, required, source, status, source_hash, report_path FROM verification_commands
                 WHERE id = @id AND project_id = @projectId AND status = 'approved'
                     AND name = @name AND command = @command AND cwd = @cwd
                     AND timeout_s = @timeout AND required = @required
@@ -443,6 +454,30 @@ internal sealed class VerificationCommands(
         if (Path.IsPathRooted(value) || value.Split('\\').Any(p => p == ".."))
         {
             throw new WorkflowException("invalid", "The working folder must be inside the workspace.");
+        }
+
+        return value;
+    }
+
+    /// <summary>A .xml or .trx file or pattern below the command's folder; never absolute or outside it. Null when empty.</summary>
+    private static string? NormalizeReportPath(string? path)
+    {
+        var value = (path ?? "").Trim().Replace('\\', '/');
+        if (value.StartsWith("./", StringComparison.Ordinal))
+        {
+            value = value[2..];
+        }
+
+        if (value.Length == 0)
+        {
+            return null;
+        }
+
+        var isReport = value.EndsWith(".xml", StringComparison.OrdinalIgnoreCase) || value.EndsWith(".trx", StringComparison.OrdinalIgnoreCase);
+        if (value.Length > 260 || !isReport || Path.IsPathRooted(value) || value.IndexOfAny([':', '"', '<', '>', '|', '?', '\r', '\n', '\0']) >= 0
+            || value.Split('/').Any(p => p is "" or ".."))
+        {
+            throw new WorkflowException("invalid", "The report file must be a JUnit .xml or .trx path inside the command's folder. You can use *.");
         }
 
         return value;
