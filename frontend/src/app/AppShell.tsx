@@ -949,7 +949,7 @@ export function AppShell({
         return
       }
 
-      if (!window.confirm('Remove this ticket from the board? Jira is not changed.')) {
+      if (!window.confirm('Remove this ticket from the board and delete its evidence files? Jira is not changed.')) {
         return
       }
 
