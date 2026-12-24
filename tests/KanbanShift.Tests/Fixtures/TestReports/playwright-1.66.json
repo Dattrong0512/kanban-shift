@@ -1,0 +1,1301 @@
+{
+ "config": {
+  "configFile": "{{EVIDENCE}}\\playwright.config.cjs",
+  "rootDir": "C:/work/shop/config/tests",
+  "failOnFlakyTests": false,
+  "forbidOnly": false,
+  "fullyParallel": false,
+  "globalSetup": "C:\\work\\shop\\config\\setup\\global.ts",
+  "globalTeardown": null,
+  "globalTimeout": 0,
+  "grep": {},
+  "grepInvert": null,
+  "maxFailures": 0,
+  "metadata": {
+   "d": "config",
+   "actualWorkers": 2
+  },
+  "preserveOutput": "always",
+  "projects": [
+   {
+    "outputDir": "{{EVIDENCE}}/output",
+    "repeatEach": 1,
+    "retries": 1,
+    "metadata": {
+     "d": "config",
+     "actualWorkers": 2
+    },
+    "id": "chromium",
+    "name": "chromium",
+    "testDir": "C:/work/shop/config/tests",
+    "testIgnore": [],
+    "testMatch": [
+     "**/*.@(spec|test).?(c|m)[jt]s?(x)"
+    ],
+    "timeout": 30000
+   },
+   {
+    "outputDir": "{{EVIDENCE}}/output",
+    "repeatEach": 1,
+    "retries": 2,
+    "metadata": {
+     "d": "config",
+     "actualWorkers": 2
+    },
+    "id": "mobile",
+    "name": "mobile",
+    "testDir": "C:/work/shop/config/tests",
+    "testIgnore": [],
+    "testMatch": [
+     "**/*.@(spec|test).?(c|m)[jt]s?(x)"
+    ],
+    "timeout": 30000
+   }
+  ],
+  "filteredProjects": [
+   {
+    "grep": {},
+    "grepInvert": null,
+    "outputDir": "{{EVIDENCE}}\\output",
+    "repeatEach": 1,
+    "retries": 1,
+    "metadata": {
+     "d": "config",
+     "actualWorkers": 2
+    },
+    "name": "chromium",
+    "testDir": "C:\\work\\shop\\config\\tests",
+    "snapshotDir": "C:\\work\\shop\\config\\tests",
+    "testIgnore": [],
+    "testMatch": "**/*.@(spec|test).?(c|m)[jt]s?(x)",
+    "timeout": 30000,
+    "use": {
+     "baseURL": "http://127.0.0.1:41877",
+     "video": "on",
+     "trace": "on",
+     "screenshot": "on",
+     "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.8195.19 Safari/537.36",
+     "viewport": {
+      "width": 640,
+      "height": 400
+     },
+     "deviceScaleFactor": 1,
+     "isMobile": false,
+     "hasTouch": false,
+     "defaultBrowserType": "chromium",
+     "screen": {
+      "width": 1920,
+      "height": 1080
+     }
+    },
+    "dependencies": [],
+    "ignoreSnapshots": false,
+    "webServer": [],
+    "__projectId": "chromium"
+   },
+   {
+    "grep": {},
+    "grepInvert": null,
+    "outputDir": "{{EVIDENCE}}\\output",
+    "repeatEach": 1,
+    "retries": 2,
+    "metadata": {
+     "d": "config",
+     "actualWorkers": 2
+    },
+    "name": "mobile",
+    "testDir": "C:\\work\\shop\\config\\tests",
+    "snapshotDir": "C:\\work\\shop\\config\\tests",
+    "testIgnore": [],
+    "testMatch": "**/*.@(spec|test).?(c|m)[jt]s?(x)",
+    "timeout": 30000,
+    "use": {
+     "baseURL": "http://127.0.0.1:41877",
+     "video": "on",
+     "trace": "on",
+     "screenshot": "on",
+     "userAgent": "Mozilla/5.0 (Linux; Android 11; Pixel 5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.8195.19 Mobile Safari/537.36",
+     "viewport": {
+      "width": 393,
+      "height": 727
+     },
+     "deviceScaleFactor": 2.75,
+     "isMobile": true,
+     "hasTouch": true,
+     "defaultBrowserType": "chromium",
+     "screen": {
+      "width": 393,
+      "height": 851
+     }
+    },
+    "dependencies": [],
+    "ignoreSnapshots": false,
+    "webServer": [],
+    "__projectId": "mobile"
+   }
+  ],
+  "quiet": false,
+  "reporter": [
+   [
+    "list",
+    {}
+   ],
+   [
+    "C:\\work\\shop\\config\\my-reporter.ts",
+    {}
+   ],
+   [
+    "html",
+    {
+     "outputFolder": "C:\\work\\shop\\playwright-report",
+     "open": "never"
+    }
+   ],
+   [
+    "json",
+    {
+     "outputFile": "{{EVIDENCE}}\\report.json"
+    }
+   ]
+  ],
+  "reportSlowTests": {
+   "max": 5,
+   "threshold": 300000
+  },
+  "shard": null,
+  "tags": [],
+  "updateSnapshots": "default",
+  "updateSourceMethod": "patch",
+  "version": "1.66.0",
+  "workers": 6,
+  "webServer": {
+   "command": "node server.js",
+   "cwd": "C:\\work\\shop\\config\\site",
+   "url": "http://127.0.0.1:41877"
+  }
+ },
+ "suites": [
+  {
+   "title": "shop.spec.ts",
+   "file": "shop.spec.ts",
+   "column": 0,
+   "line": 0,
+   "specs": [],
+   "suites": [
+    {
+     "title": "checkout",
+     "file": "shop.spec.ts",
+     "line": 3,
+     "column": 6,
+     "specs": [
+      {
+       "title": "pays @AC-01",
+       "ok": true,
+       "tags": [
+        "AC-01"
+       ],
+       "tests": [
+        {
+         "timeout": 30000,
+         "annotations": [],
+         "expectedStatus": "passed",
+         "projectId": "chromium",
+         "projectName": "chromium",
+         "results": [
+          {
+           "workerIndex": 0,
+           "parallelIndex": 0,
+           "status": "passed",
+           "duration": 1162,
+           "errors": [],
+           "stdout": [],
+           "stderr": [],
+           "retry": 0,
+           "steps": [
+            {
+             "title": "Press Pay",
+             "duration": 125
+            }
+           ],
+           "startTime": "2026-12-24T03:02:24.153Z",
+           "annotations": [],
+           "attachments": [
+            {
+             "name": "screenshot",
+             "contentType": "image/png",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-pays-AC-01-chromium\\test-finished-1.png"
+            },
+            {
+             "name": "video",
+             "contentType": "video/webm",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-pays-AC-01-chromium\\video.webm"
+            },
+            {
+             "name": "trace",
+             "contentType": "application/zip",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-pays-AC-01-chromium\\trace.zip"
+            }
+           ]
+          }
+         ],
+         "status": "expected"
+        },
+        {
+         "timeout": 30000,
+         "annotations": [],
+         "expectedStatus": "passed",
+         "projectId": "mobile",
+         "projectName": "mobile",
+         "results": [
+          {
+           "workerIndex": 1,
+           "parallelIndex": 1,
+           "status": "passed",
+           "duration": 1221,
+           "errors": [],
+           "stdout": [],
+           "stderr": [],
+           "retry": 0,
+           "steps": [
+            {
+             "title": "Press Pay",
+             "duration": 122
+            }
+           ],
+           "startTime": "2026-12-24T03:02:24.172Z",
+           "annotations": [],
+           "attachments": [
+            {
+             "name": "screenshot",
+             "contentType": "image/png",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-pays-AC-01-mobile\\test-finished-1.png"
+            },
+            {
+             "name": "video",
+             "contentType": "video/webm",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-pays-AC-01-mobile\\video.webm"
+            },
+            {
+             "name": "trace",
+             "contentType": "application/zip",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-pays-AC-01-mobile\\trace.zip"
+            }
+           ]
+          }
+         ],
+         "status": "expected"
+        }
+       ],
+       "id": "f3cfbb30272ae2b01352-e479f5f3752a1b984b6f",
+       "file": "shop.spec.ts",
+       "line": 4,
+       "column": 3
+      },
+      {
+       "title": "shows total",
+       "ok": false,
+       "tags": [
+        "AC-02"
+       ],
+       "tests": [
+        {
+         "timeout": 30000,
+         "annotations": [],
+         "expectedStatus": "passed",
+         "projectId": "chromium",
+         "projectName": "chromium",
+         "results": [
+          {
+           "workerIndex": 0,
+           "parallelIndex": 0,
+           "status": "failed",
+           "duration": 1130,
+           "error": {
+            "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveText\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator:  locator('h1')\nExpected: \u001b[32m\"Cart\"\u001b[39m\nReceived: \u001b[31m\"Shop\"\u001b[39m\nTimeout:  500ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveText\" locator('h1') with timeout 500ms\u001b[22m\n\u001b[2m  - waiting for locator('h1')\u001b[22m\n\u001b[2m    6 × locator resolved to <h1>Shop</h1>\u001b[22m\n\u001b[2m      - unexpected value \"Shop\"\u001b[22m\n",
+            "stack": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveText\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator:  locator('h1')\nExpected: \u001b[32m\"Cart\"\u001b[39m\nReceived: \u001b[31m\"Shop\"\u001b[39m\nTimeout:  500ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveText\" locator('h1') with timeout 500ms\u001b[22m\n\u001b[2m  - waiting for locator('h1')\u001b[22m\n\u001b[2m    6 × locator resolved to <h1>Shop</h1>\u001b[22m\n\u001b[2m      - unexpected value \"Shop\"\u001b[22m\n\n    at C:\\work\\shop\\config\\tests\\shop.spec.ts:11:38",
+            "location": {
+             "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+             "column": 38,
+             "line": 11
+            },
+            "snippet": " \u001b[90m  9 |\u001b[39m   test(\u001b[32m'shows total'\u001b[39m\u001b[33m,\u001b[39m { tag\u001b[33m:\u001b[39m [\u001b[32m'@AC-02'\u001b[39m] }\u001b[33m,\u001b[39m \u001b[36masync\u001b[39m ({ page }) \u001b[33m=>\u001b[39m {\n \u001b[90m 10 |\u001b[39m     \u001b[36mawait\u001b[39m page\u001b[33m.\u001b[39mgoto(\u001b[32m'/'\u001b[39m)\u001b[33m;\u001b[39m\n\u001b[31m\u001b[1m>\u001b[22m\u001b[39m\u001b[90m 11 |\u001b[39m     \u001b[36mawait\u001b[39m expect(page\u001b[33m.\u001b[39mlocator(\u001b[32m'h1'\u001b[39m))\u001b[33m.\u001b[39mtoHaveText(\u001b[32m'Cart'\u001b[39m\u001b[33m,\u001b[39m { timeout\u001b[33m:\u001b[39m \u001b[35m500\u001b[39m })\u001b[33m;\u001b[39m\n \u001b[90m    |\u001b[39m                                      \u001b[31m\u001b[1m^\u001b[22m\u001b[39m\n \u001b[90m 12 |\u001b[39m   })\u001b[33m;\u001b[39m\n \u001b[90m 13 |\u001b[39m   test(\u001b[32m'sometimes'\u001b[39m\u001b[33m,\u001b[39m \u001b[36masync\u001b[39m ({ page }\u001b[33m,\u001b[39m info) \u001b[33m=>\u001b[39m {\n \u001b[90m 14 |\u001b[39m     \u001b[36mawait\u001b[39m page\u001b[33m.\u001b[39mgoto(\u001b[32m'/'\u001b[39m)\u001b[33m;\u001b[39m"
+           },
+           "errors": [
+            {
+             "location": {
+              "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+              "column": 38,
+              "line": 11
+             },
+             "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveText\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator:  locator('h1')\nExpected: \u001b[32m\"Cart\"\u001b[39m\nReceived: \u001b[31m\"Shop\"\u001b[39m\nTimeout:  500ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveText\" locator('h1') with timeout 500ms\u001b[22m\n\u001b[2m  - waiting for locator('h1')\u001b[22m\n\u001b[2m    6 × locator resolved to <h1>Shop</h1>\u001b[22m\n\u001b[2m      - unexpected value \"Shop\"\u001b[22m\n\n\n   9 |   test('shows total', { tag: ['@AC-02'] }, async ({ page }) => {\n  10 |     await page.goto('/');\n> 11 |     await expect(page.locator('h1')).toHaveText('Cart', { timeout: 500 });\n     |                                      ^\n  12 |   });\n  13 |   test('sometimes', async ({ page }, info) => {\n  14 |     await page.goto('/');\n    at C:\\work\\shop\\config\\tests\\shop.spec.ts:11:38"
+            }
+           ],
+           "stdout": [],
+           "stderr": [],
+           "retry": 0,
+           "startTime": "2026-12-24T03:02:25.736Z",
+           "annotations": [],
+           "attachments": [
+            {
+             "name": "screenshot",
+             "contentType": "image/png",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-shows-total-chromium\\test-failed-1.png"
+            },
+            {
+             "name": "video",
+             "contentType": "video/webm",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-shows-total-chromium\\video.webm"
+            },
+            {
+             "name": "error-context",
+             "contentType": "text/markdown",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-shows-total-chromium\\error-context.md"
+            },
+            {
+             "name": "trace",
+             "contentType": "application/zip",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-shows-total-chromium\\trace.zip"
+            }
+           ],
+           "errorLocation": {
+            "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+            "column": 38,
+            "line": 11
+           }
+          },
+          {
+           "workerIndex": 2,
+           "parallelIndex": 0,
+           "status": "failed",
+           "duration": 1413,
+           "error": {
+            "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveText\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator:  locator('h1')\nExpected: \u001b[32m\"Cart\"\u001b[39m\nReceived: \u001b[31m\"Shop\"\u001b[39m\nTimeout:  500ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveText\" locator('h1') with timeout 500ms\u001b[22m\n\u001b[2m  - waiting for locator('h1')\u001b[22m\n\u001b[2m    6 × locator resolved to <h1>Shop</h1>\u001b[22m\n\u001b[2m      - unexpected value \"Shop\"\u001b[22m\n",
+            "stack": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveText\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator:  locator('h1')\nExpected: \u001b[32m\"Cart\"\u001b[39m\nReceived: \u001b[31m\"Shop\"\u001b[39m\nTimeout:  500ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveText\" locator('h1') with timeout 500ms\u001b[22m\n\u001b[2m  - waiting for locator('h1')\u001b[22m\n\u001b[2m    6 × locator resolved to <h1>Shop</h1>\u001b[22m\n\u001b[2m      - unexpected value \"Shop\"\u001b[22m\n\n    at C:\\work\\shop\\config\\tests\\shop.spec.ts:11:38",
+            "location": {
+             "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+             "column": 38,
+             "line": 11
+            },
+            "snippet": " \u001b[90m  9 |\u001b[39m   test(\u001b[32m'shows total'\u001b[39m\u001b[33m,\u001b[39m { tag\u001b[33m:\u001b[39m [\u001b[32m'@AC-02'\u001b[39m] }\u001b[33m,\u001b[39m \u001b[36masync\u001b[39m ({ page }) \u001b[33m=>\u001b[39m {\n \u001b[90m 10 |\u001b[39m     \u001b[36mawait\u001b[39m page\u001b[33m.\u001b[39mgoto(\u001b[32m'/'\u001b[39m)\u001b[33m;\u001b[39m\n\u001b[31m\u001b[1m>\u001b[22m\u001b[39m\u001b[90m 11 |\u001b[39m     \u001b[36mawait\u001b[39m expect(page\u001b[33m.\u001b[39mlocator(\u001b[32m'h1'\u001b[39m))\u001b[33m.\u001b[39mtoHaveText(\u001b[32m'Cart'\u001b[39m\u001b[33m,\u001b[39m { timeout\u001b[33m:\u001b[39m \u001b[35m500\u001b[39m })\u001b[33m;\u001b[39m\n \u001b[90m    |\u001b[39m                                      \u001b[31m\u001b[1m^\u001b[22m\u001b[39m\n \u001b[90m 12 |\u001b[39m   })\u001b[33m;\u001b[39m\n \u001b[90m 13 |\u001b[39m   test(\u001b[32m'sometimes'\u001b[39m\u001b[33m,\u001b[39m \u001b[36masync\u001b[39m ({ page }\u001b[33m,\u001b[39m info) \u001b[33m=>\u001b[39m {\n \u001b[90m 14 |\u001b[39m     \u001b[36mawait\u001b[39m page\u001b[33m.\u001b[39mgoto(\u001b[32m'/'\u001b[39m)\u001b[33m;\u001b[39m"
+           },
+           "errors": [
+            {
+             "location": {
+              "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+              "column": 38,
+              "line": 11
+             },
+             "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveText\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator:  locator('h1')\nExpected: \u001b[32m\"Cart\"\u001b[39m\nReceived: \u001b[31m\"Shop\"\u001b[39m\nTimeout:  500ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveText\" locator('h1') with timeout 500ms\u001b[22m\n\u001b[2m  - waiting for locator('h1')\u001b[22m\n\u001b[2m    6 × locator resolved to <h1>Shop</h1>\u001b[22m\n\u001b[2m      - unexpected value \"Shop\"\u001b[22m\n\n\n   9 |   test('shows total', { tag: ['@AC-02'] }, async ({ page }) => {\n  10 |     await page.goto('/');\n> 11 |     await expect(page.locator('h1')).toHaveText('Cart', { timeout: 500 });\n     |                                      ^\n  12 |   });\n  13 |   test('sometimes', async ({ page }, info) => {\n  14 |     await page.goto('/');\n    at C:\\work\\shop\\config\\tests\\shop.spec.ts:11:38"
+            }
+           ],
+           "stdout": [],
+           "stderr": [],
+           "retry": 1,
+           "startTime": "2026-12-24T03:02:28.354Z",
+           "annotations": [],
+           "attachments": [
+            {
+             "name": "screenshot",
+             "contentType": "image/png",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-shows-total-chromium-retry1\\test-failed-1.png"
+            },
+            {
+             "name": "video",
+             "contentType": "video/webm",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-shows-total-chromium-retry1\\video.webm"
+            },
+            {
+             "name": "error-context",
+             "contentType": "text/markdown",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-shows-total-chromium-retry1\\error-context.md"
+            },
+            {
+             "name": "trace",
+             "contentType": "application/zip",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-shows-total-chromium-retry1\\trace.zip"
+            }
+           ],
+           "errorLocation": {
+            "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+            "column": 38,
+            "line": 11
+           }
+          }
+         ],
+         "status": "unexpected"
+        },
+        {
+         "timeout": 30000,
+         "annotations": [],
+         "expectedStatus": "passed",
+         "projectId": "mobile",
+         "projectName": "mobile",
+         "results": [
+          {
+           "workerIndex": 1,
+           "parallelIndex": 1,
+           "status": "failed",
+           "duration": 1171,
+           "error": {
+            "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveText\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator:  locator('h1')\nExpected: \u001b[32m\"Cart\"\u001b[39m\nReceived: \u001b[31m\"Shop\"\u001b[39m\nTimeout:  500ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveText\" locator('h1') with timeout 500ms\u001b[22m\n\u001b[2m  - waiting for locator('h1')\u001b[22m\n\u001b[2m    6 × locator resolved to <h1>Shop</h1>\u001b[22m\n\u001b[2m      - unexpected value \"Shop\"\u001b[22m\n",
+            "stack": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveText\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator:  locator('h1')\nExpected: \u001b[32m\"Cart\"\u001b[39m\nReceived: \u001b[31m\"Shop\"\u001b[39m\nTimeout:  500ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveText\" locator('h1') with timeout 500ms\u001b[22m\n\u001b[2m  - waiting for locator('h1')\u001b[22m\n\u001b[2m    6 × locator resolved to <h1>Shop</h1>\u001b[22m\n\u001b[2m      - unexpected value \"Shop\"\u001b[22m\n\n    at C:\\work\\shop\\config\\tests\\shop.spec.ts:11:38",
+            "location": {
+             "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+             "column": 38,
+             "line": 11
+            },
+            "snippet": " \u001b[90m  9 |\u001b[39m   test(\u001b[32m'shows total'\u001b[39m\u001b[33m,\u001b[39m { tag\u001b[33m:\u001b[39m [\u001b[32m'@AC-02'\u001b[39m] }\u001b[33m,\u001b[39m \u001b[36masync\u001b[39m ({ page }) \u001b[33m=>\u001b[39m {\n \u001b[90m 10 |\u001b[39m     \u001b[36mawait\u001b[39m page\u001b[33m.\u001b[39mgoto(\u001b[32m'/'\u001b[39m)\u001b[33m;\u001b[39m\n\u001b[31m\u001b[1m>\u001b[22m\u001b[39m\u001b[90m 11 |\u001b[39m     \u001b[36mawait\u001b[39m expect(page\u001b[33m.\u001b[39mlocator(\u001b[32m'h1'\u001b[39m))\u001b[33m.\u001b[39mtoHaveText(\u001b[32m'Cart'\u001b[39m\u001b[33m,\u001b[39m { timeout\u001b[33m:\u001b[39m \u001b[35m500\u001b[39m })\u001b[33m;\u001b[39m\n \u001b[90m    |\u001b[39m                                      \u001b[31m\u001b[1m^\u001b[22m\u001b[39m\n \u001b[90m 12 |\u001b[39m   })\u001b[33m;\u001b[39m\n \u001b[90m 13 |\u001b[39m   test(\u001b[32m'sometimes'\u001b[39m\u001b[33m,\u001b[39m \u001b[36masync\u001b[39m ({ page }\u001b[33m,\u001b[39m info) \u001b[33m=>\u001b[39m {\n \u001b[90m 14 |\u001b[39m     \u001b[36mawait\u001b[39m page\u001b[33m.\u001b[39mgoto(\u001b[32m'/'\u001b[39m)\u001b[33m;\u001b[39m"
+           },
+           "errors": [
+            {
+             "location": {
+              "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+              "column": 38,
+              "line": 11
+             },
+             "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveText\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator:  locator('h1')\nExpected: \u001b[32m\"Cart\"\u001b[39m\nReceived: \u001b[31m\"Shop\"\u001b[39m\nTimeout:  500ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveText\" locator('h1') with timeout 500ms\u001b[22m\n\u001b[2m  - waiting for locator('h1')\u001b[22m\n\u001b[2m    6 × locator resolved to <h1>Shop</h1>\u001b[22m\n\u001b[2m      - unexpected value \"Shop\"\u001b[22m\n\n\n   9 |   test('shows total', { tag: ['@AC-02'] }, async ({ page }) => {\n  10 |     await page.goto('/');\n> 11 |     await expect(page.locator('h1')).toHaveText('Cart', { timeout: 500 });\n     |                                      ^\n  12 |   });\n  13 |   test('sometimes', async ({ page }, info) => {\n  14 |     await page.goto('/');\n    at C:\\work\\shop\\config\\tests\\shop.spec.ts:11:38"
+            }
+           ],
+           "stdout": [],
+           "stderr": [],
+           "retry": 0,
+           "startTime": "2026-12-24T03:02:25.817Z",
+           "annotations": [],
+           "attachments": [
+            {
+             "name": "screenshot",
+             "contentType": "image/png",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-shows-total-mobile\\test-failed-1.png"
+            },
+            {
+             "name": "video",
+             "contentType": "video/webm",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-shows-total-mobile\\video.webm"
+            },
+            {
+             "name": "error-context",
+             "contentType": "text/markdown",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-shows-total-mobile\\error-context.md"
+            },
+            {
+             "name": "trace",
+             "contentType": "application/zip",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-shows-total-mobile\\trace.zip"
+            }
+           ],
+           "errorLocation": {
+            "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+            "column": 38,
+            "line": 11
+           }
+          },
+          {
+           "workerIndex": 3,
+           "parallelIndex": 1,
+           "status": "failed",
+           "duration": 1494,
+           "error": {
+            "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveText\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator:  locator('h1')\nExpected: \u001b[32m\"Cart\"\u001b[39m\nReceived: \u001b[31m\"Shop\"\u001b[39m\nTimeout:  500ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveText\" locator('h1') with timeout 500ms\u001b[22m\n\u001b[2m  - waiting for locator('h1')\u001b[22m\n\u001b[2m    6 × locator resolved to <h1>Shop</h1>\u001b[22m\n\u001b[2m      - unexpected value \"Shop\"\u001b[22m\n",
+            "stack": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveText\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator:  locator('h1')\nExpected: \u001b[32m\"Cart\"\u001b[39m\nReceived: \u001b[31m\"Shop\"\u001b[39m\nTimeout:  500ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveText\" locator('h1') with timeout 500ms\u001b[22m\n\u001b[2m  - waiting for locator('h1')\u001b[22m\n\u001b[2m    6 × locator resolved to <h1>Shop</h1>\u001b[22m\n\u001b[2m      - unexpected value \"Shop\"\u001b[22m\n\n    at C:\\work\\shop\\config\\tests\\shop.spec.ts:11:38",
+            "location": {
+             "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+             "column": 38,
+             "line": 11
+            },
+            "snippet": " \u001b[90m  9 |\u001b[39m   test(\u001b[32m'shows total'\u001b[39m\u001b[33m,\u001b[39m { tag\u001b[33m:\u001b[39m [\u001b[32m'@AC-02'\u001b[39m] }\u001b[33m,\u001b[39m \u001b[36masync\u001b[39m ({ page }) \u001b[33m=>\u001b[39m {\n \u001b[90m 10 |\u001b[39m     \u001b[36mawait\u001b[39m page\u001b[33m.\u001b[39mgoto(\u001b[32m'/'\u001b[39m)\u001b[33m;\u001b[39m\n\u001b[31m\u001b[1m>\u001b[22m\u001b[39m\u001b[90m 11 |\u001b[39m     \u001b[36mawait\u001b[39m expect(page\u001b[33m.\u001b[39mlocator(\u001b[32m'h1'\u001b[39m))\u001b[33m.\u001b[39mtoHaveText(\u001b[32m'Cart'\u001b[39m\u001b[33m,\u001b[39m { timeout\u001b[33m:\u001b[39m \u001b[35m500\u001b[39m })\u001b[33m;\u001b[39m\n \u001b[90m    |\u001b[39m                                      \u001b[31m\u001b[1m^\u001b[22m\u001b[39m\n \u001b[90m 12 |\u001b[39m   })\u001b[33m;\u001b[39m\n \u001b[90m 13 |\u001b[39m   test(\u001b[32m'sometimes'\u001b[39m\u001b[33m,\u001b[39m \u001b[36masync\u001b[39m ({ page }\u001b[33m,\u001b[39m info) \u001b[33m=>\u001b[39m {\n \u001b[90m 14 |\u001b[39m     \u001b[36mawait\u001b[39m page\u001b[33m.\u001b[39mgoto(\u001b[32m'/'\u001b[39m)\u001b[33m;\u001b[39m"
+           },
+           "errors": [
+            {
+             "location": {
+              "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+              "column": 38,
+              "line": 11
+             },
+             "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveText\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator:  locator('h1')\nExpected: \u001b[32m\"Cart\"\u001b[39m\nReceived: \u001b[31m\"Shop\"\u001b[39m\nTimeout:  500ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveText\" locator('h1') with timeout 500ms\u001b[22m\n\u001b[2m  - waiting for locator('h1')\u001b[22m\n\u001b[2m    6 × locator resolved to <h1>Shop</h1>\u001b[22m\n\u001b[2m      - unexpected value \"Shop\"\u001b[22m\n\n\n   9 |   test('shows total', { tag: ['@AC-02'] }, async ({ page }) => {\n  10 |     await page.goto('/');\n> 11 |     await expect(page.locator('h1')).toHaveText('Cart', { timeout: 500 });\n     |                                      ^\n  12 |   });\n  13 |   test('sometimes', async ({ page }, info) => {\n  14 |     await page.goto('/');\n    at C:\\work\\shop\\config\\tests\\shop.spec.ts:11:38"
+            }
+           ],
+           "stdout": [],
+           "stderr": [],
+           "retry": 1,
+           "startTime": "2026-12-24T03:02:28.438Z",
+           "annotations": [],
+           "attachments": [
+            {
+             "name": "screenshot",
+             "contentType": "image/png",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-shows-total-mobile-retry1\\test-failed-1.png"
+            },
+            {
+             "name": "video",
+             "contentType": "video/webm",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-shows-total-mobile-retry1\\video.webm"
+            },
+            {
+             "name": "error-context",
+             "contentType": "text/markdown",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-shows-total-mobile-retry1\\error-context.md"
+            },
+            {
+             "name": "trace",
+             "contentType": "application/zip",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-shows-total-mobile-retry1\\trace.zip"
+            }
+           ],
+           "errorLocation": {
+            "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+            "column": 38,
+            "line": 11
+           }
+          },
+          {
+           "workerIndex": 5,
+           "parallelIndex": 1,
+           "status": "failed",
+           "duration": 1385,
+           "error": {
+            "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveText\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator:  locator('h1')\nExpected: \u001b[32m\"Cart\"\u001b[39m\nReceived: \u001b[31m\"Shop\"\u001b[39m\nTimeout:  500ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveText\" locator('h1') with timeout 500ms\u001b[22m\n\u001b[2m  - waiting for locator('h1')\u001b[22m\n\u001b[2m    6 × locator resolved to <h1>Shop</h1>\u001b[22m\n\u001b[2m      - unexpected value \"Shop\"\u001b[22m\n",
+            "stack": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveText\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator:  locator('h1')\nExpected: \u001b[32m\"Cart\"\u001b[39m\nReceived: \u001b[31m\"Shop\"\u001b[39m\nTimeout:  500ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveText\" locator('h1') with timeout 500ms\u001b[22m\n\u001b[2m  - waiting for locator('h1')\u001b[22m\n\u001b[2m    6 × locator resolved to <h1>Shop</h1>\u001b[22m\n\u001b[2m      - unexpected value \"Shop\"\u001b[22m\n\n    at C:\\work\\shop\\config\\tests\\shop.spec.ts:11:38",
+            "location": {
+             "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+             "column": 38,
+             "line": 11
+            },
+            "snippet": " \u001b[90m  9 |\u001b[39m   test(\u001b[32m'shows total'\u001b[39m\u001b[33m,\u001b[39m { tag\u001b[33m:\u001b[39m [\u001b[32m'@AC-02'\u001b[39m] }\u001b[33m,\u001b[39m \u001b[36masync\u001b[39m ({ page }) \u001b[33m=>\u001b[39m {\n \u001b[90m 10 |\u001b[39m     \u001b[36mawait\u001b[39m page\u001b[33m.\u001b[39mgoto(\u001b[32m'/'\u001b[39m)\u001b[33m;\u001b[39m\n\u001b[31m\u001b[1m>\u001b[22m\u001b[39m\u001b[90m 11 |\u001b[39m     \u001b[36mawait\u001b[39m expect(page\u001b[33m.\u001b[39mlocator(\u001b[32m'h1'\u001b[39m))\u001b[33m.\u001b[39mtoHaveText(\u001b[32m'Cart'\u001b[39m\u001b[33m,\u001b[39m { timeout\u001b[33m:\u001b[39m \u001b[35m500\u001b[39m })\u001b[33m;\u001b[39m\n \u001b[90m    |\u001b[39m                                      \u001b[31m\u001b[1m^\u001b[22m\u001b[39m\n \u001b[90m 12 |\u001b[39m   })\u001b[33m;\u001b[39m\n \u001b[90m 13 |\u001b[39m   test(\u001b[32m'sometimes'\u001b[39m\u001b[33m,\u001b[39m \u001b[36masync\u001b[39m ({ page }\u001b[33m,\u001b[39m info) \u001b[33m=>\u001b[39m {\n \u001b[90m 14 |\u001b[39m     \u001b[36mawait\u001b[39m page\u001b[33m.\u001b[39mgoto(\u001b[32m'/'\u001b[39m)\u001b[33m;\u001b[39m"
+           },
+           "errors": [
+            {
+             "location": {
+              "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+              "column": 38,
+              "line": 11
+             },
+             "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveText\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator:  locator('h1')\nExpected: \u001b[32m\"Cart\"\u001b[39m\nReceived: \u001b[31m\"Shop\"\u001b[39m\nTimeout:  500ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveText\" locator('h1') with timeout 500ms\u001b[22m\n\u001b[2m  - waiting for locator('h1')\u001b[22m\n\u001b[2m    6 × locator resolved to <h1>Shop</h1>\u001b[22m\n\u001b[2m      - unexpected value \"Shop\"\u001b[22m\n\n\n   9 |   test('shows total', { tag: ['@AC-02'] }, async ({ page }) => {\n  10 |     await page.goto('/');\n> 11 |     await expect(page.locator('h1')).toHaveText('Cart', { timeout: 500 });\n     |                                      ^\n  12 |   });\n  13 |   test('sometimes', async ({ page }, info) => {\n  14 |     await page.goto('/');\n    at C:\\work\\shop\\config\\tests\\shop.spec.ts:11:38"
+            }
+           ],
+           "stdout": [],
+           "stderr": [],
+           "retry": 2,
+           "startTime": "2026-12-24T03:02:31.822Z",
+           "annotations": [],
+           "attachments": [
+            {
+             "name": "screenshot",
+             "contentType": "image/png",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-shows-total-mobile-retry2\\test-failed-1.png"
+            },
+            {
+             "name": "video",
+             "contentType": "video/webm",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-shows-total-mobile-retry2\\video.webm"
+            },
+            {
+             "name": "error-context",
+             "contentType": "text/markdown",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-shows-total-mobile-retry2\\error-context.md"
+            },
+            {
+             "name": "trace",
+             "contentType": "application/zip",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-shows-total-mobile-retry2\\trace.zip"
+            }
+           ],
+           "errorLocation": {
+            "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+            "column": 38,
+            "line": 11
+           }
+          }
+         ],
+         "status": "unexpected"
+        }
+       ],
+       "id": "f3cfbb30272ae2b01352-585d324407c38f150dab",
+       "file": "shop.spec.ts",
+       "line": 9,
+       "column": 3
+      },
+      {
+       "title": "sometimes",
+       "ok": true,
+       "tags": [],
+       "tests": [
+        {
+         "timeout": 30000,
+         "annotations": [],
+         "expectedStatus": "passed",
+         "projectId": "chromium",
+         "projectName": "chromium",
+         "results": [
+          {
+           "workerIndex": 4,
+           "parallelIndex": 0,
+           "status": "failed",
+           "duration": 846,
+           "error": {
+            "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m1\u001b[39m\nReceived: \u001b[31m0\u001b[39m",
+            "stack": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m1\u001b[39m\nReceived: \u001b[31m0\u001b[39m\n    at C:\\work\\shop\\config\\tests\\shop.spec.ts:15:24",
+            "location": {
+             "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+             "column": 24,
+             "line": 15
+            },
+            "snippet": " \u001b[90m 13 |\u001b[39m   test(\u001b[32m'sometimes'\u001b[39m\u001b[33m,\u001b[39m \u001b[36masync\u001b[39m ({ page }\u001b[33m,\u001b[39m info) \u001b[33m=>\u001b[39m {\n \u001b[90m 14 |\u001b[39m     \u001b[36mawait\u001b[39m page\u001b[33m.\u001b[39mgoto(\u001b[32m'/'\u001b[39m)\u001b[33m;\u001b[39m\n\u001b[31m\u001b[1m>\u001b[22m\u001b[39m\u001b[90m 15 |\u001b[39m     expect(info\u001b[33m.\u001b[39mretry)\u001b[33m.\u001b[39mtoBe(\u001b[35m1\u001b[39m)\u001b[33m;\u001b[39m\n \u001b[90m    |\u001b[39m                        \u001b[31m\u001b[1m^\u001b[22m\u001b[39m\n \u001b[90m 16 |\u001b[39m   })\u001b[33m;\u001b[39m\n \u001b[90m 17 |\u001b[39m   test(\u001b[32m'adds'\u001b[39m\u001b[33m,\u001b[39m \u001b[36masync\u001b[39m () \u001b[33m=>\u001b[39m { console\u001b[33m.\u001b[39mlog(\u001b[32m'unit log'\u001b[39m)\u001b[33m;\u001b[39m expect({ a\u001b[33m:\u001b[39m \u001b[35m1\u001b[39m \u001b[33m+\u001b[39m \u001b[35m1\u001b[39m\u001b[33m,\u001b[39m b\u001b[33m:\u001b[39m \u001b[35m2\u001b[39m })\u001b[33m.\u001b[39mtoEqual({ a\u001b[33m:\u001b[39m \u001b[35m3\u001b[39m\u001b[33m,\u001b[39m b\u001b[33m:\u001b[39m \u001b[35m2\u001b[39m })\u001b[33m;\u001b[39m })\u001b[33m;\u001b[39m\n \u001b[90m 18 |\u001b[39m   test(\u001b[32m'text snapshot'\u001b[39m\u001b[33m,\u001b[39m \u001b[36masync\u001b[39m () \u001b[33m=>\u001b[39m { expect(\u001b[32m'hello'\u001b[39m)\u001b[33m.\u001b[39mtoMatchSnapshot(\u001b[32m'hi.txt'\u001b[39m)\u001b[33m;\u001b[39m })\u001b[33m;\u001b[39m"
+           },
+           "errors": [
+            {
+             "location": {
+              "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+              "column": 24,
+              "line": 15
+             },
+             "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m1\u001b[39m\nReceived: \u001b[31m0\u001b[39m\n\n  13 |   test('sometimes', async ({ page }, info) => {\n  14 |     await page.goto('/');\n> 15 |     expect(info.retry).toBe(1);\n     |                        ^\n  16 |   });\n  17 |   test('adds', async () => { console.log('unit log'); expect({ a: 1 + 1, b: 2 }).toEqual({ a: 3, b: 2 }); });\n  18 |   test('text snapshot', async () => { expect('hello').toMatchSnapshot('hi.txt'); });\n    at C:\\work\\shop\\config\\tests\\shop.spec.ts:15:24"
+            }
+           ],
+           "stdout": [],
+           "stderr": [],
+           "retry": 0,
+           "startTime": "2026-12-24T03:02:31.664Z",
+           "annotations": [],
+           "attachments": [
+            {
+             "name": "screenshot",
+             "contentType": "image/png",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-sometimes-chromium\\test-failed-1.png"
+            },
+            {
+             "name": "video",
+             "contentType": "video/webm",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-sometimes-chromium\\video.webm"
+            },
+            {
+             "name": "error-context",
+             "contentType": "text/markdown",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-sometimes-chromium\\error-context.md"
+            },
+            {
+             "name": "trace",
+             "contentType": "application/zip",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-sometimes-chromium\\trace.zip"
+            }
+           ],
+           "errorLocation": {
+            "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+            "column": 24,
+            "line": 15
+           }
+          },
+          {
+           "workerIndex": 6,
+           "parallelIndex": 0,
+           "status": "passed",
+           "duration": 567,
+           "errors": [],
+           "stdout": [],
+           "stderr": [],
+           "retry": 1,
+           "startTime": "2026-12-24T03:02:34.633Z",
+           "annotations": [],
+           "attachments": [
+            {
+             "name": "screenshot",
+             "contentType": "image/png",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-sometimes-chromium-retry1\\test-finished-1.png"
+            },
+            {
+             "name": "video",
+             "contentType": "video/webm",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-sometimes-chromium-retry1\\video.webm"
+            },
+            {
+             "name": "trace",
+             "contentType": "application/zip",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-sometimes-chromium-retry1\\trace.zip"
+            }
+           ]
+          }
+         ],
+         "status": "flaky"
+        },
+        {
+         "timeout": 30000,
+         "annotations": [],
+         "expectedStatus": "passed",
+         "projectId": "mobile",
+         "projectName": "mobile",
+         "results": [
+          {
+           "workerIndex": 7,
+           "parallelIndex": 1,
+           "status": "failed",
+           "duration": 1064,
+           "error": {
+            "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m1\u001b[39m\nReceived: \u001b[31m0\u001b[39m",
+            "stack": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m1\u001b[39m\nReceived: \u001b[31m0\u001b[39m\n    at C:\\work\\shop\\config\\tests\\shop.spec.ts:15:24",
+            "location": {
+             "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+             "column": 24,
+             "line": 15
+            },
+            "snippet": " \u001b[90m 13 |\u001b[39m   test(\u001b[32m'sometimes'\u001b[39m\u001b[33m,\u001b[39m \u001b[36masync\u001b[39m ({ page }\u001b[33m,\u001b[39m info) \u001b[33m=>\u001b[39m {\n \u001b[90m 14 |\u001b[39m     \u001b[36mawait\u001b[39m page\u001b[33m.\u001b[39mgoto(\u001b[32m'/'\u001b[39m)\u001b[33m;\u001b[39m\n\u001b[31m\u001b[1m>\u001b[22m\u001b[39m\u001b[90m 15 |\u001b[39m     expect(info\u001b[33m.\u001b[39mretry)\u001b[33m.\u001b[39mtoBe(\u001b[35m1\u001b[39m)\u001b[33m;\u001b[39m\n \u001b[90m    |\u001b[39m                        \u001b[31m\u001b[1m^\u001b[22m\u001b[39m\n \u001b[90m 16 |\u001b[39m   })\u001b[33m;\u001b[39m\n \u001b[90m 17 |\u001b[39m   test(\u001b[32m'adds'\u001b[39m\u001b[33m,\u001b[39m \u001b[36masync\u001b[39m () \u001b[33m=>\u001b[39m { console\u001b[33m.\u001b[39mlog(\u001b[32m'unit log'\u001b[39m)\u001b[33m;\u001b[39m expect({ a\u001b[33m:\u001b[39m \u001b[35m1\u001b[39m \u001b[33m+\u001b[39m \u001b[35m1\u001b[39m\u001b[33m,\u001b[39m b\u001b[33m:\u001b[39m \u001b[35m2\u001b[39m })\u001b[33m.\u001b[39mtoEqual({ a\u001b[33m:\u001b[39m \u001b[35m3\u001b[39m\u001b[33m,\u001b[39m b\u001b[33m:\u001b[39m \u001b[35m2\u001b[39m })\u001b[33m;\u001b[39m })\u001b[33m;\u001b[39m\n \u001b[90m 18 |\u001b[39m   test(\u001b[32m'text snapshot'\u001b[39m\u001b[33m,\u001b[39m \u001b[36masync\u001b[39m () \u001b[33m=>\u001b[39m { expect(\u001b[32m'hello'\u001b[39m)\u001b[33m.\u001b[39mtoMatchSnapshot(\u001b[32m'hi.txt'\u001b[39m)\u001b[33m;\u001b[39m })\u001b[33m;\u001b[39m"
+           },
+           "errors": [
+            {
+             "location": {
+              "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+              "column": 24,
+              "line": 15
+             },
+             "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m1\u001b[39m\nReceived: \u001b[31m0\u001b[39m\n\n  13 |   test('sometimes', async ({ page }, info) => {\n  14 |     await page.goto('/');\n> 15 |     expect(info.retry).toBe(1);\n     |                        ^\n  16 |   });\n  17 |   test('adds', async () => { console.log('unit log'); expect({ a: 1 + 1, b: 2 }).toEqual({ a: 3, b: 2 }); });\n  18 |   test('text snapshot', async () => { expect('hello').toMatchSnapshot('hi.txt'); });\n    at C:\\work\\shop\\config\\tests\\shop.spec.ts:15:24"
+            }
+           ],
+           "stdout": [],
+           "stderr": [],
+           "retry": 0,
+           "startTime": "2026-12-24T03:02:35.317Z",
+           "annotations": [],
+           "attachments": [
+            {
+             "name": "screenshot",
+             "contentType": "image/png",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-sometimes-mobile\\test-failed-1.png"
+            },
+            {
+             "name": "video",
+             "contentType": "video/webm",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-sometimes-mobile\\video.webm"
+            },
+            {
+             "name": "error-context",
+             "contentType": "text/markdown",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-sometimes-mobile\\error-context.md"
+            },
+            {
+             "name": "trace",
+             "contentType": "application/zip",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-sometimes-mobile\\trace.zip"
+            }
+           ],
+           "errorLocation": {
+            "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+            "column": 24,
+            "line": 15
+           }
+          },
+          {
+           "workerIndex": 9,
+           "parallelIndex": 1,
+           "status": "passed",
+           "duration": 1956,
+           "errors": [],
+           "stdout": [],
+           "stderr": [],
+           "retry": 1,
+           "startTime": "2026-12-24T03:02:39.192Z",
+           "annotations": [],
+           "attachments": [
+            {
+             "name": "screenshot",
+             "contentType": "image/png",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-sometimes-mobile-retry1\\test-finished-1.png"
+            },
+            {
+             "name": "video",
+             "contentType": "video/webm",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-sometimes-mobile-retry1\\video.webm"
+            },
+            {
+             "name": "trace",
+             "contentType": "application/zip",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-sometimes-mobile-retry1\\trace.zip"
+            }
+           ]
+          }
+         ],
+         "status": "flaky"
+        }
+       ],
+       "id": "f3cfbb30272ae2b01352-2f7dc31eb23ea6a3cecd",
+       "file": "shop.spec.ts",
+       "line": 13,
+       "column": 3
+      },
+      {
+       "title": "adds",
+       "ok": false,
+       "tags": [],
+       "tests": [
+        {
+         "timeout": 30000,
+         "annotations": [],
+         "expectedStatus": "passed",
+         "projectId": "chromium",
+         "projectName": "chromium",
+         "results": [
+          {
+           "workerIndex": 6,
+           "parallelIndex": 0,
+           "status": "failed",
+           "duration": 37,
+           "error": {
+            "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoEqual\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // deep equality\u001b[22m\n\n\u001b[32m- Expected  - 1\u001b[39m\n\u001b[31m+ Received  + 1\u001b[39m\n\n\u001b[2m  Object {\u001b[22m\n\u001b[32m-   \"a\": 3,\u001b[39m\n\u001b[31m+   \"a\": 2,\u001b[39m\n\u001b[2m    \"b\": 2,\u001b[22m\n\u001b[2m  }\u001b[22m",
+            "stack": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoEqual\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // deep equality\u001b[22m\n\n\u001b[32m- Expected  - 1\u001b[39m\n\u001b[31m+ Received  + 1\u001b[39m\n\n\u001b[2m  Object {\u001b[22m\n\u001b[32m-   \"a\": 3,\u001b[39m\n\u001b[31m+   \"a\": 2,\u001b[39m\n\u001b[2m    \"b\": 2,\u001b[22m\n\u001b[2m  }\u001b[22m\n    at C:\\work\\shop\\config\\tests\\shop.spec.ts:17:82",
+            "location": {
+             "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+             "column": 82,
+             "line": 17
+            },
+            "snippet": " \u001b[90m 15 |\u001b[39m     expect(info\u001b[33m.\u001b[39mretry)\u001b[33m.\u001b[39mtoBe(\u001b[35m1\u001b[39m)\u001b[33m;\u001b[39m\n \u001b[90m 16 |\u001b[39m   })\u001b[33m;\u001b[39m\n\u001b[31m\u001b[1m>\u001b[22m\u001b[39m\u001b[90m 17 |\u001b[39m   test(\u001b[32m'adds'\u001b[39m\u001b[33m,\u001b[39m \u001b[36masync\u001b[39m () \u001b[33m=>\u001b[39m { console\u001b[33m.\u001b[39mlog(\u001b[32m'unit log'\u001b[39m)\u001b[33m;\u001b[39m expect({ a\u001b[33m:\u001b[39m \u001b[35m1\u001b[39m \u001b[33m+\u001b[39m \u001b[35m1\u001b[39m\u001b[33m,\u001b[39m b\u001b[33m:\u001b[39m \u001b[35m2\u001b[39m })\u001b[33m.\u001b[39mtoEqual({ a\u001b[33m:\u001b[39m \u001b[35m3\u001b[39m\u001b[33m,\u001b[39m b\u001b[33m:\u001b[39m \u001b[35m2\u001b[39m })\u001b[33m;\u001b[39m })\u001b[33m;\u001b[39m\n \u001b[90m    |\u001b[39m                                                                                  \u001b[31m\u001b[1m^\u001b[22m\u001b[39m\n \u001b[90m 18 |\u001b[39m   test(\u001b[32m'text snapshot'\u001b[39m\u001b[33m,\u001b[39m \u001b[36masync\u001b[39m () \u001b[33m=>\u001b[39m { expect(\u001b[32m'hello'\u001b[39m)\u001b[33m.\u001b[39mtoMatchSnapshot(\u001b[32m'hi.txt'\u001b[39m)\u001b[33m;\u001b[39m })\u001b[33m;\u001b[39m\n \u001b[90m 19 |\u001b[39m   test\u001b[33m.\u001b[39mskip(\u001b[32m'later'\u001b[39m\u001b[33m,\u001b[39m \u001b[36masync\u001b[39m () \u001b[33m=>\u001b[39m {})\u001b[33m;\u001b[39m\n \u001b[90m 20 |\u001b[39m })\u001b[33m;\u001b[39m"
+           },
+           "errors": [
+            {
+             "location": {
+              "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+              "column": 82,
+              "line": 17
+             },
+             "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoEqual\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // deep equality\u001b[22m\n\n\u001b[32m- Expected  - 1\u001b[39m\n\u001b[31m+ Received  + 1\u001b[39m\n\n\u001b[2m  Object {\u001b[22m\n\u001b[32m-   \"a\": 3,\u001b[39m\n\u001b[31m+   \"a\": 2,\u001b[39m\n\u001b[2m    \"b\": 2,\u001b[22m\n\u001b[2m  }\u001b[22m\n\n  15 |     expect(info.retry).toBe(1);\n  16 |   });\n> 17 |   test('adds', async () => { console.log('unit log'); expect({ a: 1 + 1, b: 2 }).toEqual({ a: 3, b: 2 }); });\n     |                                                                                  ^\n  18 |   test('text snapshot', async () => { expect('hello').toMatchSnapshot('hi.txt'); });\n  19 |   test.skip('later', async () => {});\n  20 | });\n    at C:\\work\\shop\\config\\tests\\shop.spec.ts:17:82"
+            }
+           ],
+           "stdout": [
+            {
+             "text": "unit log\n"
+            }
+           ],
+           "stderr": [],
+           "retry": 0,
+           "startTime": "2026-12-24T03:02:35.609Z",
+           "annotations": [],
+           "attachments": [
+            {
+             "name": "error-context",
+             "contentType": "text/markdown",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-adds-chromium\\error-context.md"
+            },
+            {
+             "name": "trace",
+             "contentType": "application/zip",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-adds-chromium\\trace.zip"
+            }
+           ],
+           "errorLocation": {
+            "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+            "column": 82,
+            "line": 17
+           }
+          },
+          {
+           "workerIndex": 8,
+           "parallelIndex": 0,
+           "status": "failed",
+           "duration": 38,
+           "error": {
+            "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoEqual\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // deep equality\u001b[22m\n\n\u001b[32m- Expected  - 1\u001b[39m\n\u001b[31m+ Received  + 1\u001b[39m\n\n\u001b[2m  Object {\u001b[22m\n\u001b[32m-   \"a\": 3,\u001b[39m\n\u001b[31m+   \"a\": 2,\u001b[39m\n\u001b[2m    \"b\": 2,\u001b[22m\n\u001b[2m  }\u001b[22m",
+            "stack": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoEqual\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // deep equality\u001b[22m\n\n\u001b[32m- Expected  - 1\u001b[39m\n\u001b[31m+ Received  + 1\u001b[39m\n\n\u001b[2m  Object {\u001b[22m\n\u001b[32m-   \"a\": 3,\u001b[39m\n\u001b[31m+   \"a\": 2,\u001b[39m\n\u001b[2m    \"b\": 2,\u001b[22m\n\u001b[2m  }\u001b[22m\n    at C:\\work\\shop\\config\\tests\\shop.spec.ts:17:82",
+            "location": {
+             "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+             "column": 82,
+             "line": 17
+            },
+            "snippet": " \u001b[90m 15 |\u001b[39m     expect(info\u001b[33m.\u001b[39mretry)\u001b[33m.\u001b[39mtoBe(\u001b[35m1\u001b[39m)\u001b[33m;\u001b[39m\n \u001b[90m 16 |\u001b[39m   })\u001b[33m;\u001b[39m\n\u001b[31m\u001b[1m>\u001b[22m\u001b[39m\u001b[90m 17 |\u001b[39m   test(\u001b[32m'adds'\u001b[39m\u001b[33m,\u001b[39m \u001b[36masync\u001b[39m () \u001b[33m=>\u001b[39m { console\u001b[33m.\u001b[39mlog(\u001b[32m'unit log'\u001b[39m)\u001b[33m;\u001b[39m expect({ a\u001b[33m:\u001b[39m \u001b[35m1\u001b[39m \u001b[33m+\u001b[39m \u001b[35m1\u001b[39m\u001b[33m,\u001b[39m b\u001b[33m:\u001b[39m \u001b[35m2\u001b[39m })\u001b[33m.\u001b[39mtoEqual({ a\u001b[33m:\u001b[39m \u001b[35m3\u001b[39m\u001b[33m,\u001b[39m b\u001b[33m:\u001b[39m \u001b[35m2\u001b[39m })\u001b[33m;\u001b[39m })\u001b[33m;\u001b[39m\n \u001b[90m    |\u001b[39m                                                                                  \u001b[31m\u001b[1m^\u001b[22m\u001b[39m\n \u001b[90m 18 |\u001b[39m   test(\u001b[32m'text snapshot'\u001b[39m\u001b[33m,\u001b[39m \u001b[36masync\u001b[39m () \u001b[33m=>\u001b[39m { expect(\u001b[32m'hello'\u001b[39m)\u001b[33m.\u001b[39mtoMatchSnapshot(\u001b[32m'hi.txt'\u001b[39m)\u001b[33m;\u001b[39m })\u001b[33m;\u001b[39m\n \u001b[90m 19 |\u001b[39m   test\u001b[33m.\u001b[39mskip(\u001b[32m'later'\u001b[39m\u001b[33m,\u001b[39m \u001b[36masync\u001b[39m () \u001b[33m=>\u001b[39m {})\u001b[33m;\u001b[39m\n \u001b[90m 20 |\u001b[39m })\u001b[33m;\u001b[39m"
+           },
+           "errors": [
+            {
+             "location": {
+              "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+              "column": 82,
+              "line": 17
+             },
+             "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoEqual\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // deep equality\u001b[22m\n\n\u001b[32m- Expected  - 1\u001b[39m\n\u001b[31m+ Received  + 1\u001b[39m\n\n\u001b[2m  Object {\u001b[22m\n\u001b[32m-   \"a\": 3,\u001b[39m\n\u001b[31m+   \"a\": 2,\u001b[39m\n\u001b[2m    \"b\": 2,\u001b[22m\n\u001b[2m  }\u001b[22m\n\n  15 |     expect(info.retry).toBe(1);\n  16 |   });\n> 17 |   test('adds', async () => { console.log('unit log'); expect({ a: 1 + 1, b: 2 }).toEqual({ a: 3, b: 2 }); });\n     |                                                                                  ^\n  18 |   test('text snapshot', async () => { expect('hello').toMatchSnapshot('hi.txt'); });\n  19 |   test.skip('later', async () => {});\n  20 | });\n    at C:\\work\\shop\\config\\tests\\shop.spec.ts:17:82"
+            }
+           ],
+           "stdout": [
+            {
+             "text": "unit log\n"
+            }
+           ],
+           "stderr": [],
+           "retry": 1,
+           "startTime": "2026-12-24T03:02:37.546Z",
+           "annotations": [],
+           "attachments": [
+            {
+             "name": "error-context",
+             "contentType": "text/markdown",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-adds-chromium-retry1\\error-context.md"
+            },
+            {
+             "name": "trace",
+             "contentType": "application/zip",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-adds-chromium-retry1\\trace.zip"
+            }
+           ],
+           "errorLocation": {
+            "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+            "column": 82,
+            "line": 17
+           }
+          }
+         ],
+         "status": "unexpected"
+        },
+        {
+         "timeout": 30000,
+         "annotations": [],
+         "expectedStatus": "passed",
+         "projectId": "mobile",
+         "projectName": "mobile",
+         "results": [
+          {
+           "workerIndex": 9,
+           "parallelIndex": 1,
+           "status": "failed",
+           "duration": 28,
+           "error": {
+            "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoEqual\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // deep equality\u001b[22m\n\n\u001b[32m- Expected  - 1\u001b[39m\n\u001b[31m+ Received  + 1\u001b[39m\n\n\u001b[2m  Object {\u001b[22m\n\u001b[32m-   \"a\": 3,\u001b[39m\n\u001b[31m+   \"a\": 2,\u001b[39m\n\u001b[2m    \"b\": 2,\u001b[22m\n\u001b[2m  }\u001b[22m",
+            "stack": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoEqual\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // deep equality\u001b[22m\n\n\u001b[32m- Expected  - 1\u001b[39m\n\u001b[31m+ Received  + 1\u001b[39m\n\n\u001b[2m  Object {\u001b[22m\n\u001b[32m-   \"a\": 3,\u001b[39m\n\u001b[31m+   \"a\": 2,\u001b[39m\n\u001b[2m    \"b\": 2,\u001b[22m\n\u001b[2m  }\u001b[22m\n    at C:\\work\\shop\\config\\tests\\shop.spec.ts:17:82",
+            "location": {
+             "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+             "column": 82,
+             "line": 17
+            },
+            "snippet": " \u001b[90m 15 |\u001b[39m     expect(info\u001b[33m.\u001b[39mretry)\u001b[33m.\u001b[39mtoBe(\u001b[35m1\u001b[39m)\u001b[33m;\u001b[39m\n \u001b[90m 16 |\u001b[39m   })\u001b[33m;\u001b[39m\n\u001b[31m\u001b[1m>\u001b[22m\u001b[39m\u001b[90m 17 |\u001b[39m   test(\u001b[32m'adds'\u001b[39m\u001b[33m,\u001b[39m \u001b[36masync\u001b[39m () \u001b[33m=>\u001b[39m { console\u001b[33m.\u001b[39mlog(\u001b[32m'unit log'\u001b[39m)\u001b[33m;\u001b[39m expect({ a\u001b[33m:\u001b[39m \u001b[35m1\u001b[39m \u001b[33m+\u001b[39m \u001b[35m1\u001b[39m\u001b[33m,\u001b[39m b\u001b[33m:\u001b[39m \u001b[35m2\u001b[39m })\u001b[33m.\u001b[39mtoEqual({ a\u001b[33m:\u001b[39m \u001b[35m3\u001b[39m\u001b[33m,\u001b[39m b\u001b[33m:\u001b[39m \u001b[35m2\u001b[39m })\u001b[33m;\u001b[39m })\u001b[33m;\u001b[39m\n \u001b[90m    |\u001b[39m                                                                                  \u001b[31m\u001b[1m^\u001b[22m\u001b[39m\n \u001b[90m 18 |\u001b[39m   test(\u001b[32m'text snapshot'\u001b[39m\u001b[33m,\u001b[39m \u001b[36masync\u001b[39m () \u001b[33m=>\u001b[39m { expect(\u001b[32m'hello'\u001b[39m)\u001b[33m.\u001b[39mtoMatchSnapshot(\u001b[32m'hi.txt'\u001b[39m)\u001b[33m;\u001b[39m })\u001b[33m;\u001b[39m\n \u001b[90m 19 |\u001b[39m   test\u001b[33m.\u001b[39mskip(\u001b[32m'later'\u001b[39m\u001b[33m,\u001b[39m \u001b[36masync\u001b[39m () \u001b[33m=>\u001b[39m {})\u001b[33m;\u001b[39m\n \u001b[90m 20 |\u001b[39m })\u001b[33m;\u001b[39m"
+           },
+           "errors": [
+            {
+             "location": {
+              "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+              "column": 82,
+              "line": 17
+             },
+             "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoEqual\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // deep equality\u001b[22m\n\n\u001b[32m- Expected  - 1\u001b[39m\n\u001b[31m+ Received  + 1\u001b[39m\n\n\u001b[2m  Object {\u001b[22m\n\u001b[32m-   \"a\": 3,\u001b[39m\n\u001b[31m+   \"a\": 2,\u001b[39m\n\u001b[2m    \"b\": 2,\u001b[22m\n\u001b[2m  }\u001b[22m\n\n  15 |     expect(info.retry).toBe(1);\n  16 |   });\n> 17 |   test('adds', async () => { console.log('unit log'); expect({ a: 1 + 1, b: 2 }).toEqual({ a: 3, b: 2 }); });\n     |                                                                                  ^\n  18 |   test('text snapshot', async () => { expect('hello').toMatchSnapshot('hi.txt'); });\n  19 |   test.skip('later', async () => {});\n  20 | });\n    at C:\\work\\shop\\config\\tests\\shop.spec.ts:17:82"
+            }
+           ],
+           "stdout": [
+            {
+             "text": "unit log\n"
+            }
+           ],
+           "stderr": [],
+           "retry": 0,
+           "startTime": "2026-12-24T03:02:42.240Z",
+           "annotations": [],
+           "attachments": [
+            {
+             "name": "error-context",
+             "contentType": "text/markdown",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-adds-mobile\\error-context.md"
+            },
+            {
+             "name": "trace",
+             "contentType": "application/zip",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-adds-mobile\\trace.zip"
+            }
+           ],
+           "errorLocation": {
+            "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+            "column": 82,
+            "line": 17
+           }
+          },
+          {
+           "workerIndex": 11,
+           "parallelIndex": 0,
+           "status": "failed",
+           "duration": 42,
+           "error": {
+            "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoEqual\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // deep equality\u001b[22m\n\n\u001b[32m- Expected  - 1\u001b[39m\n\u001b[31m+ Received  + 1\u001b[39m\n\n\u001b[2m  Object {\u001b[22m\n\u001b[32m-   \"a\": 3,\u001b[39m\n\u001b[31m+   \"a\": 2,\u001b[39m\n\u001b[2m    \"b\": 2,\u001b[22m\n\u001b[2m  }\u001b[22m",
+            "stack": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoEqual\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // deep equality\u001b[22m\n\n\u001b[32m- Expected  - 1\u001b[39m\n\u001b[31m+ Received  + 1\u001b[39m\n\n\u001b[2m  Object {\u001b[22m\n\u001b[32m-   \"a\": 3,\u001b[39m\n\u001b[31m+   \"a\": 2,\u001b[39m\n\u001b[2m    \"b\": 2,\u001b[22m\n\u001b[2m  }\u001b[22m\n    at C:\\work\\shop\\config\\tests\\shop.spec.ts:17:82",
+            "location": {
+             "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+             "column": 82,
+             "line": 17
+            },
+            "snippet": " \u001b[90m 15 |\u001b[39m     expect(info\u001b[33m.\u001b[39mretry)\u001b[33m.\u001b[39mtoBe(\u001b[35m1\u001b[39m)\u001b[33m;\u001b[39m\n \u001b[90m 16 |\u001b[39m   })\u001b[33m;\u001b[39m\n\u001b[31m\u001b[1m>\u001b[22m\u001b[39m\u001b[90m 17 |\u001b[39m   test(\u001b[32m'adds'\u001b[39m\u001b[33m,\u001b[39m \u001b[36masync\u001b[39m () \u001b[33m=>\u001b[39m { console\u001b[33m.\u001b[39mlog(\u001b[32m'unit log'\u001b[39m)\u001b[33m;\u001b[39m expect({ a\u001b[33m:\u001b[39m \u001b[35m1\u001b[39m \u001b[33m+\u001b[39m \u001b[35m1\u001b[39m\u001b[33m,\u001b[39m b\u001b[33m:\u001b[39m \u001b[35m2\u001b[39m })\u001b[33m.\u001b[39mtoEqual({ a\u001b[33m:\u001b[39m \u001b[35m3\u001b[39m\u001b[33m,\u001b[39m b\u001b[33m:\u001b[39m \u001b[35m2\u001b[39m })\u001b[33m;\u001b[39m })\u001b[33m;\u001b[39m\n \u001b[90m    |\u001b[39m                                                                                  \u001b[31m\u001b[1m^\u001b[22m\u001b[39m\n \u001b[90m 18 |\u001b[39m   test(\u001b[32m'text snapshot'\u001b[39m\u001b[33m,\u001b[39m \u001b[36masync\u001b[39m () \u001b[33m=>\u001b[39m { expect(\u001b[32m'hello'\u001b[39m)\u001b[33m.\u001b[39mtoMatchSnapshot(\u001b[32m'hi.txt'\u001b[39m)\u001b[33m;\u001b[39m })\u001b[33m;\u001b[39m\n \u001b[90m 19 |\u001b[39m   test\u001b[33m.\u001b[39mskip(\u001b[32m'later'\u001b[39m\u001b[33m,\u001b[39m \u001b[36masync\u001b[39m () \u001b[33m=>\u001b[39m {})\u001b[33m;\u001b[39m\n \u001b[90m 20 |\u001b[39m })\u001b[33m;\u001b[39m"
+           },
+           "errors": [
+            {
+             "location": {
+              "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+              "column": 82,
+              "line": 17
+             },
+             "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoEqual\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // deep equality\u001b[22m\n\n\u001b[32m- Expected  - 1\u001b[39m\n\u001b[31m+ Received  + 1\u001b[39m\n\n\u001b[2m  Object {\u001b[22m\n\u001b[32m-   \"a\": 3,\u001b[39m\n\u001b[31m+   \"a\": 2,\u001b[39m\n\u001b[2m    \"b\": 2,\u001b[22m\n\u001b[2m  }\u001b[22m\n\n  15 |     expect(info.retry).toBe(1);\n  16 |   });\n> 17 |   test('adds', async () => { console.log('unit log'); expect({ a: 1 + 1, b: 2 }).toEqual({ a: 3, b: 2 }); });\n     |                                                                                  ^\n  18 |   test('text snapshot', async () => { expect('hello').toMatchSnapshot('hi.txt'); });\n  19 |   test.skip('later', async () => {});\n  20 | });\n    at C:\\work\\shop\\config\\tests\\shop.spec.ts:17:82"
+            }
+           ],
+           "stdout": [
+            {
+             "text": "unit log\n"
+            }
+           ],
+           "stderr": [],
+           "retry": 1,
+           "startTime": "2026-12-24T03:02:44.514Z",
+           "annotations": [],
+           "attachments": [
+            {
+             "name": "error-context",
+             "contentType": "text/markdown",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-adds-mobile-retry1\\error-context.md"
+            },
+            {
+             "name": "trace",
+             "contentType": "application/zip",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-adds-mobile-retry1\\trace.zip"
+            }
+           ],
+           "errorLocation": {
+            "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+            "column": 82,
+            "line": 17
+           }
+          },
+          {
+           "workerIndex": 12,
+           "parallelIndex": 0,
+           "status": "failed",
+           "duration": 22,
+           "error": {
+            "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoEqual\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // deep equality\u001b[22m\n\n\u001b[32m- Expected  - 1\u001b[39m\n\u001b[31m+ Received  + 1\u001b[39m\n\n\u001b[2m  Object {\u001b[22m\n\u001b[32m-   \"a\": 3,\u001b[39m\n\u001b[31m+   \"a\": 2,\u001b[39m\n\u001b[2m    \"b\": 2,\u001b[22m\n\u001b[2m  }\u001b[22m",
+            "stack": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoEqual\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // deep equality\u001b[22m\n\n\u001b[32m- Expected  - 1\u001b[39m\n\u001b[31m+ Received  + 1\u001b[39m\n\n\u001b[2m  Object {\u001b[22m\n\u001b[32m-   \"a\": 3,\u001b[39m\n\u001b[31m+   \"a\": 2,\u001b[39m\n\u001b[2m    \"b\": 2,\u001b[22m\n\u001b[2m  }\u001b[22m\n    at C:\\work\\shop\\config\\tests\\shop.spec.ts:17:82",
+            "location": {
+             "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+             "column": 82,
+             "line": 17
+            },
+            "snippet": " \u001b[90m 15 |\u001b[39m     expect(info\u001b[33m.\u001b[39mretry)\u001b[33m.\u001b[39mtoBe(\u001b[35m1\u001b[39m)\u001b[33m;\u001b[39m\n \u001b[90m 16 |\u001b[39m   })\u001b[33m;\u001b[39m\n\u001b[31m\u001b[1m>\u001b[22m\u001b[39m\u001b[90m 17 |\u001b[39m   test(\u001b[32m'adds'\u001b[39m\u001b[33m,\u001b[39m \u001b[36masync\u001b[39m () \u001b[33m=>\u001b[39m { console\u001b[33m.\u001b[39mlog(\u001b[32m'unit log'\u001b[39m)\u001b[33m;\u001b[39m expect({ a\u001b[33m:\u001b[39m \u001b[35m1\u001b[39m \u001b[33m+\u001b[39m \u001b[35m1\u001b[39m\u001b[33m,\u001b[39m b\u001b[33m:\u001b[39m \u001b[35m2\u001b[39m })\u001b[33m.\u001b[39mtoEqual({ a\u001b[33m:\u001b[39m \u001b[35m3\u001b[39m\u001b[33m,\u001b[39m b\u001b[33m:\u001b[39m \u001b[35m2\u001b[39m })\u001b[33m;\u001b[39m })\u001b[33m;\u001b[39m\n \u001b[90m    |\u001b[39m                                                                                  \u001b[31m\u001b[1m^\u001b[22m\u001b[39m\n \u001b[90m 18 |\u001b[39m   test(\u001b[32m'text snapshot'\u001b[39m\u001b[33m,\u001b[39m \u001b[36masync\u001b[39m () \u001b[33m=>\u001b[39m { expect(\u001b[32m'hello'\u001b[39m)\u001b[33m.\u001b[39mtoMatchSnapshot(\u001b[32m'hi.txt'\u001b[39m)\u001b[33m;\u001b[39m })\u001b[33m;\u001b[39m\n \u001b[90m 19 |\u001b[39m   test\u001b[33m.\u001b[39mskip(\u001b[32m'later'\u001b[39m\u001b[33m,\u001b[39m \u001b[36masync\u001b[39m () \u001b[33m=>\u001b[39m {})\u001b[33m;\u001b[39m\n \u001b[90m 20 |\u001b[39m })\u001b[33m;\u001b[39m"
+           },
+           "errors": [
+            {
+             "location": {
+              "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+              "column": 82,
+              "line": 17
+             },
+             "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoEqual\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // deep equality\u001b[22m\n\n\u001b[32m- Expected  - 1\u001b[39m\n\u001b[31m+ Received  + 1\u001b[39m\n\n\u001b[2m  Object {\u001b[22m\n\u001b[32m-   \"a\": 3,\u001b[39m\n\u001b[31m+   \"a\": 2,\u001b[39m\n\u001b[2m    \"b\": 2,\u001b[22m\n\u001b[2m  }\u001b[22m\n\n  15 |     expect(info.retry).toBe(1);\n  16 |   });\n> 17 |   test('adds', async () => { console.log('unit log'); expect({ a: 1 + 1, b: 2 }).toEqual({ a: 3, b: 2 }); });\n     |                                                                                  ^\n  18 |   test('text snapshot', async () => { expect('hello').toMatchSnapshot('hi.txt'); });\n  19 |   test.skip('later', async () => {});\n  20 | });\n    at C:\\work\\shop\\config\\tests\\shop.spec.ts:17:82"
+            }
+           ],
+           "stdout": [
+            {
+             "text": "unit log\n"
+            }
+           ],
+           "stderr": [],
+           "retry": 2,
+           "startTime": "2026-12-24T03:02:45.870Z",
+           "annotations": [],
+           "attachments": [
+            {
+             "name": "error-context",
+             "contentType": "text/markdown",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-adds-mobile-retry2\\error-context.md"
+            },
+            {
+             "name": "trace",
+             "contentType": "application/zip",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-adds-mobile-retry2\\trace.zip"
+            }
+           ],
+           "errorLocation": {
+            "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+            "column": 82,
+            "line": 17
+           }
+          }
+         ],
+         "status": "unexpected"
+        }
+       ],
+       "id": "f3cfbb30272ae2b01352-04eb21e386d1d6cd709f",
+       "file": "shop.spec.ts",
+       "line": 17,
+       "column": 3
+      },
+      {
+       "title": "text snapshot",
+       "ok": true,
+       "tags": [],
+       "tests": [
+        {
+         "timeout": 30000,
+         "annotations": [],
+         "expectedStatus": "passed",
+         "projectId": "chromium",
+         "projectName": "chromium",
+         "results": [
+          {
+           "workerIndex": 10,
+           "parallelIndex": 0,
+           "status": "passed",
+           "duration": 156,
+           "errors": [],
+           "stdout": [],
+           "stderr": [],
+           "retry": 0,
+           "startTime": "2026-12-24T03:02:41.036Z",
+           "annotations": [],
+           "attachments": [
+            {
+             "name": "trace",
+             "contentType": "application/zip",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-text-snapshot-chromium\\trace.zip"
+            }
+           ]
+          }
+         ],
+         "status": "expected"
+        },
+        {
+         "timeout": 30000,
+         "annotations": [],
+         "expectedStatus": "passed",
+         "projectId": "mobile",
+         "projectName": "mobile",
+         "results": [
+          {
+           "workerIndex": 13,
+           "parallelIndex": 0,
+           "status": "passed",
+           "duration": 28,
+           "errors": [],
+           "stdout": [],
+           "stderr": [],
+           "retry": 0,
+           "startTime": "2026-12-24T03:02:48.132Z",
+           "annotations": [],
+           "attachments": [
+            {
+             "name": "trace",
+             "contentType": "application/zip",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-text-snapshot-mobile\\trace.zip"
+            }
+           ]
+          }
+         ],
+         "status": "expected"
+        }
+       ],
+       "id": "f3cfbb30272ae2b01352-e557cd3ce6550771382e",
+       "file": "shop.spec.ts",
+       "line": 18,
+       "column": 3
+      },
+      {
+       "title": "later",
+       "ok": true,
+       "tags": [],
+       "tests": [
+        {
+         "timeout": 30000,
+         "annotations": [
+          {
+           "type": "skip",
+           "location": {
+            "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+            "line": 19,
+            "column": 8
+           }
+          }
+         ],
+         "expectedStatus": "skipped",
+         "projectId": "chromium",
+         "projectName": "chromium",
+         "results": [
+          {
+           "workerIndex": 10,
+           "parallelIndex": 0,
+           "status": "skipped",
+           "duration": 0,
+           "errors": [],
+           "stdout": [],
+           "stderr": [],
+           "retry": 0,
+           "startTime": "2026-12-24T03:02:41.531Z",
+           "annotations": [
+            {
+             "type": "skip",
+             "location": {
+              "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+              "line": 19,
+              "column": 8
+             }
+            }
+           ],
+           "attachments": [
+            {
+             "name": "trace",
+             "contentType": "application/zip",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-later-chromium\\trace.zip"
+            }
+           ]
+          }
+         ],
+         "status": "skipped"
+        },
+        {
+         "timeout": 30000,
+         "annotations": [
+          {
+           "type": "skip",
+           "location": {
+            "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+            "line": 19,
+            "column": 8
+           }
+          }
+         ],
+         "expectedStatus": "skipped",
+         "projectId": "mobile",
+         "projectName": "mobile",
+         "results": [
+          {
+           "workerIndex": 13,
+           "parallelIndex": 0,
+           "status": "skipped",
+           "duration": 0,
+           "errors": [],
+           "stdout": [],
+           "stderr": [],
+           "retry": 0,
+           "startTime": "2026-12-24T03:02:48.279Z",
+           "annotations": [
+            {
+             "type": "skip",
+             "location": {
+              "file": "C:\\work\\shop\\config\\tests\\shop.spec.ts",
+              "line": 19,
+              "column": 8
+             }
+            }
+           ],
+           "attachments": [
+            {
+             "name": "trace",
+             "contentType": "application/zip",
+             "path": "{{EVIDENCE}}\\output\\shop-checkout-later-mobile\\trace.zip"
+            }
+           ]
+          }
+         ],
+         "status": "skipped"
+        }
+       ],
+       "id": "f3cfbb30272ae2b01352-2723db672dee8d1011f3",
+       "file": "shop.spec.ts",
+       "line": 19,
+       "column": 8
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "errors": [],
+ "stats": {
+  "startTime": "2026-12-24T03:02:22.338Z",
+  "duration": 26897.863,
+  "expected": 4,
+  "skipped": 2,
+  "unexpected": 4,
+  "flaky": 2
+ }
+}

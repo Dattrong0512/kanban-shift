@@ -202,6 +202,19 @@ interface TestCommandResult {
   timedOut: boolean
   durationMs: number
   output: string
+  /** What the command's report said. Missing without a report. */
+  tests?: TestSummary | null
+}
+
+/** The totals count every test of the report, also those that were not stored. */
+export interface TestSummary {
+  passed: number
+  failed: number
+  flaky: number
+  skipped: number
+  stored: number
+  browsers: string[]
+  notes: string[]
 }
 
 export interface TestResult {
@@ -216,6 +229,7 @@ export interface TestResult {
   commands: TestCommandResult[]
   /** Missing on servers before 0.13. */
   runNumber?: number
+  /** At most 200 tests of the latest finished run, failed first, with long text cut. The Test tab loads the rest. */
   cases?: TestCase[]
   evidence?: TestEvidence[]
   cause?: TestCause | null
@@ -266,6 +280,8 @@ export interface VerificationCommand {
   cwd: string
   timeoutSeconds: number
   required: boolean
+  /** JUnit XML or TRX file or pattern below the command's folder. */
+  reportPath?: string | null
   source: 'detected' | 'user' | 'agent'
   status: 'proposed' | 'approved'
 }
@@ -399,7 +415,7 @@ export const detectVerification = (projectId: string) => api<VerificationCommand
 
 export const addVerification = (
   projectId: string,
-  body: { name: string; command: string; cwd?: string; timeoutSeconds?: number; required?: boolean },
+  body: { name: string; command: string; cwd?: string; timeoutSeconds?: number; required?: boolean; reportPath?: string },
 ) => api<VerificationCommand>(verification(projectId), { method: 'POST', body })
 
 export const approveVerification = (id: string) =>

@@ -1,0 +1,147 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TestRun id="ec0aec9e-fe58-43f5-9d9a-efe8b922990b" name="dev@BUILD 2026-12-24 10:10:00" runUser="BUILD\dev" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Times creation="2026-12-24T10:10:00.5857820+07:00" queuing="2026-12-24T10:10:00.5857827+07:00" start="2026-12-24T10:09:55.0988076+07:00" finish="2026-12-24T10:10:00.6613783+07:00" />
+  <TestSettings name="default" id="85e23f5a-fddf-415c-b2f2-3638a72f549d">
+    <Deployment runDeploymentRoot="dev_BUILD_2026-12-24_10_10_00" />
+  </TestSettings>
+  <Results>
+    <UnitTestResult executionId="31731345-d689-41fa-859c-72b42c4ae0bf" testId="b83bb400-bcec-72a1-72f2-8573b1bd5656" testName="Pays @AC-01" computerName="BUILD" duration="00:00:00.0086148" startTime="2026-12-24T10:09:59.9787320+07:00" endTime="2026-12-24T10:09:59.9787326+07:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="31731345-d689-41fa-859c-72b42c4ae0bf" />
+    <UnitTestResult executionId="59f7163f-81b6-4a28-b1b4-9b46fb37382e" testId="918e5543-727e-e045-76fb-138b96568f5a" testName="A.Tests.CartTests.Adds" computerName="BUILD" duration="00:00:00.0588753" startTime="2026-12-24T10:09:59.9694481+07:00" endTime="2026-12-24T10:09:59.9694488+07:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="59f7163f-81b6-4a28-b1b4-9b46fb37382e">
+      <Output>
+        <StdOut>log line</StdOut>
+        <ErrorInfo>
+          <Message>Assert.Equal() Failure: Values differ&#xD;
+Expected: 3&#xD;
+Actual:   2</Message>
+          <StackTrace>   at A.Tests.CartTests.Adds() in C:\work\shop\A.Tests\T.cs:line 4&#xD;
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)&#xD;
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="2336ab39-ee92-451d-8e38-afdf27c55519" testId="3b8d05d8-c191-0cd4-f81d-1f23d1adf0e2" testName="A.Tests.CartTests.Later" computerName="BUILD" duration="00:00:00.0010000" startTime="2026-12-24T10:09:59.9755718+07:00" endTime="2026-12-24T10:09:59.9755723+07:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="NotExecuted" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="2336ab39-ee92-451d-8e38-afdf27c55519">
+      <Output>
+        <ErrorInfo>
+          <Message>later</Message>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="98ce6268-019b-432e-90db-a771191a7311" testId="3ed5fbe8-7ec1-19bf-6fb9-420ba67511bd" testName="A.Tests.CartTests.Even(n: 2)" computerName="BUILD" duration="00:00:00.0004883" startTime="2026-12-24T10:09:59.9843578+07:00" endTime="2026-12-24T10:09:59.9843580+07:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="98ce6268-019b-432e-90db-a771191a7311" />
+    <UnitTestResult executionId="c1857d60-cffb-4fa4-8512-5e9657348497" testId="20710200-8b1c-43af-e551-64c8760c142b" testName="A.Tests.CartTests.Even(n: 1)" computerName="BUILD" duration="00:00:00.0059543" startTime="2026-12-24T10:09:59.9841860+07:00" endTime="2026-12-24T10:09:59.9841864+07:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="c1857d60-cffb-4fa4-8512-5e9657348497">
+      <Output>
+        <ErrorInfo>
+          <Message>Assert.Equal() Failure: Values differ&#xD;
+Expected: 0&#xD;
+Actual:   1</Message>
+          <StackTrace>   at A.Tests.CartTests.Even(Int32 n) in C:\work\shop\A.Tests\T.cs:line 6&#xD;
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)&#xD;
+   at System.Reflection.MethodBaseInvoker.InvokeDirectByRefWithFewArgs(Object obj, Span`1 copyOfArgs, BindingFlags invokeAttr)</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="748fe448-0070-4e87-ab18-d8a44b056573" testId="46dddd89-4276-9a81-89b9-9586d3f6518d" testName="A.Tests.CartTests.Text" computerName="BUILD" duration="00:00:00.0480567" startTime="2026-12-24T10:09:59.9239116+07:00" endTime="2026-12-24T10:09:59.9240796+07:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="748fe448-0070-4e87-ab18-d8a44b056573">
+      <Output>
+        <ErrorInfo>
+          <Message>Assert.Equal() Failure: Strings differ&#xD;
+              ↓ (pos 2)&#xD;
+Expected: "a\nb"&#xD;
+Actual:   "a\nc"&#xD;
+              ↑ (pos 2)</Message>
+          <StackTrace>   at A.Tests.CartTests.Text() in C:\work\shop\A.Tests\T.cs:line 8&#xD;
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)&#xD;
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="A.Tests.CartTests.Even(n: 2)" storage="c:\work\shop\a.tests\bin\debug\net11.0\a.tests.dll" id="3ed5fbe8-7ec1-19bf-6fb9-420ba67511bd">
+      <Execution id="98ce6268-019b-432e-90db-a771191a7311" />
+      <TestMethod codeBase="C:\work\shop\A.Tests\bin\Debug\net11.0\A.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="A.Tests.CartTests" name="Even" />
+    </UnitTest>
+    <UnitTest name="A.Tests.CartTests.Adds" storage="c:\work\shop\a.tests\bin\debug\net11.0\a.tests.dll" id="918e5543-727e-e045-76fb-138b96568f5a">
+      <Execution id="59f7163f-81b6-4a28-b1b4-9b46fb37382e" />
+      <TestMethod codeBase="C:\work\shop\A.Tests\bin\Debug\net11.0\A.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="A.Tests.CartTests" name="Adds" />
+    </UnitTest>
+    <UnitTest name="A.Tests.CartTests.Even(n: 1)" storage="c:\work\shop\a.tests\bin\debug\net11.0\a.tests.dll" id="20710200-8b1c-43af-e551-64c8760c142b">
+      <Execution id="c1857d60-cffb-4fa4-8512-5e9657348497" />
+      <TestMethod codeBase="C:\work\shop\A.Tests\bin\Debug\net11.0\A.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="A.Tests.CartTests" name="Even" />
+    </UnitTest>
+    <UnitTest name="A.Tests.CartTests.Text" storage="c:\work\shop\a.tests\bin\debug\net11.0\a.tests.dll" id="46dddd89-4276-9a81-89b9-9586d3f6518d">
+      <Execution id="748fe448-0070-4e87-ab18-d8a44b056573" />
+      <TestMethod codeBase="C:\work\shop\A.Tests\bin\Debug\net11.0\A.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="A.Tests.CartTests" name="Text" />
+    </UnitTest>
+    <UnitTest name="Pays @AC-01" storage="c:\work\shop\a.tests\bin\debug\net11.0\a.tests.dll" id="b83bb400-bcec-72a1-72f2-8573b1bd5656">
+      <Execution id="31731345-d689-41fa-859c-72b42c4ae0bf" />
+      <TestMethod codeBase="C:\work\shop\A.Tests\bin\Debug\net11.0\A.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="A.Tests.CartTests" name="Pays" />
+    </UnitTest>
+    <UnitTest name="A.Tests.CartTests.Later" storage="c:\work\shop\a.tests\bin\debug\net11.0\a.tests.dll" id="3b8d05d8-c191-0cd4-f81d-1f23d1adf0e2">
+      <Execution id="2336ab39-ee92-451d-8e38-afdf27c55519" />
+      <TestMethod codeBase="C:\work\shop\A.Tests\bin\Debug\net11.0\A.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="A.Tests.CartTests" name="Later" />
+    </UnitTest>
+  </TestDefinitions>
+  <TestEntries>
+    <TestEntry testId="b83bb400-bcec-72a1-72f2-8573b1bd5656" executionId="31731345-d689-41fa-859c-72b42c4ae0bf" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="918e5543-727e-e045-76fb-138b96568f5a" executionId="59f7163f-81b6-4a28-b1b4-9b46fb37382e" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="3b8d05d8-c191-0cd4-f81d-1f23d1adf0e2" executionId="2336ab39-ee92-451d-8e38-afdf27c55519" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="3ed5fbe8-7ec1-19bf-6fb9-420ba67511bd" executionId="98ce6268-019b-432e-90db-a771191a7311" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="20710200-8b1c-43af-e551-64c8760c142b" executionId="c1857d60-cffb-4fa4-8512-5e9657348497" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="46dddd89-4276-9a81-89b9-9586d3f6518d" executionId="748fe448-0070-4e87-ab18-d8a44b056573" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+  </TestEntries>
+  <TestLists>
+    <TestList name="Results Not in a List" id="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestList name="All Loaded Results" id="19431567-8539-422a-85d7-44ee4e166bda" />
+  </TestLists>
+  <ResultSummary outcome="Failed">
+    <Counters total="6" executed="5" passed="2" failed="3" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="0" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />
+    <Output>
+      <StdOut>[xUnit.net 00:00:00.01] xUnit.net VSTest Adapter v2.8.2+699d445a1a (64-bit .NET 11.0.1)&#xD;
+[xUnit.net 00:00:00.68]   Discovering: A.Tests&#xD;
+[xUnit.net 00:00:01.05]   Discovered:  A.Tests&#xD;
+[xUnit.net 00:00:01.07]   Starting:    A.Tests&#xD;
+[xUnit.net 00:00:01.62]       Assert.Equal() Failure: Strings differ&#xD;
+[xUnit.net 00:00:01.62]                     ↓ (pos 2)&#xD;
+[xUnit.net 00:00:01.62]       Expected: "a\nb"&#xD;
+[xUnit.net 00:00:01.62]       Actual:   "a\nc"&#xD;
+[xUnit.net 00:00:01.63]                     ↑ (pos 2)&#xD;
+[xUnit.net 00:00:01.63]       Stack Trace:&#xD;
+[xUnit.net 00:00:01.63]         C:\work\shop\A.Tests\T.cs(8,0): at A.Tests.CartTests.Text()&#xD;
+[xUnit.net 00:00:01.63]            at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)&#xD;
+[xUnit.net 00:00:01.63]            at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)&#xD;
+[xUnit.net 00:00:01.68]       Assert.Equal() Failure: Values differ&#xD;
+[xUnit.net 00:00:01.68]       Expected: 3&#xD;
+[xUnit.net 00:00:01.68]       Actual:   2&#xD;
+[xUnit.net 00:00:01.68]       Stack Trace:&#xD;
+[xUnit.net 00:00:01.68]         C:\work\shop\A.Tests\T.cs(4,0): at A.Tests.CartTests.Adds()&#xD;
+[xUnit.net 00:00:01.68]            at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)&#xD;
+[xUnit.net 00:00:01.68]            at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)&#xD;
+[xUnit.net 00:00:01.68]       Output:&#xD;
+[xUnit.net 00:00:01.68]         log line&#xD;
+[xUnit.net 00:00:01.69]       later&#xD;
+[xUnit.net 00:00:01.70]       Assert.Equal() Failure: Values differ&#xD;
+[xUnit.net 00:00:01.70]       Expected: 0&#xD;
+[xUnit.net 00:00:01.70]       Actual:   1&#xD;
+[xUnit.net 00:00:01.70]       Stack Trace:&#xD;
+[xUnit.net 00:00:01.70]         C:\work\shop\A.Tests\T.cs(6,0): at A.Tests.CartTests.Even(Int32 n)&#xD;
+[xUnit.net 00:00:01.70]            at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)&#xD;
+[xUnit.net 00:00:01.70]            at System.Reflection.MethodBaseInvoker.InvokeDirectByRefWithFewArgs(Object obj, Span`1 copyOfArgs, BindingFlags invokeAttr)&#xD;
+[xUnit.net 00:00:01.71]   Finished:    A.Tests&#xD;
+Test 'A.Tests.CartTests.Later' was skipped in the test run.&#xD;
+</StdOut>
+    </Output>
+    <RunInfos>
+      <RunInfo computerName="BUILD" outcome="Error" timestamp="2026-12-24T10:09:59.9109926+07:00">
+        <Text>[xUnit.net 00:00:01.62]     A.Tests.CartTests.Text [FAIL]</Text>
+      </RunInfo>
+      <RunInfo computerName="BUILD" outcome="Error" timestamp="2026-12-24T10:09:59.9689392+07:00">
+        <Text>[xUnit.net 00:00:01.68]     A.Tests.CartTests.Adds [FAIL]</Text>
+      </RunInfo>
+      <RunInfo computerName="BUILD" outcome="Warning" timestamp="2026-12-24T10:09:59.9753268+07:00">
+        <Text>[xUnit.net 00:00:01.69]     A.Tests.CartTests.Later [SKIP]</Text>
+      </RunInfo>
+      <RunInfo computerName="BUILD" outcome="Error" timestamp="2026-12-24T10:09:59.9883318+07:00">
+        <Text>[xUnit.net 00:00:01.70]     A.Tests.CartTests.Even(n: 1) [FAIL]</Text>
+      </RunInfo>
+    </RunInfos>
+  </ResultSummary>
+</TestRun>

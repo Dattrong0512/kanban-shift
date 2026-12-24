@@ -200,13 +200,17 @@ public sealed record ReviewResultDto(
 public sealed record VerificationCommandDto(string Id, string Name, string Command, string Cwd, int TimeoutSeconds, bool Required, string Source,
     string Status)
 {
-    /// <summary>A JUnit XML or TRX report (path or glob inside the workspace) this command writes. Not part of the config hash.</summary>
+    /// <summary>A JUnit XML or TRX report this command writes: a path or pattern below its folder. Not part of the config hash.</summary>
     public string? ReportPath { get; init; }
 }
 
 public sealed record VerificationCommandRequest(string Name, string Command, string? Cwd, int? TimeoutSeconds, bool? Required, string? ReportPath = null);
 
-public sealed record TestCommandResultDto(string Name, string Command, bool Required, int? ExitCode, bool TimedOut, long DurationMs, string Output);
+public sealed record TestCommandResultDto(string Name, string Command, bool Required, int? ExitCode, bool TimedOut, long DurationMs, string Output)
+{
+    /// <summary>Totals and notes of the report this command left, or null without one.</summary>
+    public TestSummaryDto? Tests { get; init; }
+}
 
 public sealed record TestResultDto(string Id, int Revision, string Status, string? Detail, string? FingerprintStart, string? FingerprintEnd,
     long StartedAt, long? EndedAt, IReadOnlyList<TestCommandResultDto> Commands)
@@ -214,9 +218,13 @@ public sealed record TestResultDto(string Id, int Revision, string Status, strin
     /// <summary>1 for the ticket's first run, counting every run.</summary>
     public int RunNumber { get; init; }
 
-    /// <summary>Single tests, when the command left a report KanbanShift can read. Empty otherwise.</summary>
+    /// <summary>
+    /// The most important tests of the latest finished run (failed first, long text cut). Empty for older runs and without a report.
+    /// All tests: <c>GET /tickets/{id}/workflow/tests/{resultId}/cases</c>.
+    /// </summary>
     public IReadOnlyList<TestCaseDto> Cases { get; init; } = [];
 
+    /// <summary>Files of the run as a whole. Files of a single test come with that test's details.</summary>
     public IReadOnlyList<TestEvidenceDto> Evidence { get; init; } = [];
 
     /// <summary>One of <see cref="TestCauses"/> for a failed or blocked run that was classified.</summary>

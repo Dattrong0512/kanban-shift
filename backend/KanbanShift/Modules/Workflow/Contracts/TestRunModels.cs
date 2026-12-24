@@ -52,3 +52,14 @@ public sealed record TestCaseDto(
     /// <summary>rule, agent or user.</summary>
     public string? CauseSource { get; init; }
 }
+
+/// <summary>What one command's report said. The totals count every test, also those that were not stored.</summary>
+public sealed record TestSummaryDto(int Passed, int Failed, int Flaky, int Skipped, int Stored)
+{
+    public IReadOnlyList<string> Browsers { get; init; } = [];
+
+    /// <summary>What was left out or could not be read, in plain words.</summary>
+    public IReadOnlyList<string> Notes { get; init; } = [];
+
+    public int Total => Passed + Failed + Flaky + Skipped;
+}

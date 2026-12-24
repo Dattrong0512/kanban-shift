@@ -23,7 +23,10 @@ internal sealed partial class WorkflowEngine
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _verifications = new();
     private readonly SemaphoreSlim _verificationSlots = new(Math.Max(1, options.MaxConcurrentVerifications));
 
-    private sealed record CommandRun(VerificationCommandDto Command, int? ExitCode, bool TimedOut, long DurationMs, string Output, string? SpawnError);
+    private sealed record CommandRun(VerificationCommandDto Command, int? ExitCode, bool TimedOut, long DurationMs, string Output, string? SpawnError)
+    {
+        public TestSummaryDto? Tests { get; init; }
+    }
 
     private async Task RunVerificationAsync(string ticketId, int revision, Row row)
     {
@@ -208,6 +211,14 @@ internal sealed partial class WorkflowEngine
                 var run = await RunCommandAsync(workspacePath, command, prepared, cts.Token).ConfigureAwait(false);
                 runs.Add(run);
                 var collected = await testCollector.CollectAsync(testRun, command, prepared, run.Output, cts.Token).ConfigureAwait(false);
+                if (collected.RunUnchanged && run is { ExitCode: not null and not 0 } && !cts.IsCancellationRequested)
+                {
+                    // The added report options may be the reason for the failure. Only the approved command itself decides.
+                    run = await RunCommandAsync(workspacePath, command, new PreparedTestCommand(command.Command, null, prepared.EvidenceDirectory),
+                        cts.Token).ConfigureAwait(false);
+                }
+
+                runs[^1] = run with { Tests = collected.Summary };
                 cases.AddRange(collected.Cases);
                 runEvidence.AddRange(collected.RunEvidence);
             }
@@ -244,8 +255,9 @@ internal sealed partial class WorkflowEngine
             {
                 await c.ExecuteAsync(new CommandDefinition(
                     """
-                    INSERT INTO test_command_results(id, test_result_id, command_id, name, command, required, exit_code, timed_out, duration_ms, output, sort)
-                    VALUES (@id, @resultId, @commandId, @name, @command, @required, @exit, @timedOut, @duration, @output, @sort)
+                    INSERT INTO test_command_results(id, test_result_id, command_id, name, command, required, exit_code, timed_out, duration_ms, output, sort,
+                        tests_json)
+                    VALUES (@id, @resultId, @commandId, @name, @command, @required, @exit, @timedOut, @duration, @output, @sort, @tests)
                     """, new
                     {
                         id = Ulid.NewUlid(time.GetUtcNow()),
@@ -259,6 +271,7 @@ internal sealed partial class WorkflowEngine
                         duration = r.DurationMs,
                         output = r.SpawnError ?? r.Output,
                         sort = sort++,
+                        tests = r.Tests is null ? null : StepContracts.Json(r.Tests),
                     }, tx)).ConfigureAwait(false);
             }
 

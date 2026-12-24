@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<testsuites name="vitest tests" tests="4" failures="2" errors="0" time="0.0314154">
+    <testsuite name="src/cart.test.ts" timestamp="2026-12-24T03:19:25.433Z" hostname="BUILD" tests="4" failures="2" errors="0" skipped="1" time="0.0314154">
+        <testcase classname="src/cart.test.ts" name="cart &gt; adds @AC-02" time="0.0191625">
+            <system-out>
+unit log
+
+            </system-out>
+            <failure message="expected 2 to be 3 // Object.is equality" type="AssertionError">
+AssertionError: expected 2 to be 3 // Object.is equality
+
+- Expected
++ Received
+
+- 3
++ 2
+
+ ❯ src/cart.test.ts:3:68
+            </failure>
+        </testcase>
+        <testcase classname="src/cart.test.ts" name="cart &gt; keeps the order" time="0.0064599">
+            <failure message="expected { a: 2, b: 2 } to deeply equal { a: 3, b: 2 }" type="AssertionError">
+AssertionError: expected { a: 2, b: 2 } to deeply equal { a: 3, b: 2 }
+
+- Expected
++ Received
+
+  {
+-   &quot;a&quot;: 3,
++   &quot;a&quot;: 2,
+    &quot;b&quot;: 2,
+  }
+
+ ❯ src/cart.test.ts:4:56
+            </failure>
+        </testcase>
+        <testcase classname="src/cart.test.ts" name="cart &gt; is empty" time="0.002047">
+        </testcase>
+        <testcase classname="src/cart.test.ts" name="cart &gt; later" time="0">
+            <skipped/>
+        </testcase>
+    </testsuite>
+</testsuites>
+
