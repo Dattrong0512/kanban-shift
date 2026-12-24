@@ -16,7 +16,8 @@ What KanbanShift does today. The [changelog](CHANGELOG.md) lists what changed in
 - A Test tab with every test, regressions, history and evidence: screenshot, video and trace for Playwright, results and logs for other runners.
 - A cause for every failed run. AI fixes code bugs, up to three times. Everything unclear waits for you.
 - Acceptance criteria with their tests, review result and your own check.
-- Browser QA on demand with Claude Code and the Playwright CLI.
+- Browser QA on demand with Claude Code and the Playwright CLI, for several applications and accounts.
+- Formal verification of the ticket's rules with the Z3 solver.
 - HTML or Markdown report, and a page that shows and deletes stored evidence.
 
 ## Agents and chat

@@ -5,6 +5,7 @@ import {
   Blocks,
   BookOpen,
   Bot,
+  Bug,
   CheckCircle2,
   FolderGit2,
   GitCompare,
@@ -185,6 +186,7 @@ const ShellCommandPalette = memo(function ShellCommandPalette({
       { id: 'settings-jira', label: 'Settings: Jira', hint: 'Settings', icon: Plug, run: () => onOpenSettingsSection('jira') },
       { id: 'settings-global', label: 'Settings: Global defaults', hint: 'Settings', icon: Globe, run: () => onOpenSettingsSection('global') },
       { id: 'settings-verification', label: 'Settings: Verification', hint: 'Settings · Project', icon: CheckCircle2, run: () => onOpenSettingsSection('verification') },
+      { id: 'settings-browser-qa', label: 'Settings: Browser QA', hint: 'Settings · Project', icon: Bug, run: () => onOpenSettingsSection('browserQa') },
       { id: 'settings-permissions', label: 'Settings: Permissions', hint: 'Settings · Project', icon: ShieldCheck, run: () => onOpenSettingsSection('permissions') },
       { id: 'settings-memory', label: 'Settings: Memory', hint: 'Settings · Project', icon: BookOpen, run: () => onOpenSettingsSection('memory') },
       { id: 'settings-automation', label: 'Settings: Automation', hint: 'Settings · Project', icon: Blocks, run: () => onOpenSettingsSection('automation') },
@@ -596,6 +598,10 @@ export function AppShell({
 
   const openJiraSettings = useCallback(() => {
     openSettingsSection('jira')
+  }, [openSettingsSection])
+
+  const openQaSettings = useCallback(() => {
+    openSettingsSection('browserQa')
   }, [openSettingsSection])
 
   const openPermissionsSettings = useCallback(() => {
@@ -1331,6 +1337,7 @@ export function AppShell({
                         onDismissAutoLaunchNotice={dismissAutoLaunchNotice}
                         onSelectTicket={selectTicket}
                         onOpenAgentCli={openTicketTerminal}
+                        onOpenQaSettings={openQaSettings}
                         onOpenCustomTerminalDialog={openCustomTerminalDialog}
                         onResumeSessionInTerminal={handleResumeSessionInTerminal}
                         onRefreshTicket={handleOverlayRefreshTicket}

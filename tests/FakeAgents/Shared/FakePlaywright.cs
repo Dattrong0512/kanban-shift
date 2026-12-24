@@ -10,7 +10,7 @@ namespace FakeAgents;
 /// <summary>
 /// Playwright CLI double. The fake claude.exe acts as it when PLAYWRIGHT_CLI_SESSION is set, as KanbanShift always does. Like the real CLI,
 /// <c>open</c> leaves a background process behind and files go to the working directory. It never ends that process by itself, so a test can
-/// see that KanbanShift does. fake-state.json: <c>leak</c> lets the browser reach any address.
+/// see that KanbanShift does. Every session has its own configuration and background process. fake-state.json: <c>leak</c> lets the browser reach any address.
 /// <c>--serve port</c> is a small web app to test.
 /// </summary>
 internal static class FakePlaywright
@@ -22,6 +22,8 @@ internal static class FakePlaywright
         + "<label>Agree <input type=checkbox></label><button onclick=\"document.title = confirm('Sure?') ? 'Saved' : 'Kept'\">Save</button>";
 
     public static bool IsActive => Environment.GetEnvironmentVariable("PLAYWRIGHT_CLI_SESSION") is { Length: > 0 };
+
+    private static string ConfigFile => Path.Combine(FakeIo.Dir, $"fake-browser-{Environment.GetEnvironmentVariable("PLAYWRIGHT_CLI_SESSION")}.json");
 
     private static string PageFile => Path.Combine(Environment.CurrentDirectory, "fake-page.txt");
 
@@ -63,7 +65,7 @@ internal static class FakePlaywright
             return 1;
         }
 
-        File.Copy(config["--config=".Length..], Path.Combine(FakeIo.Dir, "fake-browser-config.json"), overwrite: true);
+        File.Copy(config["--config=".Length..], ConfigFile, overwrite: true);
         using var daemon = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--sleep-child")
         {
             CreateNoWindow = true,
@@ -73,16 +75,16 @@ internal static class FakePlaywright
             RedirectStandardError = true,
             InheritedHandles = [],
         })!;
-        File.WriteAllText(Path.Combine(FakeIo.Dir, "fake-daemon.pid"), daemon.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        File.AppendAllText(Path.Combine(FakeIo.Dir, "fake-daemons.txt"), daemon.Id.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\n");
         return 0;
     }
 
     private static async Task<int> GotoAsync(string url)
     {
-        var bypass = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(FakeIo.Dir, "fake-browser-config.json")).ConfigureAwait(false))!
+        var bypass = JsonNode.Parse(await File.ReadAllTextAsync(ConfigFile).ConfigureAwait(false))!
             ["browser"]!["launchOptions"]!["args"]!.AsArray().Select(a => a!.GetValue<string>()).Single(a => a.StartsWith("--proxy-bypass-list=", StringComparison.Ordinal));
         var uri = new Uri(url);
-        if (!FakeIo.Flag("leak", false) && !bypass.EndsWith($";{uri.Host}:{uri.Port}", StringComparison.Ordinal))
+        if (!FakeIo.Flag("leak", false) && !bypass["--proxy-bypass-list=".Length..].Split(';').Contains($"{uri.Host}:{uri.Port}"))
         {
             Console.WriteLine("Error: net::ERR_PROXY_CONNECTION_FAILED at " + url);
             return 1;

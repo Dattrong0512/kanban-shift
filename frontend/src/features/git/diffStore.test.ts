@@ -8,6 +8,7 @@ import {
   getCachedDiffTicketCount,
   getDiffViewPrefs,
   loadTicketChanges,
+  refreshTicketChangesForPaths,
   resetDiffStore,
   resetDiffViewPrefs,
   setDiffViewMode,
@@ -348,5 +349,84 @@ describe('diffStore & ticket-scoped GitChanged incremental refresh', () => {
 
     const { result } = renderHook(() => useWorkspaceDiffStats('t-nested'))
     expect(result.current).toEqual({ filesChanged: 1, linesAdded: 2, linesRemoved: 0, nestedRepositories: 1 })
+  })
+
+  it('keeps the newest content of a file when answers arrive out of order', async () => {
+    const snapshot = (text: string): WorkspaceChangesDto => ({
+      mode: 'current',
+      baseRef: 'HEAD',
+      mergeBaseSha: null,
+      headSha: 'abc1234',
+      generation: 1,
+      totalFiles: 1,
+      totalAdditions: 1,
+      totalDeletions: 0,
+      contentBudgetBytes: 1024,
+      contentUsedBytes: 0,
+      files: [
+        {
+          path: 'a.txt',
+          oldPath: null,
+          status: 'modified',
+          kind: 'file',
+          untracked: false,
+          staged: false,
+          unstaged: true,
+          binary: false,
+          tooLarge: false,
+          contentOmitted: false,
+          additions: 1,
+          deletions: 0,
+          oldContent: '',
+          newContent: text,
+        },
+      ],
+    })
+    const answers: ((text: string) => void)[] = []
+    let saved: string | null = 'saved'
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) =>
+        saved !== null && url.includes('paths=')
+          ? Promise.resolve(json(snapshot(saved)))
+          : new Promise<Response>((resolve) => answers.push((text) => resolve(json(snapshot(text))))),
+      ),
+    )
+    const answered = (count: number) => waitFor(() => expect(answers).toHaveLength(count))
+    const shown = () => {
+      flushDiffStoreUpdates('t-order')
+      return result.current.files[0]?.newContent
+    }
+    setTicketChangesSnapshot('t-order', snapshot('old'), { immediate: true })
+    const { result } = renderHook(() => useWorkspaceChanges('t-order'))
+    act(() => void loadTicketChanges('t-order', { silent: true }))
+    await answered(1)
+
+    // The file is saved while everything is being read: that answer still has the old text.
+    await act(async () => {
+      void refreshTicketChangesForPaths('t-order', ['a.txt'])
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      answers[0]!('old')
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    })
+    expect(shown()).toBe('saved')
+    saved = null
+
+    // Two reads of one file, the older one answers last.
+    await act(async () => {
+      void refreshTicketChangesForPaths('t-order', ['a.txt'])
+      await Promise.resolve()
+      void refreshTicketChangesForPaths('t-order', ['a.txt'])
+    })
+    await answered(3)
+    await act(async () => {
+      answers[2]!('newest')
+    })
+    await waitFor(() => expect(shown()).toBe('newest'))
+    await act(async () => {
+      answers[1]!('older')
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    })
+    expect(shown()).toBe('newest')
   })
 })

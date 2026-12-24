@@ -251,6 +251,24 @@ describe('Board', () => {
     expect(onOpenTerminal).toHaveBeenCalledWith('t1')
   })
 
+  it('scrolls sideways when the user drags empty space, but not when they drag a card', () => {
+    render(<Board tickets={[ticket()]} />)
+    const board = screen.getByLabelText('Kanban board')
+    const drag = (from: Element) => {
+      board.scrollLeft = 100
+      fireEvent.pointerDown(from, { pointerType: 'mouse', button: 0, clientX: 500 })
+      fireEvent.pointerMove(window, { clientX: 300 })
+      const moved = board.scrollLeft
+      fireEvent.pointerUp(window)
+      fireEvent.pointerMove(window, { clientX: 0 })
+      return [moved, board.scrollLeft]
+    }
+
+    expect(drag(screen.getAllByText('No tickets')[0]!)).toEqual([300, 300])
+    expect(drag(screen.getByText('Sign in'))).toEqual([100, 100])
+    expect(board).not.toHaveClass('cursor-grabbing')
+  })
+
   it('moves focus between cards with J and K in column order', () => {
     render(
       <Board

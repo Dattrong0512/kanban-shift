@@ -34,12 +34,18 @@ internal sealed class QaApp : IAsyncDisposable
         }
     }
 
-    public static async Task<QaApp> StartAsync(ProcessLauncher launcher, string command, string workspace, CancellationToken ct)
+    /// <param name="launcher">Starts the command.</param>
+    /// <param name="command">The approved command.</param>
+    /// <param name="directory">Where it runs.</param>
+    /// <param name="environment">The parameters of the application. They may hold secrets.</param>
+    /// <param name="ct">Stops the start.</param>
+    public static async Task<QaApp> StartAsync(ProcessLauncher launcher, string command, string directory, IReadOnlyDictionary<string, string> environment,
+        CancellationToken ct)
     {
         try
         {
-            return new QaApp(await launcher.StartAsync(new ProcessSpec(Environment.GetEnvironmentVariable("COMSPEC") ?? "cmd.exe", [], workspace,
-                "browserQaApp", RedirectStdin: false, NewProcessGroup: true, RawArguments: $"/d /s /c \"{command}\""), ct).ConfigureAwait(false));
+            return new QaApp(await launcher.StartAsync(new ProcessSpec(Environment.GetEnvironmentVariable("COMSPEC") ?? "cmd.exe", [], directory,
+                "browserQaApp", environment, RedirectStdin: false, NewProcessGroup: true, RawArguments: $"/d /s /c \"{command}\""), ct).ConfigureAwait(false));
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
         {
@@ -108,7 +114,7 @@ internal sealed class QaApp : IAsyncDisposable
         }
     }
 
-    private string Tail()
+    public string Tail()
     {
         var text = Log.Trim();
         return text.Length == 0 ? "" : "Last output: " + (text.Length > 600 ? "…" + text[^600..] : text);

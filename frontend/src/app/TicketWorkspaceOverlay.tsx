@@ -113,6 +113,8 @@ export interface TicketWorkspaceOverlayProps {
   onOpenCustomTerminalDialog?: (ticketId: string) => void
   /** Opens a workflow step's own session in the Terminal tab. */
   onResumeSessionInTerminal?: (ticketId: string, request: StartTerminalRequest) => void | Promise<void>
+  /** Opens Browser QA in the project settings. */
+  onOpenQaSettings?: () => void
   /** Optional callback to remove ticket from board via navbar ⋯ menu. */
   onRemoveTicket?: (ticketId: string) => void
   /** Optional callback to refresh Jira ticket via navbar ⋯ menu. */
@@ -169,6 +171,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
   onOpenAgentCli,
   onOpenCustomTerminalDialog,
   onResumeSessionInTerminal,
+  onOpenQaSettings,
   onRemoveTicket,
   onRefreshTicket,
   onRemoveWorktree,
@@ -907,7 +910,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
 
               <TabPanel idPrefix={tabsId} tabId="test" active={mode === 'test'} className="flex min-h-0 flex-1 flex-col">
                 <Suspense fallback={<p className="p-4 text-ui text-muted-foreground">Loading tests…</p>}>
-                  <TestScreen key={ticketId} projectId={projectId} ticketId={ticketId} realtime={realtime ?? null} />
+                  <TestScreen key={ticketId} projectId={projectId} ticketId={ticketId} realtime={realtime ?? null} onOpenQaSettings={onOpenQaSettings} />
                 </Suspense>
               </TabPanel>
 

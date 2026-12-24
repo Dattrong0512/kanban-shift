@@ -1,4 +1,5 @@
 using System.Text.Json;
+using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Diagnostics;
 
 namespace KanbanShift.Modules.BrowserQa;
@@ -7,17 +8,26 @@ namespace KanbanShift.Modules.BrowserQa;
 internal sealed record PlaywrightCommand(string FileName, IReadOnlyList<string> Prefix, string? Version);
 
 /// <summary>
-/// Finds the user's own Playwright CLI. The npm shim is a .cmd file, and cmd.exe would interpret text typed into the page, so the shim is
+/// Finds the Playwright CLI: the one KanbanShift installed (<see cref="PlaywrightInstaller"/>), or else the user's own. The npm shim is a .cmd file, and cmd.exe would interpret text typed into the page, so the shim is
 /// resolved to node.exe and the script beside it.
 /// </summary>
-internal sealed class PlaywrightLocator(BrowserQaOptions options)
+internal sealed class PlaywrightLocator(BrowserQaOptions options, AppPaths paths)
 {
-    public const string InstallCommand = "npm install -g @playwright/cli@0.1.27";
+    public const string Version = "0.1.27";
+    public const string Package = "@playwright/cli@" + Version;
     private const string Script = @"node_modules\@playwright\cli\playwright-cli.js";
+
+    /// <summary>One folder per version, so an update of KanbanShift installs its own version again.</summary>
+    public string InstallFolder => Path.Combine(paths.Tools, "playwright-cli", Version);
+
+    public string? Npm() => Node() is null ? null : CommandProbe.Find("npm", options.PathVariableOverride);
+
+    private string? Node() => CommandProbe.Find("node", options.PathVariableOverride);
 
     public PlaywrightCommand? Find()
     {
-        var found = options.CliPath ?? CommandProbe.Find("playwright-cli", options.PathVariableOverride);
+        var installed = Path.Combine(InstallFolder, Script);
+        var found = options.CliPath ?? (File.Exists(installed) ? installed : CommandProbe.Find("playwright-cli", options.PathVariableOverride));
         if (found is null || !File.Exists(found))
         {
             return null;
@@ -29,7 +39,7 @@ internal sealed class PlaywrightLocator(BrowserQaOptions options)
         }
 
         var script = found.EndsWith(".js", StringComparison.OrdinalIgnoreCase) ? found : Path.Combine(Path.GetDirectoryName(found)!, Script);
-        var node = CommandProbe.Find("node", options.PathVariableOverride);
+        var node = Node();
         return node is null || !File.Exists(script) ? null : new PlaywrightCommand(node, [script], VersionBeside(script));
     }
 

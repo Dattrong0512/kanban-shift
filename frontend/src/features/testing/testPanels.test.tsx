@@ -130,6 +130,10 @@ function renderTab(stub: Stub) {
         return Promise.resolve(Response.json(stub.changes ?? changes({ status: 'clean', hash: null, files: [] })))
       }
 
+      if (url.endsWith('/formal')) {
+        return Promise.resolve(Response.json({ solverFound: false, solverVersion: '5.5.0', automatic: false, run: null }))
+      }
+
       if (url.endsWith('/qa')) {
         return Promise.resolve(Response.json({ setup: { cliFound: false, cliVersion: null, installCommand: 'npm i', browser: null, providers: [] }, settings: null, run: null }))
       }

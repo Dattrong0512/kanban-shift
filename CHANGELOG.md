@@ -11,7 +11,13 @@
 - **Failed tests lead to the right next step.** AI fixes code bugs. Environment errors show how to repair them. Outdated tests and unclear causes wait for you.
 - **Changes to existing tests need your approval.** KanbanShift shows the diff before the tests run and checks it again before Done.
 - **Acceptance criteria in one list** with their tests, the review result and your own check. Unchecked ones show a warning and never block Done.
-- **Browser QA.** Press **Run QA** and Claude Code tests your running app in a locked browser, then reports bugs with steps and screenshots.
+- **Browser QA.** Tick the applications and test accounts, press **Run QA**, and Claude Code tests your running app in locked browsers. It reports bugs with steps and screenshots.
+- **Settings → AI agent → Browser QA** keeps the applications of a project with their accounts and parameters. AI can find them for you, the Playwright CLI installs itself, and passwords stay in Windows Credential Manager.
+- **Formal verification.** AI writes the rules of a ticket as logic, and the [Z3](https://github.com/Z3Prover/z3) solver looks for a case that breaks one. Browser QA then tries that case in the app.
+- **One summary of all tests** at the top of the Test tab.
+- **Drag empty board space** to scroll sideways.
+- **Fixed:** after you save a file in the diff, an older answer no longer brings the old text back.
+- **Fixed:** a blocked ticket no longer offers **Retry** or **Approve** when its criteria or plan are missing. Skipping Plan Review with a plan you did not approve is now always shown.
 - **Export a test report** as HTML or Markdown.
 - **Settings → Storage** shows how much space evidence uses and deletes it when you choose.
 - **Usage by step,** the share spent on rework per ticket, and CSV export.

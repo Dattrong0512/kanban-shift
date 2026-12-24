@@ -2,21 +2,33 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Bug, Play, Settings2, Square } from 'lucide-react'
 import { apiErrorMessage } from '../../lib/api'
 import { useRealtimeEvents, type EventEnvelope, type Realtime } from '../../lib/realtime'
-import { Button, Card, CardHeader, CardTitle, Chip } from '../../shared/ui'
+import { Button, Card, CardHeader, CardTitle, Chip, Field, FIELD_INPUT_CLASS } from '../../shared/ui'
 import { workflowAction } from '../workflow/workflowApi'
-import { bugReport, cancelQa, getQa, runQa, type BrowserQa, type QaBug } from './browserQaApi'
+import { bugReport, cancelQa, getQa, runQa, type BrowserQa, type QaBug, type QaRun } from './browserQaApi'
 import type { TestPanelProps } from './panelProps'
 import { QaRunReport, qaResult } from './QaRunReport'
-import { QaSettingsForm } from './QaSettingsForm'
+import { countCombinations, loadTicks, saveTicks, selectionOf, type QaTicks } from './qaSelection'
+import { QaTargetPicker } from './QaTargetPicker'
 
 const EVENTS = ['BrowserQaChanged'] as const
 
+interface Props extends TestPanelProps {
+  realtime: Realtime | null
+  /** Counterexamples of formal verification that the agent tries in the app. */
+  solverCases?: number
+  /** Gets every new state of the latest run. */
+  onRun?: (run: QaRun | null) => void
+  /** Opens Browser QA in the project settings. */
+  onOpenSettings?: () => void
+}
+
 /** Exploratory browser QA that the user starts by hand. It never blocks Done. */
-export function BrowserQaPanel({ projectId, ticketId, ticket, realtime }: TestPanelProps & { realtime: Realtime | null }) {
+export function BrowserQaPanel({ projectId, ticketId, ticket, realtime, solverCases = 0, onRun, onOpenSettings }: Props) {
   const [qa, setQa] = useState<BrowserQa | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [editing, setEditing] = useState(false)
+  const [chosen, setChosen] = useState<QaTicks | null>(null)
+  const [instructions, setInstructions] = useState('')
   const [sent, setSent] = useState<ReadonlySet<string>>(new Set())
   const [sendFailed, setSendFailed] = useState(false)
   const requestRef = useRef(0)
@@ -39,6 +51,10 @@ export function BrowserQaPanel({ projectId, ticketId, ticket, realtime }: TestPa
   useEffect(() => {
     void load()
   }, [load])
+
+  useEffect(() => {
+    onRun?.(qa?.run ?? null)
+  }, [qa, onRun])
 
   const onEvent = useCallback(
     (events?: EventEnvelope[]) => {
@@ -79,17 +95,21 @@ export function BrowserQaPanel({ projectId, ticketId, ticket, realtime }: TestPa
   }
 
   const run = qa?.run ?? null
-  const settings = qa?.settings ?? null
+  const applications = qa?.applications ?? []
+  const ticks = chosen ?? loadTicks(projectId, applications)
+  const selection = selectionOf(applications, ticks)
+  const combinations = countCombinations(selection)
   const running = run?.status === 'running'
   const hasWorkspace = !!ticket.workflow.workspacePath
-  const ready = !!qa && qa.setup.cliFound && !!qa.setup.browser && !!settings && hasWorkspace
+  const canInstall = !!qa && (qa.setup.cliFound || qa.setup.nodeFound)
+  const ready = canInstall && !!qa.setup.browser && hasWorkspace && combinations > 0
   const result = run ? qaResult(run) : null
   const unavailable = qa?.setup.providers.filter((p) => !p.available) ?? []
 
   return (
-    <Card as="section" aria-label="Browser QA" padding="none">
+    <Card as="section" id="test-lane-browser" aria-label="Browser QA" padding="none">
       <CardHeader>
-        <div className="flex min-w-0 flex-col gap-0.5">
+        <div className="flex min-w-0 flex-col gap-1.5">
           <span className="inline-flex flex-wrap items-center gap-2">
             <Bug aria-hidden="true" className="size-4 text-muted-foreground" />
             <CardTitle serif>Browser QA</CardTitle>
@@ -104,20 +124,15 @@ export function BrowserQaPanel({ projectId, ticketId, ticket, realtime }: TestPa
           <p className="text-ui text-muted-foreground">An agent uses the app like a person and reports bugs. It is optional and never blocks Done.</p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          {settings && !running && !editing && (
-            <Button variant="icon" aria-label="QA settings" onClick={() => setEditing(true)}>
+          {onOpenSettings && applications.length > 0 && (
+            <Button variant="icon" aria-label="Browser QA settings" onClick={onOpenSettings}>
               <Settings2 aria-hidden="true" className="size-4" />
             </Button>
           )}
-          {running ? (
+          {running && (
             <Button variant="secondary" disabled={busy} onClick={() => void act(() => cancelQa(ticketId), 'Could not cancel QA.')}>
               <Square aria-hidden="true" className="size-4" />
               {busy ? 'Cancelling…' : 'Cancel'}
-            </Button>
-          ) : (
-            <Button variant="secondary" disabled={busy || !ready || editing} onClick={() => void act(() => runQa(ticketId), 'Could not start QA.')}>
-              <Play aria-hidden="true" className="size-4" />
-              Run QA
             </Button>
           )}
         </div>
@@ -130,27 +145,72 @@ export function BrowserQaPanel({ projectId, ticketId, ticket, realtime }: TestPa
             <span>{error}</span>
           </p>
         )}
-        {qa && !qa.setup.cliFound && (
-          <div className="flex flex-col gap-1.5 text-ui text-foreground">
-            <p>QA needs the Playwright CLI and Node.js 20 or newer. Install it in a terminal, then check again:</p>
-            <code className="self-start rounded-control bg-muted px-2 py-1 font-mono text-meta select-all">{qa.setup.installCommand}</code>
-            <Button variant="ghost" className="self-start" onClick={() => void load()}>
-              Check again
-            </Button>
+        {qa && !canInstall && (
+          <div className="flex flex-col items-start gap-1.5 text-ui text-foreground">
+            <p>QA needs Node.js 20 or newer. Install it from nodejs.org and restart KanbanShift.</p>
           </div>
         )}
-        {qa && qa.setup.cliFound && !qa.setup.browser && <p className="text-ui text-foreground">QA needs Microsoft Edge or Google Chrome.</p>}
+        {qa && !qa.setup.browser && <p className="text-ui text-foreground">QA needs Microsoft Edge or Google Chrome.</p>}
         {qa && !hasWorkspace && <p className="text-ui text-muted-foreground">Start the ticket first. QA tests the code in its workspace.</p>}
-        {qa && !running && (!settings || editing) && (
-          <QaSettingsForm
-            projectId={projectId}
-            settings={settings}
-            onSaved={() => {
-              setEditing(false)
-              void load()
+        {qa && applications.length === 0 && (
+          <div className="flex flex-col items-start gap-2 text-ui text-foreground">
+            <p>Add the applications of this project first. KanbanShift can find them for you.</p>
+            {onOpenSettings && (
+              <Button variant="primary" onClick={onOpenSettings}>
+                <Settings2 aria-hidden="true" className="size-4" />
+                Set up Browser QA
+              </Button>
+            )}
+          </div>
+        )}
+        {applications.length > 0 && !running && (
+          <form
+            aria-label="Run browser QA"
+            className="flex flex-col gap-4"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void act(() => runQa(ticketId, { applications: selection, instructions }), 'Could not start QA.')
             }}
-            onCancel={settings ? () => setEditing(false) : undefined}
-          />
+          >
+            <QaTargetPicker
+              applications={applications}
+              ticks={ticks}
+              disabled={busy}
+              onChange={(next) => {
+                setChosen(next)
+                saveTicks(projectId, next)
+              }}
+            />
+            <Field label="Additional instructions (optional)">
+              <textarea
+                rows={3}
+                maxLength={4000}
+                value={instructions}
+                onChange={(e) => setInstructions(e.target.value)}
+                placeholder="Check that a premium user can export, and a default user cannot."
+                className={`${FIELD_INPUT_CLASS} h-auto resize-y py-2`}
+              />
+            </Field>
+            {solverCases > 0 && (
+              <p className="text-ui text-foreground">
+                The agent also tries {solverCases === 1 ? 'the case' : `the ${solverCases} cases`} that formal verification found.
+              </p>
+            )}
+            <div className="flex flex-wrap items-center gap-3">
+              <Button type="submit" variant="primary" disabled={busy || !ready}>
+                <Play aria-hidden="true" className="size-4" />
+                Run QA
+              </Button>
+              <span className="text-ui text-muted-foreground">
+                {combinations === 0
+                  ? 'Choose at least one account or Guest.'
+                  : `${combinations} test ${combinations === 1 ? 'combination' : 'combinations'}`}
+              </span>
+              {qa && !qa.setup.cliFound && qa.setup.nodeFound && (
+                <span className="text-meta text-muted-foreground">The first run installs the Playwright CLI (about 20 MB).</span>
+              )}
+            </div>
+          </form>
         )}
         {run && running && (
           <p className="text-ui text-muted-foreground">

@@ -352,7 +352,7 @@ public sealed class ReviewDialogueTest
 
             var waiting = WorkflowDecider.Decide(running, new StepCompletedCommand(review, 1, new StepOutcome(OutcomeKind.NeedsAnswer, null, "Q?")), limits);
             Assert.Equal((review, Substate.AwaitingUser, WorkflowReasons.ReviewQuestion), (waiting.State.Column, waiting.State.Substate, waiting.State.Reason));
-            Assert.Contains("answer", WorkflowDecider.AllowedActions(waiting.State));
+            Assert.Contains("answer", WorkflowDecider.AllowedActions(waiting.State, limits.HasConfirmedAc, limits.HasApprovedPlan));
             Assert.Empty(waiting.Effects);
 
             var answered = WorkflowDecider.Decide(waiting.State, new AnswerCommand("feedback"), limits);

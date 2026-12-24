@@ -34,12 +34,15 @@ internal sealed partial class QaTools(QaRunRegistry runs, QaStore store, QaEvide
 
     public IReadOnlyList<AgentStepTool> Tools { get; } =
     [
+        new("qa_switch", "Go to another window. Each window is one application with one account. Its page stays as you left it.",
+            Schema("""{"window":{"type":"string","description":"Id of the window, such as W2."}}""", "window")),
         new("qa_open", "Open a page of the app under test by its path.", Schema("""{"path":{"type":"string","description":"Path that starts with /, such as /orders?open=1."}}""", "path")),
         new("qa_back", "Go back one page.", Schema("{}")),
         new("qa_snapshot", "Read the current page as text with element refs.", Schema("{}")),
         new("qa_click", "Click an element.", Schema(RefOnly, "ref")),
         new("qa_hover", "Move the mouse over an element.", Schema(RefOnly, "ref")),
         new("qa_fill", "Replace the text of a field.", Schema($$"""{"ref":{{Ref}}, "text":{"type":"string"} }""", "ref", "text")),
+        new("qa_fill_password", "Type the password of this window's account into a password field. You never see it.", Schema(RefOnly, "ref")),
         new("qa_select", "Choose an option of a dropdown.", Schema($$"""{"ref":{{Ref}}, "value":{"type":"string"} }""", "ref", "value")),
         new("qa_check", "Turn a checkbox or radio button on or off.", Schema($$"""{"ref":{{Ref}}, "on":{"type":"boolean"} }""", "ref", "on")),
         new("qa_press", "Press a key or a key combination.", Schema("""{"key":{"type":"string","description":"Such as Enter, Tab, ArrowDown or Control+A."}}""", "key")),
@@ -52,6 +55,7 @@ internal sealed partial class QaTools(QaRunRegistry runs, QaStore store, QaEvide
             """
             {"title":{"type":"string"},"severity":{"type":"string","enum":["critical","high","medium","low"]},
              "criterion":{"type":"string","description":"Id of the acceptance criterion it breaks. Leave it out when there is none."},
+             "window":{"type":"string","description":"Id of the window that shows the bug. Leave it out for the current window."},
              "steps":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":20},
              "expected":{"type":"string"},"actual":{"type":"string"},
              "screenshot":{"type":"string","description":"Name returned by qa_screenshot."}}
@@ -66,7 +70,7 @@ internal sealed partial class QaTools(QaRunRegistry runs, QaStore store, QaEvide
 
     public async Task<AgentStepToolResult> CallAsync(string sessionId, string tool, IReadOnlyDictionary<string, JsonElement> arguments, CancellationToken ct = default)
     {
-        if (runs.OfSession(sessionId) is not { Browser: { } browser } run || run.Finished.Task.IsCompleted)
+        if (runs.OfSession(sessionId) is not { Current: not null } run || run.Finished.Task.IsCompleted)
         {
             return Fail("This test run has ended.");
         }
@@ -92,12 +96,12 @@ internal sealed partial class QaTools(QaRunRegistry runs, QaStore store, QaEvide
             {
                 "qa_report_bug" => await ReportBugAsync(run, arguments).ConfigureAwait(false),
                 "qa_finish" => await FinishAsync(run, arguments, linked.Token).ConfigureAwait(false),
-                _ => await BrowseAsync(run, browser, tool, arguments, linked.Token).ConfigureAwait(false),
+                _ => await BrowseAsync(run, tool, arguments, linked.Token).ConfigureAwait(false),
             };
         }
-        catch (InvalidArgumentException ex)
+        catch (Exception ex) when (ex is InvalidArgumentException or BrowserQaException)
         {
-            return Fail(ex.Message);
+            return Fail(redactor.Redact(ex.Message));
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -109,14 +113,20 @@ internal sealed partial class QaTools(QaRunRegistry runs, QaStore store, QaEvide
         }
     }
 
-    private async Task<AgentStepToolResult> BrowseAsync(ActiveQaRun run, PlaywrightBrowser browser, string tool, IReadOnlyDictionary<string, JsonElement> args,
-        CancellationToken ct)
+    private async Task<AgentStepToolResult> BrowseAsync(ActiveQaRun run, string tool, IReadOnlyDictionary<string, JsonElement> args, CancellationToken ct)
     {
         if (run.Actions >= options.MaxActions)
         {
             return Fail("You reached the limit of browser actions. Report what you found and call qa_finish.");
         }
 
+        if (tool == "qa_switch")
+        {
+            await run.SwitchAsync(WindowOf(run, args), ct).ConfigureAwait(false);
+        }
+
+        var window = run.Current!;
+        var browser = window.Browser!;
         if (tool == "qa_screenshot")
         {
             return await ScreenshotAsync(run, browser, Text(args, "label", 200), ct).ConfigureAwait(false);
@@ -129,6 +139,9 @@ internal sealed partial class QaTools(QaRunRegistry runs, QaStore store, QaEvide
             "qa_click" => ["click", RefOf(args)],
             "qa_hover" => ["hover", RefOf(args)],
             "qa_fill" => ["fill", RefOf(args), "--", Text(args, "text", MaxText, allowEmpty: true)],
+            "qa_fill_password" => ["fill", RefOf(args), "--", window.Password is null
+                ? throw new InvalidArgumentException("This window has no password. Use qa_fill, or test without signing in.")
+                : window.PasswordName],
             "qa_select" => ["select", RefOf(args), "--", Text(args, "value", 500)],
             "qa_check" => [Flag(args, "on") ? "check" : "uncheck", RefOf(args)],
             "qa_press" => ["press", KeyOf(args)],
@@ -136,7 +149,7 @@ internal sealed partial class QaTools(QaRunRegistry runs, QaStore store, QaEvide
             "qa_resize" => ["resize", Size(args, "width", 2560), Size(args, "height", 1600)],
             "qa_console" => ["--raw", "console", "warning"],
             "qa_requests" => ["--raw", "requests"],
-            "qa_snapshot" => null,
+            "qa_snapshot" or "qa_switch" => null,
             _ => throw new InvalidArgumentException("Unknown tool."),
         };
         run.Actions++;
@@ -170,7 +183,7 @@ internal sealed partial class QaTools(QaRunRegistry runs, QaStore store, QaEvide
             return Fail(Limit(taken.Output));
         }
 
-        if (!await evidence.SaveScreenshotAsync(run, browser.Folder, name, label).ConfigureAwait(false))
+        if (!await evidence.SaveScreenshotAsync(run, browser.Folder, name, run.Windows.Count == 1 ? label : $"{run.Current!.Label}: {label}").ConfigureAwait(false))
         {
             return Fail("The browser did not save a usable picture.");
         }
@@ -204,7 +217,8 @@ internal sealed partial class QaTools(QaRunRegistry runs, QaStore store, QaEvide
         }
 
         var number = await store.AddBugAsync(run, new NewQaBug(Text(args, "title", 200), severity, CriterionOf(run, Optional(args, "criterion", 40)), steps,
-            Text(args, "expected", MaxText), Text(args, "actual", MaxText), Optional(args, "screenshot", 40))).ConfigureAwait(false);
+            Text(args, "expected", MaxText), Text(args, "actual", MaxText), Optional(args, "screenshot", 40),
+            WindowOf(run, args).Label)).ConfigureAwait(false);
         if (number is null)
         {
             return Fail("There is no screenshot with this name. Use a name that qa_screenshot returned.");
@@ -248,6 +262,12 @@ internal sealed partial class QaTools(QaRunRegistry runs, QaStore store, QaEvide
     }
 
     // ================================================================ arguments
+
+    private static QaWindow WindowOf(ActiveQaRun run, IReadOnlyDictionary<string, JsonElement> args) =>
+        Raw(args, "window") is not { } id
+            ? run.Current!
+            : run.Windows.FirstOrDefault(w => w.Id == id)
+              ?? throw new InvalidArgumentException("Unknown window. Use one of: " + string.Join(", ", run.Windows.Select(w => w.Id)) + ".");
 
     private static string PageOf(Uri app, IReadOnlyDictionary<string, JsonElement> args) =>
         QaAddress.TryResolve(app, Raw(args, "path"), out var url)

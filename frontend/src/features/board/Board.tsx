@@ -29,6 +29,7 @@ import type { TicketCard } from '../jira/jiraApi'
 import { COLUMNS, type Column, type WorkflowCard } from '../workflow/workflowApi'
 import { DraggableCard, DragOverlayCard, TicketCardView } from './BoardCard'
 import { relativeTime } from './cardMeta'
+import { useDragToPan } from './useDragToPan'
 import { useTicketColumnMap } from './useWorkflowCards'
 
 export { DraggableCard, relativeTime, TicketCardView }
@@ -90,6 +91,7 @@ export const Board = memo(function Board({
 }: Props) {
   const sensors = useSensors(useSensor(PointerSensor, SENSOR_OPTIONS))
   const boardRef = useRef<HTMLDivElement>(null)
+  const onPan = useDragToPan()
   const [activeId, setActiveId] = useState<string | null>(null)
   const storeColumns = useTicketColumnMap(workflows === undefined ? projectId : null)
 
@@ -185,7 +187,13 @@ export const Board = memo(function Board({
 
   return (
     <DndContext sensors={sensors} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={onDragCancel}>
-      <div ref={boardRef} className="flex h-full gap-3 overflow-x-auto p-3.5" aria-label="Kanban board" aria-describedby="board-help">
+      <div
+        ref={boardRef}
+        onPointerDown={onPan}
+        className="flex h-full cursor-grab gap-3 overflow-x-auto p-3.5"
+        aria-label="Kanban board"
+        aria-describedby="board-help"
+      >
         <p id="board-help" className="sr-only">
           J and K move between cards, Enter opens the ticket terminal, and each card has a Move to menu.
         </p>

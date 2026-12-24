@@ -15,6 +15,11 @@ internal static class Program
             return await FakePlaywright.ServeAsync(int.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture)).ConfigureAwait(false);
         }
 
+        if (FakeZ3.IsCall(args))
+        {
+            return FakeZ3.Run(args);
+        }
+
         FakeIo.LogInvocation(args);
         if (FakePlaywright.IsActive)
         {

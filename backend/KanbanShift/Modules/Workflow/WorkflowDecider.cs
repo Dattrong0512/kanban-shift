@@ -273,8 +273,9 @@ internal static class WorkflowDecider
             return actions;
         }
 
-        if (s.Substate == Substate.Idle && s.Column is not (Column.Done or Column.Testing)
-            && StepGate(s, hasConfirmedAc, hasApprovedPlan) is null)
+        // Offer only what Decide accepts: a step without its criteria or plan would be refused.
+        var open = StepGate(s, hasConfirmedAc, hasApprovedPlan) is null;
+        if (open && s.Substate == Substate.Idle && s.Column is not (Column.Done or Column.Testing))
         {
             actions.Add("runStep");
         }
@@ -284,7 +285,7 @@ internal static class WorkflowDecider
             actions.Add("startPlan");
         }
 
-        if (s.Substate is Substate.Blocked or Substate.Interrupted && s.Reason != WorkflowReasons.RetryBudgetExhausted && s.Column != Column.Done)
+        if (open && s.Substate is Substate.Blocked or Substate.Interrupted && s.Reason != WorkflowReasons.RetryBudgetExhausted && s.Column != Column.Done)
         {
             actions.Add("retry");
         }
@@ -294,7 +295,7 @@ internal static class WorkflowDecider
             actions.Add("confirmAc");
         }
 
-        if (s is { Column: Column.PlanReview or Column.CodeReview, Substate: Substate.AwaitingUser, Reason: WorkflowReasons.ReviewQuestion })
+        if (open && s is { Column: Column.PlanReview or Column.CodeReview, Substate: Substate.AwaitingUser, Reason: WorkflowReasons.ReviewQuestion })
         {
             actions.Add("answer");
         }
@@ -316,7 +317,10 @@ internal static class WorkflowDecider
 
         if (IsAwaitingApproval(s))
         {
-            actions.Add("approveImplementation");
+            if (hasConfirmedAc && hasApprovedPlan)
+            {
+                actions.Add("approveImplementation");
+            }
         }
         else if (s.AutoVersion is null && !NeedsUserApproval(s, requirePlanApproval, planApprovedByUser)
             && hasConfirmedAc && hasApprovedPlan && (s.Column != Column.Explain || hasPassedExplain))
@@ -641,11 +645,12 @@ internal static class WorkflowDecider
             return Decision.Reject(s, "forward_drag", "Approve the plan to start Implement.");
         }
 
+        var planPassed = ctx.HasApprovedPlan && !NeedsUserApproval(s, ctx.RequirePlanApproval, ctx.PlanApprovedByUser);
         var skipped = SkippedSteps.None;
         for (var i = Math.Max(Index(s.Column), Index(Column.Explain)); i < Index(target); i++)
         {
             var passed = Order[i] == s.Column
-                && ((s.Column == Column.Explain && ctx.HasPassedExplain) || (s.Column == Column.PlanReview && ctx.HasApprovedPlan));
+                && ((s.Column == Column.Explain && ctx.HasPassedExplain) || (s.Column == Column.PlanReview && planPassed));
             skipped |= passed ? SkippedSteps.None : Order[i].Flag();
         }
 

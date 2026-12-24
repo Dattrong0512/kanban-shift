@@ -15,10 +15,17 @@ public sealed class BrowserQaOptions
 
     public string? PathVariableOverride { get; init; }
 
-    /// <summary>Overrides the project's limit.</summary>
+    /// <summary>Overrides the limits of the applications.</summary>
     public TimeSpan? TimeLimit { get; init; }
 
     public TimeSpan AppStartTimeout { get; init; } = TimeSpan.FromMinutes(3);
+
+    public TimeSpan InstallTimeout { get; init; } = TimeSpan.FromMinutes(5);
+
+    public TimeSpan DetectTimeout { get; init; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>Applications times accounts of one run. Each one is a browser.</summary>
+    public int MaxWindows { get; init; } = 12;
 
     public TimeSpan CommandTimeout { get; init; } = TimeSpan.FromSeconds(60);
 

@@ -65,6 +65,7 @@ public sealed class SessionsModule : IAppModule
         services.AddSingleton<ISessions>(sp => sp.GetRequiredService<SessionManager>());
         services.AddSingleton<ISessionUsageQuery>(sp => sp.GetRequiredService<SessionManager>());
         services.AddHostedService(sp => sp.GetRequiredService<SessionManager>());
+        services.AddSingleton<IAgentQuestions, AgentQuestions>();
         services.AddSingleton<AgentSummaryService>();
         services.AddSingleton<IAgentSummaries>(sp => sp.GetRequiredService<AgentSummaryService>());
         services.AddHostedService(sp => sp.GetRequiredService<AgentSummaryService>());

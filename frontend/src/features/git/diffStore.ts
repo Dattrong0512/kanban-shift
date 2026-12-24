@@ -225,6 +225,10 @@ interface TicketDiffEntry {
   pendingUpdaters: Array<(prev: TicketDiffState) => TicketDiffState>
   rafHandle: number | null
   pendingRefresh: PendingRefreshBatch | null
+  /** Files that changed while a full load was on its way. Its answer may still have their old content. */
+  changedDuringLoad: Set<string>
+  /** The newest request of each path, so an older answer that arrives later is dropped. */
+  pathRequests: Map<string, symbol>
 }
 
 export const MAX_CACHED_TICKET_DIFF_ENTRIES = 8
@@ -296,6 +300,8 @@ function getOrCreateEntry(ticketId: string): TicketDiffEntry {
     pendingUpdaters: [],
     rafHandle: null,
     pendingRefresh: null,
+    changedDuringLoad: new Set(),
+    pathRequests: new Map(),
   }
   ticketEntries.set(ticketId, entry)
   evictExcessEntries(ticketId)
@@ -573,6 +579,7 @@ export async function loadTicketChanges(
   const controller = new AbortController()
   entry.abortController = controller
   const requestId = ++entry.requestId
+  entry.changedDuringLoad.clear()
 
   entry.store.setState((prev) => ({
     ...prev,
@@ -588,11 +595,29 @@ export async function loadTicketChanges(
       return null
     }
 
+    // Read the files that changed meanwhile again and show both answers at once, so old content never comes back.
+    const changed = [...entry.changedDuringLoad]
+    entry.changedDuringLoad.clear()
+    const newer = changed.length > 0 ? await requestChanges(ticketId, { paths: changed, signal: controller.signal }).catch(() => null) : null
+
+    if (requestId !== entry.requestId || controller.signal.aborted) {
+      return null
+    }
+
     if (entry.abortController === controller) {
       entry.abortController = null
     }
 
-    enqueueCoalescedUpdate(ticketId, (prev) => applySnapshotToState(prev, incoming))
+    enqueueCoalescedUpdate(ticketId, (prev) => {
+      const next = applySnapshotToState(prev, incoming)
+      return newer ? mergePartialIntoState(next, newer, changed) : next
+    })
+
+    if (entry.changedDuringLoad.size > 0) {
+      void refreshTicketChangesForPaths(ticketId, [...entry.changedDuringLoad])
+      entry.changedDuringLoad.clear()
+    }
+
     return incoming
   } catch (error) {
     if (requestId !== entry.requestId || controller.signal.aborted) {
@@ -603,6 +628,7 @@ export async function loadTicketChanges(
       entry.abortController = null
     }
 
+    entry.changedDuringLoad.clear()
     const message = apiErrorMessage(error, 'Could not load workspace changes.')
     enqueueCoalescedUpdate(ticketId, (prev) => ({
       ...prev,
@@ -638,12 +664,20 @@ async function executeRefreshTicketChangesForPaths(
     return
   }
 
+  if (entry.abortController) {
+    uniquePaths.forEach((path) => entry.changedDuringLoad.add(path))
+    return
+  }
+
   const requestId = entry.requestId
+  const request = Symbol('paths')
+  uniquePaths.forEach((path) => entry.pathRequests.set(path, request))
 
   try {
     const partial = await requestChanges(ticketId, { paths: uniquePaths })
+    const current = uniquePaths.filter((path) => entry.pathRequests.get(path) === request)
 
-    if (requestId !== entry.requestId) {
+    if (requestId !== entry.requestId || current.length === 0) {
       return
     }
 
@@ -656,9 +690,17 @@ async function executeRefreshTicketChangesForPaths(
       return
     }
 
-    enqueueCoalescedUpdate(ticketId, (prev) => mergePartialIntoState(prev, partial, uniquePaths))
+    const replaced = new Set(uniquePaths.filter((path) => !current.includes(path)).map((path) => path.toLowerCase()))
+    const files = partial.files.filter((file) => !replaced.has(normalizeRepoPathKey(file.path).toLowerCase()))
+    enqueueCoalescedUpdate(ticketId, (prev) => mergePartialIntoState(prev, { ...partial, files }, current))
   } catch {
     // Keep existing snapshot visible on transient incremental failure.
+  } finally {
+    for (const path of uniquePaths) {
+      if (entry.pathRequests.get(path) === request) {
+        entry.pathRequests.delete(path)
+      }
+    }
   }
 }
 

@@ -263,7 +263,7 @@ jobs:
           $config = Get-Content -LiteralPath tools/ci/test-shards.json -Raw | ConvertFrom-Json
           if ($env:SHARD -eq 'rest')
           {
-            $names = @($config.shards.PSObject.Properties | ForEach-Object { $_.Value }) + 'BrowserWorkflowTest'
+            $names = @($config.shards.PSObject.Properties | ForEach-Object { $_.Value }) + 'BrowserWorkflowTest', 'TestingBrowserTest'
             $option = '--filter-not-class'
           }
           else
@@ -289,7 +289,7 @@ jobs:
         if: matrix.shard == 'rest'
         env:
           KANBANSHIFT_E2E: "1"
-        run: dotnet test --test-modules $env:TEST_MODULE --results-directory .artifacts/test-results -- --filter-class "KanbanShift.Tests.BrowserWorkflowTest"
+        run: dotnet test --test-modules $env:TEST_MODULE --results-directory .artifacts/test-results -- --filter-class "KanbanShift.Tests.BrowserWorkflowTest" --filter-class "KanbanShift.Tests.TestingBrowserTest"
       - name: Upload test timing
         if: always()
         uses: actions/upload-artifact@v7

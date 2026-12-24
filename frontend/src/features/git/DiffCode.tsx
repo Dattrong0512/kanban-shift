@@ -50,7 +50,7 @@ export function useDiffScrollArea(): { virtualizer: Virtualizer | undefined; att
   const [virtualizer] = useState(() => {
     // The library adds `<style>` elements, and the content security policy only allows those with this page's nonce.
     ensureGlobalStyleNonce()
-    return typeof IntersectionObserver === 'undefined' ? undefined : new Virtualizer()
+    return typeof IntersectionObserver === 'undefined' ? undefined : new Virtualizer({ overscrollSize: 500 })
   })
   const attach = useCallback(
     (node: HTMLElement | null) => {

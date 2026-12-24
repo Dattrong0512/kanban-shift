@@ -21,6 +21,10 @@ public sealed class BrowserQaModule : IAppModule
     {
         services.TryAddSingleton<BrowserQaOptions>();
         services.AddSingleton<PlaywrightLocator>();
+        services.AddSingleton<PlaywrightInstaller>();
+        services.AddSingleton<QaApplications>();
+        services.AddSingleton<QaDetector>();
+        services.AddSingleton<QaConnectionTest>();
         services.AddSingleton<QaRunRegistry>();
         services.AddSingleton<QaStore>();
         services.AddSingleton<IEvidenceSource>(sp => sp.GetRequiredService<QaStore>());
@@ -38,10 +42,25 @@ public sealed class BrowserQaModule : IAppModule
     {
         var ticket = api.MapGroup("/tickets/{ticketId}/qa");
         ticket.MapGet("", (string ticketId, BrowserQaService qa, CancellationToken ct) => Run(() => qa.GetAsync(ticketId, ct)));
-        ticket.MapPost("/run", (string ticketId, BrowserQaService qa, CancellationToken ct) => Run(() => qa.StartAsync(ticketId, ct)));
+        ticket.MapPost("/run", (string ticketId, StartBrowserQaRequest body, BrowserQaService qa, CancellationToken ct) => Run(() => qa.StartAsync(ticketId, body, ct)));
         ticket.MapPost("/cancel", (string ticketId, BrowserQaService qa, CancellationToken ct) => Run(() => qa.CancelAsync(ticketId, ct)));
-        api.MapPut("/projects/{projectId}/qa/settings", (string projectId, SaveBrowserQaSettingsRequest body, BrowserQaService qa, CancellationToken ct) =>
-            Run(() => qa.SaveSettingsAsync(projectId, body, ct)));
+        var project = api.MapGroup("/projects/{projectId}/qa");
+        project.MapGet("", (string projectId, BrowserQaService qa, CancellationToken ct) => Run(() => qa.GetProjectAsync(projectId, ct)));
+        project.MapPost("/applications", (string projectId, SaveQaApplicationRequest body, QaApplications applications, CancellationToken ct) =>
+            Run(() => applications.AddAsync(projectId, body, ct)));
+        project.MapPost("/detect", (string projectId, QaDetector detector, CancellationToken ct) => Run(() => detector.DetectAsync(projectId, ct)));
+        var application = api.MapGroup("/qa/applications/{id}");
+        application.MapPut("", (string id, SaveQaApplicationRequest body, QaApplications applications, CancellationToken ct) => Run(() => applications.UpdateAsync(id, body, ct)));
+        application.MapDelete("", (string id, QaApplications applications, CancellationToken ct) => Run(async () =>
+        {
+            await applications.DeleteAsync(id, ct).ConfigureAwait(false);
+            return new
+            {
+                deleted = true,
+            };
+        }));
+        application.MapPost("/test", (string id, QaConnectionTest test, CancellationToken ct) => Run(() => test.RunAsync(id, ct)));
+        api.MapPost("/qa/setup", (BrowserQaService qa, CancellationToken ct) => Run(() => qa.InstallAsync(ct)));
         api.MapGet("/qa/files/{fileId}", FileAsync);
     }
 
@@ -78,7 +97,7 @@ public sealed class BrowserQaModule : IAppModule
     }, statusCode: code switch
     {
         "not_found" => StatusCodes.Status404NotFound,
-        "invalid" or "own_port" or "not_approved" or "forbidden_command" => StatusCodes.Status400BadRequest,
+        "invalid" or "own_port" or "not_approved" or "forbidden_command" or "nothing_selected" or "too_many" or "same_port" => StatusCodes.Status400BadRequest,
         _ => StatusCodes.Status409Conflict,
     });
 }

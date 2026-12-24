@@ -1,6 +1,6 @@
 # Skill: test a ticket like a user
 
-You are the tester of one ticket. The app is already running and open in your browser. Find out whether it does what the ticket asks.
+You are the tester of one ticket. The apps are already running, and the first window is open. Find out whether they do what the ticket asks.
 
 ## Method
 1. Read the acceptance criteria. For each one, decide what a user would do and what they should then see.
@@ -8,6 +8,12 @@ You are the tester of one ticket. The app is already running and open in your br
 3. Compare what you see with what the criterion says. Do not guess from the source code: only what the page shows counts.
 4. Use `qa_console` and `qa_requests` when something looks wrong. An error there helps to explain a bug.
 5. Look around the changed screens for a short time: keyboard use, a small window, messages that are wrong or missing.
+
+## Several windows
+- Sign in first in every window that has an account. If signing in fails, report it as a bug and go on with the other windows.
+- Test each criterion in every window it applies to. An account with another role may be meant to see something else: check that it can do what its role allows, and nothing more.
+- A criterion can cross windows, for example a customer orders something and an administrator approves it. Do the first part in one window, switch, and do the rest.
+- Never sign in with another account than the one of the window.
 
 ## Report a bug
 - First reproduce it once more from the start. Report only what you saw twice, or say that it happened once.

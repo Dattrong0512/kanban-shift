@@ -363,7 +363,14 @@ try {
   await page.keyboard.press('Control+s')
   assert.equal((await fileSaved).status(), 200)
   await changes.getByRole('button', { name: 'Edit README.md' }).waitFor()
-  await changes.getByText('Edited in the diff.', { exact: true }).waitFor()
+  await changes
+    .getByText('Edited in the diff.', { exact: true })
+    .waitFor()
+    .catch(async (error) => {
+      // What the diff shows instead, and what is on disk. The lines are in a shadow root, so innerText of the region does not have them.
+      const shown = await changes.locator('[data-line]').allInnerTexts()
+      throw new Error(`The saved line is not on screen. Shown: ${JSON.stringify(shown)}. File: ${JSON.stringify(readFileSync(join(projectRoot, 'README.md'), 'utf8'))}`, { cause: error })
+    })
   assert.match(readFileSync(join(projectRoot, 'README.md'), 'utf8'), /Changed in the project repository\.\r?\nEdited in the diff\./)
 
   // Verify zero Activity/Logs leakage and Advanced -> Jira watcher in the Ticket tab.

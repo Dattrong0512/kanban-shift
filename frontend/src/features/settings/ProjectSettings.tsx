@@ -3,6 +3,7 @@ import { FileOutput, FolderGit2, Plus } from 'lucide-react'
 import { Button, Card, Chip } from '../../shared/ui'
 import type { Realtime } from '../../lib/realtime'
 import type { Project } from '../../lib/types'
+import { QaApplicationsCard } from '../testing/QaApplicationsCard'
 import { MemoryCard } from './ProjectMemoryCard'
 import { AgentOverviewSlot } from './agent/AgentOverviewSlot'
 import { AgentTabPanel, AgentTabs } from './agent/AgentTabs'
@@ -35,8 +36,8 @@ interface Props {
 }
 
 /**
- * Settings -> AI agent: per-project AI agent configuration organized into 6 tabs
- * (Overview, Skills, Hooks, Tools & permissions, Verification, Memory).
+ * Settings -> AI agent: per-project AI agent configuration organized into 7 tabs
+ * (Overview, Skills, Hooks, Tools & permissions, Verification, Browser QA, Memory).
  */
 export function ProjectSettings({ project, section, realtime = null, onSectionChange, onAddProject }: Props) {
   const [localSelection, setLocalSelection] = useState<{ fromSection: ProjectSubSection; tab: AgentTabId } | null>(null)
@@ -113,6 +114,7 @@ export function ProjectSettings({ project, section, realtime = null, onSectionCh
             <VerificationTab key={project.id} projectId={project.id} externalRefreshKey={exportRefreshKey} />
           </div>
         )}
+        {activeTab === 'browserQa' && <QaApplicationsCard key={project.id} projectId={project.id} />}
         {activeTab === 'memory' && <MemoryCard key={project.id} projectId={project.id} externalRefreshKey={exportRefreshKey} />}
       </AgentTabPanel>
 

@@ -149,7 +149,7 @@ public sealed class BrowserWorkflowTest
     }
 
     /// <summary>Runs a Playwright script from frontend/ with a JSON line on stdin; returns its stderr when it fails, otherwise null.</summary>
-    private static async Task<string?> RunNodeAsync(string script, object input)
+    internal static async Task<string?> RunNodeAsync(string script, object input)
     {
         var root = new DirectoryInfo(AppContext.BaseDirectory);
         while (root is not null && !File.Exists(Path.Combine(root.FullName, "kanban-shift.slnx")))

@@ -15,6 +15,8 @@ public sealed class AppPaths
     public string Extensions => Path.Combine(Root, "extensions");
     public string Models => Path.Combine(Root, "models");
     public string Providers => Path.Combine(Root, "providers");
+    /// <summary>Command line tools that KanbanShift installed for itself. Safe to delete: they are installed again when needed.</summary>
+    public string Tools => Path.Combine(Root, "tools");
     public string Runtime => Path.Combine(Root, "runtime");
     public string Worktrees => Path.Combine(Root, "wt");
     public string Sessions => Path.Combine(Root, "sessions");

@@ -1,6 +1,7 @@
 using KanbanShift.Infrastructure.Hosting;
 using KanbanShift.Modules.Automation;
 using KanbanShift.Modules.BrowserQa;
+using KanbanShift.Modules.FormalVerification;
 using KanbanShift.Modules.Git;
 using KanbanShift.Modules.IssueTracking;
 using KanbanShift.Modules.McpProxy;
@@ -31,6 +32,7 @@ public static class AppModules
         new AutomationModule(),
         new MemoryModule(),
         // Before Workflow: a removed ticket's run ends before its evidence files are deleted.
+        new FormalVerificationModule(),
         new BrowserQaModule(),
         new WorkflowModule(),
         new ProjectsModule(),

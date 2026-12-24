@@ -9,56 +9,30 @@ using Microsoft.Data.Sqlite;
 
 namespace KanbanShift.Modules.BrowserQa;
 
-internal sealed record NewQaBug(string Title, string Severity, string? Criterion, IReadOnlyList<string> Steps, string Expected, string Actual, string? Screenshot);
+internal sealed record NewQaBug(string Title, string Severity, string? Criterion, IReadOnlyList<string> Steps, string Expected, string Actual, string? Screenshot, string? Place);
 
 /// <summary>All SQL of Browser QA. It is also the evidence manager's source for QA runs.</summary>
-internal sealed class QaStore(SqliteDatabase db, OutboxSignal outbox, IEvidenceStore evidence, TimeProvider time) : IEvidenceSource
+internal sealed partial class QaStore(SqliteDatabase db, OutboxSignal outbox, IEvidenceStore evidence, TimeProvider time) : IEvidenceSource
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     private sealed record RunRow(string Id, string Ticket_Id, string Project_Id, string Status, string Phase, string? Code, string? Detail, string? Summary,
-        string Criteria_Json, long Revision, long Actions, long Workspace_Changed, long Started_At, long? Ended_At);
+        string Criteria_Json, long Revision, long Actions, long Workspace_Changed, long Started_At, long? Ended_At,
+        string Scope_Json, string? Instructions);
 
     private sealed record BugRow(string Id, long Number, string Title, string Severity, string? Criterion, string Steps_Json, string Expected,
-        string Actual, string? Evidence_Id);
+        string Actual, string? Evidence_Id, string? Place);
 
     private sealed record FileRow(string Id, string Kind, string Name, string Label, string Relative_Path, long Size_Bytes, long? Deleted_At);
 
     private const string RunColumns =
         """
-        SELECT id, ticket_id, project_id, status, phase, code, detail, summary, criteria_json, revision, actions, workspace_changed, started_at, ended_at
+        SELECT id, ticket_id, project_id, status, phase, code, detail, summary, criteria_json, revision, actions, workspace_changed, started_at, ended_at,
+            scope_json, instructions
         FROM qa_runs
         """;
 
     private long Now() => time.GetUtcNow().ToUnixTimeMilliseconds();
-
-    // ================================================================ settings
-
-    public async Task<BrowserQaSettingsDto?> SettingsAsync(string projectId, CancellationToken ct = default)
-    {
-        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
-        var row = await c.QuerySingleOrDefaultAsync<(string Command, string Url, long Limit, long At)?>(new CommandDefinition(
-            "SELECT start_command, url, time_limit_minutes, approved_at FROM qa_settings WHERE project_id = @projectId", new
-            {
-                projectId,
-            }, cancellationToken: ct)).ConfigureAwait(false);
-        return row is { } r ? new BrowserQaSettingsDto(r.Command, r.Url, (int)r.Limit, r.At) : null;
-    }
-
-    public Task SaveSettingsAsync(string projectId, string command, string url, int minutes, CancellationToken ct) =>
-        db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
-            """
-            INSERT INTO qa_settings(project_id, start_command, url, time_limit_minutes, approved_at)
-            VALUES (@projectId, @command, @url, @minutes, @now)
-            ON CONFLICT(project_id) DO UPDATE SET start_command = @command, url = @url, time_limit_minutes = @minutes, approved_at = @now
-            """, new
-            {
-                projectId,
-                command,
-                url,
-                minutes,
-                now = Now(),
-            }, tx, cancellationToken: ct)), ct);
 
     // ================================================================ runs
 
@@ -76,7 +50,7 @@ internal sealed class QaStore(SqliteDatabase db, OutboxSignal outbox, IEvidenceS
 
         var run = runs[^1];
         var bugs = await c.QueryAsync<BugRow>(new CommandDefinition(
-            "SELECT id, number, title, severity, criterion, steps_json, expected, actual, evidence_id FROM qa_bugs WHERE run_id = @id ORDER BY number", new
+            "SELECT id, number, title, severity, criterion, steps_json, expected, actual, evidence_id, place FROM qa_bugs WHERE run_id = @id ORDER BY number", new
             {
                 id = run.Id,
             }, cancellationToken: ct)).ConfigureAwait(false);
@@ -84,13 +58,14 @@ internal sealed class QaStore(SqliteDatabase db, OutboxSignal outbox, IEvidenceS
         return new BrowserQaRunDto(run.Id, runs.Count, run.Status, run.Phase, run.Code, run.Detail, run.Summary,
             JsonSerializer.Deserialize<List<BrowserQaCriterionDto>>(run.Criteria_Json, Json) ?? [],
             [.. bugs.Select(b => new BrowserQaBugDto(b.Id, (int)b.Number, b.Title, b.Severity, b.Criterion,
-                JsonSerializer.Deserialize<List<string>>(b.Steps_Json, Json) ?? [], b.Expected, b.Actual, b.Evidence_Id))],
+                JsonSerializer.Deserialize<List<string>>(b.Steps_Json, Json) ?? [], b.Expected, b.Actual, b.Evidence_Id, b.Place))],
             [.. files.Select(f => new BrowserQaFileDto(f.Id, f.Kind, f.Name, f.Label, f.Size_Bytes, f.Deleted_At is not null))],
-            (int)run.Actions, run.Workspace_Changed != 0, (int)run.Revision, run.Started_At, run.Ended_At);
+            (int)run.Actions, run.Workspace_Changed != 0, (int)run.Revision, run.Started_At, run.Ended_At,
+            JsonSerializer.Deserialize<List<QaScopeDto>>(run.Scope_Json, Json) ?? [], run.Instructions);
     }
 
     /// <summary>False when the ticket already has a run in progress.</summary>
-    public async Task<bool> InsertRunAsync(ActiveQaRun run, int revision, Uri url, CancellationToken ct)
+    public async Task<bool> InsertRunAsync(ActiveQaRun run, int revision, CancellationToken ct)
     {
         try
         {
@@ -98,8 +73,8 @@ internal sealed class QaStore(SqliteDatabase db, OutboxSignal outbox, IEvidenceS
             {
                 await c.ExecuteAsync(new CommandDefinition(
                     """
-                    INSERT INTO qa_runs(id, ticket_id, project_id, session_id, status, phase, revision, url, started_at)
-                    VALUES (@RunId, @TicketId, @ProjectId, @SessionId, 'running', 'startingApp', @revision, @url, @now)
+                    INSERT INTO qa_runs(id, ticket_id, project_id, session_id, status, phase, revision, url, started_at, scope_json, instructions)
+                    VALUES (@RunId, @TicketId, @ProjectId, @SessionId, 'running', 'startingApp', @revision, @url, @now, @scope, @Instructions)
                     """, new
                     {
                         run.RunId,
@@ -107,8 +82,10 @@ internal sealed class QaStore(SqliteDatabase db, OutboxSignal outbox, IEvidenceS
                         run.ProjectId,
                         run.SessionId,
                         revision,
-                        url = url.AbsoluteUri,
+                        url = run.Windows[0].Url.AbsoluteUri,
                         now = Now(),
+                        run.Instructions,
+                        scope = JsonSerializer.Serialize(run.Windows.Select(w => new QaScopeDto(w.App.Name, w.Account?.Name)), Json),
                     }, tx, cancellationToken: ct)).ConfigureAwait(false);
                 await AppendChangedAsync(c, tx, run, "running", "startingApp").ConfigureAwait(false);
             }, ct).ConfigureAwait(false);
@@ -210,8 +187,8 @@ internal sealed class QaStore(SqliteDatabase db, OutboxSignal outbox, IEvidenceS
                 }, tx)).ConfigureAwait(false);
             await c.ExecuteAsync(new CommandDefinition(
                 """
-                INSERT INTO qa_bugs(id, run_id, number, title, severity, criterion, steps_json, expected, actual, evidence_id, created_at)
-                VALUES (@id, @RunId, @next, @Title, @Severity, @Criterion, @steps, @Expected, @Actual, @evidenceId, @now)
+                INSERT INTO qa_bugs(id, run_id, number, title, severity, criterion, steps_json, expected, actual, evidence_id, created_at, place)
+                VALUES (@id, @RunId, @next, @Title, @Severity, @Criterion, @steps, @Expected, @Actual, @evidenceId, @now, @Place)
                 """, new
                 {
                     id = Ulid.NewUlid(time.GetUtcNow()),
@@ -225,6 +202,7 @@ internal sealed class QaStore(SqliteDatabase db, OutboxSignal outbox, IEvidenceS
                     bug.Actual,
                     evidenceId,
                     now = Now(),
+                    bug.Place,
                 }, tx)).ConfigureAwait(false);
             await AppendChangedAsync(c, tx, run, "running", "testing").ConfigureAwait(false);
             return next;

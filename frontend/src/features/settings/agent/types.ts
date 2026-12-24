@@ -1,8 +1,8 @@
-import { BookMarked, BookOpen, CheckCircle2, LayoutGrid, ShieldCheck, Webhook, type LucideIcon } from 'lucide-react'
+import { BookMarked, BookOpen, Bug, CheckCircle2, LayoutGrid, ShieldCheck, Webhook, type LucideIcon } from 'lucide-react'
 
-export type AgentTabId = 'overview' | 'skills' | 'hooks' | 'tools' | 'verification' | 'memory'
+export type AgentTabId = 'overview' | 'skills' | 'hooks' | 'tools' | 'verification' | 'browserQa' | 'memory'
 
-export type AgentSection = 'agent' | 'skills' | 'hooks' | 'tools' | 'verification' | 'permissions' | 'memory' | 'automation'
+export type AgentSection = 'agent' | 'skills' | 'hooks' | 'tools' | 'verification' | 'browserQa' | 'permissions' | 'memory' | 'automation'
 
 export interface AgentTabDefinition {
   id: AgentTabId
@@ -16,6 +16,7 @@ export const AGENT_TABS: readonly AgentTabDefinition[] = [
   { id: 'hooks', label: 'Hooks', icon: Webhook },
   { id: 'tools', label: 'Tools & permissions', icon: ShieldCheck },
   { id: 'verification', label: 'Verification', icon: CheckCircle2 },
+  { id: 'browserQa', label: 'Browser QA', icon: Bug },
   { id: 'memory', label: 'Memory', icon: BookOpen },
 ]
 
@@ -32,6 +33,7 @@ export function isAgentSection(section: string): section is AgentSection {
     section === 'hooks' ||
     section === 'tools' ||
     section === 'verification' ||
+    section === 'browserQa' ||
     section === 'permissions' ||
     section === 'memory' ||
     section === 'automation'
@@ -52,6 +54,8 @@ export function sectionToAgentTab(section: AgentSection): AgentTabId {
       return 'tools'
     case 'verification':
       return 'verification'
+    case 'browserQa':
+      return 'browserQa'
     case 'memory':
       return 'memory'
   }
@@ -69,6 +73,8 @@ export function agentTabToSection(tab: AgentTabId): AgentSection {
       return 'tools'
     case 'verification':
       return 'verification'
+    case 'browserQa':
+      return 'browserQa'
     case 'memory':
       return 'memory'
   }

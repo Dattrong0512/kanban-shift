@@ -147,3 +147,7 @@ Every failed run gets a cause that picks the next step and never makes a pass. C
 ## D36. Browser QA started by the user
 
 The user starts it and it never blocks Done. The host drives a browser that is locked to one loopback address; the agent has no shell. → [D36](decisions/D36-browser-qa.md)
+
+## D37. Formal verification with Z3
+
+An agent writes the rules of a ticket as logic and Z3 looks for a case that breaks one. It proves the model, not the code, and never blocks Done. → [D37](decisions/D37-formal-verification.md)

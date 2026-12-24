@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using KanbanShift.Infrastructure.Processes;
+using KanbanShift.Infrastructure.Security;
 using KanbanShift.Modules.BrowserQa.Contracts;
 
 namespace KanbanShift.Modules.BrowserQa;
@@ -12,7 +13,7 @@ internal sealed record PlaywrightResult(bool Ok, string Output);
 /// <summary>
 /// One browser of one run, driven through the Playwright CLI. The CLI starts a background process that keeps the browser open between
 /// commands; every command is started inside one Job Object (D9), so closing it ends that process and the browser too.
-/// The browser runs without a profile, and every address except the app's own goes to a proxy that does not exist.
+/// The browser runs without a profile, and every address except the allowed ones goes to a proxy that does not exist.
 /// </summary>
 internal sealed class PlaywrightBrowser : IAsyncDisposable
 {
@@ -27,25 +28,34 @@ internal sealed class PlaywrightBrowser : IAsyncDisposable
     private readonly Dictionary<string, string> _environment;
     private readonly string _configFile;
 
-    public PlaywrightBrowser(ProcessLauncher launcher, PlaywrightCommand command, string channel, Uri app, string folder, string runId, TimeSpan timeout)
+    /// <param name="launcher">Starts the CLI.</param>
+    /// <param name="command">The CLI.</param>
+    /// <param name="channel">msedge or chrome.</param>
+    /// <param name="app">The app under test.</param>
+    /// <param name="allowed">Addresses of this computer that its pages may load, with the app's own.</param>
+    /// <param name="secrets">Texts that the CLI types when it is given their name. It hides them in everything it prints.</param>
+    /// <param name="folder">A private folder for this browser.</param>
+    /// <param name="session">Unique name of this browser.</param>
+    /// <param name="timeout">Limit of one command.</param>
+    public PlaywrightBrowser(ProcessLauncher launcher, PlaywrightCommand command, string channel, Uri app, IReadOnlyList<Uri> allowed,
+        IReadOnlyDictionary<string, string> secrets, string folder, string session, TimeSpan timeout)
     {
         _launcher = launcher;
         _command = command;
         _timeout = timeout;
         App = app;
         Folder = folder;
-        _configFile = Path.Combine(folder, "cli.config.json");
+        // Only the Windows user can read it, because it may hold a password.
+        _configFile = PrivateFile.Write(folder, "cli.config", Config(channel, allowed, secrets, folder));
         _environment = new Dictionary<string, string>
         {
             // Without this the CLI asks npm for a newer version.
             ["NO_UPDATE_NOTIFIER"] = "1",
-            ["PLAYWRIGHT_CLI_SESSION"] = "ks-" + runId[^12..].ToLowerInvariant(),
+            ["PLAYWRIGHT_CLI_SESSION"] = session,
             // Keep the CLI's own state in this run's folder, and out of the user's configuration.
             ["PWTEST_DAEMON_SESSION_DIR"] = Path.Combine(folder, "daemon"),
             ["PWTEST_CLI_GLOBAL_CONFIG"] = _configFile,
         };
-        Directory.CreateDirectory(folder);
-        File.WriteAllText(_configFile, Config(channel, app, folder));
     }
 
     public Uri App { get; }
@@ -138,7 +148,7 @@ internal sealed class PlaywrightBrowser : IAsyncDisposable
         return opened.Ok || listener.Pending();
     }
 
-    internal static string Config(string channel, Uri app, string folder) => JsonSerializer.Serialize(new
+    private static string Config(string channel, IReadOnlyList<Uri> allowed, IReadOnlyDictionary<string, string> secrets, string folder) => JsonSerializer.Serialize(new
     {
         browser = new
         {
@@ -150,9 +160,9 @@ internal sealed class PlaywrightBrowser : IAsyncDisposable
                 headless = true,
                 args = new[]
                 {
-                    // <-loopback> removes Chromium's own exception for loopback addresses, so only the app's host and port are left.
+                    // <-loopback> removes Chromium's own exception for loopback addresses, so only the allowed hosts and ports are left.
                     "--proxy-server=" + DeadProxy,
-                    $"--proxy-bypass-list=<-loopback>;{app.Host}:{app.Port}",
+                    "--proxy-bypass-list=<-loopback>;" + string.Join(';', allowed.Select(a => $"{a.Host}:{a.Port}").Distinct()),
                     "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
                 },
             },
@@ -164,6 +174,7 @@ internal sealed class PlaywrightBrowser : IAsyncDisposable
             },
         },
         outputDir = folder,
+        secrets,
     });
 
     private static void KillOnly(ManagedProcess process)

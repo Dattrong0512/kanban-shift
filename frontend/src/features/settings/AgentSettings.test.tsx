@@ -135,7 +135,7 @@ describe('AI agent settings tabs & deep links', () => {
 
     const tablist = screen.getByRole('tablist', { name: 'AI agent sections' })
     const tabs = within(tablist).getAllByRole('tab')
-    expect(tabs.map((t) => t.textContent)).toEqual(['Overview', 'Skills', 'Hooks', 'Tools & permissions', 'Verification', 'Memory'])
+    expect(tabs.map((t) => t.textContent)).toEqual(['Overview', 'Skills', 'Hooks', 'Tools & permissions', 'Verification', 'Browser QA', 'Memory'])
     expect(tabs[0]).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument()
     expect(screen.getByText(/Effective configuration preview/i)).toBeInTheDocument()

@@ -1,11 +1,12 @@
-import { AlertTriangle, Ban, CheckCircle2, CircleHelp, FileText, Loader2, PauseCircle, Send, XCircle, type LucideIcon } from 'lucide-react'
+import { AlertTriangle, AppWindow, Ban, CheckCircle2, CircleHelp, FileText, Loader2, PauseCircle, Send, XCircle, type LucideIcon } from 'lucide-react'
 import { Button, Chip, Disclosure, type ChipTone } from '../../shared/ui'
 import { qaFileUrl, type QaBug, type QaCriterion, type QaRun, type QaSeverity } from './browserQaApi'
 
 type Status = { label: string; tone: ChipTone; icon: LucideIcon }
 
 const PHASES: Record<string, string> = {
-  startingApp: 'Starting the app',
+  installing: 'Installing the Playwright CLI',
+  startingApp: 'Starting the apps',
   openingBrowser: 'Opening the browser',
   testing: 'Testing',
   finishing: 'Finishing',
@@ -80,6 +81,10 @@ export function QaRunReport({ run, canSend, sent, onSend }: Props) {
           <span>Files in the workspace changed during this run, so its result may not match the code.</span>
         </p>
       )}
+      {(run.scope?.length ?? 0) > 0 && (
+        <p className="text-meta text-muted-foreground">Tested: {run.scope!.map((s) => `${s.application} · ${s.account ?? 'Guest'}`).join(', ')}</p>
+      )}
+      {run.instructions && <p className="text-meta whitespace-pre-wrap text-muted-foreground">Your instructions: {run.instructions}</p>}
       {run.summary && <p className="text-ui whitespace-pre-wrap text-foreground">{run.summary}</p>}
 
       {bugs.length > 0 && (
@@ -93,6 +98,7 @@ export function QaRunReport({ run, canSend, sent, onSend }: Props) {
                       {SEVERITIES[bug.severity].label}
                     </Chip>
                     {bug.criterion && <Chip>{bug.criterion}</Chip>}
+                    {bug.place && <Chip icon={AppWindow}>{bug.place}</Chip>}
                   </div>
                   <div>
                     <p className="font-semibold">Steps</p>

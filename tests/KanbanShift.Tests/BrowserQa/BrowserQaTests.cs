@@ -18,7 +18,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace KanbanShift.Tests;
 
 /// <summary>Browser QA (D36) with the fake Claude CLI, a fake Playwright CLI and a small web app that the start command runs.</summary>
-public sealed class BrowserQaTests
+public sealed partial class BrowserQaTests
 {
     private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(60);
 
@@ -30,7 +30,8 @@ public sealed class BrowserQaTests
 
         public string Command => $"\"{Playwright.Exe}\" --serve {Port}";
 
-        public int DaemonId => int.Parse(File.ReadAllText(Path.Combine(Playwright.Dir, "fake-daemon.pid")), CultureInfo.InvariantCulture);
+        /// <summary>The background process of every browser that a run opened.</summary>
+        public int[] Daemons => [.. File.ReadAllLines(Path.Combine(Playwright.Dir, "fake-daemons.txt")).Select(l => int.Parse(l, CultureInfo.InvariantCulture))];
 
         public SqliteDatabase Db => Env.Ctx.F.App.Services.GetRequiredService<SqliteDatabase>();
 
@@ -70,6 +71,18 @@ public sealed class BrowserQaTests
         return setup;
     }
 
+    /// <summary>
+    /// The app is gone when its port stays closed. Windows itself can accept one more connection for some milliseconds after the process has ended.
+    /// </summary>
+    private static async Task AssertStoppedAsync(Uri url)
+    {
+        for (var attempt = 0; await QaApp.AnswersAsync(url, CancellationToken.None); attempt++)
+        {
+            Assert.True(attempt < 20, $"The app still answers at {url}.");
+            await Task.Delay(100);
+        }
+    }
+
     private static int FreePort()
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -77,16 +90,39 @@ public sealed class BrowserQaTests
         return ((IPEndPoint)listener.LocalEndpoint).Port;
     }
 
-    private static Task<JsonElement> SaveAsync(Setup s, string command, string url, bool approved = true, HttpStatusCode expected = HttpStatusCode.OK) =>
-        s.Env.Ctx.JsonAsync(HttpMethod.Put, $"/api/projects/{s.Env.ProjectId}/qa/settings", new
+    private static async Task<List<JsonElement>> ApplicationsAsync(Setup s) =>
+        [.. (await s.Env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{s.Env.ProjectId}/qa")).GetProperty("applications").EnumerateArray()];
+
+    /// <summary>Saves the application "App", or changes the start command and address of the one that exists.</summary>
+    private static async Task<JsonElement> SaveAsync(Setup s, string command, string url, bool approved = true, HttpStatusCode expected = HttpStatusCode.OK)
+    {
+        var body = new
         {
+            name = "App",
             startCommand = command,
             url,
             approved,
-        }, expected);
+        };
+        return await ApplicationsAsync(s) is [var app, ..]
+            ? await s.Env.Ctx.JsonAsync(HttpMethod.Put, $"/api/qa/applications/{app.GetProperty("id").GetString()}", body, expected)
+            : await AddAsync(s, body, expected);
+    }
 
-    private static Task<JsonElement> RunAsync(Setup s, HttpStatusCode expected = HttpStatusCode.OK) =>
-        s.Env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{s.Ticket}/qa/run", null, expected);
+    private static Task<JsonElement> AddAsync(Setup s, object body, HttpStatusCode expected = HttpStatusCode.OK) =>
+        s.Env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{s.Env.ProjectId}/qa/applications", body, expected);
+
+    /// <summary>Tests every application with all its accounts, or as a guest when it has none.</summary>
+    private static async Task<JsonElement> RunAsync(Setup s, HttpStatusCode expected = HttpStatusCode.OK, string? instructions = null, bool guest = false) =>
+        await s.Env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{s.Ticket}/qa/run", new
+        {
+            applications = (await ApplicationsAsync(s)).Select(a => new
+            {
+                id = a.GetProperty("id").GetString(),
+                accountIds = a.GetProperty("accounts").EnumerateArray().Select(x => x.GetProperty("id").GetString()).ToArray(),
+                guest = guest || a.GetProperty("accounts").GetArrayLength() == 0,
+            }).ToArray(),
+            instructions,
+        }, expected);
 
     private static string? Code(JsonElement e) => e.TryGetProperty("code", out var code) ? code.GetString() : null;
 
@@ -192,8 +228,8 @@ public sealed class BrowserQaTests
         Assert.Contains(Commands(s), c => c is ["fill", "e1", "--", "--config=evil"]);
 
         // The browser's background process and the app are gone, the lease is free, and the workspace has no new file.
-        Assert.False(ProcessInfo.IsAlive(s.DaemonId));
-        Assert.False(await QaApp.AnswersAsync(new Uri(s.Url), CancellationToken.None));
+        Assert.DoesNotContain(s.Daemons, ProcessInfo.IsAlive);
+        await AssertStoppedAsync(new Uri(s.Url));
         Assert.False(await LeaseHeldAsync(s));
         Assert.All(s.Playwright.Log(), e => Assert.DoesNotContain(s.Env.Repo.Path, e["cwd"]!.GetValue<string>(), StringComparison.OrdinalIgnoreCase));
         Assert.False(Directory.EnumerateFileSystemEntries(Path.Combine(s.Env.Ctx.F.App.Services.GetRequiredService<AppPaths>().Runtime, "browser-qa")).Any());
@@ -274,7 +310,7 @@ public sealed class BrowserQaTests
 
         Assert.Equal(("failed", "not_isolated"), (run.GetProperty("status").GetString(), run.GetProperty("code").GetString()));
         Assert.DoesNotContain(s.Env.Claude.Log(), e => e["args"]!.AsArray().Any(a => a!.GetValue<string>() == "--append-system-prompt"));
-        Assert.False(ProcessInfo.IsAlive(s.DaemonId));
+        Assert.DoesNotContain(s.Daemons, ProcessInfo.IsAlive);
     }
 
     [Fact]
@@ -297,8 +333,8 @@ public sealed class BrowserQaTests
         var run = after.GetProperty("run");
         Assert.Equal("cancelled", run.GetProperty("status").GetString());
         Assert.Single(run.GetProperty("bugs").EnumerateArray());
-        Assert.False(ProcessInfo.IsAlive(s.DaemonId));
-        Assert.False(await QaApp.AnswersAsync(new Uri(s.Url), CancellationToken.None));
+        Assert.DoesNotContain(s.Daemons, ProcessInfo.IsAlive);
+        await AssertStoppedAsync(new Uri(s.Url));
         Assert.False(await LeaseHeldAsync(s));
         var session = Assert.Single((await s.Env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{s.Ticket}/sessions")).EnumerateArray());
         Assert.Equal("cancelled", session.GetProperty("status").GetString());
@@ -440,7 +476,7 @@ public sealed class BrowserQaTests
         using var removed = await s.Env.Ctx.SendAsync(HttpMethod.Delete, $"/api/tickets/{s.Ticket}");
 
         Assert.Equal(HttpStatusCode.NoContent, removed.StatusCode);
-        Assert.False(ProcessInfo.IsAlive(s.DaemonId));
+        Assert.DoesNotContain(s.Daemons, ProcessInfo.IsAlive);
         Assert.False(await LeaseHeldAsync(s));
         var root = s.Env.Ctx.F.App.Services.GetRequiredService<IEvidenceStore>().Root;
         Assert.Empty(Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories));
@@ -496,14 +532,17 @@ public sealed class BrowserQaTests
         using var app = FakeAgent.Create(ProviderKind.ClaudeCode);
         var url = new Uri($"http://127.0.0.1:{FreePort()}/");
         var launcher = env.Ctx.F.App.Services.GetRequiredService<ProcessLauncher>();
-        await using var server = await QaApp.StartAsync(launcher, $"\"{app.Exe}\" --serve {url.Port}", temp.Path, CancellationToken.None);
+        await using var server = await QaApp.StartAsync(launcher, $"\"{app.Exe}\" --serve {url.Port}", temp.Path, new Dictionary<string, string>(), CancellationToken.None);
         await server.WaitUntilReadyAsync(url, TimeSpan.FromSeconds(20), CancellationToken.None);
         var locator = new PlaywrightLocator(new BrowserQaOptions
         {
             CliPath = script,
-        });
+        }, temp.AppPaths);
         var folder = Path.Combine(temp.Path, "qa");
-        var browser = new PlaywrightBrowser(launcher, locator.Find()!, locator.Browser()!, url, folder, Ulid.NewUlid(), TimeSpan.FromSeconds(60));
+        var browser = new PlaywrightBrowser(launcher, locator.Find()!, locator.Browser()!, url, [url], new Dictionary<string, string>
+        {
+            ["PASSWORD_1"] = "correct horse battery",
+        }, folder, "ks-live", TimeSpan.FromSeconds(60));
         int[] processes;
         try
         {
@@ -531,6 +570,12 @@ public sealed class BrowserQaTests
             }
 
             Assert.Contains("--config=evil", (await browser.RunAsync(["--raw", "snapshot"], CancellationToken.None)).Output, StringComparison.Ordinal);
+            // The CLI types the password when it gets the name, and never prints the password.
+            var signIn = await browser.RunAsync(["fill", RefOf(snapshot.Output, "textbox"), "--", "PASSWORD_1"], CancellationToken.None);
+            var filled = await browser.RunAsync(["--raw", "snapshot"], CancellationToken.None);
+            Assert.True(signIn.Ok, signIn.Output);
+            Assert.Contains("<secret>PASSWORD_1</secret>", filled.Output, StringComparison.Ordinal);
+            Assert.DoesNotContain("correct horse", signIn.Output + filled.Output, StringComparison.Ordinal);
             Assert.True((await browser.RunAsync(["goto", url + "second"], CancellationToken.None)).Ok);
             Assert.True((await browser.RunAsync(["go-back"], CancellationToken.None)).Ok);
             var picture = await browser.RunAsync(["screenshot", "--filename=screenshot-01.png"], CancellationToken.None);
