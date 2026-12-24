@@ -310,7 +310,7 @@ internal sealed class EvidenceManager(
         }
     }
 
-    public bool CanHandle(string eventType) => eventType == WorkflowEvents.Changed;
+    public bool CanHandle(string eventType) => eventType is WorkflowEvents.Changed or EvidenceEvents.RunFinished;
 
     public Task HandleAsync(EventEnvelope envelope, CancellationToken ct) =>
         envelope.TicketId is { } ticketId ? ApplyRetentionAsync(ticketId, ct) : Task.CompletedTask;

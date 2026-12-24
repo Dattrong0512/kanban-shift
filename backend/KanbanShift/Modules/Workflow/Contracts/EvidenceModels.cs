@@ -26,6 +26,12 @@ public interface IEvidenceSource
     Task MarkDeletedAsync(IReadOnlyList<string> fileIds, CancellationToken ct = default);
 }
 
+public static class EvidenceEvents
+{
+    /// <summary>A run of another module ended (ticket group): {kind, runId}. The "keep the latest runs" rule is applied then.</summary>
+    public const string RunFinished = "EvidenceRunFinished";
+}
+
 /// <summary>Where evidence files live: one folder per run, outside every workspace.</summary>
 public interface IEvidenceStore
 {

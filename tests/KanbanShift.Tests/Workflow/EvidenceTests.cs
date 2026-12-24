@@ -236,7 +236,8 @@ public sealed class EvidenceTests
         // A later run pushes the older one out; a running run is never touched.
         await AddRunAsync(env, 3, "running", files: ("a.png", 80));
         await env.Ctx.F.App.Services.GetRequiredService<EvidenceManager>().ApplyRetentionAsync(env.Tickets[0]);
-        Assert.Equal([$"{env.Tickets[0]}/run03", $"{env.Tickets[1]}/run11"],
+        // Two tickets imported in the same millisecond have ids in any order.
+        Assert.Equal(new[] { $"{env.Tickets[0]}/run03", $"{env.Tickets[1]}/run11" }.Order(StringComparer.Ordinal),
             (await ListAsync(env)).GetProperty("entries").EnumerateArray().Select(e => e.GetProperty("key").GetString()!).Order(StringComparer.Ordinal));
 
         var off = await env.Ctx.JsonAsync(HttpMethod.Put, "/api/evidence/settings", new { warnBytes = 500L * 1024 * 1024 });

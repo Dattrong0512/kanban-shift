@@ -357,6 +357,10 @@ internal sealed class ClaudeCodeAgent : IAgentSession
         else
         {
             args.AddRange(["--tools", string.Join(',', ReadOnlyTools), "--permission-mode", "dontAsk", "--permission-prompts", "none"]);
+            if (spec.AllowedMcpTools.Count > 0)
+            {
+                args.AddRange(["--allowedTools", string.Join(',', spec.AllowedMcpTools.Select(t => "mcp__kanbanshift__" + t))]);
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(spec.OutputJsonSchema))

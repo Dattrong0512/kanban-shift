@@ -355,6 +355,11 @@ internal static class FakeClaude
                 }
             }
 
+            if (scenario?["mcp"] is JsonArray mcpCalls)
+            {
+                await FakeMcp.CallAllAsync(mcpCalls, args).ConfigureAwait(false);
+            }
+
             var reply = scenario?["text"]?.GetValue<string>() ?? "Echo: " + (prompt.Length > 200 ? prompt[..200] : prompt);
             if (prompt.Contains("[mode-check]", StringComparison.Ordinal))
             {

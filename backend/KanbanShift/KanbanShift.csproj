@@ -43,6 +43,7 @@
     <EmbeddedResource Include="wwwroot\**" />
     <EmbeddedResource Include="Assets\kanbanshift.ico" LogicalName="Assets/kanbanshift.ico" />
     <EmbeddedResource Include="Infrastructure\Migrations\*.sql" LogicalName="Migrations/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Modules\BrowserQa\Skills\*.md" LogicalName="Skills/%(Filename)%(Extension)" />
     <EmbeddedResource Include="..\..\docs\schema\kanbanshift.schema.json" LogicalName="KanbanShift.RepositoryManifestSchema.json" />
   </ItemGroup>
 
