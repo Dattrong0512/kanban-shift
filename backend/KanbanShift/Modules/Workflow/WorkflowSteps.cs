@@ -160,6 +160,25 @@ internal sealed partial class WorkflowEngine : IEventHandler
         return true;
     }
 
+    /// <summary>The ticket's coding agent, or the agent that reviews: the coding agent again when no other one was chosen. Null before setup.</summary>
+    private static (ProviderKind Provider, string? Profile, string? Model, string? Effort)? AgentFor(Row row, bool review)
+    {
+        if (KindOf(row.Code_Provider) is not { } code)
+        {
+            return null;
+        }
+
+        if (!review)
+        {
+            return (code, row.Code_Profile_Id, row.Code_Model, row.Code_Effort);
+        }
+
+        var profile = row.Review_Provider is null ? row.Code_Profile_Id : row.Review_Profile_Id;
+        return row.Review_Provider is not null || row.Review_Model is not null
+            ? (KindOf(row.Review_Provider) ?? code, profile, row.Review_Model, row.Review_Effort)
+            : (code, profile, row.Code_Model, row.Review_Effort ?? row.Code_Effort);
+    }
+
     /// <summary>What the user asked for when this step started, while no run of it has succeeded: a retry must not lose it.</summary>
     private async Task<string?> UnfinishedRequestAsync(string ticketId, Column step, int revision)
     {
@@ -242,29 +261,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
             }
         }
         var review = step is Column.PlanReview or Column.CodeReview;
-        var provider = review ? KindOf(row.Review_Provider) ?? codeProvider : codeProvider;
-        var useReviewAgent = review && row.Review_Provider is not null;
-        var profile = useReviewAgent ? row.Review_Profile_Id : row.Code_Profile_Id;
-        string? model;
-        string? effort;
-        if (review)
-        {
-            if (row.Review_Provider is not null || row.Review_Model is not null)
-            {
-                model = row.Review_Model;
-                effort = row.Review_Effort;
-            }
-            else
-            {
-                model = row.Code_Model;
-                effort = row.Review_Effort ?? row.Code_Effort;
-            }
-        }
-        else
-        {
-            model = row.Code_Model;
-            effort = row.Code_Effort;
-        }
+        var (provider, profile, model, effort) = AgentFor(row, review) ?? (codeProvider, row.Code_Profile_Id, row.Code_Model, row.Code_Effort);
         note ??= await UnfinishedRequestAsync(ticketId, step, revision).ConfigureAwait(false);
         var (openFindings, decisions) = await ReadDialogueAsync(ticketId, step, revision).ConfigureAwait(false);
         var sections = StepContracts.BriefSections(spec, new BriefInput(ticket.IssueKey, ticket.Title, ticket.Description, ticket.Version, revision,

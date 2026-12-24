@@ -88,15 +88,7 @@ internal static class TestRunStore
     public static async Task<(ILookup<string, TestCaseDto> Cases, ILookup<string, TestEvidenceDto> Evidence)> ReadAsync(SqliteConnection c,
         string[] resultIds, CancellationToken ct)
     {
-        var cases = await c.QueryAsync<CaseRow>(new CommandDefinition(
-            """
-            SELECT id, test_result_id, command_name, test_key, title, suite, file, line, browser, status, regression, duration_ms, retries,
-                expected, actual, error, steps_json, criteria_json, cause, cause_detail, cause_source
-            FROM test_cases WHERE test_result_id IN @resultIds ORDER BY sort
-            """, new
-            {
-                resultIds,
-            }, cancellationToken: ct)).ConfigureAwait(false);
+        var cases = await ReadCasesAsync(c, null, resultIds, ct).ConfigureAwait(false);
         var evidence = await c.QueryAsync<EvidenceRow>(new CommandDefinition(
             """
             SELECT id, test_result_id, test_case_id, kind, label, content_type, size_bytes, deleted_at
@@ -105,17 +97,29 @@ internal static class TestRunStore
             {
                 resultIds,
             }, cancellationToken: ct)).ConfigureAwait(false);
-        return (
-            cases.ToLookup(r => r.Test_Result_Id, r => new TestCaseDto(r.Id, r.Test_Key, r.Title, r.Suite, r.File, (int?)r.Line, r.Browser, r.Status,
-                r.Regression == 1, r.Duration_Ms, (int)r.Retries, r.Expected, r.Actual, r.Error, Parse(r.Steps_Json), Parse(r.Criteria_Json))
+        return (cases, evidence.ToLookup(r => r.Test_Result_Id, r => new TestEvidenceDto(r.Id, r.Test_Case_Id, r.Kind, r.Label, r.Content_Type, r.Size_Bytes,
+            r.Deleted_At)));
+    }
+
+    public static async Task<ILookup<string, TestCaseDto>> ReadCasesAsync(SqliteConnection c, SqliteTransaction? tx, string[] resultIds, CancellationToken ct)
+    {
+        var cases = await c.QueryAsync<CaseRow>(new CommandDefinition(
+            """
+            SELECT id, test_result_id, command_name, test_key, title, suite, file, line, browser, status, regression, duration_ms, retries,
+                expected, actual, error, steps_json, criteria_json, cause, cause_detail, cause_source
+            FROM test_cases WHERE test_result_id IN @resultIds ORDER BY sort
+            """, new
             {
-                CommandName = r.Command_Name,
-                Cause = r.Cause,
-                CauseDetail = r.Cause_Detail,
-                CauseSource = r.Cause_Source,
-            }),
-            evidence.ToLookup(r => r.Test_Result_Id, r => new TestEvidenceDto(r.Id, r.Test_Case_Id, r.Kind, r.Label, r.Content_Type, r.Size_Bytes,
-                r.Deleted_At)));
+                resultIds,
+            }, tx, cancellationToken: ct)).ConfigureAwait(false);
+        return cases.ToLookup(r => r.Test_Result_Id, r => new TestCaseDto(r.Id, r.Test_Key, r.Title, r.Suite, r.File, (int?)r.Line, r.Browser, r.Status,
+            r.Regression == 1, r.Duration_Ms, (int)r.Retries, r.Expected, r.Actual, r.Error, Parse(r.Steps_Json), Parse(r.Criteria_Json))
+        {
+            CommandName = r.Command_Name,
+            Cause = r.Cause,
+            CauseDetail = r.Cause_Detail,
+            CauseSource = r.Cause_Source,
+        });
     }
 
     private static List<string> Parse(string json) => JsonSerializer.Deserialize<List<string>>(json, EventEnvelope.Json) ?? [];

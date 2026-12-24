@@ -64,6 +64,9 @@ internal enum OutcomeKind
     /// <summary>A review raised questions only the user can answer (or the agents disagree on a finding): wait for the answers.</summary>
     NeedsAnswer,
 
+    /// <summary>D35: only the user can say how to go on after failed tests or changed test files. Code = the waiting reason.</summary>
+    NeedsDecision,
+
     /// <summary>Structured output missing or invalid: retried once, then Blocked (D11).</summary>
     Invalid,
 
@@ -130,6 +133,15 @@ internal sealed record PlanEditedCommand : WorkflowCommand;
 /// <summary>D11: the user answered the review's questions; the producing step runs again with the review feedback (no retry budget spent).</summary>
 /// <param name="ImplementFor">"Answer &amp; implement": the ticket version the user allowed code changes for; null for a plain answer.</param>
 internal sealed record AnswerCommand(string Note, int? ImplementFor = null) : WorkflowCommand;
+
+/// <summary>D35: the user accepted the changes to existing tests; the tests run now.</summary>
+internal sealed record ApproveTestChangesCommand : WorkflowCommand;
+
+/// <summary>D35: the user chose how the agent goes on after a failed run or refused test changes. Costs no retry budget.</summary>
+internal sealed record FixTestsCommand(string Note) : WorkflowCommand;
+
+/// <summary>D35: the user corrected a cause. The ticket shows the new reason; nothing starts by itself.</summary>
+internal sealed record TestCauseChangedCommand(StepOutcome Outcome) : WorkflowCommand;
 
 internal abstract record WorkflowEffect;
 
@@ -215,6 +227,11 @@ internal static class WorkflowDecider
         ManualRevertCommand => ManualRevert(s, ctx),
         PlanEditedCommand => PlanEdited(s, ctx),
         AnswerCommand a => Answer(s, a, ctx),
+        ApproveTestChangesCommand => s is { Column: Column.Testing, Substate: Substate.AwaitingUser, Reason: WorkflowReasons.TestProtection }
+            ? Run(s with { InvalidRetries = 0 }, Column.Testing)
+            : Decision.Reject(s, "not_awaiting_test_changes", "This ticket is not waiting for a decision about changed tests."),
+        FixTestsCommand fix => FixTests(s, fix, ctx),
+        TestCauseChangedCommand changed => CauseChanged(s, changed.Outcome),
         _ => Decision.Reject(s, "unknown_command", "Unknown workflow command."),
     };
 
@@ -269,6 +286,16 @@ internal static class WorkflowDecider
         if (s.Column == Column.Done || (s.Column is Column.Testing or Column.CodeReview && s.Substate != Substate.Running))
         {
             actions.Add("runTests");
+        }
+
+        if (s is { Column: Column.Testing, Substate: Substate.AwaitingUser, Reason: WorkflowReasons.TestProtection })
+        {
+            actions.Add("approveTestChanges");
+        }
+
+        if (AwaitsTestDecision(s) && hasConfirmedAc && hasApprovedPlan)
+        {
+            actions.Add("fixTests");
         }
 
         if (IsAwaitingApproval(s))
@@ -406,6 +433,10 @@ internal static class WorkflowDecider
                 b => b.PlanReview > ctx.Limits.PlanReview, Column.Plan, o.Detail),
             (Column.Implement, OutcomeKind.Passed) => Run(next, Column.Testing),
             (Column.Testing, OutcomeKind.Passed) => Run(next, Column.CodeReview),
+
+            // Also from Code Review: the last check before Done found test changes nobody approved.
+            (Column.Testing or Column.CodeReview, OutcomeKind.NeedsDecision) =>
+                new Decision(next.To(Column.Testing, Substate.AwaitingUser, o.Code ?? WorkflowReasons.TestCauseUnknown, o.Detail), []),
             (Column.Testing, OutcomeKind.Rejected) when !ctx.HasScope || !ctx.HasApprovedPlan =>
                 new Decision(next.To(Column.Testing, Substate.Blocked, WorkflowReasons.StepFailed,
                     "Confirmed acceptance criteria and an approved plan are required before implementing."), []),
@@ -663,6 +694,39 @@ internal static class WorkflowDecider
         return new Decision(s.To(Column.Testing, Substate.Running) with { InvalidRetries = 0 }, [new StartStepEffect(Column.Testing)]);
     }
 
+    /// <summary>Failed tests, or changed test files, that wait for the user. An environment error counts: the user may see it differently.</summary>
+    internal static bool AwaitsTestDecision(WorkflowState s) =>
+        s is { Column: Column.Testing, Substate: Substate.AwaitingUser, Reason: WorkflowReasons.TestProtection }
+        || AwaitsCause(s);
+
+    /// <summary>The latest run failed and its cause is still open to correction.</summary>
+    internal static bool AwaitsCause(WorkflowState s) =>
+        s.Column == Column.Testing
+        && ((s.Substate == Substate.AwaitingUser
+             && s.Reason is WorkflowReasons.TestOutdated or WorkflowReasons.TestCauseUnknown or WorkflowReasons.TestsFailed)
+            || s is { Substate: Substate.Blocked, Reason: WorkflowReasons.TestEnvironment });
+
+    private static Decision FixTests(WorkflowState s, FixTestsCommand fix, DecideContext ctx)
+    {
+        if (!AwaitsTestDecision(s))
+        {
+            return Decision.Reject(s, "not_awaiting_test_decision", "This ticket is not waiting for a decision about its tests.");
+        }
+
+        // The user is in the loop, so this round costs no retry budget (as in Answer).
+        return RequirePlanForImplement(s, ctx) ?? Run(s with { InvalidRetries = 0 }, Column.Implement, fix.Note);
+    }
+
+    private static Decision CauseChanged(WorkflowState s, StepOutcome outcome)
+    {
+        if (!AwaitsCause(s))
+        {
+            return Decision.Reject(s, "not_awaiting_test_decision", "The cause can be changed only while the failed run waits for you.");
+        }
+
+        return new Decision(s.To(Column.Testing, outcome.Kind == OutcomeKind.Blocked ? Substate.Blocked : Substate.AwaitingUser, outcome.Code, outcome.Detail), []);
+    }
+
     private static Decision ManualChanges(WorkflowState s)
     {
         if (s.Column is not (Column.Testing or Column.CodeReview or Column.Done))
@@ -736,7 +800,7 @@ internal static class WorkflowDecider
     /// <summary>Commands that would go on with work for an older ticket version. Explain and Backlog start over, so they stay possible.</summary>
     private static bool BuildsOnActiveWork(WorkflowCommand command) =>
         command is ApproveImplementationCommand or AnswerCommand or RetryCommand or RunStepCommand or ReworkCommand or RunTestsCommand
-            or PlanEditedCommand or ConfirmAcCommand or DragCommand { Target: not (Column.Backlog or Column.Explain) };
+            or ApproveTestChangesCommand or FixTestsCommand or TestCauseChangedCommand or PlanEditedCommand or ConfirmAcCommand or DragCommand { Target: not (Column.Backlog or Column.Explain) };
 
     /// <summary>D27: applying the newest ticket version is one new revision, however many versions arrived.</summary>
     private static WorkflowState TakeUpdate(WorkflowState s) =>

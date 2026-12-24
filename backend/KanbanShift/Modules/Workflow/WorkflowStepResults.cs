@@ -68,6 +68,11 @@ internal sealed partial class WorkflowEngine
                 if (waitingRun is { Status: "running" } && envelope.At >= waitingRun.Started_At)
                 {
                     var reason = status == "queued" ? SessionWaiting(queueCode, queueDetail) : null;
+                    if (reason is null)
+                    {
+                        StartTriageClock(waitingRun.Ticket_Id, sessionId);
+                    }
+
                     await SetWaitingAsync(waitingRun.Ticket_Id, (int)waitingRun.Revision, reason?.Waiting, reason?.Detail).ConfigureAwait(false);
                 }
 
@@ -86,6 +91,12 @@ internal sealed partial class WorkflowEngine
                     var currentSession = await sessions.GetAsync(sessionId, ct).ConfigureAwait(false);
                     if (currentSession is { Status: SessionStatus.Queued or SessionStatus.Starting or SessionStatus.Running or SessionStatus.AwaitingApproval or SessionStatus.Idle })
                     {
+                        return;
+                    }
+
+                    if (run.Step == "testing")
+                    {
+                        FinishTriage(run.Ticket_Id, sessionId, null, "The AI stopped before it found the cause.");
                         return;
                     }
 
@@ -144,6 +155,16 @@ internal sealed partial class WorkflowEngine
         var step = ColumnOf(stepRun.Step);
         var turnStatus = StringProp(p, "status");
         var isError = p.TryGetProperty("isError", out var ie) && ie.ValueKind == JsonValueKind.True;
+        if (step == Column.Testing)
+        {
+            // D35: the answer of the classification agent. The engine that asked waits for it and completes the step.
+            var ok = !isError && turnStatus is "completed" or "success" or null;
+            var answer = ok && p.TryGetProperty("structured", out var cause) && cause.ValueKind == JsonValueKind.Object ? JsonNode.Parse(cause.GetRawText()) : null;
+            FinishTriage(stepRun.Ticket_Id, sessionId, answer, ok ? null : "The AI could not finish.");
+            await EndSessionQuietlyAsync(sessionId, SessionStatus.Completed, "step_completed").ConfigureAwait(false);
+            return;
+        }
+
         StepOutcome result;
         Learning[] learnings = [];
         string? failureCode = null;
@@ -724,6 +745,7 @@ internal sealed partial class WorkflowEngine
         {
             var active = await ReadRowAsync(ticketId, default).ConfigureAwait(false);
             var isCurrentAttempt = false;
+            TestProtection? protection = null;
             if (active is { Workspace_Path: { } workspace, Substate: "running" } && active.Revision == revision && active.State.Column == step)
             {
                 await using (var c = await db.OpenReadAsync().ConfigureAwait(false))
@@ -758,6 +780,10 @@ internal sealed partial class WorkflowEngine
                         if (reviewed is null || await TryFingerprintAsync(workspace).ConfigureAwait(false) != reviewed)
                         {
                             outcome = new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.TestEvidenceStale, "Files changed after review. Run tests again.");
+                        }
+                        else
+                        {
+                            protection = await ReadTestProtectionAsync(active, reviewed).ConfigureAwait(false);
                         }
                     }
 
@@ -801,6 +827,10 @@ internal sealed partial class WorkflowEngine
                     }
 
                     var evidence = await FinalCodeReviewEvidenceProblemInTxAsync(c, tx, row, revision, runId).ConfigureAwait(false);
+                    var changedTests = evidence is null
+                        ? await TestProtectionProblemInTxAsync(c, tx, row, protection, protection?.Fingerprint).ConfigureAwait(false)
+                        : null;
+                    evidence ??= changedTests;
                     if (evidence is null)
                     {
                         return cmd;
@@ -819,7 +849,9 @@ internal sealed partial class WorkflowEngine
                             }, tx)).ConfigureAwait(false);
                     }
 
-                    outcome = new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.TestEvidenceStale, evidence + " Run the tests again.");
+                    outcome = changedTests is null
+                        ? new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.TestEvidenceStale, evidence + " Run the tests again.")
+                        : new StepOutcome(OutcomeKind.NeedsDecision, WorkflowReasons.TestProtection, changedTests);
                     return new StepCompletedCommand(step, revision, outcome, runId);
                 },
                 afterDecide: async (c, tx, row, _) =>
@@ -834,6 +866,7 @@ internal sealed partial class WorkflowEngine
                         OutcomeKind.Passed => "succeeded",
                         OutcomeKind.NeedsAcConfirmation => "succeeded",
                         OutcomeKind.NeedsAnswer => "rejected",
+                        OutcomeKind.NeedsDecision => "rejected",
                         OutcomeKind.Rejected => "rejected",
                         OutcomeKind.Invalid => "failed",
                         OutcomeKind.AuthRetry => "failed",

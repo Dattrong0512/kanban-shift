@@ -218,6 +218,7 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
         return new
         {
             events = Events,
+            builtIn = BuiltInHooks.All,
             suggestions = hookSuggestions.Select(ToRuleDto),
             rules = rows.Select(r => new
             {
@@ -1013,6 +1014,22 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
 
         return null;
     }
+
+    public Task RecordBuiltInHookAsync(BuiltInHook hook, AutomationContext context, bool passed, string output, CancellationToken ct = default) =>
+        db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition("""
+            INSERT INTO hook_runs(id, project, ticket, name, event, version, status, output, at)
+            VALUES (@id, @project, @ticket, @name, @eventName, 1, @status, @output, @at)
+            """, new
+        {
+            id = Ulid.NewUlid(),
+            project = context.ProjectId,
+            ticket = context.TicketId,
+            name = hook.Name,
+            eventName = hook.Event,
+            status = passed ? "passed" : "failed",
+            output = redactor.Redact(output),
+            at = time.GetUtcNow().ToUnixTimeMilliseconds(),
+        }, tx, cancellationToken: ct)), ct);
 
     private async Task<(string Status, string Output)> ExecuteAsync(Rule rule, string eventName, AutomationContext context, string cwd, CancellationToken ct)
     {

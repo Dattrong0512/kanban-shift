@@ -193,6 +193,7 @@ public sealed class WorkflowModule : IAppModule
             {
                 path = await engine.ExportPlanAsync(ticketId, ct).ConfigureAwait(false),
             }));
+        g.MapTestTriage();
         // Most actions have no body (Retry, Cancel, Run tests): read it only when one is sent.
         g.MapPost("/{action}", async (string ticketId, string action, HttpRequest request, WorkflowEngine engine, CancellationToken ct) =>
         {
@@ -232,7 +233,7 @@ public sealed class WorkflowModule : IAppModule
         return list.Count == 0 ? null : list;
     }
 
-    private static async Task<IResult> Run<T>(Func<Task<T>> action)
+    internal static async Task<IResult> Run<T>(Func<Task<T>> action)
     {
         try
         {

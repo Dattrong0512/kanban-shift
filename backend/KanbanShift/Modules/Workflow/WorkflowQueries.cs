@@ -25,10 +25,10 @@ internal sealed partial class WorkflowEngine
         string Created_By, long Created_At, long? Approved_At);
 
     private sealed record TestRow(string Id, long Revision, string Status, string? Detail, string? Fingerprint_Start, string? Fingerprint_End,
-        long Started_At, long? Ended_At, string? Cause, string? Cause_Detail);
+        long Started_At, long? Ended_At, string? Cause, string? Cause_Detail, string? Cause_Source);
 
     private sealed record TestCommandRow(string Test_Result_Id, string Name, string Command, long Required, long? Exit_Code, long Timed_Out,
-        long Duration_Ms, string Output);
+        long Duration_Ms, string Output, string? Cause, string? Cause_Detail, string? Cause_Source);
 
     private sealed record ReviewRow(string Id, string Kind, long Revision, long Ticket_Version, long? Plan_Version, string? Ai_Verdict, string Effective,
         string? Summary, string Findings_Json, string Ac_Json, string Gate_Problems_Json, long Created_At, string Followups_Json, string Questions_Json,
@@ -174,7 +174,7 @@ internal sealed partial class WorkflowEngine
     {
         var results = (await c.QueryAsync<TestRow>(new CommandDefinition(
             """
-            SELECT id, revision, status, detail, fingerprint_start, fingerprint_end, started_at, ended_at, cause, cause_detail
+            SELECT id, revision, status, detail, fingerprint_start, fingerprint_end, started_at, ended_at, cause, cause_detail, cause_source
             FROM test_results WHERE ticket_id = @ticketId ORDER BY started_at DESC, rowid DESC LIMIT 5
             """, new
             {
@@ -187,7 +187,7 @@ internal sealed partial class WorkflowEngine
 
         var commands = (await c.QueryAsync<TestCommandRow>(new CommandDefinition(
             """
-            SELECT test_result_id, name, command, required, exit_code, timed_out, duration_ms, output
+            SELECT test_result_id, name, command, required, exit_code, timed_out, duration_ms, output, cause, cause_detail, cause_source
             FROM test_command_results WHERE test_result_id IN @ids ORDER BY sort
             """, new
             {
@@ -201,13 +201,19 @@ internal sealed partial class WorkflowEngine
         var (cases, evidence) = await TestRunStore.ReadAsync(c, [.. results.Select(r => r.Id)], ct).ConfigureAwait(false);
         return [.. results.Select((r, index) => new TestResultDto(r.Id, (int)r.Revision, r.Status, r.Detail, r.Fingerprint_Start, r.Fingerprint_End, r.Started_At,
             r.Ended_At, [.. commands[r.Id].Select(x => new TestCommandResultDto(x.Name, x.Command, x.Required == 1, (int?)x.Exit_Code, x.Timed_Out == 1,
-                x.Duration_Ms, x.Output))])
+                x.Duration_Ms, x.Output)
+            {
+                Cause = x.Cause,
+                CauseDetail = x.Cause_Detail,
+                CauseSource = x.Cause_Source,
+            })])
         {
             RunNumber = total - index,
             Cases = [.. cases[r.Id]],
             Evidence = [.. evidence[r.Id]],
             Cause = r.Cause,
             CauseDetail = r.Cause_Detail,
+            CauseSource = r.Cause_Source,
         })];
     }
 

@@ -72,7 +72,11 @@ internal sealed partial class WorkflowEngine
 
             if (await BeforeStepAsync(ticketId, revision, row, Column.Testing, cts.Token).ConfigureAwait(false))
             {
-                await RunVerificationHeldAsync(ticketId, revision, row, cts).ConfigureAwait(false);
+                await RunVerificationHeldAsync(ticketId, revision, row, cts, () =>
+                {
+                    slot = false;
+                    _verificationSlots.Release();
+                }).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
@@ -91,7 +95,8 @@ internal sealed partial class WorkflowEngine
         }
     }
 
-    private async Task RunVerificationHeldAsync(string ticketId, int revision, Row row, CancellationTokenSource cts)
+    /// <param name="releaseSlot">Called once when the commands are done: other tickets can test while an agent looks at the failure.</param>
+    private async Task RunVerificationHeldAsync(string ticketId, int revision, Row row, CancellationTokenSource cts, Action releaseSlot)
     {
         if (await VerifyWorkspaceBranchAsync(row, cts.Token).ConfigureAwait(false) is { } branchProblem)
         {
@@ -113,6 +118,11 @@ internal sealed partial class WorkflowEngine
         var ticket = await tickets.GetAsync(ticketId).ConfigureAwait(false);
         var configHash = VerificationCommands.ConfigHash(commands);
         var fingerprintStart = await TryFingerprintAsync(workspacePath).ConfigureAwait(false);
+        if (fingerprintStart is not null && await StopForTestChangesAsync(row, revision, fingerprintStart, cts.Token).ConfigureAwait(false))
+        {
+            return;
+        }
+
         var runId = Ulid.NewUlid(time.GetUtcNow());
         var resultId = Ulid.NewUlid(time.GetUtcNow());
         try
@@ -223,20 +233,8 @@ internal sealed partial class WorkflowEngine
 
         var fingerprintEnd = cts.IsCancellationRequested ? null : await TryFingerprintAsync(workspacePath).ConfigureAwait(false);
         var (status, outcome) = Judge(runs, cts.IsCancellationRequested, configChanged, fingerprintStart, fingerprintEnd);
-        var triage = new TriageResult(outcome, null, null, new Dictionary<string, CaseCause>());
-        if (status is "failed" or "blocked")
-        {
-            triage = await testTriage.TriageAsync(testRun,
-                [.. runs.Select(r => new TriagedCommand(r.Command, r.ExitCode, r.TimedOut, r.Output, r.SpawnError))],
-                [.. cases.Select(x => x.Case)], outcome, CancellationToken.None).ConfigureAwait(false);
-            if (triage.Outcome.Kind == OutcomeKind.Passed)
-            {
-                throw new InvalidOperationException("A failed test run can never be triaged into a pass.");
-            }
 
-            outcome = triage.Outcome;
-        }
-
+        // Saved before the cause is known: a restart or Cancel during the triage keeps the results.
         await db.WriteAsync(async (c, tx) =>
         {
             var sort = 0;
@@ -262,11 +260,11 @@ internal sealed partial class WorkflowEngine
                     }, tx)).ConfigureAwait(false);
             }
 
-            await TestRunStore.SaveAsync(c, tx, resultId, cases, runEvidence, triage.CaseCauses, Now()).ConfigureAwait(false);
+            await TestRunStore.SaveAsync(c, tx, resultId, cases, runEvidence,
+                new Dictionary<string, CaseCause>(TestFailureTriage.Flaky(cases.Select(x => x.Case))), Now()).ConfigureAwait(false);
             await c.ExecuteAsync(new CommandDefinition(
                 """
-                UPDATE test_results SET status = @status, detail = @detail, fingerprint_end = @fingerprint, ended_at = @now,
-                    cause = @cause, cause_detail = @causeDetail
+                UPDATE test_results SET status = @status, detail = @detail, fingerprint_end = @fingerprint, ended_at = @now
                 WHERE id = @id
                 """, new
                 {
@@ -275,8 +273,6 @@ internal sealed partial class WorkflowEngine
                     detail = outcome.Kind == OutcomeKind.Rejected ? "Required commands failed." : outcome.Detail,
                     fingerprint = fingerprintEnd,
                     now = Now(),
-                    cause = triage.Cause,
-                    causeDetail = triage.CauseDetail,
                 }, tx)).ConfigureAwait(false);
             await c.ExecuteAsync(new CommandDefinition("UPDATE step_runs SET fingerprint_end = @fingerprint WHERE id = @runId", new
             {
@@ -284,6 +280,17 @@ internal sealed partial class WorkflowEngine
                 fingerprint = fingerprintEnd,
             }, tx)).ConfigureAwait(false);
         }).ConfigureAwait(false);
+
+        releaseSlot();
+        if (status is "failed" or "blocked")
+        {
+            if (await TriageAsync(row, testRun, runId, runs, cases, outcome).ConfigureAwait(false) is not { } triaged)
+            {
+                return; // Stopped while the agent looked at the failure: the cancel command already moved the ticket.
+            }
+
+            outcome = triaged;
+        }
 
         if (status != "aborted")
         {
@@ -424,6 +431,7 @@ internal sealed partial class WorkflowEngine
 
     private void CancelVerification(string ticketId)
     {
+        CancelTriage(ticketId);
         if (_verifications.TryGetValue(ticketId, out var cts))
         {
             try
