@@ -10,7 +10,7 @@ import { ApprovalCard } from './ApprovalCard'
 import { InlineRework } from './InlineRework'
 import { ReviewQuestions } from './ReviewQuestions'
 import { StartTicketForm } from './StartTicketForm'
-import { REASON_TEXT } from './workflowReasons'
+import { REASON_TEXT, isTestDecision } from './workflowReasons'
 
 interface ReconnectBanner {
   message: string
@@ -75,6 +75,7 @@ export function NeedsInputSection({
   const showApprove = !criteriaOnly && can('approveImplementation')
   const showContinue = !criteriaOnly && can('continue')
   const showManualChanges = !criteriaOnly && workflow?.substate === 'awaitingUser' && workflow.reason === 'manualChanges'
+  const showTestDecision = !criteriaOnly && workflow?.substate === 'awaitingUser' && isTestDecision(workflow)
   const showBlocked = !criteriaOnly && (workflow?.substate === 'blocked' || workflow?.substate === 'interrupted')
   const showReconnect = reconnectBanner !== null
   const showApprovals = !criteriaOnly && pendingApprovals.length > 0 && Boolean(onResolveApproval)
@@ -86,6 +87,7 @@ export function NeedsInputSection({
     showApprove ||
     showContinue ||
     showManualChanges ||
+    showTestDecision ||
     showBlocked ||
     showReconnect ||
     showApprovals
@@ -136,7 +138,7 @@ export function NeedsInputSection({
           />
         ))}
 
-      {(showConfirmAc || showQuestions || showApprove || showContinue || showManualChanges || showBlocked) && workflow && (
+      {(showConfirmAc || showQuestions || showApprove || showContinue || showManualChanges || showTestDecision || showBlocked) && workflow && (
         <Card
           as="div"
           padding="md"

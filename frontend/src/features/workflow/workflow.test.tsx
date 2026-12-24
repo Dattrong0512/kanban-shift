@@ -119,6 +119,15 @@ describe('resolvePrimaryAction', () => {
     expect(resolvePrimaryAction({ ...done, delivery: delivery({ files: [], commitsToPush: 2, pushProblem: 'No remote.' }) })).toBeNull()
     expect(resolvePrimaryAction({ ...done, delivery: delivery({ files: [{ path: 'a.ts', kind: 'unstaged' }], stepRunning: true }) })).toBeNull()
   })
+
+  it('does not offer to run the same tests again while failed or changed tests need a decision', () => {
+    const awaiting = (reason: Workflow['reason']) =>
+      resolvePrimaryAction({ ...base, column: 'testing', substate: 'awaitingUser', workflow: workflow({ column: 'testing', reason, allowedActions: ['runTests', 'fixTests'] }) })
+    expect(awaiting('testProtection')).toBeNull()
+    expect(awaiting('testOutdated')).toBeNull()
+    expect(awaiting('testCauseUnknown')).toBeNull()
+    expect(awaiting('manualChanges')?.id).toBe('runTests')
+  })
 })
 
 describe('StepProgressBar', () => {

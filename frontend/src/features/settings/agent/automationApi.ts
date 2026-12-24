@@ -47,11 +47,20 @@ export interface HookRunEntry {
   at: number
 }
 
+/** A check that comes with KanbanShift. Its switch is the project's protectTests setting. */
+export interface BuiltInHookEntry {
+  name: string
+  event: string
+  description: string
+}
+
 export interface AutomationOverview {
   events: string[]
   suggestions: AutomationRule[]
   rules: AutomationEntry[]
   runs: HookRunEntry[]
+  /** Missing on servers before 0.13. */
+  builtIn?: BuiltInHookEntry[]
 }
 
 export interface GlobalProjectOption {

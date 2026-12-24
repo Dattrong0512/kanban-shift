@@ -9,6 +9,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { columnLabel, type Column, type Delivery, type Substate, type Workflow, type WorkflowAction } from './workflowApi'
+import { isTestDecision } from './workflowReasons'
 
 export type PrimaryActionId = 'start' | 'startPlan' | 'confirmAc' | 'approve' | 'answer' | 'continue' | 'runStep' | 'runTests' | 'retry' | 'commit' | 'push'
 
@@ -69,7 +70,8 @@ export function resolvePrimaryAction({ column, substate, workflow, delivery, sta
       return ACTIONS.continue
     }
 
-    if (can('runTests')) {
+    // Failed or changed tests need a decision in the Test tab first; running the same code again changes nothing.
+    if (can('runTests') && !isTestDecision(workflow)) {
       return ACTIONS.runTests
     }
 

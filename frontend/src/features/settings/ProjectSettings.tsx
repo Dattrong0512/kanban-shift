@@ -8,6 +8,7 @@ import { AgentOverviewSlot } from './agent/AgentOverviewSlot'
 import { AgentTabPanel, AgentTabs } from './agent/AgentTabs'
 import { ExportConfigDialog } from './agent/ExportConfigDialog'
 import { PlanApprovalCard } from './agent/PlanApprovalCard'
+import { TestWorkflowCard } from './agent/TestWorkflowCard'
 import { HooksTab } from './agent/HooksTab'
 import { SkillsTab } from './agent/SkillsTab'
 import { ToolsPermissionsTab } from './agent/ToolsPermissionsTab'
@@ -107,7 +108,10 @@ export function ProjectSettings({ project, section, realtime = null, onSectionCh
           />
         )}
         {activeTab === 'verification' && (
-          <VerificationTab key={project.id} projectId={project.id} externalRefreshKey={exportRefreshKey} />
+          <div className="flex flex-col gap-4">
+            <TestWorkflowCard key={`tests-${project.id}`} projectId={project.id} />
+            <VerificationTab key={project.id} projectId={project.id} externalRefreshKey={exportRefreshKey} />
+          </div>
         )}
         {activeTab === 'memory' && <MemoryCard key={project.id} projectId={project.id} externalRefreshKey={exportRefreshKey} />}
       </AgentTabPanel>
