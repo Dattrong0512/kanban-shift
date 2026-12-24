@@ -103,6 +103,7 @@ export interface CommitMessageSuggestion {
 }
 
 export interface MergePreview {
+  previewToken?: string
   sourceBranch: string
   targetBranch: string
   canMerge: boolean
@@ -261,9 +262,7 @@ export const gitCommitStaged = (projectId: string, message: string) =>
   })
 
 export const gitMergePreview = (projectId: string, sourceBranch: string, ticketId?: string, signal?: AbortSignal) => {
-  const url = ticketId
-    ? `${base(projectId, ticketId)}/merge/preview`
-    : `${base(projectId)}/merge/preview?source=${encodeURIComponent(sourceBranch)}`
+  const url = base(projectId, ticketId) + '/merge/preview?source=' + encodeURIComponent(sourceBranch)
   return api<MergePreview>(url, { signal })
 }
 
@@ -271,15 +270,11 @@ export const gitMerge = (
   projectId: string,
   sourceBranch: string,
   ticketId?: string,
-  options?: { cleanupAfterMerge?: boolean; deleteBranch?: boolean },
+  options?: { cleanupAfterMerge?: boolean; deleteBranch?: boolean; previewToken?: string },
 ) =>
   api<MergeResult>(`${base(projectId, ticketId)}/merge`, {
     method: 'POST',
-    body: ticketId
-      ? options?.cleanupAfterMerge
-        ? { cleanupAfterMerge: true, deleteBranch: options.deleteBranch ?? true }
-        : {}
-      : { sourceBranch },
+    body: { sourceBranch, ...options },
   })
 
 export const gitCleanupWorkspace = (projectId: string, ticketId: string, deleteBranch = true) =>

@@ -553,6 +553,7 @@ describe('ChangesPanel', () => {
         return json({
           sourceBranch: 'feature/login',
           targetBranch: 'main',
+          previewToken: 'current',
           canMerge: true,
           hasConflicts: false,
           alreadyUpToDate: false,
@@ -602,7 +603,7 @@ describe('ChangesPanel', () => {
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Merged feature/login into main (cafebab).'))
     const mergeCall = fetchMock.mock.calls.find(([u]) => String(u) === '/api/projects/p1/git/merge')
     expect(mergeCall).toBeDefined()
-    expect(JSON.parse(String(mergeCall?.[1]?.body))).toEqual({ sourceBranch: 'feature/login' })
+    expect(JSON.parse(String(mergeCall?.[1]?.body))).toEqual({ sourceBranch: 'feature/login', previewToken: 'current' })
     expect(state.refresh).toHaveBeenCalled()
   })
 
@@ -905,7 +906,7 @@ describe('MergeBranchDialog', () => {
         })
       }
 
-      if (url === '/api/tickets/t1/workflow/git/merge/preview') {
+      if (url === '/api/tickets/t1/workflow/git/merge/preview?source=SHOP-1056-git') {
         return json({
           sourceBranch: 'SHOP-1056-git',
           targetBranch: 'main',
@@ -955,7 +956,7 @@ describe('MergeBranchDialog', () => {
         })
       }
 
-      if (url === '/api/tickets/t1/workflow/git/merge/preview') {
+      if (url === '/api/tickets/t1/workflow/git/merge/preview?source=SHOP-1056-git') {
         return json({
           sourceBranch: 'SHOP-1056-git',
           targetBranch: 'main',
@@ -1004,10 +1005,11 @@ describe('MergeBranchDialog', () => {
         })
       }
 
-      if (url === '/api/tickets/t1/workflow/git/merge/preview') {
+      if (url === '/api/tickets/t1/workflow/git/merge/preview?source=SHOP-1056-git') {
         return json({
           sourceBranch: 'SHOP-1056-git',
           targetBranch: 'main',
+          previewToken: 'current',
           canMerge: true,
           hasConflicts: false,
           alreadyUpToDate: false,
@@ -1060,7 +1062,7 @@ describe('MergeBranchDialog', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Merge branch' }))
     await waitFor(() => expect(onMerged).toHaveBeenCalledTimes(1))
-    expect(mergeBodies).toEqual([{ cleanupAfterMerge: true, deleteBranch: true }])
+    expect(mergeBodies).toEqual([{ sourceBranch: 'SHOP-1056-git', cleanupAfterMerge: true, deleteBranch: true, previewToken: 'current' }])
     expect(onMerged.mock.calls[0]?.[0]?.cleanup).toEqual({
       removedWorktreePath: 'C:/wt/SHOP-1056',
       deletedBranch: 'SHOP-1056-git',

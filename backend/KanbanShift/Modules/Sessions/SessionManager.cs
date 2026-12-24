@@ -78,7 +78,7 @@ internal sealed partial class SessionManager(
     private static readonly string[] ActiveStatuses = ["queued", "starting", "running", "awaitingApproval", "idle"];
 
     private readonly ConcurrentDictionary<string, Live> _live = new();
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> _gates = new();
+    private readonly KeyedResources<SemaphoreSlim> _gates = new(() => new SemaphoreSlim(1, 1));
     private readonly SemaphoreSlim _slotLock = new(1, 1);
     private volatile bool _stopping;
 
@@ -303,10 +303,7 @@ internal sealed partial class SessionManager(
         leases.Released -= OnCapacityChanged;
         slots.CapacityChanged -= OnCapacityChanged;
         _slotLock.Dispose();
-        foreach (var gate in _gates.Values)
-        {
-            gate.Dispose();
-        }
+        _gates.Dispose();
 
         foreach (var live in _live.Values)
         {
@@ -339,7 +336,9 @@ internal sealed partial class SessionManager(
                 continue;
             }
 
-            var gate = Gate(live.Id);
+            using var gateReference = _gates.Rent(live.Id);
+
+            var gate = gateReference.Value;
             await gate.WaitAsync().ConfigureAwait(false);
             try
             {
@@ -804,7 +803,8 @@ internal sealed partial class SessionManager(
 
     public async Task<SessionDetailDto?> GetDetailAsync(string sessionId, CancellationToken ct = default)
     {
-        var gate = Gate(sessionId);
+        using var gateReference = _gates.Rent(sessionId);
+        var gate = gateReference.Value;
         await RequestTiming.WaitForLockAsync(gate, ct).ConfigureAwait(false);
         try
         {
@@ -933,7 +933,8 @@ internal sealed partial class SessionManager(
         text = redactor.Redact(ValidateText(text));
         var pump = false;
         Live? restartLive = null;
-        var gate = Gate(sessionId);
+        using var gateReference = _gates.Rent(sessionId);
+        var gate = gateReference.Value;
         await RequestTiming.WaitForLockAsync(gate, ct).ConfigureAwait(false);
         try
         {
@@ -1047,7 +1048,9 @@ internal sealed partial class SessionManager(
         var validatedModel = request.UpdateModel ? ValidateModel(request.Model) : null;
         var validatedEffort = request.UpdateEffort ? ValidateEffort(request.Effort) : null;
 
-        var gate = Gate(sessionId);
+        using var gateReference = _gates.Rent(sessionId);
+
+        var gate = gateReference.Value;
         await RequestTiming.WaitForLockAsync(gate, ct).ConfigureAwait(false);
         try
         {
@@ -1189,7 +1192,8 @@ internal sealed partial class SessionManager(
     /// </summary>
     public async Task<SessionDto> SetApprovalModeAsync(string sessionId, ApprovalMode mode, bool confirmFullAccess = false, CancellationToken ct = default)
     {
-        var gate = Gate(sessionId);
+        using var gateReference = _gates.Rent(sessionId);
+        var gate = gateReference.Value;
         await RequestTiming.WaitForLockAsync(gate, ct).ConfigureAwait(false);
         try
         {
@@ -1489,7 +1493,8 @@ internal sealed partial class SessionManager(
 
     public async Task InterruptAsync(string sessionId, CancellationToken ct = default)
     {
-        var gate = Gate(sessionId);
+        using var gateReference = _gates.Rent(sessionId);
+        var gate = gateReference.Value;
         await RequestTiming.WaitForLockAsync(gate, ct).ConfigureAwait(false);
         try
         {
@@ -1519,7 +1524,8 @@ internal sealed partial class SessionManager(
         }
 
         Live? stopping = null;
-        var gate = Gate(sessionId);
+        using var gateReference = _gates.Rent(sessionId);
+        var gate = gateReference.Value;
         await RequestTiming.WaitForLockAsync(gate, ct).ConfigureAwait(false);
         try
         {
@@ -1572,7 +1578,9 @@ internal sealed partial class SessionManager(
             scope = ApprovalScope.Once;
         }
 
-        var gate = Gate(sessionId);
+        using var gateReference = _gates.Rent(sessionId);
+
+        var gate = gateReference.Value;
         await RequestTiming.WaitForLockAsync(gate, ct).ConfigureAwait(false);
         try
         {
@@ -1663,7 +1671,8 @@ internal sealed partial class SessionManager(
     /// <summary>Returns currently queued user follow-up messages for <paramref name="sessionId"/> in dispatch order, or null if not found.</summary>
     public async Task<IReadOnlyList<QueuedSessionMessageDto>?> ListQueuedMessagesAsync(string sessionId, CancellationToken ct = default)
     {
-        var gate = Gate(sessionId);
+        using var gateReference = _gates.Rent(sessionId);
+        var gate = gateReference.Value;
         await RequestTiming.WaitForLockAsync(gate, ct).ConfigureAwait(false);
         try
         {
@@ -1703,7 +1712,8 @@ internal sealed partial class SessionManager(
     /// </summary>
     public async Task<CancelledQueuedMessageDto> CancelQueuedMessageAsync(string sessionId, string messageId, CancellationToken ct = default)
     {
-        var gate = Gate(sessionId);
+        using var gateReference = _gates.Rent(sessionId);
+        var gate = gateReference.Value;
         await RequestTiming.WaitForLockAsync(gate, ct).ConfigureAwait(false);
         try
         {

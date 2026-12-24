@@ -111,7 +111,12 @@ public record MergePreview(
     int AheadCommits,
     int BehindCommits,
     IReadOnlyList<string> ConflictingFiles,
-    string? Detail = null);
+    string? Detail = null)
+{
+    public string? SourceSha { get; init; }
+    public string? TargetSha { get; init; }
+    public string? PreviewToken { get; init; }
+}
 
 public sealed record MergeResult(string SourceBranch, string TargetBranch, string HeadSha, bool AlreadyUpToDate, string Output)
 {

@@ -143,7 +143,9 @@ internal sealed partial class SessionManager
                     return;
                 }
 
-                var gate = Gate(next.Id);
+                using var gateReference = _gates.Rent(next.Id);
+
+                var gate = gateReference.Value;
                 await RequestTiming.WaitForLockAsync(gate).ConfigureAwait(false);
                 var started = false;
                 try
@@ -248,7 +250,9 @@ internal sealed partial class SessionManager
             return;
         }
 
-        var gate = Gate(live.Id);
+        using var gateReference = _gates.Rent(live.Id);
+
+        var gate = gateReference.Value;
         await gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
         try
         {
@@ -293,7 +297,8 @@ internal sealed partial class SessionManager
 
     private async Task<bool> RestartAfterFailedLaunchAsync(Live live)
     {
-        var gate = Gate(live.Id);
+        using var gateReference = _gates.Rent(live.Id);
+        var gate = gateReference.Value;
         await gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
         try
         {
@@ -344,7 +349,9 @@ internal sealed partial class SessionManager
                     continue;
                 }
 
-                var gate = Gate(live.Id);
+                using var gateReference = _gates.Rent(live.Id);
+
+                var gate = gateReference.Value;
                 await gate.WaitAsync().ConfigureAwait(false);
                 try
                 {
@@ -394,7 +401,8 @@ internal sealed partial class SessionManager
         {
             while (await timer.WaitForNextTickAsync(live.Life.Token).ConfigureAwait(false))
             {
-                var gate = Gate(live.Id);
+                using var gateReference = _gates.Rent(live.Id);
+                var gate = gateReference.Value;
                 await gate.WaitAsync(live.Life.Token).ConfigureAwait(false);
                 try
                 {
@@ -414,7 +422,8 @@ internal sealed partial class SessionManager
 
     private async Task FinishAsync(Live live, SessionStatus status, string? code, string? detail)
     {
-        var gate = Gate(live.Id);
+        using var gateReference = _gates.Rent(live.Id);
+        var gate = gateReference.Value;
         await gate.WaitAsync().ConfigureAwait(false);
         var shouldCleanup = false;
         var requeueAfterStop = false;

@@ -328,7 +328,8 @@ internal sealed partial class WorkflowEngine
                 continue;
             }
 
-            var ticketLock = _locks.GetOrAdd(row.Ticket_Id, _ => new SemaphoreSlim(1, 1));
+            using var ticketLockReference = _locks.Rent(row.Ticket_Id);
+            var ticketLock = ticketLockReference.Value;
             await ticketLock.WaitAsync(ct).ConfigureAwait(false);
             try
             {

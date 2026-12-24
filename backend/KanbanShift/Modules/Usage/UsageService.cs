@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Dapper;
+using Microsoft.Data.Sqlite;
 using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Modules.Projects.Contracts;
 using KanbanShift.Modules.Providers.Contracts;
@@ -91,17 +92,31 @@ internal sealed partial class UsageService(
         long PeriodStartMs,
         long PeriodEndMs,
         long? PeriodResetsAtMs,
-        List<UsageTurnRow> Rows,
+        IEnumerable<UsageTurnRow> Rows,
+        ILookup<string, StepRunSpan> Runs,
+        string Filter,
+        object Parameters,
         Dictionary<string, TicketLookup> TicketsById,
         Dictionary<string, string> ProjectNames,
         IReadOnlyList<ProviderQuotaSummaryDto> ProviderQuotas);
 
     public async Task<UsageResponseDto> GetUsageAsync(UsageQueryOptions query, CancellationToken ct = default)
     {
-        var data = await LoadAsync(query, ct).ConfigureAwait(false);
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        // Start the snapshot after the indexer has committed its changes.
+        using var tx = c.BeginTransaction(deferred: true);
+        var data = await LoadAsync(c, tx, query, ct).ConfigureAwait(false);
         var sessionCounts = await sessionUsage.GetActivityCountsAsync(ct).ConfigureAwait(false);
         var terminalCounts = terminals.GetLiveCounts();
-        var response = BuildUsageResponse(
+        var recentRequests = ReadPage(c, tx, data.Filter, data.Parameters, false, data.TicketsById);
+        var recentErrors = ReadPage(c, tx, data.Filter, data.Parameters, true, data.TicketsById);
+        var totals = c.QuerySingle<PeriodTotals>("""
+            SELECT COUNT(*) AS Requests, COUNT(*) FILTER (WHERE status = 'ok') AS Success,
+                   COALESCE(SUM(input_tokens), 0) AS Input, COALESCE(SUM(output_tokens), 0) AS Output,
+                   COALESCE(SUM(cache_read_tokens), 0) AS CacheRead, COALESCE(SUM(cache_creation_tokens), 0) AS CacheCreation
+            FROM usage_turns
+            """ + data.Filter + PeriodFilter, data.Parameters, tx);
+        return BuildUsageResponse(
             data.Days,
             data.NowMs,
             data.TzOffset,
@@ -114,19 +129,67 @@ internal sealed partial class UsageService(
             data.PeriodResetsAtMs,
             query.Provider,
             data.Rows,
+            data.Runs,
+            totals,
+            recentRequests,
+            recentErrors,
             data.TicketsById,
             data.ProjectNames,
             sessionCounts.Running + terminalCounts.Running,
             sessionCounts.Waiting + terminalCounts.Waiting,
             data.ProviderQuotas);
-        var turns = await AttributeAsync(InPeriod(data.Rows, data.PeriodStartMs, data.PeriodEndMs), ct).ConfigureAwait(false);
-        return response with
-        {
-            Breakdown = BuildBreakdown(turns, data.TicketsById),
-        };
     }
 
-    private async Task<UsageData> LoadAsync(UsageQueryOptions query, CancellationToken ct)
+    private sealed record PeriodTotals(long Requests, long Success, long Input, long Output, long CacheRead, long CacheCreation);
+    private const string PeriodFilter = " AND started_at > 0 AND started_at BETWEEN @periodStartMs AND @periodEndMs ";
+    private const string SelectTurns = """
+        SELECT id, source_kind, session_id, terminal_id, project_id, ticket_id, ticket_key,
+               cli_session_id, workflow_step, is_subagent, subagent_id, provider, model,
+               started_at, first_token_at, ended_at, model_ms, tool_ms, status, error_code,
+               input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+               context_used_tokens, context_window, reported_cost_usd, estimated_cost_usd, tool_calls
+        FROM usage_turns
+        """;
+
+    private static string Filter(string? projectId, string? provider) => " WHERE is_active = 1"
+        + (projectId is null ? "" : " AND project_id = @projectId")
+        + (provider is null ? "" : " AND provider = @provider");
+
+    private static List<UsageTurnSummaryDto> ReadPage(SqliteConnection c, SqliteTransaction? tx, string filter, object parameters,
+        bool errors, Dictionary<string, TicketLookup> ticketsById) =>
+        [.. c.Query<UsageTurnRow>(SelectTurns + filter + PeriodFilter + (errors ? " AND status <> 'ok'" : "")
+            + " ORDER BY started_at DESC, id DESC LIMIT @limit OFFSET @offset", parameters, tx)
+            .Select(row => ToTurnSummary(NormalizeTurn(row, ticketsById)))];
+
+    internal async Task<IReadOnlyList<UsageTurnSummaryDto>> GetPageAsync(long start, long end, int offset, string? projectId,
+        ProviderKind? providerKind, bool errors, CancellationToken ct)
+    {
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        var provider = providerKind is { } kind ? ProviderWireNames.ToWireName(kind) : null;
+        var rows = ReadPage(c, null, Filter(projectId, provider), new
+        {
+            projectId,
+            provider,
+            periodStartMs = start,
+            periodEndMs = end,
+            limit = RecentTurnLimit,
+            offset
+        }, errors, []);
+        Dictionary<string, TicketLookup> names = new(StringComparer.Ordinal);
+        await ResolveMissingTicketsAsync(rows.Select(r => r.TicketId).OfType<string>().Distinct(), names, ct).ConfigureAwait(false);
+        return [.. rows.Select(r => r.TicketId is { } id && names.TryGetValue(id, out var ticket) ? r with { TicketKey = ticket.IssueKey } : r)];
+    }
+
+    private static UsageTurnRow NormalizeTurn(UsageTurnRow row, Dictionary<string, TicketLookup> ticketsById)
+    {
+        var key = row.Ticket_Id is { } id && ticketsById.TryGetValue(id, out var ticket) ? ticket.IssueKey : row.Ticket_Key;
+        var model = StructuredUsageParser.NormalizeModel(row.Model);
+        return model.Length == 0 || key != row.Ticket_Key
+            ? row with { Model = model.Length == 0 ? "Model unavailable" : model, Ticket_Key = key }
+            : row;
+    }
+
+    private async Task<UsageData> LoadAsync(SqliteConnection c, SqliteTransaction tx, UsageQueryOptions query, CancellationToken ct)
     {
         var tzMinutes = Math.Clamp(query.TzOffsetMinutes, -840, 840);
         var tzOffset = TimeSpan.FromMinutes(tzMinutes);
@@ -155,43 +218,27 @@ internal sealed partial class UsageService(
         var projectFilter = string.IsNullOrWhiteSpace(query.ProjectId) ? null : query.ProjectId.Trim();
         var providerFilter = query.Provider is { } pFilter ? ProviderWireNames.ToWireName(pFilter) : null;
 
-        List<UsageTurnRow> rows;
-        await using (var c = await db.OpenReadAsync(ct).ConfigureAwait(false))
+        var filter = Filter(projectFilter, providerFilter);
+        var parameters = new
         {
-            rows = [.. await c.QueryAsync<UsageTurnRow>(new CommandDefinition(
-                """
-                SELECT id, source_kind, session_id, terminal_id, project_id, ticket_id, ticket_key,
-                       cli_session_id, workflow_step, is_subagent, subagent_id, provider, model,
-                       started_at, first_token_at, ended_at, model_ms, tool_ms, status, error_code,
-                       input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
-                       context_used_tokens, context_window, reported_cost_usd, estimated_cost_usd, tool_calls
-                FROM usage_turns
-                WHERE is_active = 1
-                  AND started_at >= @queryStartMs
-                  AND (@projectId IS NULL OR project_id = @projectId)
-                  AND (@provider IS NULL OR provider = @provider)
-                ORDER BY started_at ASC, id ASC
-                """,
-                new
-                {
-                    queryStartMs,
-                    projectId = projectFilter,
-                    provider = providerFilter,
-                },
-                cancellationToken: ct)).ConfigureAwait(false)];
-        }
-
-        await ResolveMissingTicketsAsync(rows, ticketsById, ct).ConfigureAwait(false);
-        for (var i = 0; i < rows.Count; i++)
-        {
-            var row = rows[i];
-            var key = row.Ticket_Id is { } id && ticketsById.TryGetValue(id, out var ticket) ? ticket.IssueKey : row.Ticket_Key;
-            var model = StructuredUsageParser.NormalizeModel(row.Model);
-            if (model.Length == 0 || key != row.Ticket_Key)
-            {
-                rows[i] = row with { Model = model.Length == 0 ? "Model unavailable" : model, Ticket_Key = key };
-            }
-        }
+            projectId = projectFilter,
+            provider = providerFilter,
+            queryStartMs,
+            periodStartMs,
+            periodEndMs,
+            endExclusive = new DateTimeOffset(todayLocalDate.AddDays(1), tzOffset).ToUnixTimeMilliseconds(),
+            limit = RecentTurnLimit,
+            offset = 0
+        };
+        var range = filter + " AND started_at >= @queryStartMs AND started_at < @endExclusive";
+        var ids = await c.QueryAsync<string>(new CommandDefinition("SELECT DISTINCT ticket_id FROM usage_turns" + range + " AND ticket_id IS NOT NULL",
+            parameters, tx, cancellationToken: ct)).ConfigureAwait(false);
+        await ResolveMissingTicketsAsync(ids, ticketsById, ct).ConfigureAwait(false);
+        var sessionIds = (await c.QueryAsync<string>(new CommandDefinition("SELECT DISTINCT session_id FROM usage_turns" + filter + PeriodFilter
+            + " AND session_id IS NOT NULL", parameters, tx, cancellationToken: ct)).ConfigureAwait(false)).AsList();
+        var runs = (await stepRuns.ListBySessionsAsync(sessionIds, ct).ConfigureAwait(false)).ToLookup(r => r.SessionId, StringComparer.Ordinal);
+        var rows = c.Query<UsageTurnRow>(new CommandDefinition(SelectTurns + range + " ORDER BY started_at, id", parameters, tx,
+            flags: CommandFlags.None, cancellationToken: ct)).Select(row => NormalizeTurn(row, ticketsById));
 
         return new UsageData(
             clampedDays,
@@ -205,6 +252,9 @@ internal sealed partial class UsageService(
             periodEndMs,
             periodResetsAtMs,
             rows,
+            runs,
+            filter,
+            parameters,
             ticketsById,
             projectNames,
             providerQuotas);
@@ -487,7 +537,11 @@ internal sealed partial class UsageService(
         long periodEndMs,
         long? periodResetsAtMs,
         ProviderKind? providerFilter,
-        List<UsageTurnRow> rows,
+        IEnumerable<UsageTurnRow> rows,
+        ILookup<string, StepRunSpan> runs,
+        PeriodTotals totals,
+        List<UsageTurnSummaryDto> recentRequests,
+        List<UsageTurnSummaryDto> recentErrors,
         Dictionary<string, TicketLookup> ticketsById,
         Dictionary<string, string> projectNames,
         int agentsRunning,
@@ -506,14 +560,10 @@ internal sealed partial class UsageService(
         var ticketBuckets = new Dictionary<(string TicketKeyOrId, ProviderKind Provider, string Model), MutableTicketBucket>();
 
         // Period overview & analytics accumulators.
-        var periodRows = new List<UsageTurnRow>();
-        var requestCount = 0;
-        var successCount = 0;
-        var errorCount = 0;
-        long periodInputTokens = 0;
-        long periodOutputTokens = 0;
-        long periodCacheReadTokens = 0;
-        long periodCacheCreationTokens = 0;
+        var breakdown = new Breakdown();
+        var requestCount = checked((int)totals.Requests);
+        var successCount = checked((int)totals.Success);
+        var errorCount = requestCount - successCount;
         decimal periodReportedCost = 0m;
         decimal periodEstimatedOnlyCost = 0m;
         var pricedRequests = 0;
@@ -622,24 +672,9 @@ internal sealed partial class UsageService(
                 continue;
             }
 
-            periodRows.Add(row);
-            requestCount++;
+            breakdown.Add(Attribute(row, runs));
             var isOk = string.Equals(row.Status, "ok", StringComparison.Ordinal);
             var isRateLimited = string.Equals(row.Status, "rate_limited", StringComparison.Ordinal);
-            if (isOk)
-            {
-                successCount++;
-            }
-            else
-            {
-                errorCount++;
-            }
-
-            periodInputTokens += row.Input_Tokens;
-            periodOutputTokens += row.Output_Tokens;
-            periodCacheReadTokens += row.Cache_Read_Tokens;
-            periodCacheCreationTokens += row.Cache_Creation_Tokens;
-
             decimal effectiveCost = 0m;
             var rowPriced = false;
             if (reportedCost is { } rc)
@@ -807,7 +842,7 @@ internal sealed partial class UsageService(
             agentsRunning,
             agentsWaiting);
 
-        var periodTotalTokens = periodInputTokens + periodOutputTokens;
+        var periodTotalTokens = totals.Input + totals.Output;
         var periodTotalCost = pricedRequests > 0 ? Math.Round(periodReportedCost + periodEstimatedOnlyCost, 4) : (decimal?)null;
 
         var overview = new UsageOverviewDto(
@@ -816,11 +851,11 @@ internal sealed partial class UsageService(
             errorCount,
             reqSpark,
             periodTotalTokens,
-            periodInputTokens,
-            periodOutputTokens,
-            periodCacheReadTokens,
-            periodCacheCreationTokens,
-            ModelPricing.ComputeCacheHitPercent(periodInputTokens, periodCacheReadTokens, periodCacheCreationTokens),
+            totals.Input,
+            totals.Output,
+            totals.CacheRead,
+            totals.CacheCreation,
+            ModelPricing.ComputeCacheHitPercent(totals.Input, totals.CacheRead, totals.CacheCreation),
             tokSpark,
             periodTotalCost,
             Math.Round(periodReportedCost, 4),
@@ -896,21 +931,6 @@ internal sealed partial class UsageService(
                 p.Tickets.Count))
             .ToList();
 
-        var recentRequests = periodRows
-            .OrderByDescending(r => r.Started_At)
-            .ThenByDescending(r => r.Id, StringComparer.Ordinal)
-            .Take(RecentTurnLimit)
-            .Select(ToTurnSummary)
-            .ToList();
-
-        var recentErrors = periodRows
-            .Where(r => !string.Equals(r.Status, "ok", StringComparison.Ordinal))
-            .OrderByDescending(r => r.Started_At)
-            .ThenByDescending(r => r.Id, StringComparer.Ordinal)
-            .Take(RecentTurnLimit)
-            .Select(ToTurnSummary)
-            .ToList();
-
         var quotaSnapshots = providerQuotas
             .Where(q => (providerFilter is null || q.Provider == providerFilter) && q.Quota is { Windows.Count: > 0 })
             .Select(q => new QuotaSnapshotDto(
@@ -936,7 +956,8 @@ internal sealed partial class UsageService(
             byProject,
             recentRequests,
             recentErrors,
-            quotaSnapshots);
+            quotaSnapshots,
+            breakdown.Result(ticketsById));
     }
 
     private static UsageTurnSummaryDto ToTurnSummary(UsageTurnRow row)
@@ -1352,20 +1373,20 @@ internal sealed partial class UsageService(
     }
 
     private async Task ResolveMissingTicketsAsync(
-        List<UsageTurnRow> rows,
+        IEnumerable<string> ids,
         Dictionary<string, TicketLookup> ticketsById,
         CancellationToken ct)
     {
-        foreach (var row in rows)
+        foreach (var id in ids)
         {
-            if (string.IsNullOrWhiteSpace(row.Ticket_Id) || ticketsById.ContainsKey(row.Ticket_Id))
+            if (string.IsNullOrWhiteSpace(id) || ticketsById.ContainsKey(id))
             {
                 continue;
             }
 
             try
             {
-                var detail = await tickets.GetAsync(row.Ticket_Id, ct).ConfigureAwait(false);
+                var detail = await tickets.GetAsync(id, ct).ConfigureAwait(false);
                 if (detail is not null)
                 {
                     ticketsById[detail.Id] = new TicketLookup(detail.Id, detail.ProjectId, detail.IssueKey, detail.Title);

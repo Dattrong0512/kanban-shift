@@ -273,6 +273,33 @@ public sealed class UsageTests
         amount.TryGetProperty("costUsd", out var cost) && cost.ValueKind == JsonValueKind.Number ? cost.GetDecimal() : 0m;
 
     [Fact]
+    public async Task Detail_pages_match_filtered_totals_and_sort_tied_times_by_id()
+    {
+        await using var env = await CreateEnvAsync();
+        var at = FixedNow.AddMinutes(-1).ToUnixTimeMilliseconds();
+        await env.Db.WriteAsync((c, tx) => c.ExecuteAsync("""
+            WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<110)
+            INSERT INTO usage_turns(id, source_key, source_kind, provider, model, started_at, input_tokens, status)
+            SELECT printf('%03d',i), printf('page-%d',i), 'terminal', CASE WHEN i=110 THEN 'claudeCode' ELSE 'codex' END,
+                   'test', @at, 2, CASE WHEN i%2=0 THEN 'error' ELSE 'ok' END FROM n
+            """, new { at }, tx));
+        var summary = await env.GetUsageAsync("?period=7d&provider=codex");
+        var overview = summary.GetProperty("overview");
+        Assert.Equal(110, overview.GetProperty("requestCount").GetInt32());
+        Assert.Equal(220, overview.GetProperty("totalTokens").GetInt64());
+        var first = summary.GetProperty("recentRequests");
+        Assert.Equal(50, first.GetArrayLength());
+        Assert.Equal("060", first[49].GetProperty("id").GetString());
+        var query = $"/api/usage/turns?start={at}&end={at}&provider=codex&offset=50";
+        var (status, page) = await env.GetJsonAsync(query + "&errors=false");
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("059", page[0].GetProperty("id").GetString());
+        var (_, errors) = await env.GetJsonAsync(query + "&errors=true");
+        Assert.Equal(5, errors.GetArrayLength());
+        Assert.Equal("008", errors[0].GetProperty("id").GetString());
+    }
+
+    [Fact]
     public async Task Usage_by_step_and_rework_add_up_to_the_totals_and_unmatched_turns_are_unattributed()
     {
         await using var env = await CreateEnvAsync();

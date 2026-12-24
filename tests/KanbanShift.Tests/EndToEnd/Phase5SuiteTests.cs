@@ -316,9 +316,11 @@ public sealed class Phase5SuiteTests
         Assert.True(afterConflictStatus.IsClean);
 
         // 3. Clean merge succeeds explicitly.
+        var cleanPreview = await Git().PreviewMergeAsync(repo.Path, "feature/clean-add");
         using var okMerge = await SendAsync(f, cookie, csrf, HttpMethod.Post, $"/api/projects/{id}/git/merge", new
         {
             sourceBranch = "feature/clean-add",
+            previewToken = cleanPreview.PreviewToken,
         });
         Assert.Equal(HttpStatusCode.OK, okMerge.StatusCode);
         var okJson = await okMerge.Content.ReadFromJsonAsync<JsonElement>();

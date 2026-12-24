@@ -309,7 +309,8 @@ internal sealed partial class WorkflowEngine
         var nextProfileId = candidate.SwitchedProvider ? null : candidate.ProfileId;
         var nextModel = AgentModel(candidate.Model);
 
-        var gate = _locks.GetOrAdd(ticketId, _ => new SemaphoreSlim(1, 1));
+        using var gateReference = _locks.Rent(ticketId);
+        var gate = gateReference.Value;
         await RequestTiming.WaitForLockAsync(gate, ct).ConfigureAwait(false);
         (bool Persisted, long MaxStepRunRowId) persisted;
         try

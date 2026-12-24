@@ -151,14 +151,16 @@ public sealed class WorkflowModule : IAppModule
             Run(() => engine.UnstageDeliveryAsync(ticketId, body.Paths ?? [], ct)));
         g.MapPost("/git/commit-message", (string ticketId, WorkflowEngine engine, CancellationToken ct) =>
             Run(() => engine.GenerateDeliveryCommitMessageAsync(ticketId, ct)));
-        g.MapGet("/git/merge/preview", (string ticketId, WorkflowEngine engine, CancellationToken ct) =>
-            Run(() => engine.PreviewMergeDeliveryAsync(ticketId, ct)));
+        g.MapGet("/git/merge/preview", (string ticketId, string? source, WorkflowEngine engine, CancellationToken ct) =>
+            Run(() => engine.PreviewMergeDeliveryAsync(ticketId, source, ct)));
         g.MapPost("/git/merge", async (string ticketId, HttpRequest request, WorkflowEngine engine, CancellationToken ct) =>
         {
             var body = await ReadOptionalJsonAsync<MergeTicketRequest>(request, ct).ConfigureAwait(false);
             return await Run(() => engine.MergeDeliveryAsync(
                 ticketId,
                 body?.CleanupAfterMerge ?? false,
+                body?.SourceBranch,
+                body?.PreviewToken,
                 body?.DeleteBranch ?? true,
                 ct)).ConfigureAwait(false);
         });

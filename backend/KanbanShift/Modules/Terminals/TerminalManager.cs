@@ -83,7 +83,7 @@ internal sealed class TerminalManager(
 
     private readonly ConcurrentDictionary<string, LiveTerminal> _terminals = new(StringComparer.Ordinal);
     private readonly Dictionary<string, HashSet<string>> _activeByTicket = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> _ticketLocks = new(StringComparer.Ordinal);
+    private readonly KeyedResources<SemaphoreSlim> _ticketLocks = new(() => new SemaphoreSlim(1, 1));
     private readonly Lock _stateLock = new();
     private readonly SemaphoreSlim _queueLock = new(1, 1);
     private Action? _onCapacityChanged;
@@ -387,10 +387,7 @@ internal sealed class TerminalManager(
             live.DiscoveryCts?.Dispose();
         }
 
-        foreach (var ticketLock in _ticketLocks.Values)
-        {
-            ticketLock.Dispose();
-        }
+        _ticketLocks.Dispose();
 
         _queueLock.Dispose();
     }
@@ -461,7 +458,8 @@ internal sealed class TerminalManager(
         var ticket = await tickets.GetAsync(ticketId, ct).ConfigureAwait(false)
                      ?? throw new TerminalException("not_found", "Ticket not found.");
 
-        var ticketLock = _ticketLocks.GetOrAdd(ticket.Id, _ => new SemaphoreSlim(1, 1));
+        using var ticketLockReference = _ticketLocks.Rent(ticket.Id);
+        var ticketLock = ticketLockReference.Value;
         await RequestTiming.WaitForLockAsync(ticketLock, ct).ConfigureAwait(false);
         try
         {
@@ -1204,7 +1202,8 @@ internal sealed class TerminalManager(
             throw new TerminalException("invalid_request", "Workspace shell terminals cannot be handed off to chat.");
         }
 
-        var ticketLock = _ticketLocks.GetOrAdd(ticketId, _ => new SemaphoreSlim(1, 1));
+        using var ticketLockReference = _ticketLocks.Rent(ticketId);
+        var ticketLock = ticketLockReference.Value;
         await RequestTiming.WaitForLockAsync(ticketLock, ct).ConfigureAwait(false);
         try
         {
@@ -1342,7 +1341,8 @@ internal sealed class TerminalManager(
             return null;
         }
 
-        var ticketLock = _ticketLocks.GetOrAdd(live.TicketId, _ => new SemaphoreSlim(1, 1));
+        using var ticketLockReference = _ticketLocks.Rent(live.TicketId);
+        var ticketLock = ticketLockReference.Value;
         await RequestTiming.WaitForLockAsync(ticketLock, ct).ConfigureAwait(false);
         try
         {

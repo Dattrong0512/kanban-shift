@@ -64,7 +64,7 @@ internal sealed partial class WorkflowEngine
         return await DeliveryGitAsync(() => workspaces.BranchesAsync(project.RepoPath, preferredBase, ct)).ConfigureAwait(false);
     }
 
-    public async Task<MergePreview> PreviewMergeDeliveryAsync(string ticketId, CancellationToken ct = default)
+    public async Task<MergePreview> PreviewMergeDeliveryAsync(string ticketId, string? source, CancellationToken ct = default)
     {
         var (row, _) = await DeliveryWorkspaceAsync(ticketId, ct).ConfigureAwait(false);
 
@@ -75,22 +75,26 @@ internal sealed partial class WorkflowEngine
 
         var project = await projects.GetAsync(row.Project_Id, ct).ConfigureAwait(false)
                       ?? throw new WorkflowException("not_found", "Project not found.");
-        return await DeliveryGitAsync(() => workspaces.PreviewMergeAsync(project.RepoPath, row.Branch, row.Base_Branch ?? project.DefaultBaseBranch, ct)).ConfigureAwait(false);
+        return await DeliveryGitAsync(() => workspaces.PreviewMergeAsync(project.RepoPath, source ?? row.Branch, row.Base_Branch ?? project.DefaultBaseBranch, ct)).ConfigureAwait(false);
     }
 
     public async Task<MergeResult> MergeDeliveryAsync(
         string ticketId,
         bool cleanupAfterMerge,
+        string? source,
+        string? previewToken,
         bool deleteBranch = true,
         CancellationToken ct = default)
     {
         var (initial, _) = await DeliveryWorkspaceAsync(ticketId, ct).ConfigureAwait(false);
-        var repo = _locks.GetOrAdd("repo:" + initial.Project_Id, _ => new SemaphoreSlim(1, 1));
+        using var repoReference = _locks.Rent("repo:" + initial.Project_Id);
+        var repo = repoReference.Value;
         await repo.WaitAsync(ct).ConfigureAwait(false);
 
         try
         {
-            var gate = _locks.GetOrAdd(ticketId, _ => new SemaphoreSlim(1, 1));
+            using var gateReference = _locks.Rent(ticketId);
+            var gate = gateReference.Value;
             await gate.WaitAsync(ct).ConfigureAwait(false);
 
             try
@@ -105,7 +109,27 @@ internal sealed partial class WorkflowEngine
 
                 var project = await projects.GetAsync(row.Project_Id, ct).ConfigureAwait(false)
                               ?? throw new WorkflowException("not_found", "Project not found.");
-                var mergeResult = await DeliveryGitAsync(() => workspaces.MergeAsync(project.RepoPath, row.Branch, row.Base_Branch ?? project.DefaultBaseBranch, ct)).ConfigureAwait(false);
+                if (cleanupAfterMerge && source is not null && source != row.Branch)
+                {
+                    throw new WorkflowException("wrong_branch", "Only merging the ticket branch allows worktree cleanup.");
+                }
+
+                var leaseId = "git-" + Guid.NewGuid().ToString("N");
+                if (await leases.TryAcquireAsync(project.RepoPath, "session", leaseId, null, ct).ConfigureAwait(false) is not null)
+                {
+                    throw new WorkflowException("busy", "The target workspace is busy.");
+                }
+
+                MergeResult mergeResult;
+                try
+                {
+                    mergeResult = await DeliveryGitAsync(() => workspaces.MergeAsync(project.RepoPath, source ?? row.Branch,
+                        row.Base_Branch ?? project.DefaultBaseBranch, previewToken, CancellationToken.None)).ConfigureAwait(false);
+                }
+                finally
+                {
+                    await leases.ReleaseAsync(leaseId, CancellationToken.None).ConfigureAwait(false);
+                }
 
                 if (!cleanupAfterMerge)
                 {
@@ -129,12 +153,14 @@ internal sealed partial class WorkflowEngine
     public async Task<CleanupResult> CleanupTicketWorkspaceAsync(string ticketId, bool deleteBranch = true, CancellationToken ct = default)
     {
         var initial = await StartedTicketRowAsync(ticketId, ct).ConfigureAwait(false);
-        var repo = _locks.GetOrAdd("repo:" + initial.Project_Id, _ => new SemaphoreSlim(1, 1));
+        using var repoReference = _locks.Rent("repo:" + initial.Project_Id);
+        var repo = repoReference.Value;
         await repo.WaitAsync(ct).ConfigureAwait(false);
 
         try
         {
-            var gate = _locks.GetOrAdd(ticketId, _ => new SemaphoreSlim(1, 1));
+            using var gateReference = _locks.Rent(ticketId);
+            var gate = gateReference.Value;
             await gate.WaitAsync(ct).ConfigureAwait(false);
 
             try
@@ -298,7 +324,8 @@ internal sealed partial class WorkflowEngine
         CancellationToken ct)
     {
         var (initial, _) = await DeliveryWorkspaceAsync(ticketId, ct).ConfigureAwait(false);
-        var repo = initial.Workspace_Mode == "localBranch" ? _locks.GetOrAdd("repo:" + initial.Project_Id, _ => new SemaphoreSlim(1, 1)) : null;
+        using var repoReference = initial.Workspace_Mode == "localBranch" ? _locks.Rent("repo:" + initial.Project_Id) : null;
+        var repo = repoReference?.Value;
 
         if (repo is not null)
         {
@@ -307,7 +334,8 @@ internal sealed partial class WorkflowEngine
 
         try
         {
-            var gate = _locks.GetOrAdd(ticketId, _ => new SemaphoreSlim(1, 1));
+            using var gateReference = _locks.Rent(ticketId);
+            var gate = gateReference.Value;
             await gate.WaitAsync(ct).ConfigureAwait(false);
 
             try
@@ -344,7 +372,8 @@ internal sealed partial class WorkflowEngine
     {
         // Match StartTicketAsync's lock order. Another Local Branch start can switch a Done ticket's checkout.
         var (initial, _) = await DeliveryWorkspaceAsync(ticketId, ct).ConfigureAwait(false);
-        var repo = initial.Workspace_Mode == "localBranch" ? _locks.GetOrAdd("repo:" + initial.Project_Id, _ => new SemaphoreSlim(1, 1)) : null;
+        using var repoReference = initial.Workspace_Mode == "localBranch" ? _locks.Rent("repo:" + initial.Project_Id) : null;
+        var repo = repoReference?.Value;
         if (repo is not null)
         {
             await repo.WaitAsync(ct).ConfigureAwait(false);
@@ -353,7 +382,8 @@ internal sealed partial class WorkflowEngine
         try
         {
             // Share the workflow command lock so a step cannot start between the running check and Git.
-            var gate = _locks.GetOrAdd(ticketId, _ => new SemaphoreSlim(1, 1));
+            using var gateReference = _locks.Rent(ticketId);
+            var gate = gateReference.Value;
             await gate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
@@ -513,7 +543,8 @@ internal sealed partial class WorkflowEngine
     private async Task<DeliveryState> RefreshDeliveryStateAsync(Row row, string path, CancellationToken ct)
     {
         // An earlier watcher read must not overwrite the status returned by a later commit or push.
-        var gate = _locks.GetOrAdd("delivery:" + row.Ticket_Id, _ => new SemaphoreSlim(1, 1));
+        using var gateReference = _locks.Rent("delivery:" + row.Ticket_Id);
+        var gate = gateReference.Value;
         await gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {

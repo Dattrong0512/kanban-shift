@@ -32,6 +32,85 @@ public class GitSafetyTests
         Assert.DoesNotContain(file, await repo.GitAsync("diff", "--name-only"));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Commits_reject_new_markers_in_index(bool all)
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        var head = await repo.GitAsync("rev-parse", "HEAD");
+        repo.Write("unresolved.txt", "<<<<<<< ours\nleft\n=======\nright\n>>>>>>> theirs\n");
+        await repo.GitAsync("add", "unresolved.txt");
+        if (!all)
+        {
+            repo.Write("unresolved.txt", "only the worktree is clean\n");
+        }
+
+        var git = Service();
+        var ex = await Assert.ThrowsAsync<GitOperationException>(() => all
+            ? git.CommitAllAsync(repo.Path, "blocked")
+            : git.CommitStagedAsync(repo.Path, "blocked"));
+        Assert.Equal("conflict_markers", ex.Code);
+        Assert.Contains("unresolved.txt", ex.Detail, StringComparison.Ordinal);
+        Assert.Equal(head, await repo.GitAsync("rev-parse", "HEAD"));
+    }
+
+    [Fact]
+    public async Task Resolution_survives_new_service_and_requires_staged_clean_files_to_continue()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        await repo.GitAsync("switch", "-c", "other");
+        repo.Write("README.md", "other\n");
+        await repo.GitAsync("commit", "-am", "other");
+        await repo.GitAsync("switch", "main");
+        repo.Write("README.md", "main\n");
+        await repo.GitAsync("commit", "-am", "main");
+
+        var preview = await Service().PreviewMergeAsync(repo.Path, "other");
+        await Service().StartResolutionAsync(repo.Path, "other", preview.PreviewToken, default);
+        var pending = GitService.PendingMergeHead(repo.Path);
+        Assert.Equal(preview.SourceSha, pending);
+        var unmerged = await Assert.ThrowsAsync<GitOperationException>(() => Service().CommitAllAsync(repo.Path, "blocked"));
+        Assert.Equal("unresolved_conflicts", unmerged.Code);
+        Assert.Contains("README.md", unmerged.Detail, StringComparison.Ordinal);
+        repo.Write("README.md", "resolved\n");
+        await Service().StageAsync(repo.Path, ["README.md"]);
+        await Service().FinishResolutionAsync(repo.Path, pending, false, default);
+        Assert.Null(GitService.PendingMergeHead(repo.Path));
+        Assert.Equal(preview.SourceSha, (await repo.GitAsync("rev-parse", "HEAD^2")).Trim());
+    }
+
+    [Fact]
+    public async Task Amend_rejects_conflict_markers_without_rewriting_head()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        var head = (await repo.GitAsync("rev-parse", "HEAD")).Trim();
+        repo.Write(AppFile, "<<<<<<< ours\nleft\n=======\nright\n>>>>>>> theirs\n");
+        await repo.GitAsync("add", AppFile);
+        var ex = await Assert.ThrowsAsync<GitOperationException>(() => Service().CommitStagedAsync(repo.Path, "blocked", head, default));
+        Assert.Equal("conflict_markers", ex.Code);
+        Assert.Contains(AppFile, ex.Detail, StringComparison.Ordinal);
+        Assert.Equal(head, (await repo.GitAsync("rev-parse", "HEAD")).Trim());
+    }
+
+    [Fact]
+    public async Task Reviewed_merge_rejects_a_changed_source_tip()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        await repo.GitAsync("switch", "-c", "other");
+        await repo.GitAsync("commit", "--allow-empty", "-m", "first");
+        await repo.GitAsync("switch", "main");
+        var git = Service();
+        var preview = await git.PreviewMergeAsync(repo.Path, "other");
+        await repo.GitAsync("switch", "other");
+        await repo.GitAsync("commit", "--allow-empty", "-m", "second");
+        await repo.GitAsync("switch", "main");
+
+        var ex = await Assert.ThrowsAsync<GitOperationException>(() => git.MergeReviewedAsync(repo.Path, "other", preview.PreviewToken, default));
+        Assert.Equal("preview_stale", ex.Code);
+        Assert.Equal(preview.TargetSha, (await repo.GitAsync("rev-parse", "HEAD")).Trim());
+    }
+
     [Fact]
     public async Task A_file_with_only_other_line_endings_is_not_a_change()
     {

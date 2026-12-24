@@ -12,7 +12,11 @@ import {
 } from './gitApi'
 import { CalmError } from '../../shared/ui/CalmError'
 
+import { checkoutBranches, listCheckouts, mergeLocal, previewLocalMerge, startResolution } from './checkoutApi'
+
 interface MergeBranchDialogProps {
+  checkoutId?: string
+  onResolution?: () => void
   open: boolean
   projectId: string
   ticketId?: string
@@ -53,6 +57,8 @@ export function MergeBranchDialog(props: MergeBranchDialogProps) {
 function MergeBranchDialogBody({
   projectId,
   ticketId,
+  checkoutId,
+  onResolution,
   currentBranch,
   hasUncommittedChanges,
   onCancel,
@@ -81,7 +87,8 @@ function MergeBranchDialogBody({
     let cancelled = false
     cancelRef.current?.focus()
 
-    gitBranches(projectId, ticketId)
+    const request = checkoutId ? checkoutBranches(projectId, checkoutId) : gitBranches(projectId, ticketId)
+    request
       .then((list) => {
         if (cancelled) {
           return
@@ -125,10 +132,10 @@ function MergeBranchDialogBody({
       cancelled = true
       window.removeEventListener('keydown', onKey)
     }
-  }, [projectId, ticketId, currentBranch])
+  }, [projectId, ticketId, currentBranch, checkoutId])
 
   const targetBranch = ticketId ? (branches?.current ?? null) : (currentBranch ?? branches?.current ?? null)
-  const sourceBranch = ticketId ? (currentBranch ?? '') : selectedSource
+  const sourceBranch = selectedSource
   const mergeableBranches = (branches?.local ?? []).filter((b) => !b.isCurrent)
   const sameBranch = Boolean(sourceBranch && targetBranch && sourceBranch === targetBranch)
   const shouldPreview = !loading && Boolean(sourceBranch) && Boolean(targetBranch) && !sameBranch
@@ -142,7 +149,8 @@ function MergeBranchDialogBody({
     const controller = new AbortController()
     let cancelled = false
 
-    gitMergePreview(projectId, sourceBranch, ticketId, controller.signal)
+    const request = checkoutId ? previewLocalMerge(projectId, checkoutId, sourceBranch, controller.signal) : gitMergePreview(projectId, sourceBranch, ticketId, controller.signal)
+    request
       .then((result) => {
         if (cancelled || controller.signal.aborted) {
           return
@@ -170,7 +178,7 @@ function MergeBranchDialogBody({
       cancelled = true
       controller.abort()
     }
-  }, [shouldPreview, previewKey, projectId, sourceBranch, ticketId])
+  }, [shouldPreview, previewKey, projectId, sourceBranch, ticketId, checkoutId])
 
   const previewLoading = shouldPreview && previewState.key !== previewKey
   const preview = shouldPreview && previewState.key === previewKey ? previewState.data : null
@@ -184,6 +192,7 @@ function MergeBranchDialogBody({
     Boolean(sourceBranch) &&
     Boolean(targetBranch) &&
     !sameBranch &&
+    Boolean(preview?.previewToken && preview.canMerge && preview.targetBranch === targetBranch && preview.sourceBranch === sourceBranch) &&
     !blockedByPreview
 
   const confirmMerge = async () => {
@@ -195,11 +204,11 @@ function MergeBranchDialogBody({
     setError(null)
 
     try {
-      const result = await gitMerge(
+      const result = checkoutId ? await mergeLocal(projectId, checkoutId, sourceBranch, preview?.previewToken) : await gitMerge(
         projectId,
         sourceBranch,
         ticketId,
-        ticketId && cleanupAfterMerge ? { cleanupAfterMerge: true, deleteBranch: true } : undefined,
+        { previewToken: preview?.previewToken, ...(ticketId && sourceBranch === currentBranch && cleanupAfterMerge ? { cleanupAfterMerge: true, deleteBranch: true } : {}) },
       )
       onMerged(result)
     } catch (e: unknown) {
@@ -236,14 +245,7 @@ function MergeBranchDialogBody({
                 </p>
               )}
 
-              {!loading && ticketId && (
-                <p>
-                  Merge ticket branch <code className="font-mono text-code text-foreground">{sourceBranch || '—'}</code> into{' '}
-                  <code className="font-mono text-code text-foreground">{targetBranch ?? 'current checkout'}</code>.
-                </p>
-              )}
-
-              {!loading && !ticketId && (
+              {!loading && (
                 mergeableBranches.length === 0 ? (
                   <p>There are no other local branches available to merge into {targetBranch ?? 'this branch'}.</p>
                 ) : (
@@ -282,6 +284,10 @@ function MergeBranchDialogBody({
                 </div>
               )}
 
+              {shouldPreview && !previewLoading && !preview && (
+                <p role="alert">Could not verify this merge. Reopen the dialog to retry.</p>
+              )}
+
               {preview && preview.hasConflicts && (
                 <div
                   role="alert"
@@ -296,6 +302,24 @@ function MergeBranchDialogBody({
                     Resolve these conflicts before merging into{' '}
                     <code className="font-mono text-foreground">{preview.targetBranch}</code>:
                   </p>
+                  {!preview.targetDirty && preview.previewToken && (
+                    <Button variant="secondary" disabled={merging} onClick={async () => {
+                      setMerging(true)
+                      try {
+                        const id = checkoutId ?? (await listCheckouts(projectId)).find((item) => item.primary)?.id
+                        if (!id) {
+                          throw new Error('Could not locate the target checkout.')
+                        }
+                        await startResolution(projectId, id, sourceBranch, preview.previewToken!)
+                        onResolution?.()
+                        setError({ message: 'Resolution started. In Git changes, open the target checkout to resolve, continue or abort.' })
+                      } catch (e) {
+                        setError({ message: e instanceof Error ? e.message : 'Could not start resolution.' })
+                      } finally {
+                        setMerging(false)
+                      }
+                    }}>Start conflict resolution</Button>
+                  )}
                   {preview.conflictingFiles.length > 0 && (
                     <ul className="max-h-32 list-disc space-y-0.5 overflow-y-auto pl-5 font-mono text-code break-all text-foreground">
                       {preview.conflictingFiles.map((file) => (
@@ -314,7 +338,7 @@ function MergeBranchDialogBody({
                 >
                   <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warning" />
                   <span>
-                    Target checkout <code className="font-mono text-code text-foreground">{preview.targetBranch}</code> has uncommitted tracked changes. Commit or discard them before merging.
+                    Target checkout <code className="font-mono text-code text-foreground">{preview.targetBranch}</code> has uncommitted tracked changes, untracked files or a pending merge. Clear the checkout before merging.
                   </span>
                 </div>
               )}
@@ -351,12 +375,12 @@ function MergeBranchDialogBody({
                   <span>
                     {ticketId
                       ? 'This workspace has uncommitted changes. Only committed changes on the branch will be merged.'
-                      : 'The current checkout has tracked changes. Commit or discard them before merging; KanbanShift refuses dirty merges.'}
+                      : 'The current checkout has changes. Commit or move them before merging.'}
                   </span>
                 </p>
               )}
 
-              {!loading && ticketId && (
+              {!loading && ticketId && sourceBranch === currentBranch && (
                 <label className="flex cursor-pointer items-start gap-2 rounded-card border border-border bg-surface px-3 py-2 text-meta text-foreground">
                   <input
                     type="checkbox"
@@ -369,7 +393,7 @@ function MergeBranchDialogBody({
                 </label>
               )}
 
-              <p>If conflicts occur, KanbanShift aborts the merge cleanly so your working tree is never left half-merged.</p>
+              <p>If Git leaves a pending merge, you can continue or abort it from Git Changes.</p>
             </div>
           </div>
         </div>

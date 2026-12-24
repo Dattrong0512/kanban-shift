@@ -69,7 +69,7 @@ internal sealed partial class WorkflowEngine(
     IAppSettings? appSettings = null,
     IServiceProvider? services = null) : IWorkflow, ITicketRemovalHook, IHostedService, IDisposable
 {
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> _locks = new();
+    private readonly KeyedResources<SemaphoreSlim> _locks = new(() => new SemaphoreSlim(1, 1));
     private readonly ConcurrentDictionary<long, Task> _background = new();
     private readonly ConcurrentDictionary<string, (string Path, IDisposable Handle)> _workspaceWatches = new(StringComparer.Ordinal);
     private long _backgroundSeq;
@@ -198,10 +198,7 @@ internal sealed partial class WorkflowEngine(
     {
         ReleaseAllWorkspaceWatches();
 
-        foreach (var l in _locks.Values)
-        {
-            l.Dispose();
-        }
+        _locks.Dispose();
     }
 
     internal void EnsureWorkspaceWatched(string projectId, string ticketId, string workspacePath)
@@ -307,7 +304,8 @@ internal sealed partial class WorkflowEngine(
 
         // D17 repository lock: one Local Branch ticket per repository at a time (they share the user's working folder).
         // Checking and switching the branch happen under one per-project lock so two starts cannot race.
-        var repoLock = _locks.GetOrAdd("repo:" + project.Id, _ => new SemaphoreSlim(1, 1));
+        using var repoLockReference = _locks.Rent("repo:" + project.Id);
+        var repoLock = repoLockReference.Value;
         await RequestTiming.WaitForLockAsync(repoLock, ct).ConfigureAwait(false);
         WorkspaceResult workspace;
         try
@@ -480,9 +478,10 @@ internal sealed partial class WorkflowEngine(
     internal async Task RetireTicketAsync(string ticketId, bool repoLockHeld = false, CancellationToken ct = default)
     {
         var initial = await ReadRowAsync(ticketId, ct).ConfigureAwait(false);
-        var repoLock = !repoLockHeld && initial?.Workspace_Mode == "localBranch"
-            ? _locks.GetOrAdd("repo:" + initial.Project_Id, _ => new SemaphoreSlim(1, 1))
+        using var repoLockReference = !repoLockHeld && initial?.Workspace_Mode == "localBranch"
+            ? _locks.Rent("repo:" + initial.Project_Id)
             : null;
+        var repoLock = repoLockReference?.Value;
         if (repoLock is not null)
         {
             await RequestTiming.WaitForLockAsync(repoLock, ct).ConfigureAwait(false);
@@ -490,7 +489,8 @@ internal sealed partial class WorkflowEngine(
 
         try
         {
-            var gate = _locks.GetOrAdd(ticketId, _ => new SemaphoreSlim(1, 1));
+            using var gateReference = _locks.Rent(ticketId);
+            var gate = gateReference.Value;
             await RequestTiming.WaitForLockAsync(gate, ct).ConfigureAwait(false);
             try
             {
@@ -751,7 +751,8 @@ internal sealed partial class WorkflowEngine(
         var reviewModel = ValidateModelOverride(request.ReviewModel);
         var reviewEffort = ValidateEffortOverride(request.ReviewEffort);
 
-        var gate = _locks.GetOrAdd(ticketId, _ => new SemaphoreSlim(1, 1));
+        using var gateReference = _locks.Rent(ticketId);
+        var gate = gateReference.Value;
         await RequestTiming.WaitForLockAsync(gate, ct).ConfigureAwait(false);
         try
         {
@@ -919,7 +920,8 @@ internal sealed partial class WorkflowEngine(
         var project = await projects.GetAsync(initialRow.Project_Id, ct).ConfigureAwait(false)
                       ?? throw new WorkflowException("not_found", "The ticket's project no longer exists.");
 
-        var repoLock = _locks.GetOrAdd("repo:" + project.Id, _ => new SemaphoreSlim(1, 1));
+        using var repoLockReference = _locks.Rent("repo:" + project.Id);
+        var repoLock = repoLockReference.Value;
         await RequestTiming.WaitForLockAsync(repoLock, ct).ConfigureAwait(false);
         try
         {
@@ -1018,7 +1020,8 @@ internal sealed partial class WorkflowEngine(
         Func<SqliteConnection, SqliteTransaction, Row, WorkflowCommand, Task<WorkflowCommand>>? adjustCommand = null,
         Action? afterCommit = null)
     {
-        var gate = _locks.GetOrAdd(ticketId, _ => new SemaphoreSlim(1, 1));
+        using var gateReference = _locks.Rent(ticketId);
+        var gate = gateReference.Value;
         await RequestTiming.WaitForLockAsync(gate, ct).ConfigureAwait(false);
         Decision decision;
         WorkflowState? loadedState = null;

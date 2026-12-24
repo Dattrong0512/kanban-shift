@@ -445,7 +445,7 @@ public sealed record DeliveryPushRequest(bool AcknowledgeSecrets, string? Previe
 
 public sealed record CleanupTicketWorkspaceRequest(bool DeleteBranch = true);
 
-public sealed record MergeTicketRequest(bool CleanupAfterMerge = false, bool DeleteBranch = true);
+public sealed record MergeTicketRequest(bool CleanupAfterMerge = false, bool DeleteBranch = true, string? PreviewToken = null, string? SourceBranch = null);
 
 public sealed record DeliverySyncRequest(string? BaseBranch = null, string? Strategy = null, bool FetchFirst = false, bool? Fetch = null);
 

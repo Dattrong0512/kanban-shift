@@ -310,7 +310,6 @@ internal sealed partial class SessionManager
         return profile?.AuthMode != ProfileAuthMode.ApiKey;
     }
 
-    private SemaphoreSlim Gate(string sessionId) => _gates.GetOrAdd(sessionId, _ => new SemaphoreSlim(1, 1));
 
     private long Now() => time.GetUtcNow().ToUnixTimeMilliseconds();
 

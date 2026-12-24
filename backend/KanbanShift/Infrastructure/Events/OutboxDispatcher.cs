@@ -15,7 +15,8 @@ public sealed class OutboxDispatcher(
     OutboxSignal signal,
     IEnumerable<IEventHandler> handlers,
     SecretRedactor redactor,
-    ILogger<OutboxDispatcher> logger) : BackgroundService
+    ILogger<OutboxDispatcher> logger,
+    Microsoft.Extensions.Configuration.IConfiguration? configuration = null) : BackgroundService
 {
     public const int MaxAttempts = 10;
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(500);
@@ -23,10 +24,20 @@ public sealed class OutboxDispatcher(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        var retention = configuration?["Outbox:RetentionDays"];
+        var days = int.TryParse(retention, out var configured) ? Math.Clamp(configured, 1, 3650) : 30;
+        var nextCleanup = DateTimeOffset.MinValue;
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
+                var now = DateTimeOffset.UtcNow;
+                if (now >= nextCleanup)
+                {
+                    var count = await OutboxMaintenance.CleanAsync(db, now.AddDays(-days).ToUnixTimeMilliseconds(), 250, stoppingToken).ConfigureAwait(false);
+                    nextCleanup = count == 250 ? now.AddSeconds(1) : now.AddHours(1);
+                }
+
                 var delivered = await DispatchPendingAsync(stoppingToken).ConfigureAwait(false);
                 if (delivered == 0)
                 {
@@ -49,6 +60,7 @@ public sealed class OutboxDispatcher(
     public async Task<int> DispatchPendingAsync(CancellationToken ct)
     {
         List<EventRow> batch;
+        ILookup<long, string> receipts;
         await using (var c = await db.OpenReadAsync(ct).ConfigureAwait(false))
         {
             batch = (await c.QueryAsync<EventRow>(
@@ -60,6 +72,9 @@ public sealed class OutboxDispatcher(
                 WHERE o.dispatched_at IS NULL
                 ORDER BY o.id LIMIT 100
                 """).ConfigureAwait(false)).ToList();
+            receipts = batch.Count == 0 ? Array.Empty<(long Id, string Handler)>().ToLookup(r => r.Id, r => r.Handler)
+                : (await c.QueryAsync<(long Id, string Handler)>("SELECT outbox_id, handler FROM outbox_receipts WHERE outbox_id IN @ids",
+                    new { ids = batch.Select(row => row.OutboxId) }).ConfigureAwait(false)).ToLookup(r => r.Id, r => r.Handler);
         }
 
         var processed = 0;
@@ -69,7 +84,8 @@ public sealed class OutboxDispatcher(
             string? error = null;
             foreach (var h in _handlers)
             {
-                if (!h.CanHandle(envelope.Type))
+                var handler = h.GetType().FullName!;
+                if (!h.CanHandle(envelope.Type) || receipts[row.OutboxId].Contains(handler))
                 {
                     continue;
                 }
@@ -77,6 +93,9 @@ public sealed class OutboxDispatcher(
                 try
                 {
                     await h.HandleAsync(envelope, ct).ConfigureAwait(false);
+                    await db.WriteAsync((c, tx) => c.ExecuteAsync(
+                        "INSERT INTO outbox_receipts(outbox_id, handler) VALUES (@id, @handler)",
+                        new { id = row.OutboxId, handler }, tx), CancellationToken.None).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -89,7 +108,7 @@ public sealed class OutboxDispatcher(
             if (error is null)
             {
                 await db.WriteAsync((c, tx) => c.ExecuteAsync(
-                    "UPDATE outbox SET dispatched_at = @now WHERE id = @id", new
+                    "UPDATE outbox SET dispatched_at = @now, last_error = NULL WHERE id = @id", new
                     {
                         now,
                         id = row.OutboxId

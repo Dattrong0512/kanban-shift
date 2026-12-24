@@ -1,3 +1,4 @@
+import { DeadLetters } from './DeadLetters'
 import { Activity, Wifi, WifiOff } from 'lucide-react'
 import { Card, CardHeader, CardTitle, Chip, Disclosure } from '../../shared/ui'
 import { useSystemStatus, type ConnectionStatus, type Realtime, type SystemStatus } from '../../lib/realtime'
@@ -62,6 +63,8 @@ export function DiagnosticsSettings({ connection, realtime = null, system: syste
           )}
         </div>
       </Card>
+
+      <DeadLetters />
 
       <Disclosure title="Runtime details" summary={system ? 'Heartbeat every 5s' : undefined}>
         <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-2 text-ui">

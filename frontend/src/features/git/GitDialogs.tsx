@@ -1,11 +1,11 @@
 import { useEffect, useId, useState, type ReactNode } from 'react'
-import { AlertTriangle, ArrowUp, FolderMinus, GitBranch, GitMerge, History, Link2, Loader2, LockOpen, RefreshCw, Undo2, type LucideIcon } from 'lucide-react'
+import { AlertTriangle, ArrowUp, FolderMinus, GitBranch, History, Link2, Loader2, LockOpen, RefreshCw, Undo2, type LucideIcon } from 'lucide-react'
 import { apiErrorMessage } from '../../lib/api'
 import { Button } from '../../shared/ui/Button'
 import { CalmError } from '../../shared/ui/CalmError'
 import { FIELD_INPUT_CLASS, Field } from '../../shared/ui/Field'
 import { useModalFocus } from '../../shared/ui/useModalFocus'
-import type { GitCheckout, QuickMergePreview, SyncPreview } from './checkoutApi'
+import type { GitCheckout, SyncPreview } from './checkoutApi'
 import { undoChanges, useCheckoutEntry, type UndoRequest } from './checkoutStore'
 import { gitBranches, gitListCommits, type CommitInfo, type PublishPreview, type RemoteBranchInfo } from './gitApi'
 
@@ -160,54 +160,6 @@ export function SyncDialog({ preview, onConfirm, onClose }: { preview: SyncPrevi
       <p>
         With <Code>{preview.upstream}</Code>: {steps.join(', then ')}.
       </p>
-    </GitDialog>
-  )
-}
-
-/** Shown when the merge is not a plain fast-forward: it either needs a second yes, or cannot run at all. */
-export function MergeDialog({ preview, onConfirm, onClose }: { preview: QuickMergePreview; onConfirm: () => void; onClose: () => void }) {
-  const direction = (
-    <p>
-      <Code>{preview.sourceBranch}</Code> → <Code>{preview.targetBranch}</Code>
-    </p>
-  )
-
-  if (preview.canMerge && !preview.hasConflicts && !preview.targetDirty) {
-    return (
-      <GitDialog
-        title={`Create a merge commit in ${preview.targetBranch}?`}
-        icon={GitMerge}
-        confirmLabel="Create merge commit"
-        onConfirm={onConfirm}
-        onClose={onClose}
-      >
-        {direction}
-        <p>
-          Both branches have new commits: {preview.aheadCommits} to merge, and {preview.behindCommits} only in{' '}
-          <Code>{preview.targetBranch}</Code>. No conflicts were found. Nothing is pushed.
-        </p>
-      </GitDialog>
-    )
-  }
-
-  return (
-    <GitDialog title={`Cannot merge into ${preview.targetBranch}`} icon={GitMerge} onClose={onClose}>
-      {direction}
-      {preview.hasConflicts ? (
-        <Warning>
-          <p className="font-semibold">Conflicts in {count(preview.conflictingFiles.length, 'file')}</p>
-          <FileNames files={preview.conflictingFiles} />
-          <p>Update this branch from {preview.targetBranch} and solve them there first.</p>
-        </Warning>
-      ) : preview.targetDirty ? (
-        <Warning>
-          <p>
-            <Code>{preview.targetBranch}</Code> has uncommitted changes. Commit or discard them first.
-          </p>
-        </Warning>
-      ) : (
-        <p>{preview.detail ?? 'Git refused this merge.'}</p>
-      )}
     </GitDialog>
   )
 }

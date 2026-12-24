@@ -43,9 +43,10 @@ internal sealed partial class WorkflowEngine
         }
 
         // Match StartTicketAsync's lock order so another Local Branch start cannot switch branches mid-check.
-        var repoLock = initial.Workspace_Mode == "localBranch"
-            ? _locks.GetOrAdd("repo:" + initial.Project_Id, _ => new SemaphoreSlim(1, 1))
+        using var repoLockReference = initial.Workspace_Mode == "localBranch"
+            ? _locks.Rent("repo:" + initial.Project_Id)
             : null;
+        var repoLock = repoLockReference?.Value;
         if (repoLock is not null)
         {
             await repoLock.WaitAsync().ConfigureAwait(false);

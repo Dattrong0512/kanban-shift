@@ -1,5 +1,5 @@
 import { api } from '../../lib/api'
-import type { BranchList, MergePreview, PublishPreview, WorkingTreeStatus, WorkspaceChangesDto } from './gitApi'
+import type { BranchList, MergePreview, MergeResult, PublishPreview, WorkingTreeStatus, WorkspaceChangesDto } from './gitApi'
 
 /** One registered checkout of the project repository: the primary folder or a worktree. The server issues the id; it is never a path. */
 export interface GitCheckout {
@@ -34,6 +34,7 @@ export interface ActionState {
 }
 
 export interface CheckoutState {
+  pendingMergeHead?: string | null
   checkout: GitCheckout
   status: WorkingTreeStatus
   upstream: { name: string; gone: boolean } | null
@@ -165,3 +166,15 @@ export const saveStash = (project: string, id: string, message: string) =>
 
 export const applyStash = (project: string, id: string, stashSha: string) =>
   post<CheckoutState>(project, id, 'apply-stash', { stashSha })
+
+export const previewLocalMerge = (project: string, id: string, source: string, signal: AbortSignal) =>
+  api<MergePreview>(base(project, id) + '/merge/preview?source=' + encodeURIComponent(source), { signal })
+
+export const mergeLocal = (project: string, id: string, branch: string, previewToken?: string) =>
+  post<MergeResult>(project, id, 'merge-local', { branch, previewToken })
+
+export const startResolution = (project: string, id: string, branch: string, previewToken: string) =>
+  post<CheckoutState>(project, id, 'resolve-local', { branch, previewToken })
+
+export const finishResolution = (project: string, id: string, expected: string, abort: boolean) =>
+  post<CheckoutState>(project, id, abort ? 'abort-resolution' : 'continue-resolution', { expected })

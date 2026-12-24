@@ -125,7 +125,18 @@ export const GitFileList = memo(function GitFileList({
 
   return (
     <div ref={listRef} role="group" aria-label="Changed files" onKeyDown={ownArrowKeys ? onKeyDown : undefined} className="flex flex-col gap-2 px-1.5 py-2">
-      {conflicts.length > 0 && <Section title="Conflicts" rootPath={rootPath} files={conflicts} activePath={activePath} onOpen={openCurrent} />}
+      {conflicts.length > 0 && (
+        <Section
+          title="Conflicts"
+          rootPath={rootPath}
+          files={conflicts}
+          activePath={activePath}
+          stage
+          blocked={stageBlocked}
+          onStage={onStage}
+          onOpen={openCurrent}
+        />
+      )}
 
       {staged.length > 0 && (
         <Section

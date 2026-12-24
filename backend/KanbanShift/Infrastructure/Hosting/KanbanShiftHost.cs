@@ -54,6 +54,7 @@ public static class KanbanShiftHost
         s.AddSingleton<MigrationRunner>();
         s.AddSingleton<OutboxSignal>();
         s.AddSingleton<EventStore>();
+        s.AddSingleton<OutboxMaintenance>();
         s.AddSingleton<ProcessRegistry>();
         s.AddSingleton<ProcessLauncher>();
         s.AddSingleton<KanbanShift.Infrastructure.Windows.ConPtyLauncher>();

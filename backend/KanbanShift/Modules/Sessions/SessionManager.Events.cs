@@ -903,7 +903,8 @@ internal sealed partial class SessionManager
 
     private async Task OnIdleTimeoutAsync(Live live)
     {
-        var gate = Gate(live.Id);
+        using var gateReference = _gates.Rent(live.Id);
+        var gate = gateReference.Value;
         await gate.WaitAsync().ConfigureAwait(false);
         try
         {

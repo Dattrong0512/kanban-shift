@@ -1,8 +1,11 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, CheckCircle2, PauseCircle, Search, XCircle } from 'lucide-react'
+import { Button } from '../../shared/ui/Button'
+import type { ProviderKind } from '../providers/providerApi'
 import { Card } from '../../shared/ui/Card'
 import { Chip, type ChipTone } from '../../shared/ui/Chip'
 import {
+  getUsagePage,
   formatAgentLabel,
   formatCompactTokens,
   formatDurationMs,
@@ -13,6 +16,7 @@ import {
 } from './usageApi'
 
 export interface UsageTurnsTableProps {
+  paging?: { start: number; end: number; total: number; provider: ProviderKind | 'all'; projectId: string }
   mode: 'requests' | 'errors'
   rows: readonly UsageTurnRow[]
   ticketKeysById?: ReadonlyMap<string, string>
@@ -47,15 +51,42 @@ const REQUEST_STATUS_FILTERS: ReadonlyArray<{ id: StatusFilter; label: string }>
   { id: 'interrupted', label: 'Interrupted' },
 ]
 
+const EMPTY_ROWS: readonly UsageTurnRow[] = []
+
 export function UsageTurnsTable({
   mode,
-  rows,
+  rows: firstPage,
+  paging,
   ticketKeysById,
   onOpenTicket,
 }: UsageTurnsTableProps) {
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
 
+  const [offset, setOffset] = useState(0)
+  const [page, setPage] = useState<{ offset: number; rows: UsageTurnRow[]; error?: string } | null>(null)
+  const { start, end, provider, projectId } = paging ?? {}
+  useEffect(() => {
+    if (!offset || start === undefined || end === undefined || provider === undefined || projectId === undefined) {
+      return
+    }
+    const controller = new AbortController()
+    getUsagePage(start, end, offset, mode === 'errors', projectId, provider, controller.signal)
+      .then((rows) => {
+        if (!controller.signal.aborted) {
+          setPage({ offset, rows })
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setPage({ offset, rows: [], error: 'Could not load this page.' })
+        }
+      })
+    return () => controller.abort()
+  }, [offset, start, end, provider, projectId, mode])
+  const rows = offset === 0 ? firstPage : page?.offset === offset ? page.rows : EMPTY_ROWS
+  const loadingPage = offset !== 0 && page?.offset !== offset
+  const failedPage = offset !== 0 && page?.offset === offset ? page.error : undefined
   const filtered = useMemo(() => {
     const trimmed = query.trim().toLowerCase()
 
@@ -142,7 +173,11 @@ export function UsageTurnsTable({
         </div>
       </div>
 
-      {filtered.length === 0 ? (
+      {loadingPage ? (
+        <p role="status" className="text-muted-foreground">Loading usage records…</p>
+      ) : failedPage ? (
+        <p role="alert">{failedPage}</p>
+      ) : filtered.length === 0 ? (
         <div className="flex flex-col items-center justify-center gap-1.5 py-10 text-center text-ui text-muted-foreground">
           {mode === 'errors' && rows.length === 0 ? (
             <>
@@ -250,6 +285,13 @@ export function UsageTurnsTable({
             </tbody>
           </table>
         </div>
+      )}
+      {paging && paging.total > 50 && (
+        <nav aria-label="Usage pages" className="flex items-center justify-end gap-2">
+          <Button variant="secondary" disabled={offset === 0} onClick={() => setOffset(offset - 50)}>Previous</Button>
+          <span>Page {Math.floor(offset / 50) + 1} of {Math.ceil(paging.total / 50)}</span>
+          <Button variant="secondary" disabled={offset + 50 >= paging.total} onClick={() => setOffset(offset + 50)}>Next</Button>
+        </nav>
       )}
     </Card>
   )

@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+using KanbanShift.Infrastructure;
 using KanbanShift.Modules.Git.Contracts;
 
 namespace KanbanShift.Modules.Git;
@@ -13,12 +13,13 @@ internal sealed class FingerprintService(TimeProvider time) : IDisposable
     public const long LargeUntrackedBytes = 50L * 1024 * 1024;
     private static readonly TimeSpan Timeout = TimeSpan.FromMinutes(2);
 
-    private readonly ConcurrentDictionary<string, Slot> _slots = new(StringComparer.OrdinalIgnoreCase);
+    private readonly KeyedResources<Slot> _slots = new(() => new Slot(), StringComparer.OrdinalIgnoreCase);
     private int _tempCounter;
 
     public async Task<Fingerprint> ComputeAsync(string workspace, CancellationToken ct = default)
     {
-        var slot = _slots.GetOrAdd(Path.GetFullPath(workspace).TrimEnd('\\'), _ => new Slot());
+        using var lease = _slots.Rent(Path.GetFullPath(workspace).TrimEnd('\\'));
+        var slot = lease.Value;
         var requested = Interlocked.Increment(ref slot.Requested);
 
         await slot.Gate.WaitAsync(ct).ConfigureAwait(false);
@@ -113,13 +114,7 @@ internal sealed class FingerprintService(TimeProvider time) : IDisposable
         return large;
     }
 
-    public void Dispose()
-    {
-        foreach (var slot in _slots.Values)
-        {
-            slot.Dispose();
-        }
-    }
+    public void Dispose() => _slots.Dispose();
 
     private static void TryDelete(string path)
     {

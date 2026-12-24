@@ -34,19 +34,27 @@ What KanbanShift does today. The [changelog](CHANGELOG.md) lists what changed in
 - A worktree or branch per ticket.
 - Side-by-side or unified diffs in Visual Studio colors, with marked words and jumps between changes. Edit a file right in the diff.
 - Stage, undo, commit, amend, stash, push, pull, sync, merge and conflict checks. Nothing is committed, pushed or merged on its own.
+- Commit actions report unresolved files and newly staged conflict markers.
+- Merge into the selected checkout after reviewing the source and target. Start conflict resolution explicitly and use the checkout to continue or abort after a restart. Ticket checkouts can request AI help through the existing Change code workflow.
+- Find or create a draft PR with authenticated GitHub CLI on a published branch in the GitHub origin repository. See PR state, review decision and checks for the current PR head, with failed check links and manual refresh.
 - New files that you undo go to the Recycle Bin.
 
 ## Usage
 
 - Requests, tokens and estimated API cost for the last 24 hours up to 30 days, by model, project and ticket.
 - Cost by workflow step, rework per ticket and CSV export.
-- Quota of your subscriptions, model health and recent errors.
+- Quota of your subscriptions, model health and paginated request and error details.
 
 ## Setup
 
 - One portable Windows executable or `npx kanban-shift`. Updates check their SHA-256 sums.
 - Skills, hooks, MCP servers and rules per project in [`.kanbanshift/`](docs/automation.md).
 - Everything stays on your machine: SQLite for data, Windows Credential Manager for secrets, `127.0.0.1` only.
+
+## Diagnostics
+
+- Inspect failed outbox events and retry delivery. Completed handler deliveries are recorded across restarts.
+- Successful deliveries are pruned in batches. Set the retention window in days with `Outbox__RetentionDays` (default 30).
 
 ## Roadmap
 
