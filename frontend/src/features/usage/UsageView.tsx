@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Activity, AlertTriangle, RefreshCw } from 'lucide-react'
+import { Activity, AlertTriangle, Download, RefreshCw } from 'lucide-react'
 import { Button } from '../../shared/ui/Button'
 import { OptionPicker } from '../../shared/ui/OptionPicker'
 import { apiErrorMessage } from '../../lib/api'
@@ -11,6 +11,7 @@ import {
   formatPeriodRange,
   getUsage,
   refreshProviderQuota,
+  usageCsvUrl,
   type UsagePeriod,
   type UsageResponse,
 } from './usageApi'
@@ -355,6 +356,22 @@ export function UsageView({ realtime = null, onOpenTicket, initialDays }: UsageV
               onChoose={setProjectId}
             />
 
+            <a
+              href={usageCsvUrl({
+                days,
+                period,
+                projectId: projectId === 'all' ? undefined : projectId,
+                provider: provider === 'all' ? undefined : provider,
+                tzOffsetMinutes,
+              })}
+              download
+              title="Every request of this period and these filters"
+              className={`${FILTER_CLASS} inline-flex items-center gap-2`}
+            >
+              <Download aria-hidden="true" className="size-4" />
+              Export CSV
+            </a>
+
             {periodRangeText && (
               <span className="ml-auto font-mono text-code tabular-nums text-muted-foreground">
                 {periodRangeText}
@@ -394,6 +411,7 @@ export function UsageView({ realtime = null, onOpenTicket, initialDays }: UsageV
                   byModel={byModel}
                   byProject={byProject}
                   byTicket={data.byTicket}
+                  breakdown={data.breakdown}
                   onOpenTicket={onOpenTicket}
                   onSelectProject={(id) => setProjectId(id)}
                 />

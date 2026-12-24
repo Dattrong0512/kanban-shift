@@ -155,6 +155,41 @@ export interface QuotaSnapshot {
   windows: QuotaSnapshotWindow[]
 }
 
+/** A share of the period totals. Cost is not rounded, so the parts add up. */
+export interface UsageAmount {
+  requests: number
+  tokens: number
+  costUsd?: number | null
+  timeMs?: number | null
+}
+
+/** A missing step holds chat, terminals and everything else without a step. */
+export interface StepUsage {
+  step?: string | null
+  amount: UsageAmount
+}
+
+export interface ReworkUsage {
+  firstRuns: UsageAmount
+  rework: UsageAmount
+  unattributed: UsageAmount
+}
+
+export interface TicketStepUsage {
+  ticketId?: string | null
+  ticketKey?: string | null
+  ticketTitle?: string | null
+  total: UsageAmount
+  steps: StepUsage[]
+  rework: ReworkUsage
+}
+
+export interface UsageBreakdown {
+  steps: StepUsage[]
+  rework: ReworkUsage
+  tickets: TicketStepUsage[]
+}
+
 export interface UsageResponse {
   days: number
   generatedAt: number
@@ -170,6 +205,7 @@ export interface UsageResponse {
   recentRequests?: UsageTurnRow[] | null
   recentErrors?: UsageTurnRow[] | null
   quotaSnapshots?: QuotaSnapshot[] | null
+  breakdown?: UsageBreakdown | null
 }
 
 export interface SessionTurnPoint {
@@ -237,6 +273,37 @@ export interface UsageQueryOptions {
   signal?: AbortSignal
 }
 
+function usageParams(options: UsageQueryOptions): URLSearchParams {
+  const params = new URLSearchParams()
+
+  if (options.days !== undefined) {
+    params.set('days', String(options.days))
+  }
+
+  if (options.period) {
+    params.set('period', options.period)
+  }
+
+  if (options.projectId && options.projectId !== 'all') {
+    params.set('projectId', options.projectId)
+  }
+
+  if (options.provider && options.provider !== 'all') {
+    params.set('provider', options.provider)
+  }
+
+  if (options.tzOffsetMinutes !== undefined && Number.isFinite(options.tzOffsetMinutes)) {
+    params.set('tzOffsetMinutes', String(Math.round(options.tzOffsetMinutes)))
+  }
+
+  return params
+}
+
+/** The CSV file with every request of the same period and filters. */
+export function usageCsvUrl(options: UsageQueryOptions): string {
+  return `/api/usage/export.csv?${usageParams(options).toString()}`
+}
+
 export function getUsage(days?: number, signal?: AbortSignal): Promise<UsageResponse>
 export function getUsage(options: UsageQueryOptions): Promise<UsageResponse>
 export function getUsage(
@@ -247,29 +314,7 @@ export function getUsage(
     return api<UsageResponse>(`/api/usage?days=${optionsOrDays}`, { signal: signalArg })
   }
 
-  const params = new URLSearchParams()
-
-  if (optionsOrDays.days !== undefined) {
-    params.set('days', String(optionsOrDays.days))
-  }
-
-  if (optionsOrDays.period) {
-    params.set('period', optionsOrDays.period)
-  }
-
-  if (optionsOrDays.projectId && optionsOrDays.projectId !== 'all') {
-    params.set('projectId', optionsOrDays.projectId)
-  }
-
-  if (optionsOrDays.provider && optionsOrDays.provider !== 'all') {
-    params.set('provider', optionsOrDays.provider)
-  }
-
-  if (optionsOrDays.tzOffsetMinutes !== undefined && Number.isFinite(optionsOrDays.tzOffsetMinutes)) {
-    params.set('tzOffsetMinutes', String(Math.round(optionsOrDays.tzOffsetMinutes)))
-  }
-
-  const query = params.toString()
+  const query = usageParams(optionsOrDays).toString()
   const path = query.length > 0 ? `/api/usage?${query}` : '/api/usage'
   return api<UsageResponse>(path, { signal: optionsOrDays.signal ?? signalArg })
 }

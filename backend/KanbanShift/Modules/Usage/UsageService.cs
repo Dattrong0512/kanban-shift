@@ -7,6 +7,7 @@ using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions.Contracts;
 using KanbanShift.Modules.Tickets.Contracts;
 using KanbanShift.Modules.Usage.Contracts;
+using KanbanShift.Modules.Workflow.Contracts;
 
 namespace KanbanShift.Modules.Usage;
 
@@ -23,6 +24,7 @@ internal sealed partial class UsageService(
     IProjectsFacade projects,
     ITickets tickets,
     ITerminalUsageSource terminals,
+    IStepRunHistory stepRuns,
     TimeProvider time) : IUsageService
 {
     public const int DefaultDays = 30;
@@ -77,7 +79,54 @@ internal sealed partial class UsageService(
                 DateTimeOffset.FromUnixTimeMilliseconds(Started_At), Context_Used_Tokens ?? 0);
     }
 
+    /// <summary>The indexed turns of one query with everything needed to name and group them.</summary>
+    private sealed record UsageData(
+        int Days,
+        long NowMs,
+        TimeSpan TzOffset,
+        DateTime TodayLocalDate,
+        DateTime DailyStartDate,
+        DateTime Last7StartDate,
+        DateTime Prev7StartDate,
+        long PeriodStartMs,
+        long PeriodEndMs,
+        long? PeriodResetsAtMs,
+        List<UsageTurnRow> Rows,
+        Dictionary<string, TicketLookup> TicketsById,
+        Dictionary<string, string> ProjectNames,
+        IReadOnlyList<ProviderQuotaSummaryDto> ProviderQuotas);
+
     public async Task<UsageResponseDto> GetUsageAsync(UsageQueryOptions query, CancellationToken ct = default)
+    {
+        var data = await LoadAsync(query, ct).ConfigureAwait(false);
+        var sessionCounts = await sessionUsage.GetActivityCountsAsync(ct).ConfigureAwait(false);
+        var terminalCounts = terminals.GetLiveCounts();
+        var response = BuildUsageResponse(
+            data.Days,
+            data.NowMs,
+            data.TzOffset,
+            data.TodayLocalDate,
+            data.DailyStartDate,
+            data.Last7StartDate,
+            data.Prev7StartDate,
+            data.PeriodStartMs,
+            data.PeriodEndMs,
+            data.PeriodResetsAtMs,
+            query.Provider,
+            data.Rows,
+            data.TicketsById,
+            data.ProjectNames,
+            sessionCounts.Running + terminalCounts.Running,
+            sessionCounts.Waiting + terminalCounts.Waiting,
+            data.ProviderQuotas);
+        var turns = await AttributeAsync(InPeriod(data.Rows, data.PeriodStartMs, data.PeriodEndMs), ct).ConfigureAwait(false);
+        return response with
+        {
+            Breakdown = BuildBreakdown(turns, data.TicketsById),
+        };
+    }
+
+    private async Task<UsageData> LoadAsync(UsageQueryOptions query, CancellationToken ct)
     {
         var tzMinutes = Math.Clamp(query.TzOffsetMinutes, -840, 840);
         var tzOffset = TimeSpan.FromMinutes(tzMinutes);
@@ -99,8 +148,6 @@ internal sealed partial class UsageService(
 
         // Refresh quotas once after indexer in case a Codex rollout log passively updated providers.quota_json.
         providerQuotas = await quotas.ListQuotasAsync(ct).ConfigureAwait(false);
-        var sessionCounts = await sessionUsage.GetActivityCountsAsync(ct).ConfigureAwait(false);
-        var terminalCounts = terminals.GetLiveCounts();
         var projectList = await projects.ListAsync(ct).ConfigureAwait(false);
         var projectNames = projectList.ToDictionary(p => p.Id, p => p.Name, StringComparer.Ordinal);
         var ticketsById = await LoadTicketsByIdAsync(projectList, ct).ConfigureAwait(false);
@@ -146,7 +193,7 @@ internal sealed partial class UsageService(
             }
         }
 
-        return BuildUsageResponse(
+        return new UsageData(
             clampedDays,
             nowMs,
             tzOffset,
@@ -157,12 +204,9 @@ internal sealed partial class UsageService(
             periodStartMs,
             periodEndMs,
             periodResetsAtMs,
-            query.Provider,
             rows,
             ticketsById,
             projectNames,
-            sessionCounts.Running + terminalCounts.Running,
-            sessionCounts.Waiting + terminalCounts.Waiting,
             providerQuotas);
     }
 
@@ -898,13 +942,9 @@ internal sealed partial class UsageService(
     private static UsageTurnSummaryDto ToTurnSummary(UsageTurnRow row)
     {
         var provider = row.ProviderKind;
-        long? durationMs = row.Ended_At is { } end && end >= row.Started_At
-            ? end - row.Started_At
-            : row.Model_Ms;
+        var durationMs = DurationMs(row);
         long? ttftMs = ComputeTtftMs(row);
-        var cost = provider == ProviderKind.ClaudeCode
-            ? (row.ReportedCost ?? row.EstimatedCost)
-            : row.EstimatedCost;
+        var cost = EffectiveCost(row);
 
         return new UsageTurnSummaryDto(
             row.Id,

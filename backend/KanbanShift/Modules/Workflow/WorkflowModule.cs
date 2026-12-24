@@ -50,6 +50,7 @@ public sealed class WorkflowModule : IAppModule
         services.AddSingleton<ITicketRemovalHook>(sp => sp.GetRequiredService<ManualChangeWatcher>());
         services.AddHostedService(sp => sp.GetRequiredService<ManualChangeWatcher>());
         services.AddEvidence();
+        services.AddSingleton<IStepRunHistory, StepRunHistory>();
     }
 
     public void MapEndpoints(IEndpointRouteBuilder api)

@@ -23,9 +23,11 @@ import {
   type ModelUsageRow,
   type ProjectUsageRow,
   type TicketUsageRow,
+  type UsageBreakdown,
   type UsageHeatmapBucket,
   type UsageOverview,
 } from './usageApi'
+import { UsageStepsCard } from './UsageStepsCard'
 import { ChartTip, DistributionDonut, MiniSparkline, ProgressTrack, type DonutSlice } from './UsageCharts'
 
 type MetricMode = 'tokens' | 'requests' | 'cost'
@@ -44,6 +46,7 @@ export interface UsageOverviewTabProps {
   byModel: readonly ModelUsageRow[]
   byProject: readonly ProjectUsageRow[]
   byTicket: readonly TicketUsageRow[]
+  breakdown?: UsageBreakdown | null
   onOpenTicket?: (ticketId: string) => void
   onSelectProject?: (projectId: string) => void
 }
@@ -275,6 +278,7 @@ export function UsageOverviewTab({
   byModel,
   byProject,
   byTicket,
+  breakdown = null,
   onOpenTicket,
   onSelectProject,
 }: UsageOverviewTabProps) {
@@ -707,6 +711,8 @@ export function UsageOverviewTab({
           />
         </Card>
       </div>
+
+      {breakdown && breakdown.steps.length > 0 && <UsageStepsCard breakdown={breakdown} onOpenTicket={onOpenTicket} />}
 
       {/* Project usage & By ticket breakdown */}
       <Card as="section" aria-label="Project and ticket usage" className="flex flex-col gap-4 p-4">
