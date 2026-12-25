@@ -12,37 +12,6 @@ namespace KanbanShift.Tests;
 /// <summary>D34 end to end: an approved command leaves single tests, evidence, history and a report in the ticket.</summary>
 public sealed class TestReportFlowTests
 {
-    /// <summary>
-    /// A stand-in for Playwright in the repository. It writes the report of the test next to the config it was given, like the JSON
-    /// reporter does, and one screenshot, video and trace. Without that config it only returns its exit code.
-    /// </summary>
-    private const string FakeRunner = """
-        param([Parameter(ValueFromRemainingArguments = $true)][string[]]$words)
-        $control = 'CONTROL'
-        Add-Content -LiteralPath (Join-Path $control 'calls.txt') -Value ($words -join ' ')
-        $at = [Array]::IndexOf($words, '--config')
-        if ($at -ge 0)
-        {
-            $dir = Split-Path -Parent $words[$at + 1]
-            $out = Join-Path $dir 'output\a'
-            New-Item -ItemType Directory -Force $out | Out-Null
-            [IO.File]::WriteAllText((Join-Path $out 'shot.png'), 'png-bytes')
-            [IO.File]::WriteAllText((Join-Path $out 'video.webm'), '0123456789')
-            [IO.File]::WriteAllText((Join-Path $out 'trace.zip'), 'zip')
-            [IO.File]::WriteAllText((Join-Path $out 'page.html'), '<script>alert(1)</script>')
-            $report = Join-Path $control 'report.json'
-            if (Test-Path $report)
-            {
-                $text = [IO.File]::ReadAllText($report).Replace('EVIDENCE', $dir.Replace('\', '\\')).Replace('WORKSPACE', (Get-Location).Path.Replace('\', '\\'))
-                [IO.File]::WriteAllText((Join-Path $dir 'report.json'), $text)
-            }
-            exit [int][IO.File]::ReadAllText((Join-Path $control 'exit.txt'))
-        }
-        $plain = Join-Path $control 'plain-exit.txt'
-        if (Test-Path $plain) { exit [int][IO.File]::ReadAllText($plain) }
-        exit 0
-        """;
-
     private static object[] Agent =>
     [
         new { match = "Current step: Explain.", structured = new { summary = "Sign-in form.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
@@ -59,8 +28,7 @@ public sealed class TestReportFlowTests
         Directory.CreateDirectory(control);
         env.Repo.Write("playwright.config.ts", "export default {}");
         env.Repo.Write("tests/shop.spec.ts", string.Join('\n', Enumerable.Range(1, 40).Select(i => "// line " + i)));
-        env.Repo.Write("tools/playwright.cmd", "@powershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0fake.ps1\" %*\r\n");
-        env.Repo.Write("tools/fake.ps1", FakeRunner.Replace("CONTROL", control, StringComparison.Ordinal));
+        env.Repo.Write("tools/playwright.cmd", $"@\"{env.Claude.Exe}\" --test-runner \"{control}\" %*\r\n");
         await env.Repo.GitAsync("add", "-A");
         await env.Repo.GitAsync("commit", "-q", "-m", "tests");
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification", new { name = "e2e", command });

@@ -15,6 +15,11 @@ internal static class Program
             return await FakePlaywright.ServeAsync(int.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture)).ConfigureAwait(false);
         }
 
+        if (args is ["--test-runner", var control, .. var words])
+        {
+            return FakeTestRunner.Run(control, words);
+        }
+
         if (FakeZ3.IsCall(args))
         {
             return FakeZ3.Run(args);

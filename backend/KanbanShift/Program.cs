@@ -136,7 +136,8 @@ await using var running = app;
 var endpoint = app.Services.GetRequiredService<LocalEndpoint>();
 var browserLauncher = app.Services.GetRequiredService<BrowserLauncher>();
 var trayLogger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("KanbanShift.Tray");
-Console.WriteLine($"KanbanShift {AppInfo.Version} is running at {endpoint.Origin}  (stop: Ctrl+C)");
+// The npm launcher test and tools/release/*.ps1 wait for "listening on".
+Console.WriteLine($"KanbanShift {AppInfo.Version} listening on {endpoint.Origin}  (stop: Ctrl+C)");
 using var tray = !cli.NoBrowser
     ? SystemTrayIcon.TryStart(
         AppInfo.Version,

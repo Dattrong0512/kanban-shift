@@ -250,9 +250,8 @@ public sealed partial class TerminalsTests
             {
                 data = "ECHO hello-rest\r",
             }, HttpStatusCode.NoContent);
-            await terminalHub.InvokeAsync("SendTerminalInput", terminalId, "ECHO hello-hub\r");
-
             await WaitScrollbackContainsAsync(env, terminalId, "ECHOED:hello-rest");
+            await terminalHub.InvokeAsync("SendTerminalInput", terminalId, "ECHO hello-hub\r");
             await WaitScrollbackContainsAsync(env, terminalId, "ECHOED:hello-hub");
 
             // Resize ConPTY and confirm the child console sees the new dimensions.
