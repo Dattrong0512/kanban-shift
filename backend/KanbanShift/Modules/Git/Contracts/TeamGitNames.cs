@@ -24,6 +24,9 @@ public static partial class TeamGitNames
     /// </summary>
     public static string MergedRef(string runId) => RunRefs(runId) + "merged";
 
+    /// <summary>True for a worktree that a team run made for one of its workers.</summary>
+    public static bool IsWorker(WorktreeInfo worktree) => worktree.LockReason?.StartsWith(LockReasonPrefix, StringComparison.Ordinal) == true;
+
     /// <summary>A short folder name, because Windows limits the length of a path. A ticket key needs a digit after the dash, so the two never meet.</summary>
     public static string WorkerFolder(string runId, int position) => runId[^6..].ToLowerInvariant() + "-w" + position;
 

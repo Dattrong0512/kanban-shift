@@ -17,7 +17,7 @@ internal static class TestChangeService
     private const string Modified = "modified";
     private const string Renamed = "renamed";
 
-    private sealed record Entry(string OldMode, string NewMode, string OldBlob, string NewBlob, char Status, string Path, string? OldPath);
+    internal sealed record Entry(string OldMode, string NewMode, string OldBlob, string NewBlob, char Status, string Path, string? OldPath);
 
     public static async Task<TestChangeSet> GetAsync(string repo, TestChangesRequest request, CancellationToken ct)
     {
@@ -122,7 +122,7 @@ internal static class TestChangeService
     }
 
     /// <summary>Raw format with -z: ":oldmode newmode oldblob newblob status" NUL path NUL, and a second path for a rename or copy.</summary>
-    private static List<Entry> Parse(string raw)
+    internal static List<Entry> Parse(string raw)
     {
         var parts = raw.Split('\0');
         var result = new List<Entry>();

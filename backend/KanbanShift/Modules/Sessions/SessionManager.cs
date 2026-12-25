@@ -99,6 +99,9 @@ internal sealed partial class SessionManager(
 
         /// <summary>D39: a session of the ticket's Lead, in a step or in the chat.</summary>
         public bool IsLead { get; init; }
+
+        /// <summary>D38: one of several agents that work on a step at the same time.</summary>
+        public bool InTeam { get; init; }
         public ApprovalMode ApprovalMode { get; set; } = ApprovalMode.Ask;
         public ApprovalMode? PendingApprovalMode { get; set; }
 
@@ -742,7 +745,7 @@ internal sealed partial class SessionManager(
     public async Task<SessionResumeInfo?> GetResumeInfoAsync(string sessionId, CancellationToken ct = default)
     {
         var row = await ReadRowAsync(sessionId, ct).ConfigureAwait(false);
-        if (row is null)
+        if (row is null || row.Step_Group is not null)
         {
             return null;
         }
@@ -770,7 +773,7 @@ internal sealed partial class SessionManager(
         var rows = (await c.QueryAsync<SessionRow>(new CommandDefinition(
             $"""
              SELECT {SessionColumns} FROM agent_sessions
-             WHERE ticket_id = @ticketId
+             WHERE ticket_id = @ticketId AND step_group IS NULL
              ORDER BY COALESCE(ended_at, started_at, created_at) DESC, created_at DESC, id DESC
              """, new
             {
@@ -1046,7 +1049,8 @@ internal sealed partial class SessionManager(
             }
             else if (IsTerminal(row.Status))
             {
-                if (intoStep)
+                // The folder of a team's agent is merged or removed by now (D38).
+                if (intoStep || row.Step_Group is not null)
                 {
                     throw StepFinished();
                 }
@@ -1395,6 +1399,7 @@ internal sealed partial class SessionManager(
         var ticket = await tickets.GetAsync(ticketId, ct).ConfigureAwait(false)
                      ?? throw new SessionException("not_found", "Ticket not found.");
         await approvalPreferences.SetForTicketAsync(ticket.Id, ticket.ProjectId, provider, mode, confirmFullAccess, ct).ConfigureAwait(false);
+        SessionException? problem = null;
         foreach (var session in await ListForTicketAsync(ticket.Id, ct).ConfigureAwait(false))
         {
             if (session.Mode != AgentMode.Write || !ActiveStatuses.Contains(StatusDb(session.Status))
@@ -1403,10 +1408,18 @@ internal sealed partial class SessionManager(
                 continue;
             }
 
-            await SetApprovalModeAsync(session.Id, mode, confirmFullAccess, ct).ConfigureAwait(false);
+            try
+            {
+                await SetApprovalModeAsync(session.Id, mode, confirmFullAccess, ct).ConfigureAwait(false);
+            }
+            catch (SessionException ex)
+            {
+                // One agent of a team that just ended must not keep the others on the old level.
+                problem ??= ex;
+            }
         }
 
-        return new TicketApprovalModeDto(mode);
+        return problem is null ? new TicketApprovalModeDto(mode) : throw problem;
     }
 
     /// <summary>True when a CLI running with <paramref name="cli"/> still asks the host about everything <paramref name="wanted"/> would ask.</summary>
@@ -1588,6 +1601,7 @@ internal sealed partial class SessionManager(
         }
 
         Live? stopping = null;
+        var neverRan = false;
         using var gateReference = _gates.Rent(sessionId);
         var gate = gateReference.Value;
         await RequestTiming.WaitForLockAsync(gate, ct).ConfigureAwait(false);
@@ -1607,11 +1621,18 @@ internal sealed partial class SessionManager(
             else if (row.Status == "queued")
             {
                 await SetRowStatusAsync(row, StatusDb(status), code, null, ended: true, ct).ConfigureAwait(false);
+                neverRan = true;
             }
         }
         finally
         {
             gate.Release();
+        }
+
+        if (neverRan)
+        {
+            // A team can hand its lease to a session that still waits for a slot (D38).
+            await leases.ReleaseAsync(sessionId, CancellationToken.None).ConfigureAwait(false);
         }
 
         if (stopping is not null)

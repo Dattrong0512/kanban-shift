@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using KanbanShift.Infrastructure.Redaction;
@@ -14,8 +13,9 @@ namespace KanbanShift.Modules.Sessions.AgentSummaries;
 /// </summary>
 internal sealed class StructuredSessionTracker(SecretRedactor redactor, TimeProvider time)
 {
-    private readonly ConcurrentDictionary<string, StructuredSummaryState> _byTicket = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<StructuredSummaryState>> _byTicket = new(StringComparer.Ordinal);
     private readonly Lock _gate = new();
+    private long _order;
 
     internal event Action<StructuredSummarySnapshot>? Updated;
 
@@ -53,13 +53,16 @@ internal sealed class StructuredSessionTracker(SecretRedactor redactor, TimeProv
         public bool NeedsUser { get; set; }
         public string? NeedsUserReason { get; set; }
         public long UpdatedAt { get; set; }
+
+        /// <summary>Several updates can have the same time.</summary>
+        public long Order { get; set; }
     }
 
     internal IReadOnlyList<StructuredSummarySnapshot> SnapshotForProject(string projectId)
     {
         lock (_gate)
         {
-            return [.. _byTicket.Values
+            return [.. _byTicket.Values.Select(Foremost)
                 .Where(s => string.Equals(s.ProjectId, projectId, StringComparison.Ordinal))
                 .Select(ToSnapshot)];
         }
@@ -69,7 +72,7 @@ internal sealed class StructuredSessionTracker(SecretRedactor redactor, TimeProv
     {
         lock (_gate)
         {
-            return _byTicket.TryGetValue(ticketId, out var state) ? ToSnapshot(state) : null;
+            return _byTicket.TryGetValue(ticketId, out var states) ? ToSnapshot(Foremost(states)) : null;
         }
     }
 
@@ -118,7 +121,7 @@ internal sealed class StructuredSessionTracker(SecretRedactor redactor, TimeProv
                 }
             }
 
-            snapshot = ToSnapshot(state);
+            snapshot = Update(state);
         }
 
         Updated?.Invoke(snapshot);
@@ -142,7 +145,7 @@ internal sealed class StructuredSessionTracker(SecretRedactor redactor, TimeProv
             }
 
             state.UpdatedAt = Now();
-            snapshot = ToSnapshot(state);
+            snapshot = Update(state);
         }
 
         Updated?.Invoke(snapshot);
@@ -168,7 +171,7 @@ internal sealed class StructuredSessionTracker(SecretRedactor redactor, TimeProv
             var state = GetOrUpdateLocked(sessionId, projectId, ticketId, provider, model, effort, mode, workflowStep);
             state.LastLine = line;
             state.UpdatedAt = Now();
-            snapshot = ToSnapshot(state);
+            snapshot = Update(state);
         }
 
         Updated?.Invoke(snapshot);
@@ -194,7 +197,7 @@ internal sealed class StructuredSessionTracker(SecretRedactor redactor, TimeProv
             var state = GetOrUpdateLocked(sessionId, projectId, ticketId, provider, model, effort, mode, workflowStep);
             state.LastLine = line;
             state.UpdatedAt = Now();
-            snapshot = ToSnapshot(state);
+            snapshot = Update(state);
         }
 
         Updated?.Invoke(snapshot);
@@ -220,7 +223,7 @@ internal sealed class StructuredSessionTracker(SecretRedactor redactor, TimeProv
             var state = GetOrUpdateLocked(sessionId, projectId, ticketId, provider, model, effort, mode, workflowStep);
             state.LastLine = line;
             state.UpdatedAt = Now();
-            snapshot = ToSnapshot(state);
+            snapshot = Update(state);
         }
 
         Updated?.Invoke(snapshot);
@@ -244,7 +247,7 @@ internal sealed class StructuredSessionTracker(SecretRedactor redactor, TimeProv
             state.NeedsUserReason = "Approval needed";
             state.LastLine = line;
             state.UpdatedAt = Now();
-            snapshot = ToSnapshot(state);
+            snapshot = Update(state);
         }
 
         Updated?.Invoke(snapshot);
@@ -271,7 +274,7 @@ internal sealed class StructuredSessionTracker(SecretRedactor redactor, TimeProv
             }
 
             state.UpdatedAt = Now();
-            snapshot = ToSnapshot(state);
+            snapshot = Update(state);
         }
 
         Updated?.Invoke(snapshot);
@@ -309,7 +312,7 @@ internal sealed class StructuredSessionTracker(SecretRedactor redactor, TimeProv
             if (changed)
             {
                 state.UpdatedAt = Now();
-                snapshot = ToSnapshot(state);
+                snapshot = Update(state);
             }
         }
 
@@ -393,8 +396,16 @@ internal sealed class StructuredSessionTracker(SecretRedactor redactor, TimeProv
         string? workflowStep)
     {
         var role = RoleFor(mode, workflowStep);
-        if (!_byTicket.TryGetValue(ticketId, out var state))
+        if (!_byTicket.TryGetValue(ticketId, out var states))
         {
+            _byTicket[ticketId] = states = [];
+        }
+
+        var state = states.Find(s => string.Equals(s.SessionId, sessionId, StringComparison.Ordinal));
+        if (state is null)
+        {
+            // A ticket has one session at a time, or several agents of a team (D38). What ended before is not news any more.
+            states.RemoveAll(s => Rank(s) == Ended);
             state = new StructuredSummaryState
             {
                 SessionId = sessionId,
@@ -407,42 +418,43 @@ internal sealed class StructuredSessionTracker(SecretRedactor redactor, TimeProv
                 Status = SessionStatus.Queued,
                 UpdatedAt = Now(),
             };
-            _byTicket[ticketId] = state;
+            states.Add(state);
             return state;
         }
 
-        if (!string.Equals(state.SessionId, sessionId, StringComparison.Ordinal))
+        state.Provider = provider;
+        if (!string.IsNullOrWhiteSpace(model))
         {
-            state.SessionId = sessionId;
-            state.ProjectId = projectId;
-            state.Provider = provider;
             state.Model = model;
-            state.Effort = effort;
-            state.ActiveRole = role;
-            state.LastLine = null;
-            state.ContextPercent = null;
-            state.TokenUsage = null;
-            state.NeedsUser = false;
-            state.NeedsUserReason = null;
-            state.StatusCode = null;
         }
-        else
+
+        if (!string.IsNullOrWhiteSpace(effort))
         {
-            state.Provider = provider;
-            if (!string.IsNullOrWhiteSpace(model))
-            {
-                state.Model = model;
-            }
-
-            if (!string.IsNullOrWhiteSpace(effort))
-            {
-                state.Effort = effort;
-            }
-
-            state.ActiveRole = role;
+            state.Effort = effort;
         }
 
+        state.ActiveRole = role;
         return state;
+    }
+
+    private const int Ended = 4;
+
+    /// <summary>The board shows one agent of a ticket: the one that needs the user, else one that works.</summary>
+    private static int Rank(StructuredSummaryState s) => s switch
+    {
+        { NeedsUser: true } or { Status: SessionStatus.AwaitingApproval } => 0,
+        { Status: SessionStatus.Running or SessionStatus.Starting } => 1,
+        { Status: SessionStatus.Queued } => 2,
+        { Status: SessionStatus.Idle } => 3,
+        _ => Ended,
+    };
+
+    private static StructuredSummaryState Foremost(List<StructuredSummaryState> states) => states.OrderBy(Rank).ThenByDescending(s => s.Order).First();
+
+    private StructuredSummarySnapshot Update(StructuredSummaryState state)
+    {
+        state.Order = ++_order;
+        return ToSnapshot(Foremost(_byTicket[state.TicketId]));
     }
 
     private static StructuredSummarySnapshot ToSnapshot(StructuredSummaryState s) =>

@@ -703,7 +703,8 @@ internal sealed partial class SessionManager
             code = e.Code,
             message = redactedErrorMessage,
             structured = redactedStructured,
-            assistantText,
+            // Each agent of a team knows only its part of the story, so none of them becomes project memory.
+            assistantText = live.InTeam ? null : assistantText,
             workflowStep,
             startedAtMs = telemetry?.StartedAtMs,
             firstTokenAtMs = telemetry?.FirstTokenAtMs,

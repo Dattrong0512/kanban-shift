@@ -465,12 +465,15 @@ public class GitPerfAndWatcherTests
         Assert.True(RepoWatcher.IsIgnoredPath(root, Path.Combine(root, ".git", "objects", "ab", "cd1234")));
         Assert.True(RepoWatcher.IsIgnoredPath(root, Path.Combine(root, ".git", "logs", "HEAD")));
         Assert.True(RepoWatcher.IsIgnoredPath(root, Path.Combine(root, ".git", "index.lock")));
+        Assert.True(RepoWatcher.IsIgnoredPath(root, Path.Combine(root, ".git", "refs", "kanbanshift", "runs", "x", "snapshot")));
+        Assert.True(RepoWatcher.IsIgnoredPath(root, Path.Combine(root, ".git", "worktrees", "3k9f2a-w1", "index")));
 
         Assert.False(RepoWatcher.IsIgnoredPath(root, Path.Combine(root, "src", "app.cs")));
         Assert.False(RepoWatcher.IsIgnoredPath(root, Path.Combine(root, "src", "binary.cs")));
         Assert.False(RepoWatcher.IsIgnoredPath(root, Path.Combine(root, "src", "object.ts")));
         Assert.False(RepoWatcher.IsIgnoredPath(root, Path.Combine(root, ".git", "HEAD")));
         Assert.False(RepoWatcher.IsIgnoredPath(root, Path.Combine(root, ".git", "index")));
+        Assert.False(RepoWatcher.IsIgnoredPath(root, Path.Combine(root, ".git", "worktrees", "PROJ-1", "HEAD")));
         Assert.False(RepoWatcher.IsIgnoredPath(root, Path.Combine(root, ".git", "refs", "heads", "main")));
     }
 
@@ -585,9 +588,18 @@ public class GitPerfAndWatcherTests
             Assert.True(watcher.HasGitDirWatcherForTest(worktreePath));
 
             // Prime cache and verify ignored ks-fp-* / *.lock files inside external gitDir do not invalidate cache or emit GitChanged.
+            // macOS can report the creation of the worktree a moment after the watch started, so prime until nothing arrives any more.
             var git = new GitService(new SecretRedactor(), cache);
-            _ = await git.GetStatusAsync(worktreePath);
+            var priming = DateTime.UtcNow;
+            do
+            {
+                _ = await git.GetStatusAsync(worktreePath);
+                await Task.Delay(250);
+            }
+            while (!cache.TryGetUntrackedFiles(worktreePath, out _) && DateTime.UtcNow - priming < TimeSpan.FromSeconds(5));
+
             Assert.True(cache.TryGetUntrackedFiles(worktreePath, out _));
+            hub.Events.Clear();
 
             var fpTmp = Path.Combine(gitDir, "ks-fp-test-tmp");
             var lockTmp = Path.Combine(gitDir, "index.lock");

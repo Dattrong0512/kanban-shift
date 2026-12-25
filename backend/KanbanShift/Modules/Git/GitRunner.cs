@@ -126,13 +126,14 @@ internal static class GitRunner
         bool readOnly = false,
         bool literalPathspecs = false,
         bool github = false,
+        bool writesFiles = false,
         CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
 
-        // A private index (D6) belongs to one run, so that run may be stopped like a read.
+        // A private index (D6) belongs to one run, so that run may be stopped like a read, unless it changes the user's files.
         var ownIndex = environment?.ContainsKey("GIT_INDEX_FILE") == true;
-        var isWrite = !readOnly && !ownIndex;
+        var isWrite = !readOnly && (!ownIndex || writesFiles);
         var git = github
             ? FindGitHubCli()
             : (readOnly ? ReadOnlyGitPath : GitPath).Value

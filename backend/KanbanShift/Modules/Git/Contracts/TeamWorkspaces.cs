@@ -26,8 +26,16 @@ public interface ITeamWorkspaces
     Task<WorkerResult> CaptureAsync(string workerPath, string runId, int position, string snapshotCommit, CancellationToken ct = default);
 
     /// <summary>
+    /// Merges finished results into one commit for a worker that builds on them. No file of the user is touched. The worker then starts from
+    /// <see cref="CombinedResult.Commit"/> instead of the snapshot.
+    /// </summary>
+    Task<CombinedResult> CombineAsync(string repoPath, string runId, int position, string snapshotCommit, IReadOnlyList<string> resultCommits,
+        CancellationToken ct = default);
+
+    /// <summary>
     /// Merges the results in the given order into the files of the workspace. Changes the user made since the snapshot are kept. A conflict leaves
-    /// its markers in the file. When the merge cannot be written, the files are as before.
+    /// its markers in the file. When the merge cannot be written, the files are as before. A second call with the same results, for example after the
+    /// app stopped halfway, only adds what is missing.
     /// </summary>
     Task<IntegrationResult> IntegrateAsync(string workspacePath, string runId, string snapshotCommit, IReadOnlyList<string> resultCommits,
         CancellationToken ct = default);
@@ -53,6 +61,9 @@ public sealed record TeamSnapshot(string Commit, string Tree);
 
 /// <summary>A worker's result and the paths that differ from the snapshot.</summary>
 public sealed record WorkerResult(string Commit, IReadOnlyList<string> Files);
+
+/// <summary>Several results in one commit, and the paths where they conflict.</summary>
+public sealed record CombinedResult(string Commit, IReadOnlyList<string> Conflicts);
 
 /// <summary>What a merge did to the workspace.</summary>
 /// <param name="Files">The paths that the merge changed.</param>

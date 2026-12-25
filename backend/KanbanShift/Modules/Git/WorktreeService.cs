@@ -273,7 +273,7 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
     /// The new files are as new as the index, so Git would read all of them again on every status and diff.
     /// The worktree exists by now, so neither a failure nor a cancelled request may stop its creation here.
     /// </summary>
-    private static async Task RefreshIndexAsync(string worktree)
+    internal static async Task RefreshIndexAsync(string worktree)
     {
         try
         {
@@ -291,7 +291,7 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
     public async Task RemoveAsync(string repo, string worktreePath, CancellationToken ct = default)
     {
         var worktrees = await ListAsync(repo, ct).ConfigureAwait(false);
-        var target = worktrees.FirstOrDefault(w => SamePath(w.Path, worktreePath))
+        var target = worktrees.FirstOrDefault(w => SamePath(w.Path, worktreePath) && !TeamGitNames.IsWorker(w))
             ?? throw new GitOperationException("unknown_worktree", "That folder is not a worktree of this repository.");
 
         await RequireRemovableAsync(target, ct).ConfigureAwait(false);
@@ -644,7 +644,7 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
         }
     }
 
-    private static bool SamePath(string a, string b) =>
+    internal static bool SamePath(string a, string b) =>
         string.Equals(Path.GetFullPath(a).TrimEnd('\\', '/'), Path.GetFullPath(b).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
 
     [GeneratedRegex(@"^[A-Z][A-Z0-9_]{0,19}-[1-9][0-9]{0,8}$")]
