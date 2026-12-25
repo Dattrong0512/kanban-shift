@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using KanbanShift.Infrastructure.MacOs;
 using KanbanShift.Infrastructure.Text;
 using KanbanShift.Modules.Git.Contracts;
 
@@ -519,6 +520,22 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
     /// </summary>
     private static async Task RequireUnusedAsync(string worktreePath, CancellationToken ct)
     {
+        if (OperatingSystem.IsMacOS())
+        {
+            // macOS would delete the folder under a running program.
+            for (var attempt = 0; MacProcess.WorksIn(worktreePath); attempt++)
+            {
+                if (attempt >= 10)
+                {
+                    throw new GitOperationException("in_use", "A program is using this folder. Close it, then try again.");
+                }
+
+                await Task.Delay(200, ct).ConfigureAwait(false);
+            }
+
+            return;
+        }
+
         var aside = worktreePath + ".ks-remove";
 
         for (var attempt = 0; ; attempt++)

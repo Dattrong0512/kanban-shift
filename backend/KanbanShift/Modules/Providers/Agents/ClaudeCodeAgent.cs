@@ -51,6 +51,7 @@ internal sealed class ClaudeCodeAgent : IAgentSession
         (BuiltInPermissionRuleIds.DenyCredentials, "git credential"),
         (BuiltInPermissionRuleIds.DenyCredentials, "cmdkey"),
         (BuiltInPermissionRuleIds.DenyCredentials, "vaultcmd"),
+        (BuiltInPermissionRuleIds.DenyCredentials, "security"),
     ];
 
     /// <summary>D15 always-denied file rules mapped to their switchable built-in rule ID (.git and credential folders).</summary>

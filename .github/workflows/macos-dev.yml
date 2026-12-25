@@ -6,19 +6,23 @@ permissions:
   contents: read
 jobs:
   test:
+    name: ${{ matrix.rid }} (${{ matrix.shard }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { runner: macos-15, rid: osx-arm64 }
-          - { runner: macos-26, rid: osx-arm64 }
-          - { runner: macos-15-intel, rid: osx-x64 }
+          - { runner: macos-15, rid: osx-arm64, shard: '1' }
+          - { runner: macos-15, rid: osx-arm64, shard: '2' }
+          - { runner: macos-15, rid: osx-arm64, shard: '3' }
+          - { runner: macos-15, rid: osx-arm64, shard: rest }
+          - { runner: macos-15-intel, rid: osx-x64, shard: rest }
     env:
       CI: "true"
       DOTNET_NOLOGO: "true"
       DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+      SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
@@ -32,17 +36,29 @@ jobs:
           dotnet restore kanban-shift.slnx --locked-mode
           dotnet build kanban-shift.slnx -c Release --no-restore -p:AnalysisLevel=none -p:EnforceCodeStyleInBuild=false
       - name: Test
+        timeout-minutes: 20
         run: |
-          dotnet test --test-modules tests/KanbanShift.Tests/bin/Release/net11.0/${{ matrix.rid }}/KanbanShift.Tests.dll --results-directory .artifacts/test-results --show-slowest-tests 15 -- --filter-not-class KanbanShift.Tests.BrowserWorkflowTest --filter-not-class KanbanShift.Tests.TestingBrowserTest --report-xunit-xml --report-xunit-xml-filename test-timing.xml
+          mkdir -p .artifacts/test-results
+          if [ "$SHARD" = rest ]; then
+            args=$(jq -r '[.shards[][]] + ["BrowserWorkflowTest","TestingBrowserTest"] | map("-class- KanbanShift.Tests." + .) | join(" ")' tools/ci/test-shards.json)
+          else
+            args=$(jq -r --arg s "$SHARD" '.shards[$s] | map("-class KanbanShift.Tests." + .) | join(" ")' tools/ci/test-shards.json)
+          fi
+          tests/KanbanShift.Tests/bin/Release/net11.0/${{ matrix.rid }}/KanbanShift.Tests $args -parallelMode all -longRunning 60 -noColor -result-xml .artifacts/test-results/test-timing.xml
+      - name: Processes left
+        if: always()
+        run: |
+          ps -axo pid,ppid,pgid,etime,command | grep -v '/System/\|/usr/libexec\|/usr/sbin' | cut -c1-220 | tail -60
+          pid=$(pgrep -x KanbanShift.Tests | head -1); [ -z "$pid" ] || sample "$pid" 2 | head -200
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: results-${{ matrix.runner }}
+          name: results-${{ matrix.rid }}-${{ matrix.shard }}
           path: .artifacts/test-results/test-timing.xml
           if-no-files-found: ignore
           retention-days: 7
       - name: Program
-        if: always()
+        if: always() && matrix.shard == 'rest'
         run: |
           dotnet publish backend/KanbanShift/KanbanShift.csproj -c Release -o out -p:SkipWeb=true
           ls -la out; codesign -dv out/kanban-shift || true

@@ -11,6 +11,7 @@ internal static partial class LibC
     public const int O_NOCTTY = 0x20000;
     public const int PROC_ALL_PIDS = 1;
     public const int PROC_PIDTBSDINFO = 3;
+    public const int PROC_PIDVNODEPATHINFO = 9;
     public const int CTL_KERN = 1;
     public const int KERN_PROCARGS2 = 49;
     private const nuint TIOCSWINSZ = 0x80087467;
@@ -41,6 +42,9 @@ internal static partial class LibC
 
     [LibraryImport("libproc", SetLastError = true)]
     public static partial int proc_pidinfo(int pid, int flavor, ulong argument, Span<byte> buffer, int size);
+
+    [LibraryImport("libproc", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    public static partial int proc_listpidspath(uint type, uint typeInfo, string path, uint pathFlags, Span<int> buffer, int size);
 
     [LibraryImport("libc", SetLastError = true)]
     public static partial int posix_openpt(int flags);

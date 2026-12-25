@@ -38,6 +38,7 @@ internal static class GeminiPolicy
         (BuiltInPermissionRuleIds.DenyCredentials, "git credential"),
         (BuiltInPermissionRuleIds.DenyCredentials, "cmdkey"),
         (BuiltInPermissionRuleIds.DenyCredentials, "vaultcmd"),
+        (BuiltInPermissionRuleIds.DenyCredentials, "security"),
     ];
 
     /// <summary>RE2 command regexes blocking flag-prefixed Git mutations and pipe-to-shell patterns across all modes.</summary>

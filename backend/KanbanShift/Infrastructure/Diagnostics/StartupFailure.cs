@@ -28,7 +28,7 @@ public static class StartupFailure
         {
             return new StartupFailureReport(StartupFailureKind.NativeLibrary,
                 "KanbanShift could not load its bundled SQLite library (e_sqlite3.dll).",
-                "The library is unpacked to %TEMP%\\.net\\kanban-shift\\ on first start. Check that TEMP is writable and that "
+                "The library is unpacked on first start. Check that the temporary folder is writable and that "
                 + "antivirus did not quarantine the file, then start again. To unpack elsewhere, set DOTNET_BUNDLE_EXTRACT_BASE_DIR "
                 + "to a writable folder.");
         }

@@ -5,10 +5,10 @@ using System.Text;
 namespace KanbanShift.Infrastructure.MacOs;
 
 /// <summary>Opens a command in the Terminal app, where the user signs in to a provider (D5).</summary>
-[UnsupportedOSPlatform("windows")]
 internal static class MacTerminalApp
 {
     /// <summary>Completes when the command ended or the window closed: the script then removes itself.</summary>
+    [UnsupportedOSPlatform("windows")]
     public static async Task OpenAsync(string title, string executable, IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string>? environment, CancellationToken ct)
     {
         var script = Path.Combine(Path.GetTempPath(), $"kanban-shift-{Guid.NewGuid():N}.command");

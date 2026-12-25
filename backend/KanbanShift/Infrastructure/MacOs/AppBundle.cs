@@ -7,12 +7,12 @@ using KanbanShift.Infrastructure.Windows;
 namespace KanbanShift.Infrastructure.MacOs;
 
 /// <summary>A small app in <c>~/Applications</c> that starts the installed program, so Spotlight and Launchpad find KanbanShift.</summary>
-[UnsupportedOSPlatform("windows")]
 internal static class AppBundle
 {
     public const string Name = "KanbanShift.app";
 
     /// <returns>True when the app was written.</returns>
+    [UnsupportedOSPlatform("windows")]
     public static bool Ensure(string applications, string executable)
     {
         var contents = Path.Combine(applications, Name, "Contents");
