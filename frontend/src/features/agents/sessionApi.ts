@@ -50,6 +50,10 @@ export interface Session {
   cliSessionId?: string | null
   workflowStep?: string | null
   pendingApproval?: PendingApproval | null
+  /** D38: the name of this agent in its team, such as the label of a worker. */
+  agentLabel?: string | null
+  /** D38: the step run whose agents work at the same time. */
+  stepGroup?: string | null
 }
 
 export interface SessionMessage {

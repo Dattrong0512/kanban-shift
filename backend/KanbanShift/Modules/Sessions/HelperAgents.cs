@@ -10,16 +10,12 @@ internal sealed class HelperAgents(IProviderRegistry providers, IAgentLauncher l
         var agents = new List<HelperAgentDto>();
         foreach (var status in await providers.ListAsync(ct).ConfigureAwait(false))
         {
-            var usesKey = status.Profiles.Any(p => p.IsDefault && p.AuthMode == ProfileAuthMode.ApiKey);
-            var reason = !status.Installed
-                ? "Not installed."
-                : usesKey || status.Auth.State is AuthState.LoggedIn or AuthState.Unknown ? null : "Sign in first.";
+            var reason = Reason(status, status.Profiles.FirstOrDefault(p => p.IsDefault));
             agents.Add(new HelperAgentDto(status.Kind, status.DisplayName, reason is null, reason));
         }
 
-        var gemini = launcher.CapabilitiesOf(ProviderKind.GeminiCli);
-        var blocked = gemini.BlockedReason ?? (gemini.ApprovalRequests ? null : AgentCapabilities.NoHostApproval);
-        agents.Add(new HelperAgentDto(ProviderKind.GeminiCli, "Gemini", blocked is null, blocked));
+        var blocked = GeminiReason();
+        agents.Add(new HelperAgentDto(ProviderKind.GeminiCli, GeminiName, blocked is null, blocked));
         return agents;
     }
 
@@ -37,5 +33,45 @@ internal sealed class HelperAgents(IProviderRegistry providers, IAgentLauncher l
         return available.Count > 0
             ? available[0]
             : throw new AgentQuestionException("no_agent", "No agent is ready. Sign in to one in Settings → Providers.");
+    }
+
+    public async Task<string?> ProblemAsync(ProviderKind provider, string? profileId, CancellationToken ct = default)
+    {
+        if (provider == ProviderKind.GeminiCli)
+        {
+            return GeminiReason() is { } blocked ? $"{GeminiName} cannot run now. {blocked}" : null;
+        }
+
+        var status = (await providers.ListAsync(ct).ConfigureAwait(false)).FirstOrDefault(p => p.Kind == provider);
+        if (status is null)
+        {
+            return "This agent is not available on this computer.";
+        }
+
+        var profile = status.Profiles.FirstOrDefault(p => profileId is null ? p.IsDefault : p.Id == profileId);
+        if (profileId is not null && profile is null)
+        {
+            return $"The chosen {status.DisplayName} profile no longer exists. Choose another one.";
+        }
+
+        return Reason(status, profile) is { } reason ? $"{status.DisplayName} cannot run now. {reason}" : null;
+    }
+
+    private const string GeminiName = "Gemini";
+
+    private string? GeminiReason()
+    {
+        var gemini = launcher.CapabilitiesOf(ProviderKind.GeminiCli);
+        return gemini.BlockedReason ?? (gemini.ApprovalRequests ? null : AgentCapabilities.NoHostApproval);
+    }
+
+    private static string? Reason(ProviderStatusDto status, ProfileDto? profile)
+    {
+        if (!status.Installed)
+        {
+            return "Not installed.";
+        }
+
+        return profile?.AuthMode == ProfileAuthMode.ApiKey || status.Auth.State is AuthState.LoggedIn or AuthState.Unknown ? null : "Sign in first.";
     }
 }

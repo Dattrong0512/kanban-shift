@@ -7,13 +7,13 @@ using Microsoft.Data.Sqlite;
 
 namespace KanbanShift.Modules.Workflow;
 
-/// <summary>D16: plan edits by the user (a new draft version reviewed again) and the manual "Export plan to repo".</summary>
+/// <summary>D16: plan edits by the user (a new version that waits for approval) and the manual "Export plan to repo".</summary>
 internal sealed partial class WorkflowEngine
 {
     public const int MaxPlanChars = 100_000;
 
     /// <summary>
-    /// Saves the user's plan as a new draft version (AC mapping kept from the current plan) and runs Plan Review on it.
+    /// Saves the user's plan as a new version (AC mapping kept from the current plan). It waits for the user's approval.
     /// <paramref name="baseVersion"/> is the version the user edited: a newer plan is never overwritten.
     /// </summary>
     public async Task<WorkflowDto> EditPlanAsync(string ticketId, string markdown, int? baseVersion = null, CancellationToken ct = default)
@@ -56,8 +56,8 @@ internal sealed partial class WorkflowEngine
             // The approved plan stays immutable (trigger); the edit is a new version that replaces it.
             await c.ExecuteAsync(new CommandDefinition(
                 """
-                INSERT INTO plans(id, ticket_id, ticket_version, version, markdown, ac_mapping_json, hash, status, created_by, step_run_id, created_at)
-                VALUES (@id, @ticketId, @ticketVersion, @version, @markdown, @mapping, @hash, 'draft', 'user', NULL, @now)
+                INSERT INTO plans(id, ticket_id, ticket_version, version, markdown, ac_mapping_json, hash, status, created_by, step_run_id, created_at, approved_at)
+                VALUES (@id, @ticketId, @ticketVersion, @version, @markdown, @mapping, @hash, 'approved', 'user', NULL, @now, @now)
                 """, new
                 {
                     id = Ulid.NewUlid(time.GetUtcNow()),
@@ -75,7 +75,7 @@ internal sealed partial class WorkflowEngine
     }
 
     /// <summary>
-    /// D16: only the current plan is stored. Call it in the transaction that inserted <paramref name="version"/>. Plan reviews of the
+    /// D16: only the current plan is stored. Call it in the transaction that inserted <paramref name="version"/>. Plan checks of the
     /// deleted plans go too, except what the review dialogue of this revision still reads: the last verdict (its open findings are
     /// re-checked) and the user's answers.
     /// </summary>

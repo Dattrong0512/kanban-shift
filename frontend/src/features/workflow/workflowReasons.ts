@@ -20,6 +20,7 @@ export const REASON_TEXT: Record<WorkflowReason, string> = {
   testsFailed: 'Required verification commands failed.',
   testEvidenceStale: 'Test results are out of date for this workspace; run tests again.',
   reviewInvalid: 'Files changed while the review ran; retry the review.',
+  reviewerFailed: 'One reviewer failed; retry runs only the missing reviews.',
   reviewQuestion: 'The review raised a question only you can answer.',
   ticketChanged: 'The Jira requirement changed; review the updates, then continue.',
   cancelled: 'The step was stopped.',

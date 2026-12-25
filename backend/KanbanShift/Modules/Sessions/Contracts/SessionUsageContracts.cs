@@ -20,7 +20,11 @@ public sealed record SessionUsageRecord(
     long CreatedAt,
     long? StartedAt,
     long? EndedAt,
-    IReadOnlyList<SessionTurnUsageRecord> Turns);
+    IReadOnlyList<SessionTurnUsageRecord> Turns)
+{
+    /// <summary>One of <see cref="AgentRoles"/>; null when the session has none or is older than roles.</summary>
+    public string? AgentRole { get; init; }
+}
 
 /// <summary>Live structured agent counts: actively running vs waiting (queued or awaiting user approval).</summary>
 public sealed record SessionActivityCounts(int Running, int Waiting);

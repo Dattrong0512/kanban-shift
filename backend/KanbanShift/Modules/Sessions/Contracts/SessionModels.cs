@@ -70,7 +70,36 @@ public sealed record SessionDto(
     string? Effort = null,
     string? CliSessionId = null,
     string? WorkflowStep = null,
-    PendingApprovalDto? PendingApproval = null);
+    PendingApprovalDto? PendingApproval = null)
+{
+    /// <summary>D38: the name of this agent in its team, such as the label of a worker. Null outside a team.</summary>
+    public string? AgentLabel { get; init; }
+
+    /// <summary>D38: the step run whose agents work at the same time. Null outside a team.</summary>
+    public string? StepGroup { get; init; }
+
+    /// <summary>One of <see cref="AgentRoles"/>, or null when nobody gave the session a role.</summary>
+    public string? AgentRole { get; init; }
+}
+
+/// <summary>What an agent does for a ticket. Usage totals are grouped by these names.</summary>
+public static class AgentRoles
+{
+    /// <summary>D39: the ticket's coding agent. It explains, plans, implements, reworks and answers in the chat.</summary>
+    public const string Lead = "lead";
+
+    /// <summary>Implements one part of the plan in its own worktree.</summary>
+    public const string Worker = "worker";
+
+    /// <summary>Reviews the code, or finds out why tests failed.</summary>
+    public const string Reviewer = "reviewer";
+
+    /// <summary>Writes the claims of a formal verification.</summary>
+    public const string Formal = "formal";
+
+    /// <summary>Tests the application in Browser QA.</summary>
+    public const string Evidence = "evidence";
+}
 
 /// <summary>Structured session metadata needed by the Terminals module to resume a session interactively (D33).</summary>
 public sealed record SessionResumeInfo(
@@ -195,10 +224,13 @@ public sealed record StartSessionRequest(
     /// <summary>Optional active or ended interactive terminal ID to atomically stop and hand off into structured Chat.</summary>
     public string? ResumeTerminalId { get; init; }
 
-    /// <summary>Chat only: reopen the ticket's latest chat with this provider when its CLI still has it.</summary>
+    /// <summary>
+    /// Chat and the Lead's steps (D39): go on in the ticket's latest conversation with this provider when its CLI still has it. A conversation that
+    /// fills most of the model's context is not continued.
+    /// </summary>
     public bool ContinueConversation { get; init; }
 
-    /// <summary>Chat only: give the agent a summary of the ticket's chat messages it has not seen.</summary>
+    /// <summary>Chat and the Lead's steps: give the agent a summary of the ticket's chat messages it has not seen.</summary>
     public bool IncludeSummary { get; init; }
 
     /// <summary>
@@ -208,6 +240,18 @@ public sealed record StartSessionRequest(
 
     /// <summary>Internal flag set by the REST endpoint when Provider was omitted so it is inferred from ResumeTerminalId.</summary>
     public bool InferProviderFromTerminal { get; init; }
+
+    /// <summary>
+    /// D38: the step run of an agent team. Sessions with the same group may be active on a ticket at the same time; every other session waits
+    /// its turn (D17). Null for a single agent.
+    /// </summary>
+    public string? StepGroup { get; init; }
+
+    /// <summary>D38: the name of this agent in its team, shown next to its approvals.</summary>
+    public string? AgentLabel { get; init; }
+
+    /// <summary>One of <see cref="AgentRoles"/>, or null when nobody gave the session a role (chat).</summary>
+    public string? AgentRole { get; init; }
 }
 
 /// <summary>Partial mid-session model and/or reasoning-effort update for <c>PATCH /api/sessions/{id}/settings</c>.</summary>
@@ -273,12 +317,24 @@ public static class SessionEventTypes
     public const string ConcurrencyLimitsChanged = "ConcurrencyLimitsChanged";
 }
 
+/// <summary>D39: the conversation of a CLI that the Lead's next session continues.</summary>
+public sealed record LeadConversation(string SessionId, string CliSessionId);
+
 /// <summary>Resolves a ticket's active workspace path (such as its dedicated worktree) for standalone ticket chat sessions.</summary>
 public interface ITicketWorkspaceLookup
 {
     Task<string?> PlanContextAsync(string ticketId, CancellationToken ct);
 
+    /// <summary>D40: the facts that the agents of the ticket share, as text for a brief; null when there are none.</summary>
+    Task<string?> SharedContextAsync(string ticketId, CancellationToken ct) => Task.FromResult<string?>(null);
+
     Task<bool> IsPlanningAsync(string ticketId, CancellationToken ct);
+
+    /// <summary>
+    /// D38: a team of agents works on the ticket's running step. Between two of its sessions none is active, so a chat could take the ticket and
+    /// stop the team from going on.
+    /// </summary>
+    Task<bool> IsTeamWorkingAsync(string ticketId, CancellationToken ct) => Task.FromResult(false);
 
     Task<string?> FindWorkspacePathAsync(string ticketId, CancellationToken ct = default);
 }
@@ -299,6 +355,14 @@ public interface ISessions
     Task<SessionDto> SetApprovalModeAsync(string sessionId, ApprovalMode mode, bool confirmFullAccess = false, CancellationToken ct = default);
 
     Task InterruptAsync(string sessionId, CancellationToken ct = default);
+
+    /// <summary>Changes the model and effort of an open session. A turn that runs keeps what it started with.</summary>
+    Task<SessionDto> UpdateSettingsAsync(string sessionId, UpdateSessionSettingsRequest request, CancellationToken ct = default) =>
+        throw new NotSupportedException();
+
+    /// <summary>D39: what the Lead continues with this provider, or null when it has to start a new conversation.</summary>
+    Task<LeadConversation?> FindLeadConversationAsync(string ticketId, ProviderKind provider, string? profileId, string? model, string workspacePath,
+        CancellationToken ct = default) => Task.FromResult<LeadConversation?>(null);
 
     Task<SessionDto> StopAsync(string sessionId, CancellationToken ct = default);
 

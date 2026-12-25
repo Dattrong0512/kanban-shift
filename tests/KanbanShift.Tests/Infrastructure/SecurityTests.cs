@@ -26,6 +26,7 @@ public sealed class HostFixture : IAsyncDisposable
     };
 
     private readonly TempDir _dir = new();
+    private Func<WebApplication> _build = null!;
     public WebApplication App { get; private set; } = null!;
     public ManualTime Time { get; } = new(DateTimeOffset.UtcNow);
     public InstanceIdentity Identity { get; } = new("test-" + Guid.NewGuid().ToString("N")[..10]);
@@ -39,7 +40,7 @@ public sealed class HostFixture : IAsyncDisposable
     public static async Task<HostFixture> StartAsync(Action<IServiceCollection>? configure = null, IFileProvider? spaFiles = null)
     {
         var f = new HostFixture();
-        f.App = KanbanShiftHost.Build(new KanbanShiftHostOptions(f._dir.AppPaths, 0, f.Identity, url => { lock (f.OpenedUrls) { f.OpenedUrls.Add(url); } }, Time: f.Time,
+        f._build = () => KanbanShiftHost.Build(new KanbanShiftHostOptions(f._dir.AppPaths, 0, f.Identity, url => { lock (f.OpenedUrls) { f.OpenedUrls.Add(url); } }, Time: f.Time,
             Modules: AppModules.All(), Launch: f.Launch, ConfigureServices: s =>
             {
                 s.AddLogging(logging =>
@@ -51,10 +52,24 @@ public sealed class HostFixture : IAsyncDisposable
                 s.AddSingleton(IsolatedProviders);
                 configure?.Invoke(s);
             }, SpaFiles: spaFiles));
-        f._dir.AppPaths.EnsureCreated();
-        await KanbanShiftHost.InitializeAsync(f.App);
-        await f.App.StartAsync();
+        await f.StartHostAsync();
         return f;
+    }
+
+    /// <summary>Closes the app and starts it again with the same data and the same services. Log in again: browser sessions end with the app.</summary>
+    public async Task RestartAsync()
+    {
+        await App.StopAsync();
+        await App.DisposeAsync();
+        await StartHostAsync();
+    }
+
+    private async Task StartHostAsync()
+    {
+        App = _build();
+        _dir.AppPaths.EnsureCreated();
+        await KanbanShiftHost.InitializeAsync(App);
+        await App.StartAsync();
     }
 
     public string IssueToken() => App.Services.GetRequiredService<BootstrapTokens>().Issue();

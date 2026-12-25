@@ -36,7 +36,10 @@ internal static class ReviewDialogue
     /// <summary>What a review leaves open: its new findings (questions excluded, the user answers those) and the re-checks still open.</summary>
     public static List<ReviewFindingDto> OpenSet(IReadOnlyList<ReviewFindingDto> findings, IReadOnlyList<FindingFollowupDto> followups) =>
     [
-        .. followups.Where(f => f.Status == "still_open").Select(f => new ReviewFindingDto(f.Id, f.Severity, f.File, f.Line, f.Title, f.Detail)),
+        .. followups.Where(f => f.Status == "still_open").Select(f => new ReviewFindingDto(f.Id, f.Severity, f.File, f.Line, f.Title, f.Detail)
+        {
+            Reviewers = f.Reviewers,
+        }),
         .. findings.Where(f => f.Severity != "question"),
     ];
 
@@ -129,7 +132,10 @@ internal static class ReviewDialogue
             }
 
             var f = thread.Finding;
-            list.Add(new FindingFollowupDto(f.Id, Str(r["status"])!, Cap(note), f.Severity, f.Title, f.Detail, f.File, f.Line));
+            list.Add(new FindingFollowupDto(f.Id, Str(r["status"])!, Cap(note), f.Severity, f.Title, f.Detail, f.File, f.Line)
+            {
+                Reviewers = f.Reviewers,
+            });
         }
 
         return list;

@@ -7,7 +7,8 @@ namespace FakeAgents;
 
 /// <summary>
 /// Files next to the fake executable control and record its behaviour (tests copy the fake into a private folder):
-/// <c>fake-state.json</c> (login, sandbox), <c>fake-scenario.json</c> (scripted replies), <c>fake-log.jsonl</c> (invocations).
+/// <c>fake-state.json</c> (login, sandbox), <c>fake-scenario.json</c> (scripted replies), <c>fake-log.jsonl</c> (invocations),
+/// <c>fake-events.jsonl</c> (protocol traces), <c>fake-used-*</c> and <c>fake-release-*</c> (see <see cref="Scenario"/>).
 /// </summary>
 internal static class FakeIo
 {
@@ -53,10 +54,21 @@ internal static class FakeIo
         Append("fake-log.jsonl", entry);
     }
 
-    /// <summary>Version, help, and model probes may write at once from separate processes. macOS would let them overwrite each other.</summary>
-    private static void Append(string name, JsonObject entry)
+    /// <summary>Appends a protocol trace entry (e.g. set_permission_mode or codex RPC params) to fake-events.jsonl.</summary>
+    public static void LogEvent(string kind, JsonObject payload)
     {
-        var path = Path.Combine(Dir, name);
+        Append("fake-events.jsonl", new JsonObject
+        {
+            ["event"] = kind,
+            ["payload"] = payload,
+        });
+    }
+
+    /// <summary>Version, help and model probes and the parallel agents of a team write from separate processes, so a busy file is tried again.
+    /// The lock file is for macOS, which would let them overwrite each other.</summary>
+    private static void Append(string file, JsonObject entry)
+    {
+        var path = Path.Combine(Dir, file);
         lock (WriteLock)
         {
             for (var attempt = 0; ; attempt++)
@@ -65,25 +77,14 @@ internal static class FakeIo
                 {
                     using var turn = new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
                     File.AppendAllText(path, entry.ToJsonString() + "\n");
-                    break;
+                    return;
                 }
-                catch (IOException) when (attempt < 50)
+                catch (IOException) when (attempt < 200)
                 {
                     Thread.Sleep(10);
                 }
             }
         }
-    }
-
-    /// <summary>Appends a protocol trace entry (e.g. set_permission_mode or codex RPC params) to fake-events.jsonl.</summary>
-    public static void LogEvent(string kind, JsonObject payload)
-    {
-        var entry = new JsonObject
-        {
-            ["event"] = kind,
-            ["payload"] = payload,
-        };
-        Append("fake-events.jsonl", entry);
     }
 
     /// <summary>Server names (never headers) from a JSON config file; null when absent or not a readable file.</summary>
@@ -152,7 +153,11 @@ internal static class FakeIo
         return channel.Reader;
     }
 
-    /// <summary>The first scripted response whose "match" text occurs in the prompt.</summary>
+    /// <summary>
+    /// The first scripted response whose "match" text occurs in the prompt. Optional keys for agents that work in parallel:
+    /// "times" (only that many turns get the response, counted over all processes of this fake), "waitFor" (the turn waits until the test releases
+    /// that name), "fail" ("error", "rateLimited" or "auth"), "name" (reports the turn and its folder as a "scripted" event).
+    /// </summary>
     public static JsonObject? Scenario(string prompt)
     {
         var path = Path.Combine(Dir, "fake-scenario.json");
@@ -167,17 +172,56 @@ internal static class FakeIo
             return null;
         }
 
-        foreach (var r in responses.OfType<JsonObject>())
+        foreach (var (index, r) in responses.OfType<JsonObject>().Index())
         {
             var match = r["match"]?.GetValue<string>() ?? "";
-            if (prompt.Contains(match, StringComparison.Ordinal))
+            if (!prompt.Contains(match, StringComparison.Ordinal) || (r["times"]?.GetValue<int>() is { } times && !Claim(index, times)))
             {
-                return r;
+                continue;
             }
+
+            if (r["name"]?.GetValue<string>() is { } name)
+            {
+                LogEvent("scripted", new JsonObject
+                {
+                    ["name"] = name,
+                    ["cwd"] = Environment.CurrentDirectory,
+                });
+            }
+
+            return r;
         }
 
         return null;
     }
+
+    /// <summary>Takes one use of a response. Each use is a file that only one process can create.</summary>
+    private static bool Claim(int index, int times)
+    {
+        for (var use = 1; use <= times; use++)
+        {
+            var path = Path.Combine(Dir, $"fake-used-{index}-{use}");
+            try
+            {
+                File.Open(path, FileMode.CreateNew).Dispose();
+                return true;
+            }
+            catch (IOException) when (File.Exists(path))
+            {
+                // Another turn has this use.
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>True while the scripted turn has to wait: "delayMs" for that long, "waitFor" until the test releases the name.</summary>
+    public static bool Holds(JsonObject? scenario, int waitedMs) =>
+        (scenario?["delayMs"]?.GetValue<int>() ?? 0) > waitedMs
+        || (scenario?["waitFor"]?.GetValue<string>() is { } name && !File.Exists(Path.Combine(Dir, "fake-release-" + name)));
+
+    /// <summary>"error" fails after the files are written, the other two as soon as the turn starts.</summary>
+    public static bool Fails(JsonObject? scenario, string how) => scenario?["fail"]?.GetValue<string>() == how;
 
     /// <summary>Applies a scenario "writeFiles" map relative to the working directory (simulates code edits).</summary>
     public static void WriteFiles(JsonObject? scenario)

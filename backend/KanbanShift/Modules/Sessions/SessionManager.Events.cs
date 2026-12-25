@@ -1075,11 +1075,12 @@ internal sealed partial class SessionManager
             if (row.Ticket_Id is not null)
             {
                 var busy = await c.ExecuteScalarAsync<string?>(new CommandDefinition(
-                    "SELECT id FROM agent_sessions WHERE ticket_id = @ticket AND id <> @id AND status IN @active LIMIT 1", new
+                    $"SELECT id FROM agent_sessions WHERE {BusyFilter} AND id <> @id LIMIT 1", new
                     {
                         ticket = row.Ticket_Id,
                         id = row.Id,
                         active = ActiveStatuses,
+                        stepGroup = row.Step_Group,
                     }, tx, cancellationToken: ct)).ConfigureAwait(false);
                 if (busy is not null)
                 {

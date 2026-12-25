@@ -3,8 +3,10 @@ using KanbanShift.Infrastructure.Hosting;
 using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions.Contracts;
 using KanbanShift.Modules.Tickets.Contracts;
+using KanbanShift.Modules.Workflow.Context;
 using KanbanShift.Modules.Workflow.Contracts;
 using KanbanShift.Modules.Workflow.Evidence;
+using KanbanShift.Modules.Workflow.Team;
 using KanbanShift.Modules.Workflow.TestRuns;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -36,6 +38,11 @@ public sealed class WorkflowModule : IAppModule
         services.AddSingleton<IVerificationManifestStore>(sp => sp.GetRequiredService<VerificationCommands>());
         services.AddSingleton<IApprovedCommandSource, ApprovedVerificationCommands>();
         services.AddSingleton<ITicketWorkspaceLookup, TicketWorkspaceLookup>();
+        services.AddSingleton<StepAgents>();
+        services.AddSingleton<AgentChoices>();
+        services.AddSingleton<SharedContext>();
+        services.AddSingleton<TeamImplement>();
+        services.AddSingleton<TeamReview>();
         services.AddSingleton<WorkflowEngine>();
         services.AddSingleton<Git.Contracts.ICheckoutTickets>(sp => sp.GetRequiredService<WorkflowEngine>());
         services.AddSingleton<IWorkflow>(sp => sp.GetRequiredService<WorkflowEngine>());
@@ -102,6 +109,12 @@ public sealed class WorkflowModule : IAppModule
             Results.Ok(await engine.GetWorkflowSettingsAsync(projectId, ct).ConfigureAwait(false)));
         api.MapPut("/projects/{projectId}/workflow-settings", (string projectId, ProjectWorkflowSettingsDto body, WorkflowEngine engine, CancellationToken ct) =>
             Run(() => engine.SaveWorkflowSettingsAsync(projectId, body, ct)));
+
+        // D38: the team that new tickets of the project start with.
+        api.MapGet("/projects/{projectId}/workflow-team", async (string projectId, WorkflowEngine engine, CancellationToken ct) =>
+            Results.Ok(await engine.GetProjectTeamAsync(projectId, ct).ConfigureAwait(false)));
+        api.MapPut("/projects/{projectId}/workflow-team", (string projectId, TeamDto body, WorkflowEngine engine, CancellationToken ct) =>
+            Run(() => engine.SaveProjectTeamAsync(projectId, body, ct)));
 
         api.MapTestReportEndpoints();
         var g = api.MapGroup("/tickets/{ticketId}/workflow");
@@ -197,6 +210,14 @@ public sealed class WorkflowModule : IAppModule
             Run(() => engine.EditPlanAsync(ticketId, body.Markdown ?? "", body.BaseVersion, ct)));
         g.MapPut("/models", (string ticketId, UpdateTicketModelsRequest body, WorkflowEngine engine, CancellationToken ct) =>
             Run(() => engine.UpdateModelsAsync(ticketId, body, ct)));
+        g.MapPut("/team", (string ticketId, TeamDto body, WorkflowEngine engine, CancellationToken ct) =>
+            Run(() => engine.UpdateTeamAsync(ticketId, body, ct)));
+        g.MapPut("/lead", (string ticketId, AgentChoiceDto body, WorkflowEngine engine, CancellationToken ct) =>
+            Run(() => engine.SwitchLeadAsync(ticketId, body, ct)));
+        g.MapPut("/reviewer", (string ticketId, AgentChoiceDto body, WorkflowEngine engine, CancellationToken ct) =>
+            Run(() => engine.ChangeReviewerAsync(ticketId, body, ct)));
+        g.MapGet("/context", async (string ticketId, WorkflowEngine engine, CancellationToken ct) =>
+            Results.Ok(await engine.GetSharedContextAsync(ticketId, ct).ConfigureAwait(false)));
         g.MapPost("/plan/export", (string ticketId, WorkflowEngine engine, CancellationToken ct) =>
             Run(async () => new
             {
@@ -262,7 +283,7 @@ public sealed class WorkflowModule : IAppModule
             "invalid" or "invalid_ac" or "invalid_message" or "invalid_answer" or "unknown_action" or "message_required" or "message_too_long"
                 or "nothing_selected" or "nothing_staged" or "nothing_to_summarize" or "invalid_path" or "invalid_ref" or "invalid_branch"
                 or "invalid_strategy" or "workspace_invalid_branch" or "workspace_invalid_ref" or "workspace_invalid_issue_key"
-                or "forbidden_command" or "nested_repository" => StatusCodes.Status400BadRequest,
+                or "forbidden_command" or "nested_repository" or "invalid_team" => StatusCodes.Status400BadRequest,
             _ => StatusCodes.Status409Conflict,
         };
         return Results.Json(new

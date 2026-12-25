@@ -63,11 +63,11 @@ internal sealed partial class SessionManager
                         }
 
                         // D17: read-only workflow steps never modify workspace files. Explain can run even while another
-                        // ticket holds a shared workspace; read-only Plan / PlanReview / CodeReview can run alongside the
+                        // ticket holds a shared workspace; read-only Plan / CodeReview can run alongside the
                         // same ticket's open terminal without falsely pausing the workflow, while still waiting when
                         // another ticket holds the shared workspace writer lease.
                         var isReadOnlyExplain = candidate is { Workflow_Step: "explain", Mode: "ask", Approval_Mode: "readOnly" };
-                        var isReadOnlyStep = candidate is { Approval_Mode: "readOnly", Mode: "ask" or "review", Workflow_Step: "explain" or "plan" or "planReview" or "codeReview" };
+                        var isReadOnlyStep = candidate is { Approval_Mode: "readOnly", Mode: "ask" or "review", Workflow_Step: "explain" or "plan" or "codeReview" };
                         if (!isReadOnlyExplain && (candidate.Mode == "write" || candidate.Workflow_Step is not null))
                         {
                             var existingHolder = await leases.HolderAsync(candidate.Workspace_Path).ConfigureAwait(false);
@@ -168,6 +168,7 @@ internal sealed partial class SessionManager
                         Model = row.Model,
                         Effort = row.Effort,
                         WorkflowStep = row.Workflow_Step,
+                        IsLead = row.Agent_Role == AgentRoles.Lead,
                         ApprovalMode = approvalMode,
                         CliApprovalMode = approvalMode,
                         ReopenedConversation = row.Cli_Session_Id is not null,

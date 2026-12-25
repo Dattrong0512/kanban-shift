@@ -72,19 +72,34 @@ public sealed class FakeAgent : IDisposable
 
     public void SetState(object state) => File.WriteAllText(Path.Combine(Dir, "fake-state.json"), JsonSerializer.Serialize(state));
 
-    public void SetScenario(object scenario) => File.WriteAllText(Path.Combine(Dir, "fake-scenario.json"), JsonSerializer.Serialize(scenario));
-
-    /// <summary>What the fake reported about its protocol, such as each session/prompt.</summary>
-    public IReadOnlyList<JsonObject> Events()
+    /// <summary>Scripts the replies. Each response can be used again as often as its "times" allows, and nothing is released yet.</summary>
+    public void SetScenario(object scenario)
     {
-        var path = Path.Combine(Dir, "fake-events.jsonl");
-        return File.Exists(path) ? [.. File.ReadAllLines(path).Select(l => JsonNode.Parse(l)!.AsObject())] : [];
+        foreach (var file in Directory.GetFiles(Dir, "fake-used-*").Concat(Directory.GetFiles(Dir, "fake-release-*")))
+        {
+            File.Delete(file);
+        }
+
+        File.WriteAllText(Path.Combine(Dir, "fake-scenario.json"), JsonSerializer.Serialize(scenario));
     }
 
+    /// <summary>Lets every turn go on that waits for this name ("waitFor"), now and later.</summary>
+    public void Release(string name) => File.WriteAllText(Path.Combine(Dir, "fake-release-" + name), "");
+
+    /// <summary>What the fake reported about its protocol, such as each session/prompt.</summary>
+    public IReadOnlyList<JsonObject> Events() => ReadLines("fake-events.jsonl");
+
+    /// <summary>The folders in which the turns with this scripted "name" ran, oldest first.</summary>
+    public IReadOnlyList<string> Scripted(string name) =>
+        [.. Events().Where(e => e["event"]?.GetValue<string>() == "scripted" && e["payload"]!["name"]!.GetValue<string>() == name)
+            .Select(e => e["payload"]!["cwd"]!.GetValue<string>())];
+
     /// <summary>Every invocation: args, environment variable NAMES, CODEX_HOME and cwd.</summary>
-    public IReadOnlyList<JsonObject> Log()
+    public IReadOnlyList<JsonObject> Log() => ReadLines("fake-log.jsonl");
+
+    private List<JsonObject> ReadLines(string file)
     {
-        var path = Path.Combine(Dir, "fake-log.jsonl");
+        var path = Path.Combine(Dir, file);
         if (!File.Exists(path))
         {
             return [];

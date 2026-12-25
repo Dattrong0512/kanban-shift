@@ -1,9 +1,11 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using Dapper;
 using KanbanShift.Infrastructure.Text;
 using KanbanShift.Modules.Git.Contracts;
 using KanbanShift.Modules.Providers.Contracts;
+using KanbanShift.Modules.Sessions.AgentSummaries;
 using Microsoft.Data.Sqlite;
 
 namespace KanbanShift.Modules.Sessions;
@@ -18,8 +20,31 @@ internal static class ConversationHandoff
     internal const int MaxMessageLength = 1200;
     private const int MaxFiles = 20;
 
-    /// <summary>An earlier chat of the ticket with the same provider that its CLI can reopen.</summary>
-    internal sealed record PreviousChat(string Id, string Cli_Session_Id, long Last_Message);
+    /// <summary>A conversation this full is not continued: the CLI would soon shorten it by itself, and lose facts that nobody chose.</summary>
+    internal const int MaxContextPercent = 75;
+
+    /// <summary>An earlier conversation of the ticket's Lead with the same provider that its CLI can reopen.</summary>
+    internal sealed record PreviousChat(string Id, string Cli_Session_Id, long Last_Message, string? Usage_Json, string? Status_Code)
+    {
+        /// <summary>The context use is measured against the model that goes on, which can have a smaller window.</summary>
+        internal bool Fits(ProviderKind provider, string? model)
+        {
+            if (Usage_Json is null)
+            {
+                return true;
+            }
+
+            try
+            {
+                using var usage = JsonDocument.Parse(Usage_Json);
+                return StructuredUsageCalculator.ComputeContextPercent(provider, model, usage.RootElement) is not { } percent || percent <= MaxContextPercent;
+            }
+            catch (JsonException)
+            {
+                return true;
+            }
+        }
+    }
 
     private sealed record HandoffMessage(string Role, string Provider_Kind, string Content);
 
@@ -27,9 +52,10 @@ internal static class ConversationHandoff
         CancellationToken ct) =>
         c.QueryFirstOrDefaultAsync<PreviousChat>(new CommandDefinition(
             """
-            SELECT s.id, s.cli_session_id, COALESCE((SELECT MAX(m.rowid) FROM session_messages m WHERE m.session_id = s.id), 0) AS last_message
+            SELECT s.id, s.cli_session_id, COALESCE((SELECT MAX(m.rowid) FROM session_messages m WHERE m.session_id = s.id), 0) AS last_message,
+                s.usage_json, s.status_code
             FROM agent_sessions s
-            WHERE s.ticket_id = @ticketId AND s.workflow_step IS NULL AND s.provider_kind = @providerKind AND s.profile_id IS @profileId
+            WHERE s.ticket_id = @ticketId AND (s.workflow_step IS NULL OR s.agent_role = 'lead') AND s.step_group IS NULL AND s.provider_kind = @providerKind AND s.profile_id IS @profileId
                 AND s.workspace_path = @workspace COLLATE NOCASE AND s.cli_session_id IS NOT NULL
                 AND EXISTS (SELECT 1 FROM session_messages m WHERE m.session_id = s.id AND m.role = 'assistant')
             ORDER BY last_message DESC LIMIT 1

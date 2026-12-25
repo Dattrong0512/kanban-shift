@@ -6,7 +6,8 @@ namespace FakeAgents;
 /// <summary>
 /// Claude Code double: <c>--version</c>, <c>auth status</c>, and <c>-p --input-format stream-json</c> sessions with
 /// stream events, tool use, <c>can_use_tool</c> approvals, interrupt, structured output and auth errors (PoC-Claude).
-/// Prompt directives: [slow], [tool], [approval:command], [auth-expired], [quota], [rate-limited]; fake-scenario.json adds scripted replies.
+/// Prompt directives: [slow], [tool], [approval:command], [auth-expired], [quota], [rate-limited]; fake-scenario.json adds scripted replies
+/// (<see cref="FakeIo.Scenario"/>).
 /// </summary>
 internal static class FakeClaude
 {
@@ -325,7 +326,7 @@ internal static class FakeClaude
                 await Task.Delay(Timeout.Infinite).ConfigureAwait(false);
             }
 
-            if (prompt.Contains("[auth-expired]", StringComparison.Ordinal))
+            if (prompt.Contains("[auth-expired]", StringComparison.Ordinal) || FakeIo.Fails(scenario, "auth"))
             {
                 Result("success", true, "OAuth session expired and could not be refreshed", null);
                 return;
@@ -333,7 +334,7 @@ internal static class FakeClaude
 
             // Quota report as in PoC-Claude F12; [rate-limited] = the 5h window is used up and the turn fails.
             // Also read from the system prompt, so a workflow step (whose brief carries the ticket text) can hit the limit.
-            var limited = (system + prompt).Contains("[rate-limited]", StringComparison.Ordinal);
+            var limited = (system + prompt).Contains("[rate-limited]", StringComparison.Ordinal) || FakeIo.Fails(scenario, "rateLimited");
             if (limited || prompt.Contains("[quota]", StringComparison.Ordinal))
             {
                 var resets = DateTimeOffset.UtcNow.AddHours(2).ToUnixTimeSeconds();
@@ -361,17 +362,14 @@ internal static class FakeClaude
                 return;
             }
 
-            // Scenario "delayMs": think for a while before answering (interruptible), to observe running steps.
-            if (scenario?["delayMs"] is JsonValue delay && delay.TryGetValue<int>(out var ms))
+            // Think for a while before answering (interruptible), to observe running steps.
+            for (var waited = 0; FakeIo.Holds(scenario, waited); waited += 100)
             {
-                for (var waited = 0; waited < ms; waited += 100)
+                await Task.Delay(100).ConfigureAwait(false);
+                if (InterruptRequested())
                 {
-                    await Task.Delay(100).ConfigureAwait(false);
-                    if (InterruptRequested())
-                    {
-                        Result("error_during_execution", true, null, null);
-                        return;
-                    }
+                    Result("error_during_execution", true, null, null);
+                    return;
                 }
             }
 
@@ -472,6 +470,12 @@ internal static class FakeClaude
             }
 
             FakeIo.WriteFiles(scenario);
+            if (FakeIo.Fails(scenario, "error"))
+            {
+                Result("success", true, "The scripted turn failed.", null);
+                return;
+            }
+
             var slow = prompt.Contains("[slow]", StringComparison.Ordinal);
             var streamDelayMs = scenario?["streamDelayMs"] is JsonValue sdv && sdv.TryGetValue<int>(out var sd) ? sd : 0;
             var streamChunkSize = scenario?["streamChunkSize"] is JsonValue scv && scv.TryGetValue<int>(out var sc) && sc > 0 ? sc : (slow ? 8 : 16);

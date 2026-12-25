@@ -23,6 +23,21 @@ public sealed class SessionsTests
             Codex.Dispose();
             Repo.Dispose();
         }
+
+        /// <summary>The same environment after the app was closed and started again. Dispose only the first one: both share everything.</summary>
+        public async Task<Env> RestartAsync()
+        {
+            await Ctx.F.RestartAsync();
+            var (cookie, csrf) = await Ctx.F.LoginAsync();
+            return this with
+            {
+                Ctx = Ctx with
+                {
+                    Cookie = cookie,
+                    Csrf = csrf,
+                },
+            };
+        }
     }
 
     internal static async Task<Env> SetupAsync(SessionOptions? options = null, int tickets = 1, Action<Microsoft.Extensions.DependencyInjection.IServiceCollection>? configure = null,

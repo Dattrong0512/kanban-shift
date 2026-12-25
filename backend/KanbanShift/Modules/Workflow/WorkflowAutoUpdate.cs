@@ -136,7 +136,12 @@ internal sealed partial class WorkflowEngine
             return null; // The step itself reports a provider that cannot start.
         }
 
-        foreach (var (kind, profileId) in new[] { (KindOf(row.Code_Provider), row.Code_Profile_Id), (KindOf(row.Review_Provider), row.Review_Profile_Id) })
+        var workers = new[] { row.Team.Implementation, row.Team.CodeReview }
+            .Where(t => t is { Mode: TeamModes.Multi, Selection: WorkerSelections.Manual })
+            .SelectMany(t => t.Workers)
+            .Select(w => ((ProviderKind?)w.Provider, w.ProfileId));
+        foreach (var (kind, profileId) in workers.Prepend((KindOf(row.Review_Provider), row.Review_Profile_Id))
+                     .Prepend((KindOf(row.Code_Provider), row.Code_Profile_Id)).Distinct())
         {
             if (kind is not { } provider || all.FirstOrDefault(p => p.Kind == provider) is not { } status)
             {

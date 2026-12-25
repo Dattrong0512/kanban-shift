@@ -311,35 +311,11 @@ public sealed class ReviewDialogueTest
     {
         var spec = StepContracts.Spec(step);
 
-        AssertStrict(JsonNode.Parse(spec.Schema!)!);
+        StrictSchema.Check(spec.Schema!);
         Assert.Contains("Ask one decision per question", spec.Goal, StringComparison.Ordinal);
         Assert.Contains("Prefer choices the user can pick over free text", spec.Goal, StringComparison.Ordinal);
         Assert.Contains("only when read-only investigation can settle the question", spec.Goal, StringComparison.Ordinal);
         Assert.Contains("Never raise the same point twice", spec.Goal, StringComparison.Ordinal);
-
-        // Codex rejects an output schema with an optional property or an open object, at any depth.
-        static void AssertStrict(JsonNode node)
-        {
-            if (node["properties"] is JsonObject properties)
-            {
-                Assert.False(node["additionalProperties"]!.GetValue<bool>());
-                Assert.Equal(properties.Select(p => p.Key).Order(), node["required"]!.AsArray().Select(r => r!.GetValue<string>()).Order());
-                foreach (var (_, child) in properties)
-                {
-                    AssertStrict(child!);
-                }
-            }
-
-            if (node["items"] is { } items)
-            {
-                AssertStrict(items);
-            }
-
-            foreach (var choice in node["anyOf"] as JsonArray ?? [])
-            {
-                AssertStrict(choice!);
-            }
-        }
     }
 
     [Fact]

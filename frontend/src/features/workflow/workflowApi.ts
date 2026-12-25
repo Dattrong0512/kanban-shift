@@ -11,7 +11,7 @@ export type WorkflowReason =
   | 'ticketBusy' | 'noVerificationCommands' | 'verificationError' | 'verificationStale'
   | 'testsFailed' | 'testEvidenceStale' | 'reviewInvalid' | 'reviewQuestion' | 'ticketChanged'
   | 'cancelled' | 'appRestarted' | 'approveImplementation' | 'branch_changed' | 'hookFailed'
-  | 'testProtection' | 'testOutdated' | 'testCauseUnknown' | 'testEnvironment'
+  | 'testProtection' | 'testOutdated' | 'testCauseUnknown' | 'testEnvironment' | 'reviewerFailed'
 export type WorkspaceMode = 'worktree' | 'localBranch'
 export type WorkflowAction = 'start' | 'startPlan' | 'cancel' | 'retry' | 'approveImplementation' | 'continue' | 'confirmAc' | 'runStep' | 'runTests' | 'changeCode' | 'changeScope' | 'answer' | 'approveTestChanges' | 'fixTests'
 
@@ -173,6 +173,8 @@ export interface ReviewFinding {
   line: number | null
   title: string
   detail: string
+  /** D38: who reported it, when several reviewers reviewed the same code. */
+  reviewers?: string[] | null
 }
 
 export interface ReviewResult {
@@ -351,6 +353,70 @@ export interface Workflow {
   codeEffort?: string | null
   reviewModel?: string | null
   reviewEffort?: string | null
+  /** D38: the ticket's team, or the project's default team before the ticket starts. Null for a single agent. */
+  team?: Team | null
+  /** D38: the latest run of this revision that used several agents. */
+  teamRun?: TeamRun | null
+}
+
+/** The agent of one role. A missing profile, model or effort means the default of that CLI. */
+export interface AgentChoice {
+  provider: ProviderKind
+  profileId?: string | null
+  model?: string | null
+  effort?: string | null
+}
+
+export interface TeamWorker {
+  label: string
+  agent: AgentChoice
+}
+
+export interface TeamReviewer {
+  focus: string
+  agent: AgentChoice
+}
+
+/** D38: the agents of a ticket besides its coding agent (the Lead) and its first reviewer. Null means "as without a team". */
+export interface Team {
+  planner: AgentChoice | null
+  /** 0 to 4. */
+  workers: TeamWorker[]
+  /** What the first reviewer looks at most. It only counts with extra reviewers. */
+  reviewFocus: string | null
+  /** 0 to 2. */
+  extraReviewers: TeamReviewer[]
+  formal: AgentChoice | null
+  evidence: AgentChoice | null
+}
+
+/** One try of one agent of a team run. */
+export interface TeamAgent {
+  id: string
+  role: 'split' | 'worker' | 'reviewer'
+  position: number
+  /** 1 for the first try. */
+  attempt: number
+  label: string
+  agent: AgentChoice
+  status: 'running' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted'
+  sessionId: string | null
+  title: string | null
+  summary: string | null
+  /** Why it failed or stopped. */
+  detail: string | null
+  startedAt: number
+  endedAt: number | null
+}
+
+export interface TeamRun {
+  stepRunId: string
+  step: Column
+  phase: 'split' | 'workers' | 'integrate' | 'finish' | 'review' | null
+  /** Every try of every agent: the split, then workers or reviewers by position and attempt. */
+  agents: TeamAgent[]
+  /** Files in which the work of two agents conflicted. */
+  conflicts: string[]
 }
 
 type WorkflowWaiting = 'verificationSlot' | 'workspaceBusy' | 'subscriptionLimit' | 'agentSlot'
@@ -374,6 +440,8 @@ export interface StartTicketBody {
   targetColumn?: Column
   /** D26: the user confirmed that the steps before targetColumn are skipped. */
   skip?: boolean
+  /** D38: missing = the project's default team. */
+  team?: Team
 }
 
 /** BeforeTicketStart preview: what Start would create and every reason it would be refused. Nothing is created. */
@@ -623,6 +691,15 @@ export const getProjectWorkflowSettings = (projectId: string) =>
 
 export const saveProjectWorkflowSettings = (projectId: string, settings: ProjectWorkflowSettings) =>
   api<ProjectWorkflowSettings>(`/api/projects/${encodeURIComponent(projectId)}/workflow-settings`, { method: 'PUT', body: settings })
+
+/** D38: the team that new tickets of a project start with. Everything is empty for a single agent. */
+export const getProjectTeam = (projectId: string) => api<Team>(`/api/projects/${encodeURIComponent(projectId)}/workflow-team`)
+
+export const saveProjectTeam = (projectId: string, team: Team) =>
+  api<Team>(`/api/projects/${encodeURIComponent(projectId)}/workflow-team`, { method: 'PUT', body: team })
+
+/** D38: changes the agents of a ticket for its next steps. 409 step_running while a step runs. */
+export const saveTicketTeam = (ticketId: string, team: Team) => api<Workflow>(`${base(ticketId)}/team`, { method: 'PUT', body: team })
 
 export interface ProjectWorkflowDefaults {
   codeProvider: ProviderKind

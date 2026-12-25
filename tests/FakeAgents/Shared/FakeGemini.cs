@@ -354,29 +354,29 @@ internal static class FakeGemini
             ["text"] = prompt,
         });
 
-        if (prompt.Contains("[auth-expired]", StringComparison.Ordinal))
+        if (prompt.Contains("[auth-expired]", StringComparison.Ordinal) || FakeIo.Fails(scenario, "auth"))
         {
             SendError(requestId, -32000, "OAuth credentials expired. Please login again.");
             return;
         }
 
-        if ((systemPrompt + prompt).Contains("[rate-limited]", StringComparison.Ordinal))
+        if ((systemPrompt + prompt).Contains("[rate-limited]", StringComparison.Ordinal) || FakeIo.Fails(scenario, "rateLimited"))
         {
             SendError(requestId, 429, "429 RESOURCE_EXHAUSTED: Quota exceeded for Gemini CLI.");
             return;
         }
 
-        if (scenario?["delayMs"] is JsonValue delay && delay.TryGetValue<int>(out var ms))
+        try
         {
-            try
+            for (var waited = 0; FakeIo.Holds(scenario, waited); waited += 100)
             {
-                await Task.Delay(ms, ct).ConfigureAwait(false);
+                await Task.Delay(100, ct).ConfigureAwait(false);
             }
-            catch (OperationCanceledException)
-            {
-                SendPromptCancelled(requestId);
-                return;
-            }
+        }
+        catch (OperationCanceledException)
+        {
+            SendPromptCancelled(requestId);
+            return;
         }
 
         var isPlan = string.Equals(mode, "plan", StringComparison.OrdinalIgnoreCase);
@@ -598,6 +598,12 @@ internal static class FakeGemini
                     reply = (allowed ? "wrote " : "denied ") + relPath;
                 }
             }
+        }
+
+        if (FakeIo.Fails(scenario, "error"))
+        {
+            SendError(requestId, -32603, "The scripted turn failed.");
+            return;
         }
 
         if (prompt.Contains("[tool]", StringComparison.Ordinal))

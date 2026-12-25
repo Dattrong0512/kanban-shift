@@ -13,7 +13,9 @@ using KanbanShift.Modules.Projects.Contracts;
 using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions.Contracts;
 using KanbanShift.Modules.Tickets.Contracts;
+using KanbanShift.Modules.Workflow.Context;
 using KanbanShift.Modules.Workflow.Contracts;
+using KanbanShift.Modules.Workflow.Team;
 using KanbanShift.Modules.Workflow.TestRuns;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Hosting;
@@ -61,6 +63,9 @@ internal sealed partial class WorkflowEngine(
     ITestRunCollector testCollector,
     ITestFailureTriage testTriage,
     EvidencePaths evidencePaths,
+    StepAgents stepAgents,
+    AgentChoices agentChoices,
+    SharedContext sharedContext,
     ProcessLauncher launcher,
     SecretRedactor redactor,
     WorkflowOptions options,
@@ -75,10 +80,10 @@ internal sealed partial class WorkflowEngine(
     private long _backgroundSeq;
 
     private const string Columns = """
-        ticket_id, project_id, col, substate, reason, detail, revision, used_plan_review, used_testing, used_code_review, used_implementation,
+        ticket_id, project_id, col, substate, reason, detail, revision, used_testing, used_code_review, used_implementation,
         invalid_retries, workspace_path, workspace_mode, branch, code_provider, code_profile_id, review_provider, review_profile_id, started_at, updated_at,
         pending_ticket_version, auto_version, code_model, code_effort, review_model, review_effort, base_branch, base_sha,
-        implement_source, implement_ticket_version, implement_revision, skipped_steps
+        implement_source, implement_ticket_version, implement_revision, skipped_steps, team_json
         """;
 
     internal sealed record Row(
@@ -89,7 +94,6 @@ internal sealed partial class WorkflowEngine(
         string? Reason,
         string? Detail,
         long Revision,
-        long Used_Plan_Review,
         long Used_Testing,
         long Used_Code_Review,
         long Used_Implementation,
@@ -113,14 +117,18 @@ internal sealed partial class WorkflowEngine(
         string? Implement_Source = null,
         long? Implement_Ticket_Version = null,
         long? Implement_Revision = null,
-        long Skipped_Steps = 0)
+        long Skipped_Steps = 0,
+        string? Team_Json = null)
     {
         public WorkflowState State => new(ColumnOf(Col), SubstateOf(Substate), Reason, Detail, (int)Revision,
-            new Budget((int)Used_Plan_Review, (int)Used_Testing, (int)Used_Code_Review, (int)Used_Implementation), (int)Invalid_Retries,
+            new Budget((int)Used_Testing, (int)Used_Code_Review, (int)Used_Implementation), (int)Invalid_Retries,
             (int?)Pending_Ticket_Version, (int?)Auto_Version,
             Implement_Source is { } source && Implement_Ticket_Version is { } version && Implement_Revision is { } revision
                 ? new ImplementPermission(source, (int)version, (int)revision)
                 : null, (SkippedSteps)Skipped_Steps);
+
+        /// <summary>D38: the agents of the ticket besides its Lead and its reviewer.</summary>
+        public TeamDto Team => TeamSettings.Parse(Team_Json);
     }
 
     // ================================================================ hosted service: crash recovery (D9)
@@ -136,6 +144,8 @@ internal sealed partial class WorkflowEngine(
                 {
                     now,
                 }, tx, cancellationToken: cancellationToken)).ConfigureAwait(false);
+            await StepAgents.CloseOrphansAsync(c, tx, null, StepAgentStatus.Interrupted, "KanbanShift was closed while this agent worked.", now,
+                cancellationToken).ConfigureAwait(false);
             await c.ExecuteAsync(new CommandDefinition(
                 "UPDATE test_results SET status = 'aborted', detail = 'KanbanShift was closed while the tests ran.', ended_at = @now WHERE status = 'running'",
                 new
@@ -173,6 +183,8 @@ internal sealed partial class WorkflowEngine(
                 EnsureWorkspaceWatched(item.ProjectId, item.TicketId, item.WorkspacePath);
             }
         }
+
+        await RecoverTeamsAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public async Task StopAsync(CancellationToken cancellationToken)
@@ -284,6 +296,7 @@ internal sealed partial class WorkflowEngine(
         var ticket = await tickets.GetAsync(ticketId, ct).ConfigureAwait(false) ?? throw new WorkflowException("not_found", "Ticket not found.");
         var project = await projects.GetAsync(ticket.ProjectId, ct).ConfigureAwait(false)
                       ?? throw new WorkflowException("not_found", "The ticket's project no longer exists.");
+        var team = await TeamForStartAsync(request.Team, project.Id, ct).ConfigureAwait(false);
         var existing = await ReadRowAsync(ticketId, ct).ConfigureAwait(false);
         if (existing is not null && existing.Col != "backlog")
         {
@@ -360,7 +373,7 @@ internal sealed partial class WorkflowEngine(
                 UPDATE ticket_workflow SET workspace_path = @path, workspace_mode = @mode, branch = @branch, code_provider = @code,
                     code_profile_id = @codeProfile, review_provider = @review, review_profile_id = @reviewProfile, started_at = @now,
                     code_model = @codeModel, code_effort = @codeEffort, review_model = @reviewModel, review_effort = @reviewEffort,
-                    base_branch = @baseBranch, base_sha = @baseSha
+                    base_branch = @baseBranch, base_sha = @baseSha, team_json = @team
                 WHERE ticket_id = @ticketId
                 """, new
                     {
@@ -379,6 +392,7 @@ internal sealed partial class WorkflowEngine(
                         reviewEffort = AgentEffort(request.ReviewEffort),
                         baseBranch = workspace.BaseBranch,
                         baseSha = workspace.BaseSha,
+                        team = TeamSettings.ToJson(team),
                     }, tx, cancellationToken: ct)).ConfigureAwait(false);
                 if (jiraAc.Count > 0)
                 {
@@ -496,7 +510,6 @@ internal sealed partial class WorkflowEngine(
             {
                 CancelVerification(ticketId);
                 ReleaseWorkspaceWatch(ticketId);
-                ResetAllModelFallbacksForTicket(ticketId);
                 var now = Now();
                 await db.WriteAsync(async (c, tx) =>
                 {
@@ -519,6 +532,7 @@ internal sealed partial class WorkflowEngine(
                             ticketId,
                             now,
                         }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                    await StepAgents.CloseOrphansAsync(c, tx, ticketId, StepAgentStatus.Cancelled, "The ticket was removed.", now, ct).ConfigureAwait(false);
                     await c.ExecuteAsync(new CommandDefinition(
                         """
                         UPDATE test_results SET status = 'aborted', detail = 'The ticket was removed.', ended_at = @now
@@ -542,6 +556,7 @@ internal sealed partial class WorkflowEngine(
                         }, tx, cancellationToken: ct)).ConfigureAwait(false);
                 }, ct).ConfigureAwait(false);
                 await EndStepSessionsAsync(ticketId, endNonStepSessions: true).ConfigureAwait(false);
+                await TeamStoppedAsync(ticketId).ConfigureAwait(false);
             }
             finally
             {
@@ -826,14 +841,15 @@ internal sealed partial class WorkflowEngine(
                 if (appSettings is not null && (result.CodeChanged || result.ReviewChanged))
                 {
                     var currentFloor = await ReadResumeFloorAsync(ticketId, ct).ConfigureAwait(false);
-                    var nextFloor = new ResumeFloor(
-                        result.CodeChanged ? Math.Max(currentFloor.CodeRowId, result.MaxStepRunRowId) : currentFloor.CodeRowId,
-                        result.ReviewChanged ? Math.Max(currentFloor.ReviewRowId, result.MaxStepRunRowId) : currentFloor.ReviewRowId);
+                    var nextFloor = currentFloor with
+                    {
+                        CodeRowId = result.CodeChanged ? Math.Max(currentFloor.CodeRowId, result.MaxStepRunRowId) : currentFloor.CodeRowId,
+                        ReviewRowId = result.ReviewChanged ? Math.Max(currentFloor.ReviewRowId, result.MaxStepRunRowId) : currentFloor.ReviewRowId,
+                    };
                     await appSettings.SetValueAsync(ResumeFloorKey(ticketId), JsonSerializer.Serialize(nextFloor, EventEnvelope.Json), ct)
                         .ConfigureAwait(false);
                 }
 
-                ResetAllModelFallbacksForTicket(ticketId);
                 outbox.Notify();
             }
         }
@@ -870,7 +886,7 @@ internal sealed partial class WorkflowEngine(
             }
         }
 
-        // D23: a plan from an automatic update also needs the workspace its review saw.
+        // D23: a plan from an automatic update also needs the workspace it was written for.
         if (command is ApproveImplementationCommand && await ReadRowAsync(ticketId, ct).ConfigureAwait(false) is { Auto_Version: not null } row)
         {
             var ticket = await tickets.GetAsync(ticketId, ct).ConfigureAwait(false);
@@ -889,7 +905,7 @@ internal sealed partial class WorkflowEngine(
                     """, new { ticketId, revision = current.Revision, version = plan.Version, ticketVersion = ticket.Version }, tx, cancellationToken: ct)).ConfigureAwait(false);
                 if (current.Revision != row.Revision || fingerprint is null || fingerprint != (await workspaces.FingerprintAsync(path, ct).ConfigureAwait(false)).Tree)
                 {
-                    throw new WorkflowException("stale_plan", "The workspace changed after plan review.");
+                    throw new WorkflowException("stale_plan", "The workspace changed after the plan was written.");
                 }
             };
         }
@@ -1032,7 +1048,7 @@ internal sealed partial class WorkflowEngine(
             var allowZeroAc = ticket is not null && AllowsZeroAc(ticket);
             var projectId = ensureRow?.ProjectId ?? ticket?.ProjectId;
             var requirePlanApproval = projectId is null || (await GetWorkflowSettingsAsync(projectId, ct).ConfigureAwait(false)).RequirePlanApproval;
-            var autoWriteProblem = command is StepCompletedCommand { Step: Column.PlanReview, Outcome.Kind: OutcomeKind.Passed }
+            var autoWriteProblem = command is StepCompletedCommand { Step: Column.Plan, Outcome.Kind: OutcomeKind.Passed }
                 ? await AutoWriteProblemAsync(ticketId, ct).ConfigureAwait(false)
                 : null;
             try
@@ -1123,6 +1139,8 @@ internal sealed partial class WorkflowEngine(
                                         status = stop.Status,
                                         now = Now(),
                                     }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                                await StepAgents.CloseOrphansAsync(c, tx, ticketId, StepAgentStatus.Cancelled, "The step was stopped.", Now(), ct)
+                                    .ConfigureAwait(false);
                                 break;
                             case InvalidateResultsEffect:
                                 await c.ExecuteAsync(new CommandDefinition(
@@ -1160,7 +1178,6 @@ internal sealed partial class WorkflowEngine(
             if ((loadedState is not null && decision.State.Revision != loadedState.Revision)
                 || command is RetryCommand or RunStepCommand)
             {
-                ResetAllModelFallbacksForTicket(ticketId);
             }
 
             afterCommit?.Invoke();
@@ -1184,7 +1201,7 @@ internal sealed partial class WorkflowEngine(
         await c.ExecuteAsync(new CommandDefinition(
             """
             UPDATE ticket_workflow SET col = @col, substate = @substate, reason = @reason, detail = @detail, revision = @revision,
-                used_plan_review = @pr, used_testing = @te, used_code_review = @cr, used_implementation = @im, invalid_retries = @inv,
+                used_testing = @te, used_code_review = @cr, used_implementation = @im, invalid_retries = @inv,
                 pending_ticket_version = @pending, auto_version = @automatic, waiting = NULL, waiting_detail = NULL, updated_at = @now,
                 implement_source = @implementSource, implement_ticket_version = @implementVersion, implement_revision = @implementRevision,
                 skipped_steps = @skipped
@@ -1197,7 +1214,6 @@ internal sealed partial class WorkflowEngine(
                 reason = to.Reason,
                 detail = to.Detail,
                 revision = to.Revision,
-                pr = to.Used.PlanReview,
                 te = to.Used.Testing,
                 cr = to.Used.CodeReview,
                 im = to.Used.Implementation,
@@ -1302,7 +1318,7 @@ internal sealed partial class WorkflowEngine(
         }, tx, cancellationToken: ct)).ConfigureAwait(false) > 0;
     }
 
-    /// <summary>When the user approved the latest reviewed plan, or null (an approval of an older version does not count).</summary>
+    /// <summary>When the user approved the latest plan, or null (an approval of an older version does not count).</summary>
     internal static Task<long?> UserApprovedPlanAtAsync(SqliteConnection c, SqliteTransaction? tx, string ticketId, CancellationToken ct) =>
         c.ExecuteScalarAsync<long?>(new CommandDefinition(
             """

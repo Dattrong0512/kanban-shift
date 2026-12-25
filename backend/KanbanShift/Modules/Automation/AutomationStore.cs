@@ -117,7 +117,14 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
 
     private static string Digest(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
-    private static Rule Read(RuleRow row) => JsonSerializer.Deserialize<Rule>(row.Definition, EventEnvelope.Json)!;
+    /// <summary>The stored text stays as it is, because the user's trust belongs to its hash.</summary>
+    private static Rule Read(RuleRow row)
+    {
+        var rule = JsonSerializer.Deserialize<Rule>(row.Definition, EventEnvelope.Json)!;
+        return rule.Step.Contains("planReview", StringComparison.Ordinal)
+            ? rule with { Step = string.Join(',', rule.Step.Split(',').Select(s => WorkflowStepCatalog.Current(s.Trim())).Distinct()) }
+            : rule;
+    }
 
     private async Task<List<RuleRow>> RowsAsync(string project, CancellationToken ct)
     {
@@ -567,7 +574,7 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
             if (stepsArray.Count == 0 || stepsArray.Any(string.IsNullOrWhiteSpace))
             {
                 return (string.Empty, new RuleValidationProblem("invalid_step",
-                    "Select '*' or at least one valid workflow step (backlog, explain, plan, planReview, implement, testing, codeReview, done)."));
+                    "Select '*' or at least one valid workflow step (backlog, explain, plan, implement, testing, codeReview, done)."));
             }
 
             rawTokens = [.. stepsArray.Select(s => s.Trim())];
@@ -578,14 +585,14 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
             if (trimmed.Length == 0)
             {
                 return (string.Empty, new RuleValidationProblem("invalid_step",
-                    "Select '*' or at least one valid workflow step (backlog, explain, plan, planReview, implement, testing, codeReview, done)."));
+                    "Select '*' or at least one valid workflow step (backlog, explain, plan, implement, testing, codeReview, done)."));
             }
 
             rawTokens = [.. trimmed.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
             if (rawTokens.Count == 0)
             {
                 return (string.Empty, new RuleValidationProblem("invalid_step",
-                    "Select '*' or at least one valid workflow step (backlog, explain, plan, planReview, implement, testing, codeReview, done)."));
+                    "Select '*' or at least one valid workflow step (backlog, explain, plan, implement, testing, codeReview, done)."));
             }
         }
         else
@@ -604,7 +611,7 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
             if (!WorkflowStepCatalog.TryParse(raw, out var metadata))
             {
                 return (string.Empty, new RuleValidationProblem("invalid_step",
-                    $"Invalid workflow step '{SummarizeOffending(raw)}'. Valid steps: *, backlog, explain, plan, planReview, implement, testing, codeReview, done."));
+                    $"Invalid workflow step '{SummarizeOffending(raw)}'. Valid steps: *, backlog, explain, plan, implement, testing, codeReview, done."));
             }
 
             normalized.Add(metadata.Name);

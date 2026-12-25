@@ -12,7 +12,7 @@ public sealed class WorkflowRulesTests
     [
         null, WorkflowReasons.ConfirmAc, WorkflowReasons.ReviewQuestion, WorkflowReasons.ApproveImplementation, WorkflowReasons.TestProtection,
         WorkflowReasons.TestCauseUnknown, WorkflowReasons.TestEnvironment, WorkflowReasons.RetryBudgetExhausted, WorkflowReasons.ReviewInvalid, WorkflowReasons.ManualChanges,
-        WorkflowReasons.TicketChanged,
+        WorkflowReasons.TicketChanged, WorkflowReasons.ReviewerFailed,
     ];
 
     private static readonly Dictionary<string, WorkflowCommand> Commands = new(StringComparer.Ordinal)

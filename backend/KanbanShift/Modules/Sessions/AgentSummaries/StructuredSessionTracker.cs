@@ -322,7 +322,6 @@ internal sealed class StructuredSessionTracker(SecretRedactor redactor, TimeProv
     internal static string RoleFor(AgentMode mode, string? workflowStep)
     {
         if (mode == AgentMode.Review
-            || string.Equals(workflowStep, "planReview", StringComparison.OrdinalIgnoreCase)
             || string.Equals(workflowStep, "codeReview", StringComparison.OrdinalIgnoreCase))
         {
             return "review";

@@ -103,7 +103,12 @@ public static class WorkspaceLeaseHolders
 {
     public const string TerminalPrefix = "terminal:";
 
+    /// <summary>D38: a team run holds the ticket's folder between its sessions, so nothing else writes there.</summary>
+    public const string TeamPrefix = "team:";
+
     public static string ForTerminal(string terminalId) => TerminalPrefix + terminalId;
+
+    public static string ForTeam(string stepRunId) => TeamPrefix + stepRunId;
 
     public static bool IsTerminal(WorkspaceLeaseHolder? holder) =>
         holder is not null

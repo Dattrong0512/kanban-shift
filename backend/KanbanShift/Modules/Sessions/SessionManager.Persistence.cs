@@ -217,7 +217,12 @@ internal sealed partial class SessionManager
         return new SessionDto(row.Id, row.Project_Id, row.Ticket_Id, kind, row.Profile_Id, model, mode, StatusOf(row.Status),
             row.Status_Code, row.Status_Detail, lastSeq, launcher.CapabilitiesOf(kind).LiveSteering,
             row.Usage_Json is null ? null : JsonElement.Parse(row.Usage_Json), row.Created_At, row.Started_At, row.Ended_At, position,
-            approvalMode, pendingApprovalMode, effort, cliSessionId, row.Workflow_Step, pendingApproval);
+            approvalMode, pendingApprovalMode, effort, cliSessionId, row.Workflow_Step, pendingApproval)
+        {
+            AgentLabel = row.Agent_Label,
+            StepGroup = row.Step_Group,
+            AgentRole = row.Agent_Role,
+        };
     }
 
     private sealed record PendingApprovalRow(string Request_Id, string? Tool_Name, string Payload_Json, string? Policy_Reason, long Created_At);

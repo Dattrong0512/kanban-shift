@@ -17,9 +17,9 @@ internal sealed partial class WorkflowEngine
 
     private sealed record QuestionRow(string Id, long Revision, string? Summary, string Gate_Problems_Json, string Questions_Json);
 
-    private static string ReviewKind(Column step) => step is Column.Plan or Column.PlanReview ? "plan" : "code";
+    private static string ReviewKind(Column step) => step == Column.Plan ? "plan" : "code";
 
-    private static Column ProducerOf(Column step) => step is Column.Plan or Column.PlanReview ? Column.Plan : Column.Implement;
+    private static Column ProducerOf(Column step) => step == Column.Plan ? Column.Plan : Column.Implement;
 
     /// <summary>
     /// What a step of the dialogue starts with. Producers: the last review's open findings, unless a producing run already answered
@@ -27,7 +27,7 @@ internal sealed partial class WorkflowEngine
     /// </summary>
     private async Task<(List<FindingThreadDto> Open, List<UserDecision> Decisions)> ReadDialogueAsync(string ticketId, Column step, int revision)
     {
-        if (step is not (Column.Plan or Column.PlanReview or Column.Implement or Column.CodeReview))
+        if (step is not (Column.Plan or Column.Implement or Column.CodeReview))
         {
             return ([], []);
         }
@@ -87,7 +87,7 @@ internal sealed partial class WorkflowEngine
                 revision,
                 reviewRun = last.Step_Run_Id,
             })).ConfigureAwait(false)).Select(r => (IReadOnlyList<FindingResponseDto>)Parse<List<FindingResponseDto>>(r.Finding_Responses_Json)).ToList();
-        var review = step is Column.PlanReview or Column.CodeReview;
+        var review = step == Column.CodeReview;
         if (!review && responses.Count > 0)
         {
             return ([], decisions); // Already answered (e.g. Implement again after failed tests).
@@ -98,7 +98,7 @@ internal sealed partial class WorkflowEngine
             decisions);
     }
 
-    /// <summary>Highest F-n id given to any finding of this ticket so far. Step runs still name findings of deleted plan reviews (D16).</summary>
+    /// <summary>Highest F-n id given to any finding of this ticket so far. Step runs still name findings of deleted plan checks (D16).</summary>
     private async Task<int> LastFindingNumberAsync(string ticketId)
     {
         await using var c = await db.OpenReadAsync().ConfigureAwait(false);
@@ -173,7 +173,7 @@ internal sealed partial class WorkflowEngine
 
         if (pending is null || pending.Revision != row.Revision)
         {
-            throw new WorkflowException("not_awaiting_answer", "This ticket is not waiting for answers to review questions.");
+            throw new WorkflowException("not_awaiting_answer", "This ticket is not waiting for your answers.");
         }
 
         var valid = ReviewDialogue.ValidateAnswers(Parse<List<ReviewQuestionDto>>(pending.Questions_Json), request.Answers);
@@ -195,7 +195,7 @@ internal sealed partial class WorkflowEngine
                 }, tx, cancellationToken: ct)).ConfigureAwait(false);
             if (saved != 1)
             {
-                throw new WorkflowException("not_awaiting_answer", "These review questions are already answered.");
+                throw new WorkflowException("not_awaiting_answer", "These questions are already answered.");
             }
         }, ct).ConfigureAwait(false);
     }

@@ -500,7 +500,7 @@ internal sealed class TerminalManager(
         }
 
         var isReviewResume = resumeInfo is not null
-                             && (resumeInfo.Mode == AgentMode.Review || resumeInfo.WorkflowStep is "planReview" or "codeReview");
+                             && (resumeInfo.Mode == AgentMode.Review || resumeInfo.WorkflowStep == "codeReview");
 
         if (resumeInfo is not null)
         {
@@ -1475,7 +1475,7 @@ internal sealed class TerminalManager(
 
         foreach (var ws in workflowSessions)
         {
-            var isReview = ws.Mode == AgentMode.Review || ws.WorkflowStep is "planReview" or "codeReview";
+            var isReview = ws.Mode == AgentMode.Review || ws.WorkflowStep == "codeReview";
             var resume = resumeAssessor.AssessWithSnapshot(
                 new ResumeAssessmentInput(
                     ws.Provider,

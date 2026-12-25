@@ -37,6 +37,7 @@ const REASON_LABEL: Record<WorkflowReason, string> = {
   testsFailed: 'Tests failed',
   testEvidenceStale: 'Tests out of date',
   reviewInvalid: 'Review invalid',
+  reviewerFailed: 'Reviewer failed',
   reviewQuestion: 'Question for you',
   ticketChanged: 'Requirement changed',
   cancelled: 'Stopped',

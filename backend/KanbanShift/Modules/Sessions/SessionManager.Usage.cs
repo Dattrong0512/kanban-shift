@@ -23,7 +23,8 @@ internal sealed partial class SessionManager : ISessionUsageQuery
         string? Usage_Json,
         long Created_At,
         long? Started_At,
-        long? Ended_At);
+        long? Ended_At,
+        string? Agent_Role);
 
     private sealed record UsageEventRow(string Session_Id, long Seq, string Type, string Payload_Json, long At);
 
@@ -37,7 +38,7 @@ internal sealed partial class SessionManager : ISessionUsageQuery
             rows = [.. await c.QueryAsync<UsageSessionRow>(new CommandDefinition(
                 """
                 SELECT id, project_id, ticket_id, provider_kind, model, cli_session_id, workflow_step, workspace_path,
-                       status, status_code, usage_json, created_at, started_at, ended_at
+                       status, status_code, usage_json, created_at, started_at, ended_at, agent_role
                 FROM agent_sessions
                 WHERE COALESCE(ended_at, started_at, created_at) >= @since
                    OR status IN ('queued', 'starting', 'running', 'awaitingApproval', 'idle')
@@ -103,7 +104,10 @@ internal sealed partial class SessionManager : ISessionUsageQuery
                     row.Created_At,
                     row.Started_At,
                     row.Ended_At,
-                    turns));
+                    turns)
+                {
+                    AgentRole = row.Agent_Role,
+                });
             }
 
             return results;
