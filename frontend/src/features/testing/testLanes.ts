@@ -12,7 +12,7 @@ import {
 } from 'lucide-react'
 import type { ChipTone } from '../../shared/ui'
 import type { TestResult, Workflow } from '../workflow/workflowApi'
-import type { FormalRun } from './formalApi'
+import type { FormalRun, FormalStateValue } from './formalApi'
 import { runTotals } from './testFormat'
 
 /** The short result of one kind of test. */
@@ -56,10 +56,24 @@ export function testsResult(run: TestResult | undefined): LaneResult {
   }
 }
 
+export const FORMAL_STATE_META: Record<FormalStateValue, LaneResult> = {
+  missing: { label: 'Not checked', tone: 'neutral', icon: Clock },
+  running: { label: 'Checking rules', tone: 'running', icon: Loader2 },
+  passed: { label: 'Rules hold', tone: 'success', icon: CheckCircle2 },
+  counterexample: { label: 'Counterexample', tone: 'danger', icon: XCircle },
+  unchecked: { label: 'Could not be checked', tone: 'warning', icon: AlertTriangle, inconclusive: true },
+  noRules: { label: 'No rules to check', tone: 'neutral', icon: CircleHelp, inconclusive: true },
+  waived: { label: 'Waived', tone: 'success', icon: CheckCircle2 },
+}
+
 /** "Rules hold" needs a finished run on the current code in which Z3 proved every rule. */
-export function formalResult(run: FormalRun | null | undefined): LaneResult {
+export function formalResult(run: FormalRun | null | undefined, state?: FormalStateValue): LaneResult {
+  if (state === 'waived') {
+    return FORMAL_STATE_META.waived
+  }
+
   if (!run) {
-    return NOT_RUN
+    return state ? FORMAL_STATE_META[state] : NOT_RUN
   }
 
   if (run.status === 'running') {

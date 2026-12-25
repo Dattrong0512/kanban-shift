@@ -103,6 +103,21 @@ describe('Formal verification panel', () => {
     await waitFor(() => expect(screen.getByRole('checkbox')).toBeChecked())
     expect(apiMock).toHaveBeenCalledWith('/api/projects/p1/formal/settings', { method: 'PUT', body: { automatic: true } })
   })
+
+  it('displays formal verification state and waiver reason when waived', async () => {
+    show(
+      state({
+        state: 'waived',
+        waiver: { reason: 'Only styling changed.', approvedAt: 1_700_000_000_000 },
+        run: null,
+      }),
+    )
+
+    expect(await screen.findByText('Waived')).toBeInTheDocument()
+    expect(screen.getByText('Not applicable')).toBeInTheDocument()
+    expect(screen.getByText('Only styling changed.')).toBeInTheDocument()
+    expect(formalResult(null, 'waived')).toMatchObject({ label: 'Waived', tone: 'success' })
+  })
 })
 
 describe('Test results together', () => {

@@ -12,8 +12,9 @@ export type WorkflowReason =
   | 'testsFailed' | 'testEvidenceStale' | 'reviewInvalid' | 'reviewQuestion' | 'ticketChanged'
   | 'cancelled' | 'appRestarted' | 'approveImplementation' | 'branch_changed' | 'hookFailed'
   | 'testProtection' | 'testOutdated' | 'testCauseUnknown' | 'testEnvironment' | 'reviewerFailed'
+  | 'formalRunning' | 'formalDecision'
 export type WorkspaceMode = 'worktree' | 'localBranch'
-export type WorkflowAction = 'start' | 'startPlan' | 'cancel' | 'retry' | 'approveImplementation' | 'continue' | 'confirmAc' | 'runStep' | 'runTests' | 'changeCode' | 'changeScope' | 'answer' | 'approveTestChanges' | 'fixTests'
+export type WorkflowAction = 'start' | 'startPlan' | 'cancel' | 'retry' | 'approveImplementation' | 'continue' | 'confirmAc' | 'runStep' | 'runTests' | 'changeCode' | 'changeScope' | 'answer' | 'approveTestChanges' | 'fixTests' | 'waiveFormal'
 
 export const COLUMNS: { id: Column; label: string }[] = [
   { id: 'backlog', label: 'Backlog' },
@@ -516,8 +517,12 @@ export const answerReview = (ticketId: string, answers: ReviewAnswer[], implemen
 
 export const confirmAc = (ticketId: string, items: string[]) => api<Workflow>(`${base(ticketId)}/confirm-ac`, { method: 'POST', body: { items } })
 
-export const workflowAction = (ticketId: string, action: Exclude<WorkflowAction, 'start' | 'answer' | 'confirmAc' | 'approveTestChanges' | 'fixTests'>, text?: string) =>
+export const workflowAction = (ticketId: string, action: Exclude<WorkflowAction, 'start' | 'answer' | 'confirmAc' | 'approveTestChanges' | 'fixTests' | 'waiveFormal'>, text?: string) =>
   api<Workflow>(`${base(ticketId)}/${action}`, { method: 'POST', body: text === undefined ? {} : { text } })
+
+/** D37: records why formal verification does not apply to this ticket's current code (1 to 1000 characters). */
+export const waiveFormal = (ticketId: string, reason: string) =>
+  api<Workflow>(`${base(ticketId)}/waiveFormal`, { method: 'POST', body: { reason } })
 
 /** An existing test, or a test runner setting, that differs from the code the ticket started from. */
 export interface TestFileChange {

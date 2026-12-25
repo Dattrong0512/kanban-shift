@@ -61,6 +61,7 @@ public sealed class WorkflowModule : IAppModule
         services.AddHostedService(sp => sp.GetRequiredService<ManualChangeWatcher>());
         services.AddEvidence();
         services.AddSingleton<IStepRunHistory, StepRunHistory>();
+        services.AddSingleton<TicketAgentsQuery>();
     }
 
     public void MapEndpoints(IEndpointRouteBuilder api)
@@ -119,6 +120,8 @@ public sealed class WorkflowModule : IAppModule
             Run(() => engine.SaveProjectTeamAsync(projectId, body, ct)));
 
         api.MapTestReportEndpoints();
+        api.MapGet("/tickets/{ticketId}/agents", async (string ticketId, TicketAgentsQuery query, CancellationToken ct) =>
+            await query.GetAsync(ticketId, ct).ConfigureAwait(false) is { } dto ? Results.Ok(dto) : NotFound());
         var g = api.MapGroup("/tickets/{ticketId}/workflow");
         g.MapGet("", async (string ticketId, WorkflowEngine engine, CancellationToken ct) =>
             await engine.GetAsync(ticketId, ct).ConfigureAwait(false) is { } dto ? Results.Ok(dto) : NotFound());

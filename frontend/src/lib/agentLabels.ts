@@ -168,3 +168,30 @@ export function formatRuleKindLabel(kind: 'skill' | 'hook' | 'mcp'): string {
 
   return 'MCP read tool'
 }
+
+export const WORKFLOW_REASON_LABELS: Record<string, string> = {
+  formalRunning: 'Checking rules',
+  formalDecision: 'Formal verification',
+}
+
+export const WORKFLOW_ACTION_LABELS: Record<string, string> = {
+  waiveFormal: 'Not applicable…',
+}
+
+export const AGENT_ROLE_LABELS: Record<string, string> = {
+  lead: 'Lead',
+  worker: 'Worker',
+  reviewer: 'Reviewer',
+  split: 'Split',
+  clarify: 'Clarification',
+  formal: 'Formal verification',
+  browserQa: 'Browser QA',
+}
+
+export function formatAgentRole(role: string | null | undefined): string {
+  if (!role) {
+    return 'Agent'
+  }
+
+  return AGENT_ROLE_LABELS[role] ?? role
+}

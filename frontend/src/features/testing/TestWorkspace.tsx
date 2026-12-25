@@ -59,7 +59,7 @@ export function TestWorkspace({ projectId, ticketId, realtime, onOpenQaSettings,
   const latestTestRun = workflow?.tests[0]
   const latestTotals = useMemo(() => (latestTestRun ? runTotals(latestTestRun) : null), [latestTestRun])
   const testsLane = testsResult(latestTestRun)
-  const formalLane = formalResult(formalRun)
+  const formalLane = formalResult(formalRun, formalState.formal?.state)
   const browserLane = needsQaSetup ? SETUP_REQUIRED : qaRun ? qaResult(qaRun) : NOT_RUN
 
   const fallbackAcTotal = workflow?.acceptanceCriteria?.items.length ?? 0

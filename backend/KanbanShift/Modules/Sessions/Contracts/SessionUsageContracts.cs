@@ -29,10 +29,20 @@ public sealed record SessionUsageRecord(
 /// <summary>Live structured agent counts: actively running vs waiting (queued or awaiting user approval).</summary>
 public sealed record SessionActivityCounts(int Running, int Waiting);
 
+/// <summary>In-memory live usage snapshot of an active structured session before its turn is indexed into Usage.</summary>
+public sealed record LiveSessionUsageDto(
+    string SessionId,
+    ProviderKind Provider,
+    string? Model,
+    int? ContextPercent,
+    AgentTokenUsageDto? TokenUsage);
+
 /// <summary>Read-only usage facade of the Sessions module so Usage never queries <c>agent_sessions</c> directly (D21).</summary>
 public interface ISessionUsageQuery
 {
     Task<IReadOnlyList<SessionUsageRecord>> ListUsageSinceAsync(long sinceUnixMs, CancellationToken ct = default);
 
     Task<SessionActivityCounts> GetActivityCountsAsync(CancellationToken ct = default);
+
+    IReadOnlyList<LiveSessionUsageDto> ListLiveUsageForTicket(string ticketId) => [];
 }

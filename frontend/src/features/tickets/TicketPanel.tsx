@@ -27,6 +27,7 @@ import {
   editPlan,
   getWorkflow,
   markFinding,
+  waiveFormal,
   workflowAction,
   type Column,
   type ReviewResult,
@@ -42,6 +43,7 @@ import { focusFirstQuestion, resolvePrimaryAction, submitOverviewForm, type Prim
 import { StartTicketModal } from '../workflow/StartTicketModal'
 import { StepProgressBar } from '../workflow/StepProgressBar'
 import { SummaryRows } from '../workflow/SummaryRows'
+import { TeamPhaseLine } from '../workflow/TeamPhaseLine'
 import { ticketStatusMeta } from '../workflow/WorkflowBadge'
 import { StepTimeline } from '../workflow/WorkflowResults'
 import { CompareVersions } from './CompareVersions'
@@ -50,7 +52,7 @@ import { TicketOverflowMenu } from './TicketOverflowMenu'
 import { TicketWatch, type TicketWatchSettings } from './TicketWatch'
 import { TICKET_EVENTS } from './useTickets'
 
-const WORKFLOW_EVENTS = ['WorkflowChanged', 'WorkflowWaitingChanged', 'WorkflowDeliveryChanged'] as const
+const WORKFLOW_EVENTS = ['WorkflowChanged', 'WorkflowTeamChanged', 'WorkflowWaitingChanged', 'WorkflowDeliveryChanged'] as const
 const SESSION_EVENTS = ['SessionChanged'] as const
 const JIRA_CONNECTION_EVENTS = ['JiraConnectionChanged'] as const
 
@@ -100,6 +102,10 @@ export interface TicketPanelProps {
   onResumeSessionInTerminal?: (request: StartTerminalRequest) => Promise<void>
   /** Stops an editing terminal holding the workspace writer lease and wakes the workflow queue. */
   onHandBackTerminal?: (terminalId: string) => Promise<void>
+  /** Opens the Verification (Test) tab in the ticket workspace. */
+  onOpenVerification?: () => void
+  /** Opens the ticket Agents monitor panel. */
+  onOpenAgents?: () => void
 }
 
 /** Right ticket panel: sticky header (Start / Open terminal / Hand back to workflow + ⋯) and Overview pane only. */
@@ -122,6 +128,8 @@ export function TicketPanel({
   onOpenPermissionsSettings,
   onResumeSessionInTerminal,
   onHandBackTerminal,
+  onOpenVerification,
+  onOpenAgents,
 }: TicketPanelProps) {
   const [ticket, setTicket] = useState<TicketDetail | null>(null)
   const [workflow, setWorkflow] = useState<Workflow | null>(null)
@@ -801,6 +809,9 @@ export function TicketPanel({
         {/* 1. Horizontal step progress bar */}
         <div className="flex flex-col gap-1.5">
           <StepProgressBar column={column} substate={substate} waiting={!!workflow?.waiting} />
+          {workflow?.teamRun && substate === 'running' && workflow.teamRun.step === column && (
+            <TeamPhaseLine teamRun={workflow.teamRun} running onOpenAgents={onOpenAgents} />
+          )}
           {substate === 'running' && workflow?.waitingDetail && (
             <p className="flex items-center gap-1.5 text-meta text-muted-foreground">
               <Hourglass aria-hidden="true" className="size-3.5 shrink-0" />
@@ -844,6 +855,9 @@ export function TicketPanel({
           onRework={(scope, text) => runWorkflow(() => workflowAction(ticketId, scope ? 'changeScope' : 'changeCode', text))}
           onResolveApproval={handleResolveApproval}
           onOpenTerminal={onOpenTerminal}
+          onOpenVerification={onOpenVerification}
+          onWaiveFormal={(reason) => runWorkflow(() => waiveFormal(ticketId, reason))}
+          onFormalStarted={loadWorkflow}
           criteriaOnly={embedded}
         />
 

@@ -101,6 +101,9 @@ import { ChangesScreen, TestScreen } from './ticketScreens'
 const TicketAgentsDialog = lazy(() =>
   import('../features/workflow/TicketAgentsDialog').then((m) => ({ default: m.TicketAgentsDialog })),
 )
+const TicketAgentsMonitorDialog = lazy(() =>
+  import('../features/agents/TicketAgentsPanel').then((m) => ({ default: m.TicketAgentsMonitorDialog })),
+)
 
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
@@ -147,6 +150,8 @@ export interface TicketWorkspaceOverlayProps {
   changesPanel?: ReactNode
   /** Ticket tab body (`TicketPanelContainer` with `embedded` and `suppressLiveStream`). */
   infoPanel?: ReactNode
+  /** Incremented by a child surface (such as TicketPanel's team phase line) to open the Agents monitor. */
+  agentsOpenRequest?: number
 }
 
 function findCardTrigger(ticketId: string): HTMLElement | null {
@@ -190,6 +195,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
   chatPane,
   changesPanel,
   infoPanel,
+  agentsOpenRequest = 0,
 }: TicketWorkspaceOverlayProps) {
   const titleId = useId()
   const tabsId = useId()
@@ -212,11 +218,20 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
   const isOpen = open && Boolean(projectId && ticketId)
   const workflow = useWorkflowCard(isOpen ? projectId : null, isOpen ? ticketId : null)
   const storeTicket = useTicket(isOpen ? projectId : null, isOpen ? ticketId : null)
+  const [agentsMonitorTicketId, setAgentsMonitorTicketId] = useState<string | null>(null)
   const [agentsDialogTicketId, setAgentsDialogTicketId] = useState<string | null>(null)
+  const [seenAgentsOpenRequest, setSeenAgentsOpenRequest] = useState(agentsOpenRequest)
+  if (agentsOpenRequest !== seenAgentsOpenRequest) {
+    setSeenAgentsOpenRequest(agentsOpenRequest)
+    if (isOpen && ticketId && agentsOpenRequest > 0) {
+      setAgentsMonitorTicketId(ticketId)
+    }
+  }
+  const agentsMonitorOpen = isOpen && agentsMonitorTicketId === ticketId
   const agentsDialogOpen = isOpen && agentsDialogTicketId === ticketId
   const [fetchedJiraUrl, setFetchedJiraUrl] = useState<{ ticketId: string; url: string | null } | null>(null)
   const hasWorkspace = Boolean(workflow && workflow.column !== 'backlog' && workflow.branch)
-  const effectiveNestedOpen = nestedOverlayOpen || agentsDialogOpen
+  const effectiveNestedOpen = nestedOverlayOpen || agentsDialogOpen || agentsMonitorOpen
   const checkoutView = useCheckoutView(isOpen ? projectId : null, isOpen ? ticketId : null, hasWorkspace)
   useSyncCheckouts(isOpen ? projectId : null, checkoutView.checkout, realtime)
   const activeDiffTicketId = checkoutView.diffKey
@@ -824,7 +839,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
         onToggleCollapseAllDiffs={handleToggleCollapseAllDiffs}
         onOpenAgentCli={onOpenAgentCli}
         onOpenCustomTerminalDialog={onOpenCustomTerminalDialog}
-        onOpenAgents={hasWorkspace ? () => setAgentsDialogTicketId(ticketId) : undefined}
+        onOpenAgents={() => setAgentsMonitorTicketId(ticketId)}
         jiraUrl={resolvedJiraUrl}
         onRefreshTicket={onRefreshTicket}
         onRemoveWorktree={onRemoveWorktree}
@@ -998,6 +1013,23 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
           />
         )}
       </div>
+
+      {agentsMonitorOpen && (
+        <Suspense fallback={null}>
+          <TicketAgentsMonitorDialog
+            open={true}
+            projectId={projectId}
+            ticketId={ticketId}
+            realtime={realtime}
+            canConfigure={hasWorkspace}
+            onConfigure={() => {
+              setAgentsMonitorTicketId(null)
+              setAgentsDialogTicketId(ticketId)
+            }}
+            onClose={() => setAgentsMonitorTicketId(null)}
+          />
+        </Suspense>
+      )}
 
       {hasWorkspace && agentsDialogOpen && (
         <Suspense fallback={null}>

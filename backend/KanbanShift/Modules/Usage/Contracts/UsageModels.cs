@@ -256,6 +256,21 @@ public sealed class UsageOptions
     public bool ScanWorkspaceLogs { get; init; } = true;
 }
 
+/// <summary>Per-session token, context and cost totals for one ticket, keyed by <c>sessionId</c>. One indexed query, no N+1.</summary>
+public sealed record SessionUsageSummaryDto(
+    string SessionId,
+    string? ActualModel,
+    long InputTokens,
+    long OutputTokens,
+    long CacheReadTokens,
+    long CacheCreationTokens,
+    long TotalTokens,
+    long? ContextUsedTokens,
+    long? ContextWindow,
+    int? ContextPercent,
+    decimal? EstimatedCostUsd,
+    int Turns);
+
 /// <summary>Public facade of the Usage module (D21).</summary>
 public interface IUsageService
 {
@@ -267,4 +282,7 @@ public interface IUsageService
     Task<SessionStatsDto?> GetSessionStatsAsync(string sessionId, CancellationToken ct = default);
 
     Task<SessionStatsDto?> GetTicketStatsAsync(string ticketId, CancellationToken ct = default);
+
+    Task<IReadOnlyDictionary<string, SessionUsageSummaryDto>> ListTicketSessionUsageAsync(string ticketId, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyDictionary<string, SessionUsageSummaryDto>>(new Dictionary<string, SessionUsageSummaryDto>(StringComparer.Ordinal));
 }

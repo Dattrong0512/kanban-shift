@@ -7,7 +7,7 @@ import { useAgentActivity } from '../agents/agentActivity'
 import { workflowAction } from '../workflow/workflowApi'
 import { violationReport, type FormalCheck, type FormalResult, type FormalRun } from './formalApi'
 import type { TestPanelProps } from './panelProps'
-import { formalResult, type LaneResult } from './testLanes'
+import { FORMAL_STATE_META, formalResult, type LaneResult } from './testLanes'
 import { useFormalState, type FormalState } from './verificationState'
 
 const RESULTS: Record<FormalResult, LaneResult> = {
@@ -59,8 +59,9 @@ export function FormalPanel({ projectId, ticketId, ticket, realtime, onRun, stat
   }
 
   const run = formal?.run ?? null
-  const running = run?.status === 'running'
-  const result = formalResult(run)
+  const running = run?.status === 'running' || formal?.state === 'running'
+  const stateMeta = formal?.state ? FORMAL_STATE_META[formal.state] : null
+  const result = formalResult(run, formal?.state)
   const hasWorkspace = !!workflow.workspacePath
   const checks = [...(run?.checks ?? [])].sort((a, b) => ORDER.indexOf(a.result) - ORDER.indexOf(b.result) || a.number - b.number)
 
@@ -80,10 +81,33 @@ export function FormalPanel({ projectId, ticketId, ticket, realtime, onRun, stat
     <div className={embedded ? 'flex flex-col gap-4' : 'flex flex-col gap-4 p-4'}>
       {embedded && (
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <p className="min-w-0 flex-1 text-ui text-muted-foreground">
-            This checks a model of the business rules written from the code, not the running code itself. Z3 looks for a counterexample that breaks a rule.
-          </p>
+          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+            {stateMeta && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span role="status">
+                  <Chip tone={stateMeta.tone} icon={stateMeta.icon} spin={formal?.state === 'running'}>
+                    {stateMeta.label}
+                  </Chip>
+                </span>
+              </div>
+            )}
+            <p className="text-ui text-muted-foreground">
+              This checks a model of the business rules written from the code, not the running code itself. Z3 looks for a counterexample that breaks a rule.
+            </p>
+          </div>
           {actionButton}
+        </div>
+      )}
+      {formal?.waiver && (
+        <div className="rounded-card border border-success/35 bg-surface px-3 py-2 text-ui">
+          <p className="flex flex-wrap items-center gap-2 font-medium text-foreground">
+            <CheckCircle2 aria-hidden="true" className="size-4 shrink-0 text-success" />
+            <span>Not applicable</span>
+            <time className="text-meta font-normal text-muted-foreground" dateTime={new Date(formal.waiver.approvedAt).toISOString()}>
+              {new Date(formal.waiver.approvedAt).toLocaleString()}
+            </time>
+          </p>
+          <p className="mt-1 break-words text-ui text-foreground">{formal.waiver.reason}</p>
         </div>
       )}
       {error && (
@@ -144,10 +168,10 @@ export function FormalPanel({ projectId, ticketId, ticket, realtime, onRun, stat
           <span className="inline-flex flex-wrap items-center gap-2">
             <Sigma aria-hidden="true" className="size-4 text-muted-foreground" />
             <CardTitle serif>Formal verification</CardTitle>
-            {run && (
+            {(run || stateMeta) && (
               <span role="status">
-                <Chip tone={result.tone} icon={result.icon} spin={running}>
-                  {result.label}
+                <Chip tone={(stateMeta ?? result).tone} icon={(stateMeta ?? result).icon} spin={running}>
+                  {(stateMeta ?? result).label}
                 </Chip>
               </span>
             )}

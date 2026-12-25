@@ -30,6 +30,8 @@ export const REASON_TEXT: Record<WorkflowReason, string> = {
   testOutdated: 'A test expects the old behavior. Decide in the Test tab: update the test or fix the code.',
   testCauseUnknown: 'It is not clear why the tests failed. Decide in the Test tab what to do.',
   testEnvironment: 'This computer is not ready for the tests. Fix the problem, then run them again.',
+  formalRunning: 'Code review passed. Z3 checks the rules.',
+  formalDecision: 'Code review passed. Formal verification needs your decision.',
 }
 
 const TEST_REASONS: readonly WorkflowReason[] = ['testProtection', 'testOutdated', 'testCauseUnknown', 'testsFailed', 'testEnvironment']
