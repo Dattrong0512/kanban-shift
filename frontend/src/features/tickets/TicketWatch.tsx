@@ -117,7 +117,7 @@ export function TicketWatch({ ticketId, realtime = null, onReconnectChange }: Pr
         >
           <option value="disabled">Disabled</option>
           <option value="notify">Manual · Notify only</option>
-          <option value="auto">Auto update through Plan Review</option>
+          <option value="auto">Auto update through Plan</option>
           <option value="write">Auto change code</option>
         </select>
         {value.mode !== 'disabled' && (
@@ -136,7 +136,7 @@ export function TicketWatch({ ticketId, realtime = null, onReconnectChange }: Pr
         )}
         {value.mode === 'auto' && (
           <>
-            <p className="text-meta text-warning">{value.autoWrite ? 'Applies Jira changes after plan review, then tests and reviews the code. Git delivery stays manual.' : 'Uses agent quota after 15 minutes without changes. Code changes still need your approval.'}</p>
+            <p className="text-meta text-warning">{value.autoWrite ? 'Applies Jira changes after the plan, then tests and reviews the code. Git delivery stays manual.' : 'Uses agent quota after 15 minutes without changes. Code changes still need your approval.'}</p>
             <label className="flex items-center gap-2 text-ui">
               <span>Maximum plans per UTC day</span>
               <input

@@ -1,7 +1,7 @@
 import type { ProviderKind } from '../features/providers/providerApi'
 
-export type WorkflowStepKey = 'backlog' | 'explain' | 'plan' | 'planReview' | 'implement' | 'testing' | 'codeReview' | 'done'
-export type AgentWorkflowStepKey = 'explain' | 'plan' | 'planReview' | 'implement' | 'testing' | 'codeReview'
+export type WorkflowStepKey = 'backlog' | 'explain' | 'plan' | 'implement' | 'testing' | 'codeReview' | 'done'
+export type AgentWorkflowStepKey = 'explain' | 'plan' | 'implement' | 'testing' | 'codeReview'
 
 export interface StepOption<T extends string = WorkflowStepKey> {
   readonly value: T
@@ -17,7 +17,6 @@ export const WORKFLOW_STEP_OPTIONS: readonly StepOption<WorkflowStepKey>[] = [
   { value: 'backlog', label: 'Backlog' },
   { value: 'explain', label: 'Explain' },
   { value: 'plan', label: 'Plan' },
-  { value: 'planReview', label: 'Plan Review' },
   { value: 'implement', label: 'Implement' },
   { value: 'testing', label: 'Testing' },
   { value: 'codeReview', label: 'Code Review' },
@@ -28,7 +27,6 @@ export const WORKFLOW_STEP_OPTIONS: readonly StepOption<WorkflowStepKey>[] = [
 export const AGENT_WORKFLOW_STEP_OPTIONS: readonly StepOption<AgentWorkflowStepKey>[] = [
   { value: 'explain', label: 'Explain' },
   { value: 'plan', label: 'Plan' },
-  { value: 'planReview', label: 'Plan Review' },
   { value: 'implement', label: 'Implement' },
   { value: 'testing', label: 'Testing' },
   { value: 'codeReview', label: 'Code Review' },
@@ -52,6 +50,9 @@ for (let i = 0; i < WORKFLOW_STEP_OPTIONS.length; i += 1) {
   STEP_META.set(item.value, meta)
   STEP_META.set(item.value.toLowerCase(), meta)
 }
+const planMeta = STEP_META.get('plan')!
+STEP_META.set('planReview', planMeta)
+STEP_META.set('planreview', planMeta)
 
 const PROVIDER_META = new Map<string, { canonical: ProviderKind; label: string; order: number }>([
   ['claudeCode', { canonical: 'claudeCode', label: 'Claude Code', order: 0 }],

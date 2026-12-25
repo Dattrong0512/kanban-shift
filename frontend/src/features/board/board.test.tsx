@@ -79,7 +79,7 @@ describe('Board', () => {
     expect(within(explain).queryByRole('button', { name: 'Explain options' })).not.toBeInTheDocument()
 
     expect(header('Plan')).toContain('bg-tint-violet')
-    expect(header('Plan Review')).toContain('bg-tint-amber')
+    expect(screen.queryByRole('region', { name: 'Plan Review' })).not.toBeInTheDocument()
     expect(header('Implement')).toContain('bg-tint-teal')
     expect(header('Testing')).toContain('bg-tint-green')
     expect(header('Code Review')).toContain('bg-tint-amber')
@@ -171,16 +171,16 @@ describe('Board', () => {
     ]
     const workflows = new Map<string, WorkflowCard>([
       ['t1', card({ ticketId: 't1', column: 'implement', substate: 'running', reason: null })],
-      ['t2', card({ ticketId: 't2', column: 'planReview', substate: 'awaitingUser', reason: null })],
+      ['t2', card({ ticketId: 't2', column: 'plan', substate: 'awaitingUser', reason: null })],
       ['t3', card({ ticketId: 't3', column: 'testing', substate: 'blocked', reason: null })],
-      ['t4', card({ ticketId: 't4', column: 'plan', substate: 'idle', reason: null })],
+      ['t4', card({ ticketId: 't4', column: 'explain', substate: 'idle', reason: null })],
     ])
     render(<Board tickets={tickets} workflows={workflows} />)
 
     expect(within(screen.getByRole('region', { name: 'Implement' })).getByText('Running')).toBeInTheDocument()
-    expect(within(screen.getByRole('region', { name: 'Plan Review' })).getByText('Needs you')).toBeInTheDocument()
+    expect(within(screen.getByRole('region', { name: 'Plan' })).getByText('Needs you')).toBeInTheDocument()
     expect(within(screen.getByRole('region', { name: 'Testing' })).getByText('Blocked')).toBeInTheDocument()
-    expect(within(screen.getByRole('region', { name: 'Plan' })).getByText('Idle')).toBeInTheDocument()
+    expect(within(screen.getByRole('region', { name: 'Explain' })).getByText('Idle')).toBeInTheDocument()
   })
 
   it('shows the Git delivery Chip only on Done cards and keeps rich E2E aria-label', () => {
@@ -233,7 +233,6 @@ describe('Board', () => {
       'Backlog',
       'Explain',
       'Plan',
-      'Plan Review',
       'Implement',
       'Testing (run tests)',
       'Done',
@@ -287,8 +286,8 @@ describe('Board', () => {
 
   it('offers only backward moves, plus Testing to re-run tests after Testing', () => {
     expect(moveTargets('plan', 'running')).toEqual(['backlog', 'explain'])
-    expect(moveTargets('done', 'idle')).toEqual(['backlog', 'explain', 'plan', 'planReview', 'implement', 'testing'])
-    expect(moveTargets('testing', 'running')).toEqual(['backlog', 'explain', 'plan', 'planReview', 'implement'])
+    expect(moveTargets('done', 'idle')).toEqual(['backlog', 'explain', 'plan', 'implement', 'testing'])
+    expect(moveTargets('testing', 'running')).toEqual(['backlog', 'explain', 'plan', 'implement'])
     expect(relativeTime(0, 90_000)).toBe('2m ago')
   })
 
@@ -296,7 +295,7 @@ describe('Board', () => {
     expect(skipTargets('backlog')).toEqual(['plan', 'implement', 'testing', 'codeReview'])
     expect(skipTargets('explain')).toEqual(['plan', 'implement', 'testing', 'codeReview', 'done'])
     expect(skipTargets('done')).toEqual([])
-    expect(stepsBetween('backlog', 'implement')).toEqual(['explain', 'plan', 'planReview'])
+    expect(stepsBetween('backlog', 'implement')).toEqual(['explain', 'plan'])
     expect(stepsBetween('testing', 'done')).toEqual(['testing', 'codeReview'])
     expect(stepsBetween('done', 'testing')).toEqual([])
 
@@ -469,5 +468,27 @@ describe('board realtime reconciliation', () => {
     await waitFor(() => expect(result.current.tickets.error).toBe('Project B offline'))
     expect(result.current.tickets.tickets).toEqual([])
     expect(result.current.cards.size).toBe(0)
+  })
+
+  it('shows an Open in Jira icon link on board cards with a safe jiraUrl without opening the ticket, and hides it when absent or unsafe', () => {
+    const onSelect = vi.fn()
+    const withSafe = { ...ticket({ id: 't1', issueKey: 'PROJ-1' }), jiraUrl: 'https://acme.atlassian.net/browse/PROJ-1' } as TicketCard
+    const withoutUrl = ticket({ id: 't2', issueKey: 'PROJ-2', title: 'No Jira URL' })
+    const withUnsafe = { ...ticket({ id: 't3', issueKey: 'PROJ-3', title: 'Unsafe URL' }), jiraUrl: 'javascript:alert(1)' } as TicketCard
+
+    render(<Board tickets={[withSafe, withoutUrl, withUnsafe]} onSelect={onSelect} />)
+
+    const jiraLink = screen.getByRole('link', { name: 'Open PROJ-1 in Jira' })
+    expect(jiraLink).toHaveAttribute('href', 'https://acme.atlassian.net/browse/PROJ-1')
+    expect(jiraLink).toHaveAttribute('target', '_blank')
+    expect(jiraLink).toHaveAttribute('rel', 'noreferrer noopener')
+
+    fireEvent.pointerDown(jiraLink)
+    fireEvent.mouseDown(jiraLink)
+    fireEvent.click(jiraLink)
+    expect(onSelect).not.toHaveBeenCalled()
+
+    expect(screen.queryByRole('link', { name: 'Open PROJ-2 in Jira' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Open PROJ-3 in Jira' })).not.toBeInTheDocument()
   })
 })

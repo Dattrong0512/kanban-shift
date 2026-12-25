@@ -1,7 +1,7 @@
 import { AlertTriangle, Check, Circle, Hand, Loader2, PauseCircle } from 'lucide-react'
 import { COLUMNS, type Column, type Substate } from './workflowApi'
 
-/** Workflow steps after Backlog: Explain → Plan → Plan Review → Implement → Testing → Code Review → Done. */
+/** Workflow steps after Backlog: Explain → Plan → Implement → Testing → Code Review → Done. */
 const WORKFLOW_STEPS = COLUMNS.slice(1)
 
 interface Props {
@@ -17,7 +17,7 @@ export function StepProgressBar({ column, substate, waiting = false }: Props) {
 
   return (
     <nav aria-label="Workflow progress" className="@container">
-      <ol className="grid grid-cols-7">
+      <ol className="grid grid-cols-6">
         {WORKFLOW_STEPS.map((step, index) => {
           const completed = isDone || (currentIndex >= 0 && index < currentIndex)
           const active = !isDone && index === currentIndex

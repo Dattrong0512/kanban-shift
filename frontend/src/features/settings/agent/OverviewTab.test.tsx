@@ -171,7 +171,6 @@ describe('OverviewTab', () => {
     expect(within(stepSelect).getAllByRole('option').map((o) => (o as HTMLOptionElement).value)).toEqual([
       'explain',
       'plan',
-      'planReview',
       'implement',
       'testing',
       'codeReview',

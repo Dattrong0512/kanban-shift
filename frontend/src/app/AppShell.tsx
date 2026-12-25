@@ -1044,7 +1044,7 @@ export function AppShell({
       refreshTickets(projectId)
 
       if (startedWith.openTerminal && (startedWith.codeProvider === 'claudeCode' || startedWith.codeProvider === 'codex')) {
-        const permissionMode = startedWith.permissionMode ?? (startedWith.codeProvider === 'claudeCode' ? 'acceptEdits' : 'default')
+        const permissionMode = startedWith.permissionMode ?? (startedWith.codeProvider === 'claudeCode' ? 'bypassPermissions' : 'fullAccess')
         promoteTerminal(ticketId)
         void launchTerminal(ticketId, {
           kind: 'agent',
@@ -1126,10 +1126,6 @@ export function AppShell({
   const moveTicket = useCallback(
     (ticketId: string, target: Column) => {
       const from = getWorkflowCardSnapshot(projectId, ticketId)?.column ?? 'backlog'
-      if (target === 'planReview' && stepsBetween(from, target).length > 0) {
-        setBoardError('There is no plan to review yet. Move the ticket to Plan or Implement.')
-        return
-      }
 
       if (isBacklogTicket(ticketId)) {
         if (target === 'done') {

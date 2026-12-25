@@ -23,7 +23,7 @@ describe('announcement', () => {
   it('names the ticket that needs attention or is done, and stays silent otherwise', () => {
     const before = map(card('a', 'plan', 'running'), card('b', 'codeReview', 'running'))
     expect(announcement(new Map(), before, tickets)).toBeNull()
-    expect(announcement(before, map(card('a', 'planReview', 'running'), card('b', 'codeReview', 'running')), tickets)).toBeNull()
+    expect(announcement(before, map(card('a', 'implement', 'running'), card('b', 'codeReview', 'running')), tickets)).toBeNull()
     expect(announcement(before, map(card('a', 'plan', 'blocked'), card('b', 'done', 'idle')), tickets)).toBe('PROJ-1 is blocked. PROJ-2 is done.')
     expect(announcement(before, map(card('a', 'explain', 'awaitingUser'), card('b', 'codeReview', 'running')), tickets)).toBe('PROJ-1 needs you.')
   })

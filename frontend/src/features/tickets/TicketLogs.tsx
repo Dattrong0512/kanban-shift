@@ -58,7 +58,7 @@ function text(value: unknown): string | null {
 }
 
 function isReviewSession(session: Session): boolean {
-  return session.mode === 'review' || session.workflowStep === 'planReview' || session.workflowStep === 'codeReview'
+  return session.mode === 'review' || session.workflowStep === 'codeReview'
 }
 
 function canResumeInTerminal(session: Session): boolean {
@@ -481,7 +481,7 @@ export function TicketLogs({
       }
 
       const matched = sessions?.find((s) => s.id === step.sessionId)
-      const isReview = step.step === 'planReview' || step.step === 'codeReview' || (matched ? isReviewSession(matched) : false)
+      const isReview = step.step === 'codeReview' || (matched ? isReviewSession(matched) : false)
       const provider = matched?.provider ?? (isReview ? workflow?.reviewProvider ?? workflow?.codeProvider : workflow?.codeProvider) ?? undefined
 
       const request: StartTerminalRequest = isReview

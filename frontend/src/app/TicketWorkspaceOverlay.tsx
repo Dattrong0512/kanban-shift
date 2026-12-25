@@ -1,4 +1,5 @@
 import {
+  lazy,
   memo,
   Suspense,
   useCallback,
@@ -23,7 +24,9 @@ import {
   openWorkspaceShellTerminal,
   useTicketTerminals,
 } from '../features/agents/useProjectTerminals'
-import { useWorkflowCard } from '../features/board/useWorkflowCards'
+import { patchWorkflowCardModels, refreshWorkflowCards, useWorkflowCard } from '../features/board/useWorkflowCards'
+import { getTicket } from '../features/jira/jiraApi'
+import { useTicket } from '../features/tickets/useTickets'
 import {
   collapseAllDiffPaths,
   expandAllDiffPaths,
@@ -94,6 +97,10 @@ import { ChangesSummary } from '../features/workflow/ChangesSummary'
 import { PlanWorkspace } from '../features/workflow/PlanWorkspace'
 import type { Column } from '../features/workflow/workflowApi'
 import { ChangesScreen, TestScreen } from './ticketScreens'
+
+const TicketAgentsDialog = lazy(() =>
+  import('../features/workflow/TicketAgentsDialog').then((m) => ({ default: m.TicketAgentsDialog })),
+)
 
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
@@ -204,7 +211,12 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
 
   const isOpen = open && Boolean(projectId && ticketId)
   const workflow = useWorkflowCard(isOpen ? projectId : null, isOpen ? ticketId : null)
+  const storeTicket = useTicket(isOpen ? projectId : null, isOpen ? ticketId : null)
+  const [agentsDialogTicketId, setAgentsDialogTicketId] = useState<string | null>(null)
+  const agentsDialogOpen = isOpen && agentsDialogTicketId === ticketId
+  const [fetchedJiraUrl, setFetchedJiraUrl] = useState<{ ticketId: string; url: string | null } | null>(null)
   const hasWorkspace = Boolean(workflow && workflow.column !== 'backlog' && workflow.branch)
+  const effectiveNestedOpen = nestedOverlayOpen || agentsDialogOpen
   const checkoutView = useCheckoutView(isOpen ? projectId : null, isOpen ? ticketId : null, hasWorkspace)
   useSyncCheckouts(isOpen ? projectId : null, checkoutView.checkout, realtime)
   const activeDiffTicketId = checkoutView.diffKey
@@ -300,17 +312,44 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
     }
   }, [activeDiffTicketId, ticketLayout.rightMainMode, workspaceChanges.changes, workspaceChanges.loading])
 
+  const storeJiraUrl = (storeTicket as { jiraUrl?: string | null } | undefined)?.jiraUrl
+  const resolvedJiraUrl =
+    storeJiraUrl !== undefined
+      ? storeJiraUrl
+      : fetchedJiraUrl?.ticketId === ticketId
+        ? fetchedJiraUrl.url
+        : null
+
+  useEffect(() => {
+    if (!isOpen || !ticketId || storeJiraUrl !== undefined) {
+      return undefined
+    }
+
+    let cancelled = false
+    getTicket(ticketId)
+      .then((detail) => {
+        if (!cancelled && detail && typeof detail.jiraUrl === 'string') {
+          setFetchedJiraUrl({ ticketId, url: detail.jiraUrl })
+        }
+      })
+      .catch(() => undefined)
+
+    return () => {
+      cancelled = true
+    }
+  }, [isOpen, ticketId, storeJiraUrl])
+
   useWorkspaceShortcuts({
     enabled: isOpen,
     ticketId,
-    nestedOverlayOpen,
+    nestedOverlayOpen: effectiveNestedOpen,
   })
 
   useEffect(() => {
     ticketIdRef.current = ticketId
     onCloseRef.current = onClose
-    nestedOpenRef.current = nestedOverlayOpen
-  }, [ticketId, onClose, nestedOverlayOpen])
+    nestedOpenRef.current = effectiveNestedOpen
+  }, [ticketId, onClose, effectiveNestedOpen])
 
   useEffect(() => {
     if (isOpen && ticketId) {
@@ -785,6 +824,8 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
         onToggleCollapseAllDiffs={handleToggleCollapseAllDiffs}
         onOpenAgentCli={onOpenAgentCli}
         onOpenCustomTerminalDialog={onOpenCustomTerminalDialog}
+        onOpenAgents={hasWorkspace ? () => setAgentsDialogTicketId(ticketId) : undefined}
+        jiraUrl={resolvedJiraUrl}
         onRefreshTicket={onRefreshTicket}
         onRemoveWorktree={onRemoveWorktree}
         onRemoveTicket={onRemoveTicket}
@@ -957,6 +998,20 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
           />
         )}
       </div>
+
+      {hasWorkspace && agentsDialogOpen && (
+        <Suspense fallback={null}>
+          <TicketAgentsDialog
+            open={true}
+            ticketId={ticketId}
+            onClose={() => setAgentsDialogTicketId(null)}
+            onSaved={(updated) => {
+              patchWorkflowCardModels(projectId, updated)
+              refreshWorkflowCards(projectId)
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   )
 })

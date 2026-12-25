@@ -21,12 +21,14 @@ import {
   Sun,
   Terminal,
   Trash2,
+  Users,
   WrapText,
   X,
 } from 'lucide-react'
 import { apiErrorMessage } from '../../lib/api'
 import { resolveTheme, type Theme } from '../../lib/theme'
 import { Chip } from '../../shared/ui/Chip'
+import { OpenInJiraLink } from '../../shared/ui/OpenInJiraLink'
 import { isTerminalActive, type TerminalDescriptor } from '../agents/terminalApi'
 import { useTicketTerminal } from '../agents/useProjectTerminals'
 import { useAgentSummary } from '../board/useAgentSummaries'
@@ -38,6 +40,7 @@ import {
   COLUMNS,
   columnLabel,
   dragTicket,
+  normalizeColumn,
   type Column,
   type Substate,
 } from '../workflow/workflowApi'
@@ -67,6 +70,8 @@ export interface WorkspaceNavbarProps {
   onToggleCollapseAllDiffs: () => void
   onOpenAgentCli?: (ticketId: string) => void
   onOpenCustomTerminalDialog?: (ticketId: string) => void
+  onOpenAgents?: () => void
+  jiraUrl?: string | null
   onRefreshTicket?: (ticketId: string) => void
   onRemoveWorktree?: (ticketId: string) => void
   onRemoveTicket?: (ticketId: string) => void
@@ -326,6 +331,8 @@ export const WorkspaceNavbar = memo(function WorkspaceNavbar({
   onToggleCollapseAllDiffs,
   onOpenAgentCli,
   onOpenCustomTerminalDialog,
+  onOpenAgents,
+  jiraUrl = null,
   onRefreshTicket,
   onRemoveWorktree,
   onRemoveTicket,
@@ -357,12 +364,13 @@ export const WorkspaceNavbar = memo(function WorkspaceNavbar({
   }, [])
 
   const branch = workflow?.column !== 'backlog' ? workflow?.branch ?? null : null
+  const effectiveJiraUrl = jiraUrl ?? (ticket as { jiraUrl?: string | null } | undefined)?.jiraUrl ?? null
   // A question from the agent matters more than the step the ticket is in, even when that step is Done.
   const waitsForUser = Boolean(summary?.needsUser) && workflow?.substate !== 'blocked'
   const workflowStatus = workflow
     ? ticketStatusMeta(workflow.column, waitsForUser ? 'awaitingUser' : workflow.substate, Boolean(workflow.waiting), workflow.skippedSteps)
     : ticket
-      ? ticketStatusMeta(ticket.column as Column, (ticket.substate ?? 'idle') as Substate, false)
+      ? ticketStatusMeta(normalizeColumn(ticket.column), (ticket.substate ?? 'idle') as Substate, false)
       : null
   const termChip = terminalStatusChip(activeTerminal, workflow?.waitingDetail)
 
@@ -447,6 +455,8 @@ export const WorkspaceNavbar = memo(function WorkspaceNavbar({
         {ticket?.issueKey && (
           <span className="shrink-0 font-mono text-code font-medium text-foreground">{ticket.issueKey}</span>
         )}
+
+        <OpenInJiraLink url={effectiveJiraUrl} variant="header" labelClassName="hidden lg:inline" />
 
         <h2
           id={titleId}
@@ -604,8 +614,20 @@ export const WorkspaceNavbar = memo(function WorkspaceNavbar({
 
         <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-border" />
 
-        {/* Cluster 3: Update button + Light/Dark Theme toggle + ⋯ ticket overflow menu */}
+        {/* Cluster 3: Agents button + Update button + Light/Dark Theme toggle + ⋯ ticket overflow menu */}
         <div className="inline-flex items-center gap-0.5">
+          {onOpenAgents && (
+            <button
+              type="button"
+              aria-label="Agents"
+              title="Agents"
+              onClick={onOpenAgents}
+              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-meta font-medium text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
+            >
+              <Users aria-hidden="true" className="size-3.5 shrink-0" />
+              <span className="hidden sm:inline">Agents</span>
+            </button>
+          )}
           <UpdateButton variant="navbar" />
           {onThemeChange && (
             <button

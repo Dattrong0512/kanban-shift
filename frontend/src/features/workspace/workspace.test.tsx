@@ -308,6 +308,67 @@ describe('4-Zone Workspace modules', () => {
     expect(onThemeChange).toHaveBeenCalledWith('light')
   })
 
+  it('shows Open in Jira and Agents controls in WorkspaceNavbar when provided, and hides Open in Jira for unsafe or missing URLs', () => {
+    const onOpenAgents = vi.fn()
+    const { rerender } = render(
+      <WorkspaceNavbar
+        projectId="p1"
+        ticketId="t1"
+        titleId="ws-title"
+        backButtonRef={{ current: null }}
+        theme="light"
+        leftSidebarOpen={false}
+        rightSidebarOpen={false}
+        isChatVisible
+        rightMainMode="plan"
+        diffViewMode="split"
+        allDiffsCollapsed={false}
+        jiraUrl="https://acme.atlassian.net/browse/PROJ-1"
+        onOpenAgents={onOpenAgents}
+        onToggleLeftSidebar={vi.fn()}
+        onToggleChat={vi.fn()}
+        onToggleMainPane={vi.fn()}
+        onToggleRightSidebar={vi.fn()}
+        onDiffViewModeChange={vi.fn()}
+        onToggleCollapseAllDiffs={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    )
+
+    const jiraLink = screen.getByRole('link', { name: 'Open in Jira' })
+    expect(jiraLink).toHaveAttribute('href', 'https://acme.atlassian.net/browse/PROJ-1')
+    expect(jiraLink).toHaveAttribute('target', '_blank')
+    expect(jiraLink).toHaveAttribute('rel', 'noreferrer noopener')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Agents' }))
+    expect(onOpenAgents).toHaveBeenCalledTimes(1)
+
+    rerender(
+      <WorkspaceNavbar
+        projectId="p1"
+        ticketId="t1"
+        titleId="ws-title"
+        backButtonRef={{ current: null }}
+        theme="light"
+        leftSidebarOpen={false}
+        rightSidebarOpen={false}
+        isChatVisible
+        rightMainMode="plan"
+        diffViewMode="split"
+        allDiffsCollapsed={false}
+        jiraUrl="javascript:alert(1)"
+        onToggleLeftSidebar={vi.fn()}
+        onToggleChat={vi.fn()}
+        onToggleMainPane={vi.fn()}
+        onToggleRightSidebar={vi.fn()}
+        onDiffViewModeChange={vi.fn()}
+        onToggleCollapseAllDiffs={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    )
+    expect(screen.queryByRole('link', { name: 'Open in Jira' })).not.toBeInTheDocument()
+  })
+
   it('ignores workspace shortcuts inside interactive inputs and .xterm terminals while toggling panes outside them', () => {
     function ShortcutHarness() {
       useWorkspaceShortcuts({ enabled: true, ticketId: 't1' })

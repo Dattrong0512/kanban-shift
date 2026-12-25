@@ -209,7 +209,7 @@ export function StartTicketModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="flex max-h-[90vh] w-full flex-col overflow-y-auto rounded-dialog border border-border bg-card p-5 shadow-card-drag focus:outline-none max-w-lg gap-3.5"
+        className="flex max-h-[90vh] w-full flex-col overflow-y-auto rounded-dialog border border-border bg-card p-5 shadow-card-drag focus:outline-none max-w-xl gap-3.5"
       >
         <div className="flex items-start gap-2.5">
           <Rocket aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-primary" />

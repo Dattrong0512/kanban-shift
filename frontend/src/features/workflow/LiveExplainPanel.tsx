@@ -92,7 +92,7 @@ export function LiveStepStream({ ticketId, workflow, realtime }: Props) {
 
 /** Reviews run with the review agent. */
 const stepProvider = ({ column, codeProvider, reviewProvider }: Workflow) =>
-  column === 'planReview' || column === 'codeReview' ? (reviewProvider ?? codeProvider) : codeProvider
+  column === 'codeReview' ? (reviewProvider ?? codeProvider) : codeProvider
 
 function ActiveStepStreamCard({
   ticketId,

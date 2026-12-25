@@ -10,9 +10,10 @@ import {
   Zap,
 } from 'lucide-react'
 import type { ChipTone } from '../../shared/ui/Chip'
+import { OpenInJiraLink, sanitizeJiraUrl } from '../../shared/ui/OpenInJiraLink'
 import { formatAgentFooter, type AgentSummary } from '../agents/agentApi'
 import type { TicketCard } from '../jira/jiraApi'
-import { columnLabel, moveTargets, skipTargets, type Column, type Substate, type WorkflowCard } from '../workflow/workflowApi'
+import { columnLabel, moveTargets, normalizeColumn, skipTargets, type Column, type Substate, type WorkflowCard } from '../workflow/workflowApi'
 import {
   buildCardAriaLabel,
   buildCardTooltip,
@@ -170,8 +171,9 @@ export const TicketCardView = memo(function TicketCardView({
   onMove,
   dragProps,
 }: CardProps & { dragging?: boolean; dragProps?: Record<string, unknown> }) {
-  const column = (workflow?.column ?? ticket.column) as Column
+  const column = normalizeColumn(workflow?.column ?? ticket.column)
   const substate = (workflow?.substate ?? ticket.substate ?? 'idle') as Substate
+  const cardJiraUrl = sanitizeJiraUrl((ticket as TicketCard & { jiraUrl?: string | null }).jiraUrl)
   const priority = priorityIcon(ticket.priority)
   const reasonLabel = resolveReason(workflow?.reason, workflow?.signInRestored)
   const status = resolveCardStatus(column, substate, workflow, reasonLabel, agentSummary)
@@ -208,7 +210,7 @@ export const TicketCardView = memo(function TicketCardView({
   return (
     <div
       data-needs-user={agentNeedsUser ? 'true' : undefined}
-      className={`relative rounded-card text-left transition-[border-color,box-shadow] duration-150 ease-out ${shadowClass} ${
+      className={`group relative rounded-card text-left transition-[border-color,box-shadow] duration-150 ease-out ${shadowClass} ${
         selected ? 'card-selected border-[1.5px] border-primary' : 'border border-border bg-card hover:border-primary/60'
       }`}
     >
@@ -226,7 +228,7 @@ export const TicketCardView = memo(function TicketCardView({
         title={tooltip}
         className="flex w-full cursor-grab flex-col gap-2 rounded-card p-3 text-left active:cursor-grabbing"
       >
-        <span className="flex w-full items-center gap-1.5 pr-7 text-muted-foreground">
+        <span className={`flex w-full items-center gap-1.5 text-muted-foreground ${cardJiraUrl ? 'pr-14' : 'pr-7'}`}>
           <span className="font-mono text-code leading-none">{ticket.issueKey}</span>
           <TypeGlyph type={ticket.type} />
           {priority && <priority.icon aria-label={`Priority ${ticket.priority}`} className={`size-3.5 shrink-0 ${priority.tone}`} />}
@@ -259,14 +261,19 @@ export const TicketCardView = memo(function TicketCardView({
           </span>
         )}
       </button>
-      {onMove && (
-        <MoveMenu
-          ticket={ticket}
-          column={column}
-          substate={substate}
-          isConfigured={Boolean(workflow?.codeProvider && workflow?.branch)}
-          onMove={onMove}
-        />
+      {(cardJiraUrl || onMove) && (
+        <div className="absolute right-2 top-2 flex items-center gap-0.5">
+          {cardJiraUrl && <OpenInJiraLink url={cardJiraUrl} variant="card" issueKey={ticket.issueKey} />}
+          {onMove && (
+            <MoveMenu
+              ticket={ticket}
+              column={column}
+              substate={substate}
+              isConfigured={Boolean(workflow?.codeProvider && workflow?.branch)}
+              onMove={onMove}
+            />
+          )}
+        </div>
       )}
     </div>
   )
@@ -312,7 +319,7 @@ const MoveMenu = memo(function MoveMenu({
   }
 
   return (
-    <div ref={ref} className="absolute right-2 top-2">
+    <div ref={ref} className="relative">
       <button
         ref={triggerRef}
         type="button"

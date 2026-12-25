@@ -68,11 +68,10 @@ function makeWorkflow(): Workflow {
     detail: null,
     revision: 1,
     budget: {
-      planReviewUsed: 0,
       testingUsed: 0,
       codeReviewUsed: 0,
       implementationUsed: 0,
-      limits: { planReview: 3, testing: 3, codeReview: 3, implementation: 5 },
+      limits: { testing: 3, codeReview: 3, implementation: 5 },
     },
     workspacePath: 'C:/wt/PROJ-1',
     workspaceMode: 'worktree',
