@@ -565,6 +565,7 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
             }
         }
 
+        await RequireResolvedAsync(repo, relative, ct).ConfigureAwait(false);
         var (stagePaths, _) = await ExpandRenamePathsAsync(repo, relative, ct).ConfigureAwait(false);
 
         if (stagePaths.Count > 0)
@@ -582,6 +583,21 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
         }
 
         return await GetStatusAsync(repo, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Staging a conflicted file marks it as resolved, so it may not contain conflict markers any more.</summary>
+    private async Task RequireResolvedAsync(string repo, IReadOnlyList<string> paths, CancellationToken ct)
+    {
+        var status = await GetStatusAsync(repo, ct).ConfigureAwait(false);
+        foreach (var file in status.Files.Where(f => f.Kind == FileChangeKind.Conflicted))
+        {
+            var chosen = paths.Any(p => p is "" or "." || file.Path == p || file.Path.StartsWith(p.TrimEnd('/') + "/", StringComparison.Ordinal));
+            var full = Path.Combine(repo, file.Path);
+            if (chosen && File.Exists(full) && File.ReadLines(full).Any(line => line.StartsWith("<<<<<<< ", StringComparison.Ordinal)))
+            {
+                throw new GitOperationException("unresolved", $"'{file.Path}' still has conflict markers. Resolve them before you stage it.");
+            }
+        }
     }
 
     /// <summary>Unstages explicit relative file or folder paths (<c>git restore --staged --</c>). Runs only on explicit user action (D26).</summary>
@@ -650,6 +666,11 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
         if (status.Files.All(f => f.IsNestedRepository))
         {
             throw new GitOperationException("nothing_to_commit", "There are no changes to commit.");
+        }
+
+        if (status.Files.Any(f => f.Kind == FileChangeKind.Conflicted))
+        {
+            throw new GitOperationException("unresolved", "Resolve the conflicts and stage those files first.");
         }
 
         var nested = status.Files
@@ -803,8 +824,17 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
             throw new GitOperationException("unknown_ref", $"Local branch '{source}' does not exist.");
         }
 
-        var targetRef = $"refs/heads/{status.Branch}";
-        var sourceRef = $"refs/heads/{source}";
+        return await CompareAsync(repo, status, source, $"refs/heads/{source}", ct).ConfigureAwait(false);
+    }
+
+    internal async Task<MergePreview> CompareAsync(string repo, WorkingTreeStatus status, string source, string sourceRef, CancellationToken ct)
+    {
+        var targetRef = status.HeadSha ?? throw new GitOperationException("no_commits", "Create an initial commit.");
+        if (status.Branch is null)
+        {
+            throw new GitOperationException("detached", "Check out a branch first.");
+        }
+
         var counts = await GitRunner
             .RunAsync(repo, ["rev-list", "--left-right", "--count", $"{targetRef}...{sourceRef}"], readOnly: true, ct: ct)
             .ConfigureAwait(false);
@@ -887,6 +917,7 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
     /// </summary>
     public async Task<MergeResult> MergeAsync(string repo, string sourceBranch, MergeExpectation? expected = null, CancellationToken ct = default)
     {
+        await RequireLocalMergeAsync(repo, ct).ConfigureAwait(false);
         var source = await GitRefs.ValidateBranchNameAsync(repo, sourceBranch, ct).ConfigureAwait(false);
         var status = await GetStatusAsync(repo, ct).ConfigureAwait(false);
 

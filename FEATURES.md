@@ -31,7 +31,11 @@ What KanbanShift does today. The [changelog](CHANGELOG.md) lists what changed in
 
 ## Git
 
-- A worktree or branch per ticket.
+- Use a ticket branch in a separate worktree or in the existing checkout.
+- Publish sets the upstream. Track selects an existing remote branch. Sync follows that upstream. Update from the base fetches its tracked remote branch when configured.
+- In Git changes, select the target checkout and choose **Merge into**. Filter local branches and click a source to preview committed changes, including conflicts between tickets. Only **Merge locally** integrates that branch. The repository toggle controls local branch merges across worktrees.
+- In the ticket checkout, fetch and choose **Compare tracked base**. For conflicts, **Start base merge and resolve with AI** opens a pending merge and requests Change code. Review the edits, stage resolved files, run tests and commit explicitly. To abandon that merge, stop the agent and run `git merge --abort` in the ticket worktree. Comparing another ticket instead offers compatible edits without merging it.
+- **More → Create pull request** uses GitHub CLI (`gh auth login`) on a clean published branch. Both branches must track the same GitHub.com remote. Review the repository, branch names, title and description before creating the PR. Approval and merge stay on GitHub.
 - Side-by-side or unified diffs in Visual Studio colors, with marked words and jumps between changes. Edit a file right in the diff.
 - Stage, undo, commit, amend, stash, push, pull, sync, merge and conflict checks. Nothing is committed, pushed or merged on its own.
 - New files that you undo go to the Recycle Bin.

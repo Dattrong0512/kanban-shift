@@ -55,6 +55,13 @@ public sealed class FakeAgent : IDisposable
         return agent;
     }
 
+    /// <summary>The same program as GitHub CLI. Returns its folder, for PATH.</summary>
+    public string AsGitHubCli()
+    {
+        File.Move(Exe, Path.Combine(Dir, "gh.exe"));
+        return Dir;
+    }
+
     public void SetState(object state) => File.WriteAllText(Path.Combine(Dir, "fake-state.json"), JsonSerializer.Serialize(state));
 
     public void SetScenario(object scenario) => File.WriteAllText(Path.Combine(Dir, "fake-scenario.json"), JsonSerializer.Serialize(scenario));

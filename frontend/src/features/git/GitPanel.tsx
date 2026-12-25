@@ -36,11 +36,9 @@ import {
   fetchCheckout,
   openMain,
   previewPush,
-  previewQuickMerge,
   previewSync,
   pullCheckout,
   pushCheckout,
-  quickMerge,
   removeCheckout,
   syncCheckout,
   trackBranch,
@@ -50,7 +48,6 @@ import {
   type CheckoutState,
   type GitCheckout,
   type IndexLock,
-  type QuickMergePreview,
   type SyncPreview,
 } from './checkoutApi'
 import {
@@ -73,7 +70,8 @@ import {
   type UndoRequest,
 } from './checkoutStore'
 import { useActiveFileInView, useWorkspaceChanges } from './diffStore'
-import { HistoryDialog, MergeDialog, OpenMainDialog, PushDialog, RemoveLockDialog, RemoveWorktreeDialog, SyncDialog, TrackDialog, UndoDialog } from './GitDialogs'
+import { HistoryDialog, OpenMainDialog, PushDialog, RemoveLockDialog, RemoveWorktreeDialog, SyncDialog, TrackDialog, UndoDialog } from './GitDialogs'
+import { LocalMerge, PullRequest } from './DeliveryDialogs'
 import { BranchPicker, CheckoutPicker, Stashes } from './CheckoutTools'
 import { GitFileList } from './GitFileList'
 import { GitMenu, type GitMenuItem } from './GitMenu'
@@ -85,7 +83,7 @@ type CommitScope = 'staged' | 'all'
 type OpenDialog =
   | { kind: 'push'; preview: PublishPreview; scope: CommitScope | null }
   | { kind: 'sync'; preview: SyncPreview }
-  | { kind: 'merge'; preview: QuickMergePreview }
+  | { kind: 'merge' | 'pr' }
   | { kind: 'undo'; request: UndoRequest }
   | { kind: 'removeLock'; age: string }
   | { kind: 'openMain' | 'track' | 'removeWorktree' | 'history' }
@@ -274,30 +272,6 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
       }
     })
 
-  const merge = (preview: QuickMergePreview, allowMergeCommit: boolean) =>
-    change(
-      'merge',
-      'The merge failed.',
-      () => quickMerge(projectId, checkout.id, { token: preview.token, allowMergeCommit }),
-      `Merged ${preview.sourceBranch} into ${preview.targetBranch}. Not pushed.`,
-    )
-
-  const startMerge = async () => {
-    const preview = await run('preview', 'Could not check the merge.', () => previewQuickMerge(projectId, checkout.id))
-
-    if (!preview) {
-      return
-    }
-
-    if (preview.alreadyUpToDate) {
-      report(`${preview.targetBranch} already has everything from ${preview.sourceBranch}.`)
-    } else if (preview.fastForward && preview.canMerge) {
-      await merge(preview, false)
-    } else {
-      setDialog({ kind: 'merge', preview })
-    }
-  }
-
   const switchToMain = () =>
     run('openMain', 'Could not switch the main folder.', async () => {
       const next = await openMain(projectId)
@@ -397,7 +371,7 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
     push: () => startPush(null),
     sync: startSync,
     commit: () => document.getElementById(messageId)?.focus(),
-    merge: startMerge,
+    merge: () => setDialog({ kind: 'merge' }),
     updateFromBase: () =>
       change('updateFromBase', 'The update failed.', () => updateFromBase(projectId, checkout.id), `Updated from ${base ?? 'the base branch'}.`),
     removeWorktree: () => setDialog({ kind: 'removeWorktree' }),
@@ -421,7 +395,7 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
     push: state?.upstream && !state.upstream.gone ? 'Push' : 'Publish',
     sync: 'Sync',
     commit: 'Commit',
-    merge: `Merge into ${base ?? 'main'}`,
+    merge: `Merge into ${checkout.branch}`,
     updateFromBase: `Update from ${base ?? 'main'}`,
     removeWorktree: 'Remove worktree',
   }
@@ -446,12 +420,15 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
   const primaryCommit = commitState(scope, false)
   const shownBlock = blocked && blocked.at === state && !working ? blocked.action : null
   // Reasons with a way out are always visible. The others are in the tooltip, and appear here on a click.
-  const hints = working || checkout.busy ? [] : (['pull', 'push', 'sync', 'merge'] as const).map(stateOf).filter((a) => !a.enabled && a.fix)
+  const hints = working || checkout.busy ? [] : (['pull', 'push', 'sync'] as const).map(stateOf).filter((a) => !a.enabled && a.fix)
   const reasons = [...hints, ...(shownBlock ? [shownBlock] : [])].filter(
     (a, index, all) => a.reason !== checkout.busy && all.findIndex((b) => b.reason === a.reason) === index,
   )
 
   const more: GitMenuItem[] = [
+    { id: 'pr', label: 'Create pull request…', icon: GitPullRequestArrow, onSelect: () => setDialog({ kind: 'pr' }),
+      reason: working || !status?.isClean || !state?.upstream || state.upstream.gone || status.ahead || status.behind
+        ? 'Commit and sync your published branch first.' : null },
     menuItem('track', 'Track a remote branch', Link2),
     ...(checkout.holdsBase ? [] : [menuItem('updateFromBase', `Update from ${base ?? 'the base branch'}`, GitPullRequestArrow)]),
     ...(hasTextRoutes && !checkout.missing
@@ -681,16 +658,10 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
       </div>
 
       <div className="relative flex shrink-0 items-center gap-1.5 border-t border-border p-3">
-        {!checkout.holdsBase && !checkout.missing && (
-          <Button
-            variant="secondary"
-            aria-disabled={!stateOf('merge').enabled || undefined}
-            title={stateOf('merge').enabled ? `${checkout.branch} → ${base}` : (stateOf('merge').reason ?? undefined)}
-            onClick={() => start('merge')}
-            className="h-8 min-w-0 shrink px-3 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
-          >
+        {checkout.branch && !checkout.missing && (
+          <Button variant="secondary" disabled={!!working} onClick={starts.merge} className="h-8 min-w-0 shrink px-3">
             <GitMerge aria-hidden="true" className="size-3.5 shrink-0" />
-            <span className="truncate">Quick merge into {base ?? 'main'}</span>
+            <span className="truncate">Merge into {checkout.branch}…</span>
           </Button>
         )}
         <GitMenu
@@ -734,14 +705,15 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
         />
       )}
       {dialog?.kind === 'merge' && (
-        <MergeDialog
-          preview={dialog.preview}
-          onClose={closeDialog}
-          onConfirm={() => {
+        <LocalMerge key={checkout.id} project={projectId} checkout={checkout} ticket={ticketId}
+          clean={!!status?.isClean} onClose={closeDialog} onMerged={(next) => {
+            apply(next)
+            report(`Merged into ${checkout.branch} locally. Nothing was pushed.`)
             closeDialog()
-            void merge(dialog.preview, true)
-          }}
-        />
+          }} />
+      )}
+      {dialog?.kind === 'pr' && (
+        <PullRequest key={checkout.id} project={projectId} checkout={checkout} onClose={closeDialog} />
       )}
       {dialog?.kind === 'undo' && <UndoDialog projectId={projectId} checkout={checkout} request={dialog.request} onClose={closeDialog} />}
       {dialog?.kind === 'removeLock' && (

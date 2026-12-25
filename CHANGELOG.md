@@ -7,6 +7,11 @@
 - **Skip steps when you want.** Drag a ticket to a later column or use **Skip to**. KanbanShift asks once. A ticket that skipped Testing or Code Review shows **Not verified** when it is done.
 - **Claude Code sign-in matches your computer.** A gateway token in your Claude Code settings now works here too, and an expired sign-in no longer shows as signed in.
 - **Jira descriptions are readable** when Jira sends them as HTML.
+- **Merge into the branch you have open.** Pick a local branch, see its commits and conflicts first, then merge locally. This also shows conflicts between two tickets. You can turn local merges off per repository.
+- **Resolve conflicts with AI.** KanbanShift starts the merge from the base branch and the ticket's agent edits the files. You review, stage and commit.
+- **Create a pull request** on GitHub from the Git panel, through GitHub CLI.
+- **Fixed:** updating a ticket from its base now fetches and uses the remote branch, not an old local copy.
+- **Fixed:** files that still have conflict markers can no longer be staged or committed.
 - **Test tab.** It opens at the Testing step and lists every test, failed first, with expected and actual values, regressions and history. Playwright tests also get a screenshot, video and trace.
 - **Failed tests lead to the right next step.** AI fixes code bugs. Environment errors show how to repair them. Outdated tests and unclear causes wait for you.
 - **Changes to existing tests need your approval.** KanbanShift shows the diff before the tests run and checks it again before Done.

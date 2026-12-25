@@ -17,7 +17,7 @@
 - **Starts from your Jira ticket.** Its acceptance criteria follow the work from the plan to the tests and the review.
 - **Verified before Done.** Your approved tests and a code review must pass on the exact current code. Changes to existing tests need your approval.
 - **Evidence you can check.** Every test with its result, screenshot, video and trace, and a report you can export.
-- **Isolated local worktrees.** Each ticket gets a local Git worktree or branch.
+- **Isolated local worktrees.** Use a ticket branch in a separate worktree or work in the existing checkout.
 - **Your agent, your machine.** Runs Claude Code, Codex, or Gemini CLI on your machine and imports Jira tickets read-only.
 
 "Verified" means that these checks passed on this exact code. It does not prove that the code is correct: tests can miss a case, and the review is done by an AI agent. Read the diff before you merge.
@@ -45,7 +45,7 @@ Data lives under `%LOCALAPPDATA%\KanbanShift` (override with `KANBANSHIFT_HOME`)
 1. **Import from Jira:** connect read-only via OAuth 2.1 or API token, pick your **Site**, choose a project or paste a board/issue link, then **Load** and **Import** tickets into Backlog.
 2. **Let the agent work.** Each step runs your CLI with the permission level you choose, and you can send it a message at any time. Claude Code, Codex and PowerShell also open as interactive terminals.
 3. **Discuss the plan.** Click a ticket once for a preview on the right or double-click to open its chat workspace. Ask follow-up questions in read-only chat. Click a paragraph to edit it. When Plan Review needs a decision, choose **Answer & implement** to authorize implementation once the revised plan passes review.
-4. **Verify and deliver.** Review the current diff in **Changes**. In **Git changes**, select the ticket worktree or **Main** before staging and committing. Push and quick merge are separate actions. No pull request is required.
+4. **Verify and deliver.** Review the current diff in **Changes**. In **Git changes**, select the ticket worktree or **Main** before staging and committing. Choose **Merge into** to compare a local branch with the selected checkout. To request remote review, publish your ticket branch and select **More → Create pull request**.
 
 For Jira updates, open **Ticket → Advanced → Jira watcher**. **Manual** only notifies you. **Auto change code** lets an eligible update proceed through planning, review and implementation. It never commits, pushes or merges.
 

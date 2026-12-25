@@ -119,6 +119,7 @@ internal static class GitRunner
         IReadOnlyDictionary<string, string>? environment = null,
         bool readOnly = false,
         bool literalPathspecs = false,
+        bool github = false,
         CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
@@ -126,7 +127,10 @@ internal static class GitRunner
         // A private index (D6) belongs to one run, so that run may be stopped like a read.
         var ownIndex = environment?.ContainsKey("GIT_INDEX_FILE") == true;
         var isWrite = !readOnly && !ownIndex;
-        var git = (readOnly ? ReadOnlyGitPath : GitPath).Value
+        // Only a real program: a batch file would read special characters of a branch name as commands.
+        var git = github
+            ? (CommandProbe.Find("gh") is { } gh && gh.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? gh : null) ?? throw new GitOperationException("gh_missing", "Install GitHub CLI and run gh auth login.")
+            : (readOnly ? ReadOnlyGitPath : GitPath).Value
             ?? throw new GitOperationException("git_missing", "Git is not installed or not on PATH.");
         var argList = args as IReadOnlyList<string> ?? [.. args];
 
@@ -142,24 +146,27 @@ internal static class GitRunner
             StandardErrorEncoding = new UTF8Encoding(false),
         };
 
-        if (readOnly)
+        if (!github)
         {
-            // Status/diff must not take index.lock while the user (or an agent) runs git.
-            psi.ArgumentList.Add("--no-optional-locks");
-        }
+            if (readOnly)
+            {
+                // Status/diff must not take index.lock while the user (or an agent) runs git.
+                psi.ArgumentList.Add("--no-optional-locks");
+            }
 
-        if (literalPathspecs)
-        {
-            // Treat file-selection pathspecs literally so characters like [id] do not act as globs.
-            psi.ArgumentList.Add("--literal-pathspecs");
-        }
+            if (literalPathspecs)
+            {
+                // Treat file-selection pathspecs literally so characters like [id] do not act as globs.
+                psi.ArgumentList.Add("--literal-pathspecs");
+            }
 
-        psi.ArgumentList.Add("-c");
-        psi.ArgumentList.Add("core.quotepath=false");
-        psi.ArgumentList.Add("-c");
-        psi.ArgumentList.Add("color.ui=never");
-        psi.ArgumentList.Add("-c");
-        psi.ArgumentList.Add("core.longpaths=true");
+            psi.ArgumentList.Add("-c");
+            psi.ArgumentList.Add("core.quotepath=false");
+            psi.ArgumentList.Add("-c");
+            psi.ArgumentList.Add("color.ui=never");
+            psi.ArgumentList.Add("-c");
+            psi.ArgumentList.Add("core.longpaths=true");
+        }
 
         foreach (var arg in argList)
         {
@@ -170,6 +177,12 @@ internal static class GitRunner
         foreach (var (key, value) in BuildEnvironment(environment))
         {
             psi.Environment[key] = value;
+        }
+
+        if (github)
+        {
+            psi.Environment["GH_PROMPT_DISABLED"] = "1";
+            psi.Environment["GH_NO_UPDATE_NOTIFIER"] = "1";
         }
 
         ct.ThrowIfCancellationRequested();
@@ -268,7 +281,7 @@ internal static class GitRunner
         {
             try
             {
-                var result = await RunAsync(workingDirectory, args, timeout, environment, readOnly, literalPathspecs, ct).ConfigureAwait(false);
+                var result = await RunAsync(workingDirectory, args, timeout, environment, readOnly, literalPathspecs, ct: ct).ConfigureAwait(false);
                 if (!result.Ok)
                 {
                     throw new GitOperationException(errorCode, result.Message, result.Stderr);

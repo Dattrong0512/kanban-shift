@@ -54,11 +54,6 @@ export interface SyncPreview {
   token: string
 }
 
-export interface QuickMergePreview extends MergePreview {
-  fastForward: boolean
-  token: string
-}
-
 export interface CommitResult {
   sha: string
   state: CheckoutState
@@ -133,13 +128,6 @@ export const syncCheckout = (projectId: string, checkoutId: string, token: strin
 export const trackBranch = (projectId: string, checkoutId: string, remoteBranch: string) =>
   post<CheckoutState>(projectId, checkoutId, 'track', { remoteBranch })
 
-export const previewQuickMerge = (projectId: string, checkoutId: string) =>
-  api<QuickMergePreview>(`${base(projectId, checkoutId)}/merge/preview`)
-
-/** allowMergeCommit: the user confirmed a merge that cannot fast-forward. */
-export const quickMerge = (projectId: string, checkoutId: string, body: { token: string; allowMergeCommit: boolean }) =>
-  post<CheckoutState>(projectId, checkoutId, 'merge', body)
-
 export const updateFromBase = (projectId: string, checkoutId: string) => post<CheckoutState>(projectId, checkoutId, 'update-from-base')
 
 export const removeCheckout = (projectId: string, checkoutId: string, deleteMergedBranch: boolean) =>
@@ -165,3 +153,35 @@ export const saveStash = (project: string, id: string, message: string) =>
 
 export const applyStash = (project: string, id: string, stashSha: string) =>
   post<CheckoutState>(project, id, 'apply-stash', { stashSha })
+
+export interface Comparison {
+  preview: MergePreview
+  sourceSha: string
+  token: string
+  remote: boolean
+  enabled: boolean
+}
+
+export const compareBranches = (project: string, id: string, branch: string, remote: boolean) =>
+  post<Comparison>(project, id, 'compare', { branch, scope: remote ? 'base' : 'local' })
+
+export const mergeCurrent = (project: string, id: string, branch: string, token: string) =>
+  post<CheckoutState>(project, id, 'merge-current', { branch, token })
+
+export const setMergePolicy = (project: string, id: string, enabled: boolean) =>
+  post<{ enabled: boolean }>(project, id, 'merge-policy', { scope: enabled ? 'allow' : 'block' })
+
+export interface PrPreview {
+  repository: string
+  head: string
+  target: string
+  token: string
+}
+
+export const previewPr = (project: string, id: string) => post<PrPreview>(project, id, 'pr-preview')
+
+export const createPr = (project: string, id: string, token: string, message: string, content: string) =>
+  post<{ url: string }>(project, id, 'create-pr', { token, message, content })
+
+export const prepareConflicts = (project: string, id: string, token: string, ticket: string) =>
+  post<{ prepared: boolean }>(project, id, 'prepare-conflicts', { scope: 'base', token, expected: ticket })

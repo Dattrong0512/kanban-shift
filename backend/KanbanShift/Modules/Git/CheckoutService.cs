@@ -10,7 +10,7 @@ internal sealed record CheckoutRequest(string? Message, string? Scope, bool Push
     string? Branch = null, string? AmendHead = null, string? StashSha = null, bool IncludeStaged = false,
     string? Expected = null, string? Content = null);
 
-internal sealed class CheckoutService(GitService git, WorktreeService worktrees, GitDiffService diff, ICheckoutTickets tickets)
+internal sealed partial class CheckoutService(GitService git, WorktreeService worktrees, GitDiffService diff, ICheckoutTickets tickets)
 {
     private static string Digest(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
@@ -135,6 +135,23 @@ internal sealed class CheckoutService(GitService git, WorktreeService worktrees,
     public async Task<object> WriteAsync(ProjectDto p, string id, string action, CheckoutRequest body, CancellationToken ct)
     {
         var t = await FindAsync(p, id, ct).ConfigureAwait(false);
+        if (action == "compare")
+        {
+            return await CompareAsync(p, t, body, ct).ConfigureAwait(false);
+        }
+
+        if (action == "merge-policy")
+        {
+            await GitRunner.RunCheckedAsync(t.Path, ["config", "--local", "kanbanshift.allowLocalMerge",
+                body.Scope switch
+                {
+                    "allow" => "true",
+                    "block" => "false",
+                    _ => throw new GitOperationException("invalid_policy", "Choose allow or block."),
+                }], "config_failed", ct: ct).ConfigureAwait(false);
+            return new { enabled = await GitService.LocalMergeEnabledAsync(t.Path, ct).ConfigureAwait(false) };
+        }
+
         var state = await StateAsync(p, t, ct).ConfigureAwait(false);
         var key = action switch
         {
@@ -147,10 +164,16 @@ internal sealed class CheckoutService(GitService git, WorktreeService worktrees,
             throw new GitOperationException("unavailable", check.Reason!);
         }
 
+        // DescribeAsync sees our own workspace lease as busy after HoldAsync.
+        if (key is "prepare-conflicts" or "merge-current" or "pr-preview" or "create-pr" && t.Busy is not null)
+        {
+            throw new GitOperationException("busy", t.Busy);
+        }
+
         var folders = new List<CheckoutHold> { new(t.Path, key switch
         {
             "removeWorktree" => CheckoutWork.Remove,
-            "merge" or "pull" or "sync" or "updateFromBase" or "switch" or "create" or "stash" or "apply-stash" => CheckoutWork.ChangeFiles,
+            "prepare-conflicts" or "merge-current" or "merge" or "pull" or "sync" or "updateFromBase" or "switch" or "create" or "stash" or "apply-stash" => CheckoutWork.ChangeFiles,
             "discard" or "save-file" => CheckoutWork.EditFiles,
             _ => CheckoutWork.Commit,
         }) };
@@ -174,6 +197,36 @@ internal sealed class CheckoutService(GitService git, WorktreeService worktrees,
 
             switch (key)
             {
+                case "pr-preview":
+                case "create-pr":
+                    return await PullRequestAsync(p, t, body, key == "create-pr", ct).ConfigureAwait(false);
+                case "prepare-conflicts":
+                    var plan = await CompareAsync(p, t, body, ct).ConfigureAwait(false);
+                    CheckToken(body.Token, plan.Token);
+                    if (!plan.Remote || !plan.Preview.HasConflicts || t.TicketId is null || t.TicketId != body.Expected ||
+                        t.HoldsBase || t.Locked is not null || state.Base == t.Branch)
+                    {
+                        throw new GitOperationException("resolve_blocked", "Compare the tracked base from an idle ticket first.");
+                    }
+
+                    await git.PrepareConflictsAsync(path, plan.SourceSha, ct).ConfigureAwait(false);
+                    return new { prepared = true };
+                case "merge-current":
+                    if (t.Locked is not null)
+                    {
+                        throw new GitOperationException("locked", "This checkout is locked.");
+                    }
+
+                    var comparison = await CompareAsync(p, t, body, ct).ConfigureAwait(false);
+                    CheckToken(body.Token, comparison.Token);
+                    if (comparison.Remote || !comparison.Preview.CanMerge || comparison.Preview.AlreadyUpToDate)
+                    {
+                        throw new GitOperationException("merge_blocked", "Review the local branches again.");
+                    }
+
+                    await git.MergeAsync(path, comparison.Preview.SourceBranch,
+                        new GitService.MergeExpectation(t.Branch!, t.HeadSha, comparison.SourceSha), ct).ConfigureAwait(false);
+                    break;
                 case "switch":
                 case "create":
                     if (t.Locked is not null)
@@ -289,7 +342,13 @@ internal sealed class CheckoutService(GitService git, WorktreeService worktrees,
 
                     break;
                 case "updateFromBase":
-                    await git.SyncFromBaseAsync(path, state.Base, "merge", true, ct).ConfigureAwait(false);
+                    var basis = GitService.FindBase(await git.GetBranchesAsync(path, p.DefaultBaseBranch, ct).ConfigureAwait(false));
+                    if (basis?.Remote is { } upstream)
+                    {
+                        await git.FetchAsync(path, upstream.Remote, ct).ConfigureAwait(false);
+                    }
+
+                    await git.SyncFromBaseAsync(path, basis?.Remote?.Ref ?? state.Base, "merge", false, ct).ConfigureAwait(false);
                     break;
                 case "merge":
                     var (merge, target, targetSha) = await PreviewAsync(p, t, ct).ConfigureAwait(false);
