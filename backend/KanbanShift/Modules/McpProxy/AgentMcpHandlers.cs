@@ -92,13 +92,13 @@ internal sealed class AgentMcpHandlers(
             EmptyObjectSchema,
             "Reads the ticket's latest implementation plan stored in SQLite, including its version, approval status, Markdown body, and AC mapping.",
             "Session's bound ticket only; read-only.",
-            "Agents call this during Plan Review, Implement, and Code Review to follow or verify the approved plan.",
+            "Agents call this during Implement and Code Review to follow or verify the approved plan.",
             []),
         new(
             FindingsTool,
             "The latest plan/code review results of this ticket: verdict, gate problems and findings with file/line.",
             EmptyObjectSchema,
-            "Reads the latest Plan Review and Code Review results, including verdicts, gate problems, and findings with severity, file, line, and resolution state.",
+            "Reads the latest checks of the plan and Code Review results, including verdicts, gate problems, and findings with severity, file, line, and resolution state.",
             "Session's bound ticket only; read-only.",
             "Agents call this when fixing review feedback or checking whether earlier findings were resolved.",
             []),
@@ -812,7 +812,7 @@ internal sealed class AgentMcpHandlers(
 
                 foreach (var r in w.Reviews.Take(3))
                 {
-                    sb.Append(r.Kind == "plan" ? "Plan review" : "Code review").Append(" (revision ").Append(r.Revision).Append("): ").Append(r.Effective);
+                    sb.Append(r.Kind == "plan" ? "Plan check" : "Code review").Append(" (revision ").Append(r.Revision).Append("): ").Append(r.Effective);
                     sb.Append(", verdict ").AppendLine(r.AiVerdict ?? "none");
                     if (r.Summary is { Length: > 0 })
                     {

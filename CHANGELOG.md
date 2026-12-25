@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Agent teams.** Implementation and Code Review each work with one agent or with a Lead and up to ten workers. Workers write in parallel in their own worktrees, and KanbanShift merges the parts. Reviewers work without seeing each other's conclusions. One agent stays the default.
+- **No Plan Review step.** The agent that writes the code also explains and plans the ticket, KanbanShift checks the plan, and you approve it. Tickets that were in Plan Review are in Plan and still wait for you.
+- **Change the model in the chat.** Pick provider, model and effort under the chat input at any time. It counts from the next turn, and the conversation, plan and decisions stay.
+- **Slash commands.** Type `/` for the commands of the chosen CLI, your project and your skills.
+- **Agents panel.** Every agent of a ticket with its task, status, log, context, tokens and estimated cost.
+- **Done needs a formal verification.** Z3 checks the rules of the ticket after the code review. A counterexample waits for you, and you can say why the check does not apply.
+- **Pull requests with screenshots,** on GitHub with `gh` or as merge requests on GitLab with `glab`. KanbanShift walks through commit, publish, sync and push, and shows commits, reviews and CI checks on one page.
+- **Long-lived Claude sign-in.** Paste the token of `claude setup-token` in Settings → Providers and stay signed in for one year.
+- **Full access is the default for Implementation.** KanbanShift asks once per project. Explain, Plan and Code Review stay read-only.
+- **Open a ticket in Jira** from its card and its workspace.
 - **Runs on macOS** 15 or newer, on Apple silicon and Intel: agents, terminals, worktrees, tests, Browser QA and Z3. Its icon is in the menu bar and secrets are in your Keychain. The Mac programs are not notarized yet.
 - **No terminal window.** KanbanShift runs in the background. Right-click its icon next to the clock and choose **Stop KanbanShift**. `kanban-shift --no-browser` still runs in the terminal and shows the events.
 - **Starts more than twice as fast:** about 1.5 s instead of 3.3 s. The program is 22 MB larger for it.
@@ -21,22 +31,21 @@
 - **Merge into the branch you have open.** Pick a local branch, see its commits and conflicts first, then merge locally. This also shows conflicts between two tickets. You can turn local merges off per repository.
 - **Resolve conflicts with AI.** KanbanShift starts the merge from the base branch and the ticket's agent edits the files. You review, stage and commit.
 - **Finish or cancel a conflicted merge in the app.** Start it from the merge preview, edit and stage the files, then **Continue merge** or **Abort merge**. It is still there after a restart.
-- **Create a pull request** on GitHub from the Git panel, through GitHub CLI. The ticket then shows its state, review decision and checks, with links to failed ones.
 - **Quiet terminal output.** Only the address, ticket events and errors. After an install also the main folder and where the desktop icon is. Details stay in the log file.
 - **Retry failed events** under Settings → Diagnostics, and page through all requests and errors in Usage.
 - **Fixed:** updating a ticket from its base now fetches and uses the remote branch, not an old local copy.
 - **Fixed:** files that still have conflict markers can no longer be staged or committed.
-- **Test tab.** It opens at the Testing step and lists every test, failed first, with expected and actual values, regressions and history. Playwright tests also get a screenshot, video and trace.
+- **Verification tab.** It opens at the Testing step and lists every test, failed first, with expected and actual values, regressions and history. Playwright tests also get a screenshot, video and trace.
 - **Failed tests lead to the right next step.** AI fixes code bugs. Environment errors show how to repair them. Outdated tests and unclear causes wait for you.
 - **Changes to existing tests need your approval.** KanbanShift shows the diff before the tests run and checks it again before Done.
 - **Acceptance criteria in one list** with their tests, the review result and your own check. Unchecked ones show a warning and never block Done.
 - **Browser QA.** Tick the applications and test accounts, press **Run QA**, and an agent tests your running app in locked browsers. It reports bugs with steps and screenshots.
 - **Settings → AI agent → Browser QA** keeps the applications of a project with their accounts and parameters. AI can find them for you, the Playwright CLI installs itself, and passwords stay in Windows Credential Manager.
 - **Formal verification.** AI writes the rules of a ticket as logic, and the [Z3](https://github.com/Z3Prover/z3) solver looks for a case that breaks one. Browser QA then tries that case in the app.
-- **One summary of all tests** at the top of the Test tab.
+- **One summary of all tests** at the top of the Verification tab.
 - **Drag empty board space** to scroll sideways.
 - **Fixed:** after you save a file in the diff, an older answer no longer brings the old text back.
-- **Fixed:** a blocked ticket no longer offers **Retry** or **Approve** when its criteria or plan are missing. Skipping Plan Review with a plan you did not approve is now always shown.
+- **Fixed:** a blocked ticket no longer offers **Retry** or **Approve** when its criteria or plan are missing.
 - **Export a test report** as HTML or Markdown.
 - **Settings → Storage** shows how much space evidence uses and deletes it when you choose.
 - **Usage by step,** the share spent on rework per ticket, and CSV export.

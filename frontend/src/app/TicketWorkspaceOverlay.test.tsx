@@ -103,7 +103,7 @@ describe('TicketWorkspaceOverlay', () => {
 
     // A ticket without a plan opens on its Ticket tab.
     const tabs = within(within(dialog).getByRole('tablist', { name: 'Ticket workspace' })).getAllByRole('tab')
-    expect(tabs.map((tab) => tab.textContent)).toEqual(['Plan', 'Changes', 'Test', 'Ticket', 'Terminal'])
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['Plan', 'Changes', 'Verification', 'Ticket', 'Terminal'])
     expect(within(dialog).getByRole('tab', { name: 'Ticket' })).toHaveAttribute('aria-selected', 'true')
     expect(within(dialog).getByTestId('info-pane')).toBeInTheDocument()
 

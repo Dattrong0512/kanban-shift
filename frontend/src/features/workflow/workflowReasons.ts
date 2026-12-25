@@ -26,9 +26,9 @@ export const REASON_TEXT: Record<WorkflowReason, string> = {
   cancelled: 'The step was stopped.',
   appRestarted: 'KanbanShift closed while this step was running.',
   approveImplementation: 'Read the plan, then approve it or request changes.',
-  testProtection: 'Existing tests changed. Read the changes in the Test tab, then decide.',
-  testOutdated: 'A test expects the old behavior. Decide in the Test tab: update the test or fix the code.',
-  testCauseUnknown: 'It is not clear why the tests failed. Decide in the Test tab what to do.',
+  testProtection: 'Existing tests changed. Read the changes in the Verification tab, then decide.',
+  testOutdated: 'A test expects the old behavior. Decide in the Verification tab: update the test or fix the code.',
+  testCauseUnknown: 'It is not clear why the tests failed. Decide in the Verification tab what to do.',
   testEnvironment: 'This computer is not ready for the tests. Fix the problem, then run them again.',
   formalRunning: 'Code review passed. Z3 checks the rules.',
   formalDecision: 'Code review passed. Formal verification needs your decision.',
@@ -36,7 +36,7 @@ export const REASON_TEXT: Record<WorkflowReason, string> = {
 
 const TEST_REASONS: readonly WorkflowReason[] = ['testProtection', 'testOutdated', 'testCauseUnknown', 'testsFailed', 'testEnvironment']
 
-/** The user decides these in the Test tab, where the failed tests and the changes are. */
+/** The user decides these in the Verification tab, where the failed tests and the changes are. */
 export function isTestDecision(workflow: Pick<Workflow, 'column' | 'reason'> | null): boolean {
   return workflow?.column === 'testing' && workflow.reason !== null && TEST_REASONS.includes(workflow.reason)
 }

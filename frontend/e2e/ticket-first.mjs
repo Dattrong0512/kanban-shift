@@ -214,10 +214,13 @@ try {
   await startForm.getByRole('combobox', { name: /Code agent provider/i }).selectOption('claudeCode')
   assert.equal(await startForm.getByRole('region', { name: 'Workspace preview' }).count(), 0, 'Workspace preview block should be removed')
   assert.equal(await startForm.getByRole('button', { name: /Git commands/ }).count(), 0, 'Git commands block should be removed')
+  await startForm.getByRole('button', { name: 'Advanced options' }).click()
   const liveTerminalToggle = startForm.getByRole('checkbox', { name: /Open live interactive terminal/ })
   assert.equal(await liveTerminalToggle.isChecked(), false, 'Start/Backlog drop must not auto-check interactive terminal')
 
+  // Full access is the default for the code changes. The first ticket of a project asks for it once.
   await startForm.getByRole('button', { name: 'Start Explain', exact: true }).click()
+  await page.getByRole('alertdialog', { name: /Enable Full access/ }).getByRole('button', { name: 'Enable Full access' }).click()
   await setupDialog.waitFor({ state: 'detached' })
   await workspace.waitFor()
 
@@ -296,18 +299,17 @@ try {
   assert.equal(await page.getByRole('dialog', { name: /Open terminal/i }).count(), 0, 'Open in CLI must not open TerminalLaunchDialog')
   await ticketTerminal.getByRole('tab', { name: /PROJ-30 · (Claude Code|Codex)/ }).first().waitFor()
 
-  // 7. Model & effort selection lives in the workspace composer ModelEffortPopover and persists across reloads.
-  const modelTrigger = workspace.getByRole('button', { name: /^Model / })
-  await modelTrigger.click()
-  const modelPopover = workspace.getByRole('dialog', { name: 'Model and effort' })
-  await modelPopover.waitFor()
-  await modelPopover.getByRole('button', { name: 'More models' }).click()
-  await modelPopover.getByRole('button', { name: /Opus/ }).first().click()
-  await workspace.getByRole('button', { name: /^Model .*Opus/ }).waitFor()
+  // 7. The chat input changes the model of the ticket's agent. While a step runs the choice is pending. It survives a reload.
+  const opus = workspace.getByTestId('pending-lead-badge').filter({ hasText: /Opus/ }).or(workspace.getByRole('button', { name: /^Model .*Opus/ })).first()
+  await workspace.getByRole('button', { name: /^Model / }).click()
+  const modelPopover = workspace.getByRole('dialog', { name: 'Model and reasoning' })
+  await modelPopover.getByRole('radiogroup', { name: 'Model' }).getByRole('radio', { name: /Opus/ }).first().click()
+  await modelPopover.getByRole('button', { name: 'Apply' }).click()
+  await opus.waitFor()
 
   await page.reload()
   await openCardWorkspace('PROJ-30')
-  await workspace.getByRole('button', { name: /^Model .*Opus/ }).waitFor()
+  await opus.waitFor()
   await workspace.getByRole('button', { name: 'Back to board' }).click()
   await workspace.waitFor({ state: 'detached' })
 

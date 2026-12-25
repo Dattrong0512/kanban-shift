@@ -127,6 +127,7 @@ export interface TicketWorkspaceOverlayProps {
   onResumeSessionInTerminal?: (ticketId: string, request: StartTerminalRequest) => void | Promise<void>
   /** Opens Browser QA in the project settings. */
   onOpenQaSettings?: () => void
+  onOpenVerificationSettings?: () => void
   /** Optional callback to remove ticket from board via navbar ⋯ menu. */
   onRemoveTicket?: (ticketId: string) => void
   /** Optional callback to refresh Jira ticket via navbar ⋯ menu. */
@@ -186,6 +187,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
   onOpenCustomTerminalDialog,
   onResumeSessionInTerminal,
   onOpenQaSettings,
+  onOpenVerificationSettings,
   onRemoveTicket,
   onRefreshTicket,
   onRemoveWorktree,
@@ -923,7 +925,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
                 items={[
                   { id: 'plan', label: 'Plan' },
                   { id: 'changes', label: 'Changes', badge: diffStats.filesChanged > 0 ? diffStats.filesChanged : undefined },
-                  { id: 'test', label: 'Test' },
+                  { id: 'test', label: 'Verification' },
                   { id: 'ticket', label: 'Ticket' },
                   { id: 'terminal', label: 'Terminal', badge: activeTerminalCount > 0 ? activeTerminalCount : undefined },
                 ]}
@@ -970,7 +972,14 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
 
               <TabPanel idPrefix={tabsId} tabId="test" active={mode === 'test'} className="flex min-h-0 flex-1 flex-col">
                 <Suspense fallback={<p className="p-4 text-ui text-muted-foreground">Loading tests…</p>}>
-                  <TestScreen key={ticketId} projectId={projectId} ticketId={ticketId} realtime={realtime ?? null} onOpenQaSettings={onOpenQaSettings} />
+                  <TestScreen
+                    key={ticketId}
+                    projectId={projectId}
+                    ticketId={ticketId}
+                    realtime={realtime ?? null}
+                    onOpenQaSettings={onOpenQaSettings}
+                    onOpenVerificationSettings={onOpenVerificationSettings}
+                  />
                 </Suspense>
               </TabPanel>
 

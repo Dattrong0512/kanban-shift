@@ -141,6 +141,7 @@ try {
   const workspace = await open(TICKET)
   await workspace.getByRole('button', { name: 'Start ticket', exact: true }).click()
   await page.getByRole('form', { name: 'Start ticket' }).getByRole('button', { name: 'Start Explain', exact: true }).click()
+  await page.getByRole('alertdialog', { name: /Enable Full access/ }).getByRole('button', { name: 'Enable Full access' }).click()
   await workspace.getByRole('region', { name: 'Explain ready' }).getByRole('button', { name: 'Open Plan' }).click({ timeout: 60000 })
   await workspace.getByRole('region', { name: 'Move to Plan' }).getByRole('button', { name: 'Move to Plan' }).click()
   await workspace.getByRole('region', { name: 'Plan ready' }).getByRole('button', { name: 'Open Plan' }).click({ timeout: 60000 })

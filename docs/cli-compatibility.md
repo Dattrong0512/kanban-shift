@@ -27,7 +27,7 @@ dotnet test --solution kanban-shift.slnx -c Release -- --filter-method "*Recorde
 
 ## Approval modes and D15 two-layer enforcement
 
-Read-only chat (`Ask`) and read-only workflow steps (`Explain`, `Plan`, `PlanReview`, `CodeReview`) always enforce **Read only** regardless of project default. Interactive terminals use ConPTY and the CLI's own prompts (D33).
+Read-only chat (`Ask`) and read-only workflow steps (`Explain`, `Plan`, `CodeReview`) always enforce **Read only** regardless of project default. Interactive terminals use ConPTY and the CLI's own prompts (D33).
 
 | Provider | Version | `Ask every time` (`ask`, default) | `Auto-approve edits` (`autoEdits`) | `Full access` (`fullAccess`, per-project confirm) | `Read only` (`readOnly`) | Next-turn switch | D15 Layer 1 (CLI) + Layer 2 (Host) |
 | --- | --- | --- | --- | --- | --- | --- | --- |

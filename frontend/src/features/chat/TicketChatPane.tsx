@@ -162,6 +162,20 @@ export const TicketChatPane = memo(function TicketChatPane({
   }, [planning, workflow, setIntent, setDraft])
 
   useEffect(() => {
+    const add = (event: Event) => {
+      const { ticketId: target, text } = (event as CustomEvent<{ ticketId: string; text: string }>).detail
+
+      if (target === ticketId) {
+        setDraft((old) => [old.trimEnd(), text].filter(Boolean).join('\n\n'))
+        composerRef.current?.querySelector('textarea')?.focus()
+      }
+    }
+
+    window.addEventListener('kanbanshift:chat-draft', add)
+    return () => window.removeEventListener('kanbanshift:chat-draft', add)
+  }, [ticketId, setDraft])
+
+  useEffect(() => {
     if (!pending || sending.current || pending.ticketId !== ticketId || !workflow || workflow.substate === 'running') {
       return
     }

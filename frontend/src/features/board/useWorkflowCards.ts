@@ -49,6 +49,8 @@ export function patchWorkflowCardModels(projectId: string | null, workflow: Work
 
     const updated: WorkflowCard = {
       ...existing,
+      codeProvider: workflow.codeProvider,
+      reviewProvider: workflow.reviewProvider,
       codeModel: workflow.codeModel ?? null,
       codeEffort: workflow.codeEffort ?? null,
       reviewModel: workflow.reviewModel ?? null,

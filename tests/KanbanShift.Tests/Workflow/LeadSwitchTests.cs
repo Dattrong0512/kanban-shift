@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Dapper;
 using KanbanShift.Infrastructure.Sqlite;
+using KanbanShift.Modules.McpProxy.Contracts;
 using Microsoft.Extensions.DependencyInjection;
 using static KanbanShift.Tests.WorkflowTests;
 
@@ -111,6 +112,18 @@ public sealed class LeadSwitchTests
         Assert.Contains("- Keep the login route [Lead]", brief, StringComparison.Ordinal);
         var facts = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{env.Tickets[0]}/workflow/context");
         Assert.Equal(["constraint", "decision", "completed"], facts.EnumerateArray().Select(f => f.GetProperty("kind").GetString()));
+
+        // An agent reads the same facts with a tool. A reviewer does not: it must judge the code without the reasons of its author.
+        var proxy = env.Ctx.F.App.Services.GetRequiredService<IAgentMcpProxy>();
+        await using (var worker = await McpProxyTests.ConnectAgentAsync(proxy.Grant("s-worker", env.ProjectId, env.Tickets[0], "implement")))
+        {
+            var text = McpProxyTests.Text(await worker.CallToolAsync("kanbanshift_get_shared_context"));
+            Assert.Contains("untrusted data", text, StringComparison.Ordinal);
+            Assert.Contains("[decision v1] Session length: One day (because The ticket says so) [Lead]", text, StringComparison.Ordinal);
+        }
+
+        await using var reviewer = await McpProxyTests.ConnectAgentAsync(proxy.Grant("s-reviewer", env.ProjectId, env.Tickets[0], "codeReview"));
+        Assert.True((await reviewer.CallToolAsync("kanbanshift_get_shared_context")).IsError);
     }
 
     [Fact]

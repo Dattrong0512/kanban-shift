@@ -153,8 +153,8 @@ export function PlanWorkspace({
           />
 
           {reviews.length > 0 && (
-            <section aria-label="Plan reviews" className="flex flex-col gap-3 border-t border-border pt-5">
-              <h4 className="text-title font-semibold text-foreground">Plan reviews</h4>
+            <section aria-label="Plan checks" className="flex flex-col gap-3 border-t border-border pt-5">
+              <h4 className="text-title font-semibold text-foreground">Plan checks</h4>
               <ReviewRunList
                 ticketId={ticketId}
                 reviews={reviews}

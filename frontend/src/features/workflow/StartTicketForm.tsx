@@ -46,6 +46,7 @@ import {
   normalizeTeam,
   resolveEffectiveModel,
   resolveEffortForModel,
+  savedChoice,
   type ProviderOption,
 } from './teamState'
 import { TeamSummaryFooter, VerificationSummary } from './TeamSummary'
@@ -174,12 +175,11 @@ export function StartTicketForm({
         if (!userPickedCodeRef.current && resolvedCode) {
           setCode(resolvedCode)
 
-          const resolvedEntry = codeProviders.find((p) => p.kind === resolvedCode)
-          const defaultModel = resolvedEntry ? resolveEffectiveModel(resolvedEntry.models, '') : undefined
-          setCodeChoice({ model: '', effort: defaultEffortForModel(defaultModel) })
-
-          if (defaultCodeOption && defaults?.codeProfileId) {
-            setCodeProfileId(defaults.codeProfileId)
+          if (defaultCodeOption) {
+            setCodeChoice(savedChoice(defaultCodeOption, defaults?.codeModel, defaults?.codeEffort))
+            setCodeProfileId(defaults?.codeProfileId ?? null)
+          } else {
+            setCodeChoice(savedChoice(fallbackCodeOption))
           }
         }
 
@@ -190,17 +190,14 @@ export function StartTicketForm({
 
           if (validReview) {
             setReview(validReview.kind)
-            const defaultModel = resolveEffectiveModel(validReview.models, '')
-            setReviewChoice({ model: '', effort: defaultEffortForModel(defaultModel) })
-
-            if (defaults?.reviewProfileId) {
-              setReviewProfileId(defaults.reviewProfileId)
-            }
+            setReviewChoice(savedChoice(validReview, defaults?.reviewModel, defaults?.reviewEffort))
+            setReviewProfileId(defaults?.reviewProfileId ?? null)
           } else if (resolvedCode) {
-            const fallbackReview =
+            const sameAgent =
               reviewList.find((p) => p.kind === resolvedCode) ?? codeProviders.find((p) => p.kind === resolvedCode)
-            const defaultModel = fallbackReview ? resolveEffectiveModel(fallbackReview.models, '') : undefined
-            setReviewChoice({ model: '', effort: defaultEffortForModel(defaultModel) })
+            // Saved without a review provider: the values belong to the provider of the implementation.
+            const saved = defaultCodeOption && !defaults?.reviewProvider ? defaults : null
+            setReviewChoice(savedChoice(sameAgent, saved?.reviewModel, saved?.reviewEffort))
           }
         }
 

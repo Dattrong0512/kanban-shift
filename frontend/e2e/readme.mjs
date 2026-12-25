@@ -42,7 +42,7 @@ async function openWorkspace(page, key) {
 }
 
 try {
-  // The whole board: all eight columns in Claude-style pure white light (default) and Warm Charcoal dark.
+  // The whole board: all seven columns in Claude-style pure white light (default) and Warm Charcoal dark.
   const wide = await open({ viewport: { width: 2560, height: 760 } })
   await wide.page.getByRole('region', { name: 'Done' }).getByText('Committed', { exact: true }).waitFor()
   await wide.page.getByRole('button', { name: /^PROJ-2 .*running/i }).waitFor()
@@ -82,9 +82,10 @@ try {
   const videoWorkspace = await openWorkspace(video.page, 'PROJ-4')
   await videoWorkspace.getByRole('button', { name: 'Start ticket', exact: true }).click()
   await video.page.getByRole('button', { name: /Agent & options/ }).click()
-  await video.page.getByRole('combobox', { name: 'Code agent' }).selectOption('codex')
+  await video.page.getByRole('combobox', { name: 'Code agent provider' }).selectOption('codex')
   await video.page.waitForTimeout(700)
   await video.page.getByRole('form', { name: 'Start ticket' }).getByRole('button', { name: 'Start Explain', exact: true }).click()
+  await video.page.getByRole('alertdialog', { name: /Enable Full access/ }).getByRole('button', { name: 'Enable Full access' }).click()
   await videoWorkspace.getByRole('region', { name: 'Explain ready' }).getByRole('button', { name: 'Open Plan' }).click({ timeout: 30000 })
   await videoWorkspace.getByRole('region', { name: 'Move to Plan' }).getByRole('button', { name: 'Move to Plan' }).click()
   await videoWorkspace.getByRole('region', { name: 'Plan ready' }).getByRole('button', { name: 'Open Plan' }).click({ timeout: 60000 })

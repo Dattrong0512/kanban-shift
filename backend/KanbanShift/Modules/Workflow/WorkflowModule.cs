@@ -107,6 +107,8 @@ public sealed class WorkflowModule : IAppModule
                 ? Results.Text("null", "application/json; charset=utf-8")
                 : Results.Ok(defaults);
         });
+        api.MapPut("/projects/{projectId}/workflow-defaults", (string projectId, ProjectWorkflowDefaultsDto body, WorkflowEngine engine, CancellationToken ct) =>
+            Run(() => engine.SaveProjectDefaultsAsync(projectId, body, ct)));
 
         api.MapGet("/projects/{projectId}/workflow-settings", async (string projectId, WorkflowEngine engine, CancellationToken ct) =>
             Results.Ok(await engine.GetWorkflowSettingsAsync(projectId, ct).ConfigureAwait(false)));

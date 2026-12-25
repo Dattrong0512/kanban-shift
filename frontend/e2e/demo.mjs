@@ -46,6 +46,7 @@ try {
   const workspace = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Back to board' }) })
   await workspace.getByRole('button', { name: 'Start ticket', exact: true }).click()
   await page.getByRole('form', { name: 'Start ticket' }).getByRole('button', { name: 'Start Explain', exact: true }).click()
+  await page.getByRole('alertdialog', { name: /Enable Full access/ }).getByRole('button', { name: 'Enable Full access' }).click()
   await workspace.getByText(/how long a session lasts/).first().waitFor()
   await shot('thinking')
   await workspace.getByRole('region', { name: 'Explain ready' }).getByRole('button', { name: 'Open Plan' }).click()

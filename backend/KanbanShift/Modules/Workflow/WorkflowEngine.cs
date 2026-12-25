@@ -415,7 +415,7 @@ internal sealed partial class WorkflowEngine(
             }, ct, ensureRow: (ticket.ProjectId, ticket.Version),
                 afterCommit: () => EnsureWorkspaceWatched(project.Id, ticketId, workspace.Path)).ConfigureAwait(false);
 
-            await SaveProjectDefaultsAsync(project.Id, request, ct).ConfigureAwait(false);
+            await RememberProvidersAsync(project.Id, request, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -698,9 +698,9 @@ internal sealed partial class WorkflowEngine(
         return settings;
     }
 
-    private async Task SaveProjectDefaultsAsync(string projectId, StartTicketRequest request, CancellationToken ct)
+    private async Task RememberProvidersAsync(string projectId, StartTicketRequest request, CancellationToken ct)
     {
-        if (appSettings is null)
+        if (appSettings is null || await GetProjectDefaultsAsync(projectId, ct).ConfigureAwait(false) is { Saved: true })
         {
             return;
         }

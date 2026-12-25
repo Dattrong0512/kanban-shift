@@ -742,7 +742,17 @@ export interface ProjectWorkflowDefaults {
   codeProfileId?: string | null
   reviewProvider?: ProviderKind | null
   reviewProfileId?: string | null
+  codeModel?: string | null
+  codeEffort?: string | null
+  reviewModel?: string | null
+  reviewEffort?: string | null
 }
+
+/** The agents of new tickets. After this, the choices of a ticket no longer change them. */
+export const saveProjectWorkflowDefaults = (projectId: string, defaults: ProjectWorkflowDefaults) =>
+  api<ProjectWorkflowDefaults>(`/api/projects/${encodeURIComponent(projectId)}/workflow-defaults`, { method: 'PUT', body: defaults })
+
+const textOrNull = (value: unknown) => (typeof value === 'string' && value.length > 0 ? value : null)
 
 export async function getProjectWorkflowDefaults(projectId: string): Promise<ProjectWorkflowDefaults | null> {
   const data = await api<unknown>(`/api/projects/${encodeURIComponent(projectId)}/workflow-defaults`)
@@ -770,9 +780,13 @@ export async function getProjectWorkflowDefaults(projectId: string): Promise<Pro
 
   return {
     codeProvider: candidate.codeProvider,
-    codeProfileId: typeof candidate.codeProfileId === 'string' && candidate.codeProfileId.length > 0 ? candidate.codeProfileId : null,
+    codeProfileId: textOrNull(candidate.codeProfileId),
     reviewProvider,
-    reviewProfileId: typeof candidate.reviewProfileId === 'string' && candidate.reviewProfileId.length > 0 ? candidate.reviewProfileId : null,
+    reviewProfileId: textOrNull(candidate.reviewProfileId),
+    codeModel: textOrNull(candidate.codeModel),
+    codeEffort: textOrNull(candidate.codeEffort),
+    reviewModel: textOrNull(candidate.reviewModel),
+    reviewEffort: textOrNull(candidate.reviewEffort),
   }
 }
 

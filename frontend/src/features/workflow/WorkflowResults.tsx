@@ -127,7 +127,7 @@ export function ReviewRunList({
         return (
           <li key={r.id} className="rounded-card border border-border bg-surface p-2.5 text-meta">
             <p className="flex items-center gap-2">
-              <span className="font-semibold text-foreground">{r.kind === 'plan' ? 'Plan review' : 'Code review'}</span>
+              <span className="font-semibold text-foreground">{r.kind === 'plan' ? 'Plan check' : 'Code review'}</span>
               <span className={`inline-flex items-center gap-1 font-medium ${e.tone}`}>
                 <e.icon aria-hidden="true" className="size-3.5" /> {e.label}
               </span>

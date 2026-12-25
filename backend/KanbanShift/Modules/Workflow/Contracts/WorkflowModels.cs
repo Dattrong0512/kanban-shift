@@ -498,11 +498,20 @@ public sealed record FindingMarkRequest(bool Resolved);
 /// <summary>D37: why the formal verification does not apply to this code.</summary>
 public sealed record WaiveFormalRequest(string? Reason);
 
+/// <summary>The agents that new tickets of a project start with. Models and efforts are empty until the user saves them in Settings.</summary>
 public sealed record ProjectWorkflowDefaultsDto(
     ProviderKind CodeProvider,
     string? CodeProfileId,
     ProviderKind? ReviewProvider,
-    string? ReviewProfileId);
+    string? ReviewProfileId,
+    string? CodeModel = null,
+    string? CodeEffort = null,
+    string? ReviewModel = null,
+    string? ReviewEffort = null)
+{
+    /// <summary>The user saved these in Settings, so the choices of a ticket do not replace them. Otherwise the last start sets the providers.</summary>
+    public bool Saved { get; init; }
+}
 
 /// <summary>Per-project workflow options the user controls in Settings.</summary>
 public sealed record ProjectWorkflowSettingsDto(bool RequirePlanApproval = true)

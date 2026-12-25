@@ -605,6 +605,10 @@ export function AppShell({
     openSettingsSection('browserQa')
   }, [openSettingsSection])
 
+  const openVerificationSettings = useCallback(() => {
+    openSettingsSection('verification')
+  }, [openSettingsSection])
+
   const openPermissionsSettings = useCallback(() => {
     openSettingsSection('permissions')
   }, [openSettingsSection])
@@ -1335,6 +1339,7 @@ export function AppShell({
                         onSelectTicket={selectTicket}
                         onOpenAgentCli={openTicketTerminal}
                         onOpenQaSettings={openQaSettings}
+                        onOpenVerificationSettings={openVerificationSettings}
                         onOpenCustomTerminalDialog={openCustomTerminalDialog}
                         onResumeSessionInTerminal={handleResumeSessionInTerminal}
                         onRefreshTicket={handleOverlayRefreshTicket}

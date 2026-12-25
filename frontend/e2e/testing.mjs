@@ -1,4 +1,4 @@
-// The Test tab with its three kinds of test, the Browser QA settings, and dragging the board. The host has one ticket with a workspace.
+// The Verification tab with its three kinds of test, the Browser QA settings, and dragging the board. The host has one ticket with a workspace.
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
 import { mkdirSync, readFileSync } from 'node:fs'
@@ -65,7 +65,7 @@ try {
   await page.getByRole('button', { name: 'Board', exact: true }).click()
   await page.getByRole('button', { name: /^PROJ-1 / }).dblclick()
   const ticket = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Back to board' }) })
-  await ticket.getByRole('tab', { name: /^Test/ }).click()
+  await ticket.getByRole('tab', { name: /^Verification/ }).click()
   const summary = ticket.getByRole('region', { name: 'Testing', exact: true })
   await summary.getByText('Nothing has run yet.').waitFor()
   const formal = ticket.getByRole('region', { name: 'Formal verification' })

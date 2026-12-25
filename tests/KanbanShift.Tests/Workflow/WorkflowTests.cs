@@ -657,7 +657,7 @@ public sealed class WorkflowTests
             Assert.Contains("untrusted data", plan, StringComparison.Ordinal);
             Assert.Contains("Add the sign-in form", plan, StringComparison.Ordinal);
             Assert.Contains("AC-2: Error banner on 401", plan, StringComparison.Ordinal);
-            Assert.Contains("Plan review (revision 1): passed", McpProxyTests.Text(await client.CallToolAsync("kanbanshift_get_findings")), StringComparison.Ordinal);
+            Assert.Contains("Plan check (revision 1): passed", McpProxyTests.Text(await client.CallToolAsync("kanbanshift_get_findings")), StringComparison.Ordinal);
             Assert.Contains("has not run", McpProxyTests.Text(await client.CallToolAsync("kanbanshift_get_test_output")), StringComparison.Ordinal);
         }
 
@@ -912,7 +912,7 @@ public sealed class WorkflowTests
         var savedDefaults = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{env.ProjectId}/workflow-defaults");
         Assert.Equal("claudeCode", savedDefaults.GetProperty("codeProvider").GetString());
         Assert.Equal("codex", savedDefaults.GetProperty("reviewProvider").GetString());
-        Assert.False(savedDefaults.TryGetProperty("codeModel", out _));
+        Assert.Equal(JsonValueKind.Null, savedDefaults.GetProperty("codeModel").ValueKind);
         Assert.False(savedDefaults.TryGetProperty("branch", out _));
 
         // Second ticket starts with safe defaults: isolated worktree, generated branch, no copied custom model.

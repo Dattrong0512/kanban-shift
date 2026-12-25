@@ -19,6 +19,7 @@
     },
     "workflowStep": {
       "type": "string",
+      "description": "\"planReview\" is accepted for older files and counts as \"plan\".",
       "enum": [
         "backlog",
         "explain",

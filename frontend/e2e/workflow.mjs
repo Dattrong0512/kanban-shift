@@ -46,10 +46,12 @@ try {
   if ((await agentToggle.getAttribute('aria-expanded')) !== 'true') {
     await agentToggle.click()
   }
-  await startForm.getByRole('combobox', { name: 'Code agent' }).selectOption('claudeCode')
+  await startForm.getByRole('combobox', { name: 'Code agent provider' }).selectOption('claudeCode')
+  await startForm.getByRole('button', { name: 'Advanced options' }).click()
   const liveTerminalToggle = startForm.getByRole('checkbox', { name: /Open live interactive terminal/ })
   await liveTerminalToggle.check()
   await startForm.getByRole('button', { name: 'Start Explain', exact: true }).click()
+  await page.getByRole('alertdialog', { name: /Enable Full access/ }).getByRole('button', { name: 'Enable Full access' }).click()
   await setupDialog.waitFor({ state: 'detached' })
   await workspace.waitFor()
   const ticketTerminal = workspace.getByTestId('workspace-terminal')

@@ -40,6 +40,28 @@ internal sealed partial class WorkflowEngine
         return valid;
     }
 
+    /// <summary>The provider, model and effort that new tickets of a project start with, as the user picked them in Settings.</summary>
+    public async Task<ProjectWorkflowDefaultsDto> SaveProjectDefaultsAsync(string projectId, ProjectWorkflowDefaultsDto defaults, CancellationToken ct = default)
+    {
+        _ = await projects.GetAsync(projectId, ct).ConfigureAwait(false) ?? throw new WorkflowException("not_found", "Project not found.");
+        var code = TeamSettings.Agent(new AgentChoiceDto(defaults.CodeProvider, defaults.CodeProfileId, defaults.CodeModel, defaults.CodeEffort),
+            "Implementation", write: true, agentLauncher.CapabilitiesOf);
+        // Without its own provider, the review works with the one of the implementation.
+        var review = TeamSettings.Agent(new AgentChoiceDto(defaults.ReviewProvider ?? code.Provider, defaults.ReviewProfileId, defaults.ReviewModel, defaults.ReviewEffort),
+            "Code Review", write: false, agentLauncher.CapabilitiesOf);
+        var saved = new ProjectWorkflowDefaultsDto(code.Provider, code.ProfileId, defaults.ReviewProvider, defaults.ReviewProvider is null ? null : review.ProfileId,
+            code.Model, code.Effort, review.Model, review.Effort)
+        {
+            Saved = true,
+        };
+        if (appSettings is not null)
+        {
+            await appSettings.SetValueAsync(ProjectDefaultsKey(projectId), JsonSerializer.Serialize(saved, EventEnvelope.Json), ct).ConfigureAwait(false);
+        }
+
+        return saved;
+    }
+
     /// <summary>
     /// The team a ticket starts with: the picked one, or the project's default. A default was valid when it was saved, but a provider can be blocked
     /// since then, so the message says where the team comes from.

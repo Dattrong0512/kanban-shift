@@ -99,7 +99,7 @@ describe('StartTicketForm Agent & options team editor', () => {
         }
 
         if (url.endsWith('/workflow-defaults')) {
-          return Promise.resolve(json({ codeProvider: 'codex', reviewProvider: 'claudeCode' }))
+          return Promise.resolve(json({ codeProvider: 'codex', reviewProvider: 'claudeCode', reviewModel: 'claude-sonnet', reviewEffort: 'high' }))
         }
 
         if (url.endsWith('/workflow-team')) {
@@ -198,7 +198,10 @@ describe('StartTicketForm Agent & options team editor', () => {
     await waitFor(() => expect(startedBody).not.toBeNull())
     expect(startedBody).toMatchObject({
       codeProvider: 'codex',
+      codeEffort: 'medium',
       reviewProvider: 'claudeCode',
+      reviewModel: 'claude-sonnet',
+      reviewEffort: 'high',
       team: {
         implementation: { mode: 'multi', selection: 'auto', maxWorkers: 4, workers: [] },
         codeReview: {
@@ -206,8 +209,8 @@ describe('StartTicketForm Agent & options team editor', () => {
           selection: 'manual',
           maxWorkers: 2,
           workers: [
-            { provider: 'claudeCode', model: 'claude-opus', effort: 'medium' },
-            { provider: 'claudeCode', model: 'claude-opus', effort: 'medium' },
+            { provider: 'claudeCode', model: 'claude-sonnet', effort: 'high' },
+            { provider: 'claudeCode', model: 'claude-sonnet', effort: 'high' },
           ],
         },
       },

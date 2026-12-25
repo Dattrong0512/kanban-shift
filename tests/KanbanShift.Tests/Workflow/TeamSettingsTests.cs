@@ -140,6 +140,37 @@ public sealed class TeamSettingsTests
     }
 
     [Fact]
+    public async Task Models_saved_for_a_project_stay_when_a_ticket_picks_others()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WithAc);
+        Script(env.Codex, Explain());
+        var url = $"/api/projects/{env.ProjectId}/workflow-defaults";
+        object Defaults(string effort) => new
+        {
+            codeProvider = "claudeCode",
+            codeModel = "opus",
+            codeEffort = effort,
+            reviewProvider = "codex",
+            reviewEffort = "low",
+        };
+        await env.Ctx.JsonAsync(HttpMethod.Put, "/api/projects/unknown/workflow-defaults", Defaults("high"), HttpStatusCode.NotFound);
+        Assert.Equal("invalid_team", (await env.Ctx.JsonAsync(HttpMethod.Put, url, Defaults("very high"), HttpStatusCode.BadRequest)).GetProperty("code").GetString());
+        await env.Ctx.JsonAsync(HttpMethod.Put, url, Defaults("high"));
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/start", new
+        {
+            workspaceMode = "worktree",
+            reuseExisting = false,
+            codeProvider = "codex",
+            codeEffort = "medium",
+        });
+
+        var kept = await env.Ctx.JsonAsync(HttpMethod.Get, url);
+        Assert.Equal(("claudeCode", "opus", "high"), (kept.GetProperty("codeProvider").GetString(), kept.GetProperty("codeModel").GetString(), kept.GetProperty("codeEffort").GetString()));
+        Assert.Equal(("codex", null, "low"), (kept.GetProperty("reviewProvider").GetString(), kept.GetProperty("reviewModel").GetString(), kept.GetProperty("reviewEffort").GetString()));
+    }
+
+    [Fact]
     public async Task The_team_of_a_step_changes_until_that_step_starts()
     {
         await using var env = await SessionsTests.SetupAsync(description: WithAc);

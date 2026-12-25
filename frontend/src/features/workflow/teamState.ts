@@ -5,7 +5,7 @@ import {
   type ProviderKind,
   type ProviderModel,
 } from '../providers/providerApi'
-import { filterVisibleModels } from '../providers/ModelEffortPicker'
+import { filterVisibleModels, type ModelChoice } from '../providers/ModelEffortPicker'
 import type { AgentChoice, StepTeam, Team } from './workflowApi'
 
 export interface ProviderOption {
@@ -157,6 +157,13 @@ export function resolveEffortForModel(model: ProviderModel | undefined, current:
   }
 
   return defaultEffortForModel(model)
+}
+
+/** A saved model and effort as the pickers show them. A model that the provider no longer lists becomes its default. */
+export function savedChoice(entry: ProviderOption | undefined, model?: string | null, effort?: string | null): ModelChoice {
+  const models = entry?.models ?? []
+  const known = model && models.some((m) => m.id === model) ? model : ''
+  return { model: known, effort: resolveEffortForModel(resolveEffectiveModel(models, known), effort) }
 }
 
 export function createDefaultWorker(providers: readonly ProviderOption[], preferred?: Partial<AgentChoice> | null): AgentChoice {
