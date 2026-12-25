@@ -230,7 +230,7 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
                     ahead,
                     behind,
                     gone,
-                    f[5].Length > 0 ? f[5].Replace('/', '\\') : null,
+                    f[5].Length > 0 ? f[5].Replace('/', Path.DirectorySeparatorChar) : null,
                     long.TryParse(f[6], out var at) ? at * 1000 : 0,
                     f[9])
                 {
@@ -339,9 +339,9 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
             var target = FindLocal(branches, name)
                 ?? throw new GitOperationException("unknown_ref", $"Branch '{name}' does not exist.");
 
-            var root = Path.GetFullPath(repo).TrimEnd('\\');
+            var root = Path.GetFullPath(repo).TrimEnd(Path.DirectorySeparatorChar);
 
-            if (target.WorktreePath is not null && !string.Equals(Path.GetFullPath(target.WorktreePath).TrimEnd('\\'), root, StringComparison.OrdinalIgnoreCase))
+            if (target.WorktreePath is not null && !string.Equals(Path.GetFullPath(target.WorktreePath).TrimEnd(Path.DirectorySeparatorChar), root, StringComparison.OrdinalIgnoreCase))
             {
                 throw new GitOperationException("checked_out_elsewhere", $"'{name}' is checked out in another worktree: {target.WorktreePath}");
             }

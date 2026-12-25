@@ -161,7 +161,7 @@ export function PlanSection({ ticketId, plan, canEdit, busy, confirmExport: cont
                 event.stopPropagation()
                 setDraft(null)
               }
-              if (event.ctrlKey && event.key === 's') {
+              if ((event.ctrlKey || event.metaKey) && event.key === 's') {
                 event.preventDefault()
                 if (draft.trim() && draft.trim() !== plan.markdown.trim()) {
                   void save()

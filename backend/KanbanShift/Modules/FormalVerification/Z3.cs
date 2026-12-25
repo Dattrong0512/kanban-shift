@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Net.Http;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Hosting;
@@ -12,7 +13,7 @@ namespace KanbanShift.Modules.FormalVerification;
 /// <summary>Limits of formal verification. Tests replace the solver.</summary>
 public sealed class FormalVerificationOptions
 {
-    /// <summary>A z3.exe to use instead of the installed one.</summary>
+    /// <summary>A solver to use instead of the installed one.</summary>
     public string? SolverPath { get; init; }
 
     public TimeSpan AgentTimeout { get; init; } = TimeSpan.FromMinutes(12);
@@ -34,16 +35,21 @@ internal sealed record SolverAnswer(string Result, IReadOnlyList<FormalValueDto>
 internal sealed class Z3(FormalVerificationOptions options, AppPaths paths, ProcessLauncher launcher, ILogger<Z3> log) : ITool, IDisposable
 {
     public const string Version = "5.5.0";
-    private const string Hash = "973A2821A7DF4E4F2DF78CA689F8380CAD98A7A119F4449F80AA141D6001EE5A";
+    private static readonly (string Asset, string Hash) Release = OperatingSystem.IsWindows()
+        ? ("x64-win", "973A2821A7DF4E4F2DF78CA689F8380CAD98A7A119F4449F80AA141D6001EE5A")
+        : RuntimeInformation.ProcessArchitecture == Architecture.Arm64
+            ? ("arm64-osx-13.3", "EE0AFC8A316653CF3B81A6AEB715D69FE910B761465D2E9F0D8D42DE2E6BC44B")
+            : ("x64-osx-13.3", "20039FC7C6D9298DA5DECA1BEE8D2F38A5AB820080FBAA9B3DF02875F2C286F1");
+    private static readonly string Program = OperatingSystem.IsWindows() ? "z3.exe" : "z3";
     private const int MemoryMegabytes = 1024;
-    private static readonly Uri Download = new($"https://github.com/Z3Prover/z3/releases/download/z3-{Version}/z3-{Version}-x64-win.zip");
+    private static readonly Uri Download = new($"https://github.com/Z3Prover/z3/releases/download/z3-{Version}/z3-{Version}-{Release.Asset}.zip");
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     private string Folder => Path.Combine(paths.Tools, "z3", Version);
 
     private string? Find()
     {
-        var path = options.SolverPath ?? Path.Combine(Folder, "z3.exe");
+        var path = options.SolverPath ?? Path.Combine(Folder, Program);
         return File.Exists(path) ? path : null;
     }
 
@@ -101,11 +107,11 @@ internal sealed class Z3(FormalVerificationOptions options, AppPaths paths, Proc
     }
 
     /// <summary>Checks the hash first, then takes only the solver, its runtime libraries and the license.</summary>
-    internal static void Extract(string archive, string folder, string hash = Hash)
+    internal static void Extract(string archive, string folder, string? hash = null)
     {
         using (var stream = File.OpenRead(archive))
         {
-            if (Convert.ToHexString(SHA256.HashData(stream)) != hash)
+            if (Convert.ToHexString(SHA256.HashData(stream)) != (hash ?? Release.Hash))
             {
                 throw new InvalidDataException("The downloaded file is not the expected one.");
             }
@@ -113,9 +119,14 @@ internal sealed class Z3(FormalVerificationOptions options, AppPaths paths, Proc
 
         Directory.CreateDirectory(folder);
         using var zip = ZipFile.OpenRead(archive);
-        foreach (var entry in zip.Entries.Where(e => e.Name is "z3.exe" or "LICENSE.txt" || (e.Name.Contains("140", StringComparison.Ordinal) && e.Name.EndsWith(".dll", StringComparison.Ordinal))))
+        foreach (var entry in zip.Entries.Where(e => e.Name == Program || e.Name == "LICENSE.txt" || (e.Name.Contains("140", StringComparison.Ordinal) && e.Name.EndsWith(".dll", StringComparison.Ordinal))))
         {
             entry.ExtractToFile(Path.Combine(folder, entry.Name));
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(Path.Combine(folder, Program), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
     }
 

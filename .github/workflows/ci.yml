@@ -299,6 +299,50 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # Everything except the browser workflow on both kinds of Mac, then the published program behind the npm launcher.
+  # One job per Mac: macOS runners are scarce, so shards would only wait in the queue.
+  macos:
+    needs: changes
+    if: needs.changes.outputs.dotnet == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.npm == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-26
+            rid: osx-arm64
+          - runner: macos-15-intel
+            rid: osx-x64
+    name: macos (${{ matrix.rid }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      CI: "true"
+      DOTNET_NOLOGO: "true"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - uses: ./.github/actions/frontend
+        with:
+          bundle: 'true'
+      - name: Restore & build
+        run: |
+          dotnet restore kanban-shift.slnx --locked-mode
+          dotnet build kanban-shift.slnx -c Release --no-restore -p:AnalysisLevel=none -p:EnforceCodeStyleInBuild=false
+      - name: Test
+        run: >-
+          tests/KanbanShift.Tests/bin/Release/net11.0/${{ matrix.rid }}/KanbanShift.Tests
+          -class- KanbanShift.Tests.BrowserWorkflowTest -class- KanbanShift.Tests.TestingBrowserTest
+          -parallelMode all -longRunning 60 -noColor
+      - name: Program and npm launcher
+        run: |
+          dotnet publish backend/KanbanShift/KanbanShift.csproj -c Release -o out -p:SkipWeb=true
+          codesign --verify out/kanban-shift
+          cd packaging/npm
+          KANBANSHIFT_E2E_EXE="$GITHUB_WORKSPACE/out/kanban-shift" npm test
+
   # Docs-only changes: check documentation links and English-only text against the shared binaries.
   docs:
     needs: [changes, build]

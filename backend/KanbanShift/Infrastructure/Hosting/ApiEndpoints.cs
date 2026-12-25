@@ -118,7 +118,7 @@ internal static class ApiEndpoints
             {
                 return Results.Json(new
                 {
-                    error = "In-app update is only supported when running packaged kanban-shift.exe.",
+                    error = $"In-app update is only supported when running packaged {AppInfo.ExecutableName}.",
                     code = "not_supported",
                 }, statusCode: StatusCodes.Status409Conflict);
             }

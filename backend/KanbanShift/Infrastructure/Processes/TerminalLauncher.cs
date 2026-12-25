@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using KanbanShift.Infrastructure.MacOs;
 
 namespace KanbanShift.Infrastructure.Processes;
 
@@ -20,6 +21,11 @@ public sealed class TerminalLauncher : ITerminalLauncher
     public Task Open(string title, string executable, IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string>? environment = null,
         CancellationToken ct = default)
     {
+        if (OperatingSystem.IsMacOS())
+        {
+            return MacTerminalApp.OpenAsync(title, executable, arguments, environment, ct);
+        }
+
         // UseShellExecute opens a new console window; environment for the command is set inside it.
         // /c closes automatically once the command succeeds so KanbanShift can re-probe auth right away;
         // || pause keeps the window open on failure so the user can read the error output.

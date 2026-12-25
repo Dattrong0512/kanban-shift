@@ -20,7 +20,7 @@ public sealed class VectorTest
         var ex = Assert.Throws<SqliteException>(() => cmd.ExecuteScalar());
         Assert.Contains("not authorized", ex.Message, StringComparison.OrdinalIgnoreCase);
         using var invalid = new TempDir();
-        File.WriteAllText(Path.Combine(invalid.Path, "vec0.dll"), "invalid");
+        File.WriteAllText(Path.Combine(invalid.Path, OperatingSystem.IsWindows() ? "vec0.dll" : "vec0.dylib"), "invalid");
         Assert.Throws<InvalidDataException>(() => MemoryVectors.LoadExtension(c, invalid.Path));
     }
 

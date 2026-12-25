@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using KanbanShift.Infrastructure.Processes;
 
 namespace KanbanShift.Infrastructure.Diagnostics;
 
@@ -13,38 +14,61 @@ public static class CommandProbe
 {
     internal static AsyncLocal<Action?> SpawnObserver { get; } = new();
 
+    /// <summary>Where installers on macOS put commands. An app that did not start in a terminal does not have them on PATH.</summary>
+    private static readonly string[] MacFolders =
+    [
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "bin"),
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+    ];
+
     public static string? Find(string name, string? pathVariable = null)
     {
         var path = pathVariable ?? Environment.GetEnvironmentVariable("PATH") ?? "";
-        var exts = (Environment.GetEnvironmentVariable("PATHEXT") ?? ".COM;.EXE;.BAT;.CMD")
-            .Split(';', StringSplitOptions.RemoveEmptyEntries);
-        // Prefer real executables over shims when both exist.
-        var ordered = exts.OrderBy(e => e.Equals(".EXE", StringComparison.OrdinalIgnoreCase) ? 0 : 1).ToArray();
-        foreach (var dir in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        var folders = path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).AsEnumerable();
+        if (pathVariable is null && OperatingSystem.IsMacOS())
+        {
+            folders = folders.Concat(MacFolders);
+        }
+
+        foreach (var dir in folders)
         {
             string full;
             try
             {
                 full = Path.GetFullPath(dir.Trim('"'));
             }
-            catch (ArgumentException)
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
             {
                 continue;
             }
-            catch (NotSupportedException)
+
+            foreach (var ext in Extensions())
             {
-                continue;
-            }
-            foreach (var ext in ordered)
-            {
-                var candidate = Path.Combine(full, name + ext.ToLowerInvariant());
-                if (File.Exists(candidate))
+                var candidate = Path.Combine(full, name + ext);
+                if (OperatingSystem.IsWindows() ? File.Exists(candidate) : ExecutableFile.IsProgram(candidate))
                 {
                     return candidate;
                 }
             }
         }
+
         return null;
+    }
+
+    private static string[] Extensions()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return [""];
+        }
+
+        // Prefer real executables over shims when both exist.
+        return (Environment.GetEnvironmentVariable("PATHEXT") ?? ".COM;.EXE;.BAT;.CMD")
+            .Split(';', StringSplitOptions.RemoveEmptyEntries)
+            .Select(e => e.ToLowerInvariant())
+            .OrderBy(e => e == ".exe" ? 0 : 1)
+            .ToArray();
     }
 
     public static async Task<ProbeResult> RunAsync(string name, string[] args, TimeSpan timeout, string? workingDirectory = null,

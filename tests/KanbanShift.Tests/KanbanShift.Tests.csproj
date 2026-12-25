@@ -2,7 +2,7 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <IsPackable>false</IsPackable>
-    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <RuntimeIdentifier>$(KanbanShiftRid)</RuntimeIdentifier>
     <SelfContained>false</SelfContained>
     <!-- The app is self-contained for publish (D31); tests run it framework-dependent. -->
     <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>

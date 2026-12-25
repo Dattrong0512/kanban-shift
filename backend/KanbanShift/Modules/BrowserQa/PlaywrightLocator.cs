@@ -1,6 +1,7 @@
 using System.Text.Json;
 using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Diagnostics;
+using KanbanShift.Infrastructure.MacOs;
 
 namespace KanbanShift.Modules.BrowserQa;
 
@@ -15,7 +16,7 @@ internal sealed class PlaywrightLocator(BrowserQaOptions options, AppPaths paths
 {
     public const string Version = "0.1.27";
     public const string Package = "@playwright/cli@" + Version;
-    private const string Script = @"node_modules\@playwright\cli\playwright-cli.js";
+    private static readonly string Script = Path.Combine("node_modules", "@playwright", "cli", "playwright-cli.js");
 
     /// <summary>One folder per version, so an update of KanbanShift installs its own version again.</summary>
     public string InstallFolder => Path.Combine(paths.Tools, "playwright-cli", Version);
@@ -38,6 +39,14 @@ internal sealed class PlaywrightLocator(BrowserQaOptions options, AppPaths paths
             return new PlaywrightCommand(found, [], null);
         }
 
+        // npm on macOS links the command to the script itself.
+        found = File.ResolveLinkTarget(found, returnFinalTarget: true)?.FullName ?? found;
+        if (!OperatingSystem.IsWindows() && !found.EndsWith(".js", StringComparison.OrdinalIgnoreCase))
+        {
+            // A program or script of another installer. Without cmd.exe nothing reads its arguments a second time.
+            return new PlaywrightCommand(found, [], null);
+        }
+
         var script = found.EndsWith(".js", StringComparison.OrdinalIgnoreCase) ? found : Path.Combine(Path.GetDirectoryName(found)!, Script);
         var node = Node();
         return node is null || !File.Exists(script) ? null : new PlaywrightCommand(node, [script], VersionBeside(script));
@@ -49,6 +58,11 @@ internal sealed class PlaywrightLocator(BrowserQaOptions options, AppPaths paths
         if (options.BrowserChannel is { } channel)
         {
             return channel;
+        }
+
+        if (OperatingSystem.IsMacOS())
+        {
+            return MacApp.Find("Google Chrome") is not null ? "chrome" : MacApp.Find("Microsoft Edge") is not null ? "msedge" : null;
         }
 
         if (Installed(@"Microsoft\Edge\Application\msedge.exe"))

@@ -174,7 +174,8 @@ public sealed class ProviderTests
         Assert.Equal("0.175.0", status.GetProperty("version").GetString());
         Assert.True(status.GetProperty("versionVerified").GetBoolean());
         Assert.Equal("loggedOut", status.GetProperty("auth").GetProperty("state").GetString());
-        Assert.Equal("notConfigured", status.GetProperty("sandboxStatus").GetString());
+        // The sandbox is part of macOS.
+        Assert.Equal(OperatingSystem.IsWindows() ? "notConfigured" : "ready", status.GetProperty("sandboxStatus").GetString());
         var def = status.GetProperty("models").EnumerateArray().Single(m => m.GetProperty("isDefault").GetBoolean());
         Assert.Equal("gpt-6.2-sol", def.GetProperty("id").GetString());
 
@@ -222,7 +223,7 @@ public sealed class ProviderTests
         var codexLogin = terminal.Opened[0];
         Assert.Equal(codex.Exe, codexLogin.Exe);
         Assert.Equal(["login"], codexLogin.Args);
-        Assert.EndsWith(@"providers\codex", codexLogin.Env!["CODEX_HOME"], StringComparison.OrdinalIgnoreCase);
+        Assert.EndsWith(Path.Combine("providers", "codex"), codexLogin.Env!["CODEX_HOME"], StringComparison.OrdinalIgnoreCase);
         Assert.Equal(["auth", "login"], terminal.Opened[1].Args);
         Assert.Null(terminal.Opened[1].Env);
 

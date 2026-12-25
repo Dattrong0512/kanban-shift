@@ -1,5 +1,6 @@
 import { CheckCircle2, KeyRound } from 'lucide-react'
 import { formatVersion } from '../features/system/useAppUpdate'
+import { programName } from '../lib/platform'
 
 export interface SignInRequiredProps {
   updatedToVersion?: string | null
@@ -32,7 +33,7 @@ export function SignInRequired({ updatedToVersion = null }: SignInRequiredProps 
           Sign-in required
         </div>
         <p className="text-muted-foreground">
-          KanbanShift only accepts browser tabs it opened itself. Run <code className="font-mono text-foreground">kanban-shift.exe</code>{' '}
+          KanbanShift only accepts browser tabs it opened itself. Run <code className="font-mono text-foreground">{programName}</code>{' '}
           again — the running instance will open a new, signed-in tab.
         </p>
       </div>

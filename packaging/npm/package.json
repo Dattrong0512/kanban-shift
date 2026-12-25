@@ -1,7 +1,7 @@
 {
   "name": "kanban-shift",
   "version": "0.1.0-alpha.0",
-  "description": "Shift tickets into code. Local-first agentic Kanban for Windows: Jira tickets -> Claude Code / Codex -> verified code.",
+  "description": "Shift tickets into code. Local-first agentic Kanban for Windows and macOS: Jira tickets -> Claude Code / Codex -> verified code.",
   "license": "Apache-2.0",
   "homepage": "https://github.com/Dattrong0512/kanban-shift#readme",
   "repository": {
@@ -10,13 +10,13 @@
     "directory": "packaging/npm"
   },
   "bugs": "https://github.com/Dattrong0512/kanban-shift/issues",
-  "keywords": ["kanban", "ai-agents", "claude-code", "codex", "jira", "local-first", "windows"],
+  "keywords": ["kanban", "ai-agents", "claude-code", "codex", "jira", "local-first", "windows", "macos"],
   "bin": {
     "kanban-shift": "bin/kanban-shift.js"
   },
   "files": ["bin/", "lib/", "checksums.json", "README.md", "LICENSE"],
-  "os": ["win32"],
-  "cpu": ["x64"],
+  "os": ["win32", "darwin"],
+  "cpu": ["x64", "arm64"],
   "engines": {
     "node": ">=18"
   },

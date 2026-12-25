@@ -171,16 +171,21 @@ try {
     // Cross dnd-kit PointerSensor's 6px activation threshold before gliding into the target column.
     await page.mouse.move(startX + 12, startY, { steps: 4 })
     await page.mouse.move(targetX, targetY, { steps: 14 })
-    // Wait for dnd-kit's real droppable hover state (`ring-inset` on BoardColumn) instead of a fixed sleep.
+    // Wait for dnd-kit's real droppable hover state (`ring-inset` on BoardColumn) instead of a fixed sleep. The board scrolls by itself while a
+    // card is near its edge, so the pointer follows the column, as a hand does.
     const columnId = await columnLocator.getAttribute('data-column')
-    await page.waitForFunction(
-      (id) => {
-        const col = document.querySelector(`[data-column="${id}"]`)
-        return Boolean(col && col.className.includes('ring-inset'))
-      },
-      columnId,
-      { timeout: 5000 },
-    )
+    const hovered = () =>
+      page.evaluate(() => Array.from(document.querySelectorAll('[data-column]')).find((c) => c.className.includes('ring-inset'))?.dataset.column ?? null)
+    const until = Date.now() + 5000
+    let over = await hovered()
+    while (over !== columnId) {
+      assert.ok(Date.now() < until, `The dragged card is over ${over ?? 'no column'} instead of ${label}`)
+      const box = await columnLocator.boundingBox()
+      await page.mouse.move(box.x + box.width / 2 + (Date.now() % 7), targetY, { steps: 2 })
+      await page.waitForTimeout(50)
+      over = await hovered()
+    }
+
     await page.mouse.up()
     return { cardBox, colBox, targetX, targetY }
   }

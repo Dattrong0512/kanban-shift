@@ -8,7 +8,7 @@ Folder rules: [`backend/AGENTS.md`](backend/AGENTS.md) for C#, [`frontend/AGENTS
 - **Clean-room (D19):** never copy code, CSS, components, assets, prompts or text from `kdlbs/kandev` or `Kangentic/kangentic` (AGPL-3.0). Do not clone them into this workspace. Write any behaviour notes in your own words.
 - **License:** Apache-2.0. A new dependency needs a compatible license, an entry in `THIRD_PARTY_NOTICES.md`, and an exact pinned version (`Directory.Packages.props`, `frontend/package-lock.json`).
 - **Secrets:** never commit credentials, tokens, `.env`, databases, logs or binaries. Never log tokens, cookies, `Authorization` headers or API keys. Do not read `.env` files.
-- **Windows x64 only (D2).** No cross-platform abstractions that are not needed yet.
+- **Windows x64 and macOS (D2).** Call the system directly and ask for the platform where it matters. No platform interfaces. Code for macOS goes in `Infrastructure/MacOs/`; tests use `TestOs`.
 - **English only** in code, tests and public docs. `EnglishOnlyCodeTest` fails on Vietnamese diacritics outside the sample allowlist.
 
 ## Agent permissions (default)

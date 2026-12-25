@@ -35,6 +35,7 @@ import { effortLabel, filterVisibleModels, formatModelOptionLabel } from '../pro
 import { TerminalElapsedClock } from './TerminalElapsedClock'
 import { isAgentCurrentlyWorking } from './terminalTabStatus'
 import { isProviderSignedInNow, useDockProviderChangedTick } from './useDockProviders'
+import { shortcut } from '../../lib/platform'
 
 const PROVIDER_CHANGED_EVENTS = ['ProviderChanged'] as const
 const NARROW_STRIP_BREAKPOINT_PX = 1100
@@ -896,7 +897,7 @@ export function TerminalInfoStrip({
                     <Search aria-hidden="true" className="size-3.5 text-muted-foreground" />
                     <span>Search</span>
                   </span>
-                  <kbd className="font-mono text-code text-muted-foreground">Ctrl+Shift+F</kbd>
+                  <kbd className="font-mono text-code text-muted-foreground">{shortcut('Ctrl+Shift+F')}</kbd>
                 </button>
               )}
 

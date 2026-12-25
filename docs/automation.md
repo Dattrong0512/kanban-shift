@@ -32,7 +32,7 @@ Manifests are read strictly from the **project repository root** (never ticket w
 | Path | Contents |
 | --- | --- |
 | `.kanbanshift/skills/<name>.md` | Skill Markdown with optional YAML front matter (`description`, `steps`, `providers`) |
-| `.kanbanshift/hooks.json` | Hook array or `{ "hooks": [...] }`, optional `.kanbanshift/<name>.cmd` |
+| `.kanbanshift/hooks.json` | Hook array or `{ "hooks": [...] }`, optional `.kanbanshift/<name>.cmd` (`.sh` on macOS) |
 | `.kanbanshift/verification.json` | `{ "commands": [...] }` |
 | `.kanbanshift/permissions.json` | `{ "rules": [...] }` |
 | `.kanbanshift/mcp.json` | `{ "tools": [...] }` |
@@ -54,7 +54,7 @@ providers:
 Validate all public inputs and return explicit error codes instead of swallowing exceptions.
 ```
 
-**`.kanbanshift/hooks.json`** (for `"script": true`, place one allowed inline command in `.kanbanshift/<name>.cmd`; KanbanShift snapshots the reviewed text and never runs scripts by path):
+**`.kanbanshift/hooks.json`** (for `"script": true`, place one allowed inline command in `.kanbanshift/<name>.cmd`, or `<name>.sh` on macOS; KanbanShift snapshots the reviewed text and never runs scripts by path):
 ```json
 [
   { "name": "status", "event": "BeforeStepStart", "command": "git status --short" },

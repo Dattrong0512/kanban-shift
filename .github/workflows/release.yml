@@ -5,7 +5,7 @@ name: release
 #      otherwise (for example a docs-only ci run) this workflow runs formatting, web lint/tests and the .NET suite itself.
 #      Always: npm + NuGet license checks, performance budget, and npm launcher E2E against the packaged single-file exe
 #   1. Optional Authenticode code signing via signtool (DISABLED BY DEFAULT; runs only when signing secrets are set)
-#   2. GitHub Release with kanban-shift-<version>-win-x64.exe, .zip, SHA256SUMS.txt and perf.json
+#   2. GitHub Release with kanban-shift-<version>-win-x64.exe, .zip, kanban-shift-<version>-osx-arm64 and -osx-x64, SHA256SUMS.txt and perf.json
 #   3. npm package `kanban-shift` with checksum baked in (needs NPM_TOKEN secret; skipped otherwise; no git push)
 on:
   push:
@@ -97,8 +97,49 @@ jobs:
 
           echo "tested=$tested" >> "$GITHUB_OUTPUT"
           echo "tested=$tested"
-  release:
+  # Both Mac programs come from one runner. The linker signs them ad hoc; they are not notarized (docs/release/INSTALL.md).
+  macos:
     needs: [secret-scan, ci-gate]
+    runs-on: macos-26
+    env:
+      CI: "true"
+      DOTNET_NOLOGO: "true"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - uses: ./.github/actions/frontend
+        with:
+          bundle: 'true'
+      - name: Publish
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${TAG_NAME#v}"
+          mkdir -p dist
+          # npm only installs the library of this processor. The build checks its SHA-256.
+          (cd "$RUNNER_TEMP" && npm pack --silent sqlite-vec-darwin-x64@0.1.9 && mkdir -p vec && tar -xzf sqlite-vec-darwin-x64-0.1.9.tgz -C vec)
+          cp -R "$RUNNER_TEMP/vec/package" frontend/node_modules/sqlite-vec-darwin-x64
+          for rid in osx-arm64 osx-x64; do
+            dotnet publish backend/KanbanShift/KanbanShift.csproj -c Release -o "out/$rid" -p:KanbanShiftRid="$rid" -p:Version="$version" -p:SkipWeb=true
+            codesign --verify "out/$rid/kanban-shift"
+            cp "out/$rid/kanban-shift" "dist/kanban-shift-$version-$rid"
+          done
+      - name: npm launcher E2E
+        working-directory: packaging/npm
+        run: |
+          export KANBANSHIFT_E2E_EXE="$(ls "$GITHUB_WORKSPACE"/dist/*-osx-arm64)"
+          npm test
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos-programs
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+  release:
+    needs: [secret-scan, ci-gate, macos]
     runs-on: windows-latest
     permissions:
       contents: write # GitHub Release
@@ -224,8 +265,20 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           ./tools/release/package.ps1 -Version "${{ steps.v.outputs.version }}" -OutDir .artifacts/dist -SkipPublish
-          $sha = (Get-FileHash ".artifacts/dist/kanban-shift-${{ steps.v.outputs.version }}-win-x64.exe" -Algorithm SHA256).Hash.ToLower()
-          "SHA256=$sha" >> $env:GITHUB_ENV
+      - uses: actions/download-artifact@v8
+        with:
+          name: macos-programs
+          path: .artifacts/dist
+      - name: Checksums of the Mac programs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($rid in 'osx-arm64', 'osx-x64')
+          {
+            $file = "kanban-shift-${{ steps.v.outputs.version }}-$rid"
+            $sha = (Get-FileHash ".artifacts/dist/$file" -Algorithm SHA256).Hash.ToLower()
+            [IO.File]::AppendAllText("$PWD/.artifacts/dist/SHA256SUMS.txt", "$sha  $file`n")
+          }
       - name: npm launcher E2E & pack check
         shell: pwsh
         working-directory: packaging/npm
@@ -247,6 +300,8 @@ jobs:
           $expected = @(
             ".artifacts/dist/kanban-shift-$v-win-x64.exe",
             ".artifacts/dist/kanban-shift-$v-win-x64.zip",
+            ".artifacts/dist/kanban-shift-$v-osx-arm64",
+            ".artifacts/dist/kanban-shift-$v-osx-x64",
             ".artifacts/dist/SHA256SUMS.txt",
             ".artifacts/perf.json"
           )
@@ -270,6 +325,8 @@ jobs:
           $assets = @(
             ".artifacts/dist/kanban-shift-$v-win-x64.exe",
             ".artifacts/dist/kanban-shift-$v-win-x64.zip",
+            ".artifacts/dist/kanban-shift-$v-osx-arm64",
+            ".artifacts/dist/kanban-shift-$v-osx-x64",
             ".artifacts/dist/SHA256SUMS.txt",
             ".artifacts/perf.json"
           )
@@ -289,6 +346,17 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $v = "${{ steps.v.outputs.version }}"
           npm version $v --no-git-tag-version --allow-same-version
-          @{ version = $v; file = "kanban-shift-$v-win-x64.exe"; sha256 = $env:SHA256 } | ConvertTo-Json | Out-File -Encoding utf8NoBOM checksums.json
+          $files = [ordered]@{
+            'win32-x64' = "kanban-shift-$v-win-x64.exe"
+            'darwin-arm64' = "kanban-shift-$v-osx-arm64"
+            'darwin-x64' = "kanban-shift-$v-osx-x64"
+          }
+          $assets = [ordered]@{}
+          foreach ($target in $files.Keys)
+          {
+            $sha = (Get-FileHash "../../.artifacts/dist/$($files[$target])" -Algorithm SHA256).Hash.ToLower()
+            $assets[$target] = @{ file = $files[$target]; sha256 = $sha }
+          }
+          [ordered]@{ version = $v; assets = $assets } | ConvertTo-Json -Depth 4 | Out-File -Encoding utf8NoBOM checksums.json
           $tag = if ("${{ steps.v.outputs.prerelease }}" -eq 'true') { 'next' } else { 'latest' }
           npm publish --provenance --access public --tag $tag

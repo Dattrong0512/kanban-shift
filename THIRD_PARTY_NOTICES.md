@@ -29,7 +29,7 @@ KanbanShift is licensed under Apache-2.0. It includes or depends on the followin
 | Tailwind CSS | MIT |
 | @fontsource/inter, @fontsource/jetbrains-mono (font files) | OFL-1.1 |
 | Transitive npm deps of @microsoft/signalr (fetch-cookie, tough-cookie, ws, eventsource, …) | Unlicense / BSD-3-Clause / MIT |
-| sqlite-vec-windows-x64 0.1.9 (Alex Garcia, extracted on demand) | MIT OR Apache-2.0 |
+| sqlite-vec-windows-x64, sqlite-vec-darwin-arm64, sqlite-vec-darwin-x64 0.1.9 (Alex Garcia, extracted on demand) | MIT OR Apache-2.0 |
 | [Model2Vec potion-multilingual-128M](https://huggingface.co/minishlab/potion-multilingual-128M) (MinishLab, separate opt-in download) | MIT |
 | Playwright CLI 0.1.27 (`@playwright/cli`, Microsoft, downloaded from npm after the first start) | Apache-2.0 |
 | [Z3](https://github.com/Z3Prover/z3) 5.5.0 (Microsoft, downloaded after the first start) | MIT |

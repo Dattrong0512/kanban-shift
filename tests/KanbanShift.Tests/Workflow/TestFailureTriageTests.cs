@@ -179,5 +179,5 @@ public sealed class TestFailureTriageTests
     [InlineData("tests/xlogin.cs", "login.cs", false)]
     [InlineData("tests/login.cs", "other/tests/login.cs", false)]
     public void A_reported_file_matches_the_git_path(string git, string reported, bool expected) =>
-        Assert.Equal(expected, WorkflowEngine.IsSameFile(git, reported));
+        Assert.Equal(expected, WorkflowEngine.IsSameFile(git, TestOs.Rooted(reported)));
 }

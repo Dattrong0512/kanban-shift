@@ -1,3 +1,5 @@
+using KanbanShift.Infrastructure.Hosting;
+
 namespace KanbanShift.Cli;
 
 public enum InstallKind
@@ -23,7 +25,7 @@ public static class InstallMethod
     public static string UpdateInstructions(InstallKind kind, string latest) => kind switch
     {
         InstallKind.Npx => $"Run: npx kanban-shift@latest   (npx fetches {latest} automatically; `kanban-shift stop` first if it is running)",
-        _ => $"Download kanban-shift-{latest}-win-x64.exe from https://github.com/Dattrong0512/kanban-shift/releases/latest, "
-             + "run `kanban-shift stop`, then replace your kanban-shift.exe.",
+        _ => $"Download {AppInfo.ReleaseAsset(latest)} from https://github.com/Dattrong0512/kanban-shift/releases/latest, "
+             + $"run `kanban-shift stop`, then replace your {AppInfo.ExecutableName}.",
     };
 }

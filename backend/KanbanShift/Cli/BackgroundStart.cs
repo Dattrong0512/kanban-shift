@@ -27,7 +27,7 @@ internal static class BackgroundStart
         return isChild;
     }
 
-    /// <returns>The exit code, or null when Windows does not allow a separate process here and the caller must run the server itself.</returns>
+    /// <returns>The exit code, or null when the system does not allow a separate process here and the caller must run the server itself.</returns>
     public static async Task<int?> RunAsync(CliArgs cli, InstanceIdentity identity, AppPaths paths)
     {
         var firstStart = !File.Exists(paths.Database);
@@ -53,7 +53,7 @@ internal static class BackgroundStart
         }
 
         Console.WriteLine($"KanbanShift {AppInfo.Version} listening on {url}");
-        Console.WriteLine("You can close this terminal. To stop: right-click the KanbanShift icon next to the clock, then Stop KanbanShift.");
+        Console.WriteLine($"You can close this terminal. To stop: {CliArgs.HowToStop}");
         StartSummary.Write(paths, firstStart, cli.NoBrowser ? null : DesktopShortcut.EnsureForCurrentUser());
         return CliCommands.ExitOk;
     }

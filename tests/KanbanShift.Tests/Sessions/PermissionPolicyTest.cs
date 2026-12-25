@@ -8,7 +8,7 @@ namespace KanbanShift.Tests;
 /// <summary>D15 three-tier policy: always denied → deny rules → automatic / allow rules → ask.</summary>
 public class PermissionPolicyTest
 {
-    private const string Workspace = @"C:\ks\wt\p1\PROJ-1";
+    private static readonly string Workspace = TestOs.Rooted(@"C:\ks\wt\p1\PROJ-1");
 
     private static PolicyContext Context(IReadOnlyList<PermissionRuleDto>? rules = null, params string[] approved) =>
         new(Workspace, approved, rules ?? []);
@@ -138,7 +138,7 @@ public class PermissionPolicyTest
     {
         var input = new JsonObject
         {
-            ["file_path"] = path,
+            ["file_path"] = TestOs.Rooted(path),
         };
         Assert.Equal(askExpected, PermissionPolicy.Evaluate(tool, input, ContextWithMode(ApprovalMode.Ask)).Verdict.ToString());
         Assert.Equal(autoEditsExpected, PermissionPolicy.Evaluate(tool, input, ContextWithMode(ApprovalMode.AutoEdits)).Verdict.ToString());
@@ -152,7 +152,7 @@ public class PermissionPolicyTest
         var argv = new JsonArray("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "-Command", "git push");
         var push = PermissionPolicy.Evaluate("commandExecution", new JsonObject { ["command"] = argv }, Context());
         var status = PermissionPolicy.Evaluate("commandExecution", new JsonObject { ["command"] = "\"C:\\Program Files\\Git\\bin\\bash.exe\" -lc 'git status'" }, Context());
-        var outside = PermissionPolicy.Evaluate("fileChange", new JsonObject { ["changes"] = new JsonObject { [@"D:\elsewhere\x.txt"] = new JsonObject() } }, Context());
+        var outside = PermissionPolicy.Evaluate("fileChange", new JsonObject { ["changes"] = new JsonObject { [TestOs.Rooted(@"C:\elsewhere\x.txt")] = new JsonObject() } }, Context());
 
         Assert.Equal(PolicyVerdict.Deny, push.Verdict);
         Assert.Equal(PolicyVerdict.Allow, status.Verdict);

@@ -15,6 +15,9 @@ public static class ChildEnvironment
         "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "CommonProgramFiles", "CommonProgramFiles(x86)", "CommonProgramW6432",
         "TEMP", "TMP", "USERNAME", "USERDOMAIN", "COMPUTERNAME",
         "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "PROCESSOR_IDENTIFIER", "OS",
+        "DOTNET_ROOT", "DOTNET_ROOT_X64", "DOTNET_ROOT_ARM64",
+        // macOS
+        "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "SSH_AUTH_SOCK",
     };
 
     public static Dictionary<string, string> Build(IReadOnlyDictionary<string, string>? inject = null)

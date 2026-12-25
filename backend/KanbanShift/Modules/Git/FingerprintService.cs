@@ -18,7 +18,7 @@ internal sealed class FingerprintService(TimeProvider time) : IDisposable
 
     public async Task<Fingerprint> ComputeAsync(string workspace, CancellationToken ct = default)
     {
-        using var lease = _slots.Rent(Path.GetFullPath(workspace).TrimEnd('\\'));
+        using var lease = _slots.Rent(Path.GetFullPath(workspace).TrimEnd(Path.DirectorySeparatorChar));
         var slot = lease.Value;
         var requested = Interlocked.Increment(ref slot.Requested);
 

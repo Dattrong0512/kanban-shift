@@ -71,7 +71,7 @@ internal sealed class AppUpdaterOptions
 }
 
 /// <summary>
-/// Checks GitHub Releases for newer Windows x64 builds, verifies SHA-256 checksums, stages updates under
+/// Checks GitHub Releases for newer builds of this platform, verifies SHA-256 checksums, stages updates under
 /// <c>%LOCALAPPDATA%\KanbanShift\bin\&lt;version&gt;\kanban-shift.exe</c>, and performs a detached restart handoff.
 /// </summary>
 public sealed class AppUpdater : IDisposable
@@ -379,7 +379,7 @@ public sealed class AppUpdater : IDisposable
 
         var fileName = Path.GetFileName(processPath);
         return fileName.StartsWith("kanban-shift", StringComparison.OrdinalIgnoreCase)
-               && fileName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
+               && fileName.EndsWith(OperatingSystem.IsWindows() ? ".exe" : "", StringComparison.OrdinalIgnoreCase);
     }
 
     internal static IReadOnlyList<string> BuildHandoffArguments(
@@ -417,7 +417,7 @@ public sealed class AppUpdater : IDisposable
         }
 
         var fullExe = Path.GetFullPath(currentProcessPath);
-        if (!string.Equals(Path.GetFileName(fullExe), "kanban-shift.exe", StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(Path.GetFileName(fullExe), AppInfo.ExecutableName, StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
@@ -456,7 +456,7 @@ public sealed class AppUpdater : IDisposable
             return false;
         }
 
-        if (!string.Equals(Path.GetFileName(resolvedTarget), "kanban-shift.exe", StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(Path.GetFileName(resolvedTarget), AppInfo.ExecutableName, StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
@@ -642,7 +642,7 @@ public sealed class AppUpdater : IDisposable
 
             var versionDir = Path.Combine(_paths.Bin, latestString);
             Directory.CreateDirectory(versionDir);
-            var targetExe = Path.Combine(versionDir, "kanban-shift.exe");
+            var targetExe = Path.Combine(versionDir, AppInfo.ExecutableName);
 
             long finalBytes = 0;
             var reusedCache = false;
@@ -810,7 +810,7 @@ public sealed class AppUpdater : IDisposable
             tagName!,
             _allowLoopback);
 
-        var expectedExeAssetName = $"kanban-shift-{latest}-win-x64.exe";
+        var expectedExeAssetName = AppInfo.ReleaseAsset(latest.ToString());
         Uri? exeAssetUrl = null;
         Uri? checksumsAssetUrl = null;
 

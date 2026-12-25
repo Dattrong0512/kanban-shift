@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using KanbanShift.Infrastructure.MacOs;
 using Microsoft.Extensions.Logging;
 
 namespace KanbanShift.Infrastructure.Windows;
@@ -123,8 +124,14 @@ internal sealed partial class SystemTrayIcon : IDisposable
         ILogger? logger = null,
         bool noBrowser = false)
     {
-        if (!OperatingSystem.IsWindows() || !ShouldStart(noBrowser))
+        if (!ShouldStart(noBrowser))
         {
+            return null;
+        }
+
+        if (OperatingSystem.IsMacOS())
+        {
+            MenuBarIcon.Start(FormatTooltip(version, endpointOrigin), onOpenBrowser, onExit, logger);
             return null;
         }
 

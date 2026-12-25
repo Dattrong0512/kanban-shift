@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
+using KanbanShift.Infrastructure.MacOs;
 
 namespace KanbanShift.Infrastructure.Security;
 
@@ -12,30 +13,57 @@ public sealed class InstanceIdentity
         var suffix = suffixOverride ?? Environment.GetEnvironmentVariable("KANBANSHIFT_INSTANCE");
         if (string.IsNullOrWhiteSpace(suffix))
         {
-            using var identity = WindowsIdentity.GetCurrent();
-            var sid = identity.User?.Value ?? Environment.UserName;
-            suffix = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(sid)))[..16];
+            suffix = Hash(UserId());
         }
-        MutexName = $@"Local\KanbanShift-{suffix}";
-        PipeName = $"KanbanShift-{suffix}";
+
+        if (OperatingSystem.IsWindows())
+        {
+            MutexName = $@"Local\KanbanShift-{suffix}";
+            PipeName = $"KanbanShift-{suffix}";
+        }
+        else
+        {
+            var folder = Path.Combine(MacShell.CacheFolder(), "KanbanShift");
+            Directory.CreateDirectory(folder);
+            suffix = suffix.Length > 32 ? Hash(suffix) : suffix;
+            MutexName = Path.Combine(folder, suffix + ".lock");
+            PipeName = Path.Combine(folder, suffix + ".sock");
+        }
+
         // Cookie name unique per running instance so two dev instances never share a session cookie.
         CookieName = "ks_sid_" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(4));
     }
 
+    private static string Hash(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..16];
+
+    private static string UserId()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return Environment.UserName;
+        }
+
+        using var identity = WindowsIdentity.GetCurrent();
+        return identity.User?.Value ?? Environment.UserName;
+    }
+
+    /// <summary>On macOS a file that the running instance locks.</summary>
     public string MutexName { get; }
     public string PipeName { get; }
     public string CookieName { get; }
 }
 
-/// <summary>Named mutex held for the lifetime of the process: one KanbanShift per Windows user session.</summary>
+/// <summary>Named mutex held for the lifetime of the process: one KanbanShift per user session.</summary>
 public sealed class SingleInstance : IDisposable
 {
-    private readonly Mutex _mutex;
+    private readonly Mutex? _mutex;
+    private readonly FileStream? _lockFile;
     private bool _owned;
 
-    private SingleInstance(Mutex mutex, bool owned)
+    private SingleInstance(Mutex? mutex, FileStream? lockFile, bool owned)
     {
         _mutex = mutex;
+        _lockFile = lockFile;
         _owned = owned;
     }
 
@@ -43,6 +71,19 @@ public sealed class SingleInstance : IDisposable
 
     public static SingleInstance Acquire(InstanceIdentity identity)
     {
+        if (!OperatingSystem.IsWindows())
+        {
+            try
+            {
+                // The system unlocks it when the process ends in any way.
+                return new SingleInstance(null, new FileStream(identity.MutexName, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None), owned: true);
+            }
+            catch (IOException)
+            {
+                return new SingleInstance(null, null, owned: false);
+            }
+        }
+
         var mutex = new Mutex(initiallyOwned: false, identity.MutexName);
         bool owned;
         try
@@ -54,12 +95,13 @@ public sealed class SingleInstance : IDisposable
             // previous instance crashed: we take over
             owned = true;
         }
-        return new SingleInstance(mutex, owned);
+        return new SingleInstance(mutex, null, owned);
     }
 
     public void Dispose()
     {
-        if (_owned)
+        _lockFile?.Dispose();
+        if (_owned && _mutex is not null)
         {
             try
             {
@@ -71,8 +113,9 @@ public sealed class SingleInstance : IDisposable
                 // Windows releases it when the process exits; the next start takes over (AbandonedMutexException).
             }
 
-            _owned = false;
         }
-        _mutex.Dispose();
+
+        _owned = false;
+        _mutex?.Dispose();
     }
 }

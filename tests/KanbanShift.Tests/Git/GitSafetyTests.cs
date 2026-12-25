@@ -283,8 +283,10 @@ public class GitSafetyTests
         var started = Path.Combine(repo.Root, "started");
         var go = Path.Combine(repo.Root, "go");
         static string Shell(string path) => path.Replace('\\', '/');
-        File.WriteAllText(Path.Combine(repo.Path, ".git", "hooks", "pre-commit"),
+        var hook = Path.Combine(repo.Path, ".git", "hooks", "pre-commit");
+        File.WriteAllText(hook,
             $"#!/bin/sh\ntouch '{Shell(started)}'\nwhile [ ! -e '{Shell(go)}' ]; do sleep 0.05; done\n");
+        TestOs.MakeExecutable(hook);
         return (started, go);
     }
 
@@ -512,8 +514,7 @@ public class GitSafetyTests
         var outside = Path.Combine(repo.Root, "outside");
         Directory.CreateDirectory(outside);
         File.WriteAllText(Path.Combine(outside, "secret.txt"), "secret");
-        await KanbanShift.Infrastructure.Diagnostics.CommandProbe.RunAsync(
-            "cmd", ["/c", "mklink", "/J", Path.Combine(repo.Path, "link"), outside], TimeSpan.FromSeconds(10));
+        TestOs.LinkFolder(Path.Combine(repo.Path, "link"), outside);
         repo.Write("ignored.log", "log");
         repo.Write("README.md", "# staged\n");
         await repo.GitAsync("add", "README.md");
@@ -746,12 +747,12 @@ public class GitSafetyTests
     public async Task A_file_that_cannot_be_recycled_stays_and_is_reported()
     {
         using var repo = await GitTestRepo.CreateAsync();
-        repo.Write("open.txt", "in use");
-        var full = Path.Combine(repo.Path, "open.txt");
+        repo.Write("held/open.txt", "in use");
+        var full = Path.Combine(repo.Path, "held", "open.txt");
 
-        using (File.Open(full, FileMode.Open, FileAccess.Read, FileShare.Read))
+        using (TestOs.Hold(full))
         {
-            var error = await Assert.ThrowsAsync<GitOperationException>(() => Service().DiscardAsync(repo.Path, ["open.txt"]));
+            var error = await Assert.ThrowsAsync<GitOperationException>(() => Service().DiscardAsync(repo.Path, ["held/open.txt"]));
             Assert.Equal("recycle_failed", error.Code);
             Assert.Contains("open.txt", error.Message);
         }
@@ -759,7 +760,7 @@ public class GitSafetyTests
         Assert.Equal("in use", File.ReadAllText(full));
     }
 
-    [Fact]
+    [Fact(Skip = "Windows only", SkipUnless = nameof(TestOs.IsWindows), SkipType = typeof(TestOs))]
     public async Task The_real_recycle_bin_receives_the_file()
     {
         using var dir = new TempDir();

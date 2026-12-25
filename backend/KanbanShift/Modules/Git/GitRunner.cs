@@ -114,7 +114,7 @@ internal static class GitRunner
 
     /// <summary>Only a real program: a batch file would read special characters of a title or branch name as commands.</summary>
     internal static string FindGitHubCli() =>
-        CommandProbe.Find("gh") is { } path && path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+        CommandProbe.Find("gh") is { } path && ExecutableFile.IsProgram(path)
             ? path
             : throw new GitOperationException("gh_missing", "Install GitHub CLI and run gh auth login.");
 

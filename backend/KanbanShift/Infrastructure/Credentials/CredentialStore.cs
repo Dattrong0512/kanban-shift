@@ -1,11 +1,12 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
+using KanbanShift.Infrastructure.MacOs;
 
 namespace KanbanShift.Infrastructure.Credentials;
 
 /// <summary>
-/// Windows Credential Manager (P-7): CRED_TYPE_GENERIC, target "KanbanShift/&lt;kind&gt;/&lt;id&gt;",
+/// Windows Credential Manager (P-7): CRED_TYPE_GENERIC, or the login keychain on macOS. Target "KanbanShift/&lt;kind&gt;/&lt;id&gt;",
 /// persisted per user on this machine (not roamed). SQLite stores only the reference (target name), never the secret.
 /// </summary>
 public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
@@ -17,9 +18,11 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
 
     /// <summary>
     /// Concurrent CredWrite/CredDelete calls from several threads can lose a write (observed under parallel tests): every
-    /// mutation in this process is serialized, and a write is read back before it counts as done.
+    /// mutation is serialized, also with other KanbanShift processes of the user, and a write is read back before it counts as done.
     /// </summary>
     private static readonly Lock MutationLock = new();
+
+    private static readonly Mutex? OtherProcesses = OperatingSystem.IsWindows() ? new Mutex(false, @"Local\KanbanShift.CredentialStore") : null;
 
     public string Target(string kind, string id) => $"{targetPrefix}/{kind}/{id}";
 
@@ -28,6 +31,7 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
         ArgumentException.ThrowIfNullOrEmpty(secret);
         lock (MutationLock)
         {
+            using var turn = new Turn();
             var target = Target(kind, id);
             var previous = ReadHeader(target);
             for (var attempt = 1; ; attempt++)
@@ -51,7 +55,7 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
 
                 if (attempt == 3)
                 {
-                    throw new Win32Exception("Windows Credential Manager did not keep the secret.");
+                    throw new Win32Exception("The credential store of this computer did not keep the secret.");
                 }
             }
         }
@@ -103,6 +107,7 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
     {
         lock (MutationLock)
         {
+            using var turn = new Turn();
             return ReadCore(kind, id);
         }
     }
@@ -146,6 +151,7 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
     {
         lock (MutationLock)
         {
+            using var turn = new Turn();
             var target = Target(kind, id);
             var header = ReadHeader(target);
             DeleteParts(target, header.Generation, 1, header.Count);
@@ -159,6 +165,11 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
     internal static IReadOnlyList<(string Name, DateTime WrittenUtc)> ListTargetMetadata(string prefix)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(prefix);
+        if (OperatingSystem.IsMacOS())
+        {
+            return Keychain.List(prefix);
+        }
+
         if (!CredEnumerateW(prefix + "*", 0, out var count, out var list))
         {
             var err = Marshal.GetLastPInvokeError();
@@ -192,6 +203,7 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
     {
         lock (MutationLock)
         {
+            using var turn = new Turn();
             var deleted = 0;
             foreach (var target in ListTargets())
             {
@@ -203,6 +215,24 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
 
             return deleted;
         }
+    }
+
+    /// <summary>Waits until no other KanbanShift process changes a secret.</summary>
+    private readonly ref struct Turn
+    {
+        public Turn()
+        {
+            try
+            {
+                OtherProcesses?.WaitOne();
+            }
+            catch (AbandonedMutexException)
+            {
+                // The other process ended in the middle. This one has the turn now.
+            }
+        }
+
+        public void Dispose() => OtherProcesses?.ReleaseMutex();
     }
 
     private const string ChunkMarker = "\u0000kanbanshift-parts:";
@@ -267,6 +297,13 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
 
     private static void WriteBlob(string target, byte[] blob)
     {
+        if (OperatingSystem.IsMacOS())
+        {
+            Keychain.Write(target, blob);
+            Array.Clear(blob);
+            return;
+        }
+
         var handle = GCHandle.Alloc(blob, GCHandleType.Pinned);
         try
         {
@@ -301,6 +338,11 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
 
     private static byte[]? ReadBlob(string target)
     {
+        if (OperatingSystem.IsMacOS())
+        {
+            return Keychain.Read(target);
+        }
+
         if (!CredReadW(target, CRED_TYPE_GENERIC, 0, out var ptr))
         {
             var err = Marshal.GetLastPInvokeError();
@@ -331,13 +373,22 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
 
     private static bool DeleteTarget(string target)
     {
-        if (CredDeleteW(target, CRED_TYPE_GENERIC, 0))
+        if (OperatingSystem.IsMacOS())
         {
-            return true;
+            return Keychain.Delete(target);
         }
 
-        var err = Marshal.GetLastPInvokeError();
-        return err == ERROR_NOT_FOUND ? false : throw new Win32Exception(err);
+        // Another program that writes at the same moment can bring the item back, so it is deleted until it is gone.
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            if (!CredDeleteW(target, CRED_TYPE_GENERIC, 0))
+            {
+                var err = Marshal.GetLastPInvokeError();
+                return err == ERROR_NOT_FOUND ? attempt > 0 : throw new Win32Exception(err);
+            }
+        }
+
+        throw new Win32Exception("The credential store of this computer did not delete the secret.");
     }
 
     [StructLayout(LayoutKind.Sequential)]

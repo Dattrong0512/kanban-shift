@@ -10,7 +10,7 @@ namespace KanbanShift.Tests;
 /// <summary>Model and reasoning-effort validation, CLI flag wiring, migrations 0033/0034, and end-to-end persistence.</summary>
 public sealed class ModelEffortTests
 {
-    private const string Workspace = @"C:\ks\wt\p1\PROJ-1";
+    private static readonly string Workspace = TestOs.Rooted(@"C:\ks\wt\p1\PROJ-1");
 
     private static ResolvedProfile Profile(ProviderKind kind) =>
         new(kind, $@"C:\bin\{kind}.exe", "prof-1", ProfileAuthMode.Subscription, null,

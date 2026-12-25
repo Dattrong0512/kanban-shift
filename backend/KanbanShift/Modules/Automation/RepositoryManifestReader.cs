@@ -103,6 +103,9 @@ internal sealed class RepositoryManifestReader(
     IHookPolicy hookPolicy,
     SecretRedactor redactor) : IRepositoryManifestReader
 {
+    /// <summary>A hook script is one command line for the shell of the platform.</summary>
+    internal static readonly string ScriptExtension = OperatingSystem.IsWindows() ? ".cmd" : ".sh";
+
     public const int MaxFileBytes = 65_536;
     public const int MaxEntries = 32;
     public const int MaxSkillBodyLength = 16_000;
@@ -498,7 +501,7 @@ internal sealed class RepositoryManifestReader(
                 string? scriptPath = null;
                 if (script)
                 {
-                    scriptPath = $".kanbanshift/{name}.cmd";
+                    scriptPath = $".kanbanshift/{name}{ScriptExtension}";
                     var scriptFile = await ReadBoundedFileAsync(repoRoot, scriptPath, ct).ConfigureAwait(false);
                     if (!scriptFile.Exists)
                     {
@@ -1267,13 +1270,13 @@ internal sealed class RepositoryManifestReader(
             return false;
         }
 
-        var value = rawCwd.Trim().Replace('/', '\\').Trim('\\');
+        var value = rawCwd.Trim().Replace('/', Path.DirectorySeparatorChar).Trim(Path.DirectorySeparatorChar);
         if (value.Length == 0 || value == ".")
         {
             return true;
         }
 
-        if (Path.IsPathRooted(value) || value.Split('\\').Any(p => p == ".."))
+        if (Path.IsPathRooted(value) || value.Split('\\', '/').Any(p => p == ".."))
         {
             return false;
         }

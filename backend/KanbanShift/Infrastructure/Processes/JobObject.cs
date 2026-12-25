@@ -1,17 +1,27 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using KanbanShift.Infrastructure.MacOs;
 using KanbanShift.Infrastructure.Windows;
 using Microsoft.Win32.SafeHandles;
 
 namespace KanbanShift.Infrastructure.Processes;
 
-/// <summary>Windows Job Object with KILL_ON_JOB_CLOSE (D9). Closing the handle kills every process in the job.</summary>
+/// <summary>
+/// Windows Job Object with KILL_ON_JOB_CLOSE (D9). Closing the handle kills every process in the job. On macOS a <see cref="ProcessTree"/> does the same.
+/// </summary>
 public sealed class JobObject : IDisposable
 {
+    private readonly ProcessTree? _tree;
     private nint _handle;
 
     public JobObject(bool allowBreakaway = false)
     {
+        if (OperatingSystem.IsMacOS())
+        {
+            _tree = new ProcessTree();
+            return;
+        }
+
         _handle = Kernel32.CreateJobObjectW(0, null);
         if (_handle == 0)
         {
@@ -50,8 +60,17 @@ public sealed class JobObject : IDisposable
         }
     }
 
+    /// <summary>For the environment of a child on macOS, or null.</summary>
+    internal string? Mark => _tree?.Mark;
+
     public void Assign(SafeProcessHandle process)
     {
+        if (_tree is not null)
+        {
+            _tree.Add(process.ProcessId);
+            return;
+        }
+
         ObjectDisposedException.ThrowIf(_handle == 0, this);
         if (!Kernel32.AssignProcessToJobObject(_handle, process.DangerousGetHandle()))
         {
@@ -62,6 +81,12 @@ public sealed class JobObject : IDisposable
     /// <summary>Put the current process in this job: every child and grandchild inherits it (app-level job).</summary>
     public void AssignCurrentProcess()
     {
+        if (_tree is not null)
+        {
+            // The guard watches every tree on its own.
+            return;
+        }
+
         if (!Kernel32.AssignProcessToJobObject(_handle, Kernel32.GetCurrentProcess()))
         {
             throw new Win32Exception(Marshal.GetLastPInvokeError());
@@ -70,12 +95,22 @@ public sealed class JobObject : IDisposable
 
     public bool Contains(int pid)
     {
+        if (_tree is not null)
+        {
+            return _tree.ProcessIds().Contains(pid);
+        }
+
         using var h = ProcessInfo.Open(pid);
         return h is not null && Kernel32.IsProcessInJob(h.DangerousGetHandle(), _handle, out var inJob) && inJob;
     }
 
     public int[] ProcessIds()
     {
+        if (_tree is not null)
+        {
+            return _tree.ProcessIds();
+        }
+
         const int max = 4096;
         var size = 8 + (max * nint.Size);
         var buf = Marshal.AllocHGlobal(size);
@@ -103,6 +138,7 @@ public sealed class JobObject : IDisposable
 
     public void Terminate(uint exitCode = 1)
     {
+        _tree?.Kill();
         if (_handle != 0)
         {
             Kernel32.TerminateJobObject(_handle, exitCode);
@@ -111,6 +147,7 @@ public sealed class JobObject : IDisposable
 
     public void Dispose()
     {
+        _tree?.Close();
         if (_handle != 0)
         {
             Kernel32.CloseHandle(_handle);
@@ -133,6 +170,11 @@ public static class ProcessInfo
         if (handle.IsInvalid || handle.IsClosed)
         {
             return null;
+        }
+
+        if (OperatingSystem.IsMacOS())
+        {
+            return CreationTimeUtcTicks(handle.ProcessId);
         }
 
         var addedRef = false;
@@ -164,6 +206,11 @@ public static class ProcessInfo
     /// <summary>Exact creation time (FILETIME, UTC ticks) of a LIVE process, or null when it is gone.</summary>
     public static long? CreationTimeUtcTicks(int pid)
     {
+        if (OperatingSystem.IsMacOS())
+        {
+            return MacProcess.Find(pid)?.StartTicks;
+        }
+
         using var h = Open(pid);
         return h is null ? null : CreationTimeUtcTicks(h);
     }

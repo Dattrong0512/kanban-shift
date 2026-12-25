@@ -59,14 +59,14 @@ public sealed class SystemTrayIconTests
         Assert.Equal(SystemTrayIcon.MaxTooltipLength, oversized.Length);
     }
 
-    [Fact]
+    [Fact(Skip = "Windows only", SkipUnless = nameof(TestOs.IsWindows), SkipType = typeof(TestOs))]
     public void Win32_x64_struct_layouts_match_platform_sizes()
     {
         Assert.Equal(976, SystemTrayIcon.NotifyIconDataSize);
         Assert.Equal(80, SystemTrayIcon.WindowClassExSize);
     }
 
-    [Fact]
+    [Fact(Skip = "Windows only", SkipUnless = nameof(TestOs.IsWindows), SkipType = typeof(TestOs))]
     public void Embedded_ico_contains_multi_resolution_png_frames_and_creates_clean_hicons()
     {
         var bytes = SystemTrayIcon.LoadEmbeddedIconBytes();
@@ -114,7 +114,7 @@ public sealed class SystemTrayIconTests
         Assert.Null(tray);
     }
 
-    [Fact]
+    [Fact(Skip = "Windows only", SkipUnless = nameof(TestOs.IsWindows), SkipType = typeof(TestOs))]
     public void Start_and_dispose_complete_cleanly_and_quickly()
     {
         var previousNoTray = Environment.GetEnvironmentVariable("KANBANSHIFT_NO_TRAY");
@@ -182,7 +182,7 @@ public sealed class SystemTrayIconTests
         Assert.True(sw.Elapsed < TimeSpan.FromSeconds(5), $"Tray start+dispose took {sw.Elapsed.TotalMilliseconds:F0} ms");
     }
 
-    [Fact]
+    [Fact(Skip = "Windows only", SkipUnless = nameof(TestOs.IsWindows), SkipType = typeof(TestOs))]
     public void TryStartCore_startup_timeout_before_hwnd_publication_aborts_cleanly_without_leaking_thread()
     {
         using var enteredHook = new ManualResetEventSlim(false);

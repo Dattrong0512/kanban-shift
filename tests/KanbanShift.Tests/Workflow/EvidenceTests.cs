@@ -84,17 +84,6 @@ public sealed class EvidenceTests
         return [.. (await c.QueryAsync<(string Id, long? At)>("SELECT id, deleted_at FROM test_evidence ORDER BY id")).Select(r => (r.Id, r.At is not null))];
     }
 
-    private static void Junction(string link, string target)
-    {
-        using var process = Process.Start(new ProcessStartInfo("cmd.exe", $"/d /s /c \"mklink /J \"{link}\" \"{target}\"\"")
-        {
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-        })!;
-        process.WaitForExit();
-        Assert.Equal(0, process.ExitCode);
-    }
-
     [Fact]
     public async Task Overview_counts_the_files_of_every_run_and_files_without_a_run()
     {
@@ -142,7 +131,7 @@ public sealed class EvidenceTests
         Assert.Empty(deleted.GetProperty("failures").EnumerateArray());
         Assert.False(Directory.Exists(Path.Combine(Root(env), env.Tickets[0], "run01")));
         Assert.True(File.Exists(Path.Combine(Root(env), env.Tickets[0], "run02", "shot.png")));
-        Assert.Equal([("run01-0\\trace.zip", true), ("run01-shot.png", true), ("run02-shot.png", false)], await RowsAsync(env));
+        Assert.Equal([("run01-" + Path.Combine("0", "trace.zip"), true), ("run01-shot.png", true), ("run02-shot.png", false)], await RowsAsync(env));
         var workflow = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{env.Tickets[0]}/workflow");
         Assert.Equal(["passed", "failed"], workflow.GetProperty("tests").EnumerateArray().Select(t => t.GetProperty("status").GetString()));
     }
@@ -175,15 +164,15 @@ public sealed class EvidenceTests
         await File.WriteAllTextAsync(Path.Combine(outside.Path, "precious.txt"), "keep me");
         await AddRunAsync(env, 1, "passed", files: [("shot.png", 100), ("video.webm", 20)]);
         var run = Path.Combine(Root(env), env.Tickets[0], "run01");
-        Junction(Path.Combine(run, "link"), outside.Path);
-        Junction(Path.Combine(Root(env), "linked-ticket"), outside.Path);
+        TestOs.LinkFolder(Path.Combine(run, "link"), outside.Path);
+        TestOs.LinkFolder(Path.Combine(Root(env), "linked-ticket"), outside.Path);
 
         var list = await ListAsync(env);
         Assert.Equal((2, 120), (list.GetProperty("totalFiles").GetInt32(), list.GetProperty("totalBytes").GetInt32()));
         Assert.Contains(list.GetProperty("entries").EnumerateArray(), e => e.GetProperty("key").GetString() == "linked-ticket" && e.GetProperty("links").GetInt32() == 1);
 
         JsonElement deleted;
-        await using (new FileStream(Path.Combine(run, "video.webm"), FileMode.Open, FileAccess.Read, FileShare.Read))
+        using (TestOs.Hold(Path.Combine(run, "video.webm")))
         {
             deleted = await DeleteAsync(env, [$"{env.Tickets[0]}/run01", "linked-ticket"], 2, 120);
         }
@@ -202,7 +191,7 @@ public sealed class EvidenceTests
         using var outside = new TempDir();
         Directory.CreateDirectory(Path.Combine(outside.Path, "ticket", "run"));
         await File.WriteAllTextAsync(Path.Combine(outside.Path, "ticket", "run", "precious.txt"), "keep me");
-        Junction(Root(env), outside.Path);
+        TestOs.LinkFolder(Root(env), outside.Path);
 
         var list = await ListAsync(env);
 

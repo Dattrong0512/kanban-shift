@@ -26,6 +26,7 @@ import type { Realtime } from '../../lib/realtime'
 import { useTabReturnRefresh } from '../../lib/useTabReturnRefresh'
 import { JiraPermissions } from './JiraPermissions'
 import { useJiraConnection } from './useJiraConnection'
+import { secretStore } from '../../lib/platform'
 
 export interface JiraConnectPanelProps {
   realtime?: Realtime | null
@@ -223,7 +224,7 @@ export function JiraConnectPanel({
             </p>
           )}
 
-          <p className="text-ui text-muted-foreground">Tokens stay in Windows Credential Manager; passwords never reach KanbanShift.</p>
+          <p className="text-ui text-muted-foreground">Tokens stay in {secretStore}; passwords never reach KanbanShift.</p>
 
           <div className="flex flex-wrap gap-2">
             {preferApiToken ? (

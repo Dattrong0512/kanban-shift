@@ -786,7 +786,7 @@ export function Onboarding({
               {!state && !loadError && (
                 <p className="flex items-center gap-2 text-ui text-muted-foreground">
                   <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
-                  <span>Checking Windows, Git and agent CLIs…</span>
+                  <span>Checking this computer, Git and agent CLIs…</span>
                 </p>
               )}
               {state && (

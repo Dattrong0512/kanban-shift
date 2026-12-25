@@ -111,7 +111,7 @@ internal static partial class PermissionPolicy
             "deny",
             "Block access to credential folders, files, and stores",
             "credential folders and stores (.ssh, .aws, .azure, .git-credentials, .npmrc, Credential Manager)",
-            "Disabling this rule lets structured agents read or write sensitive credential locations (.ssh, .aws, .azure, .npmrc, .git-credentials, provider auth files) and run credential tools (cmdkey, vaultcmd, git credential), risking credential exposure."),
+            "Disabling this rule lets structured agents read or write sensitive credential locations (.ssh, .aws, .azure, .npmrc, .git-credentials, provider auth files) and run credential tools (cmdkey, vaultcmd, security, git credential), risking credential exposure."),
         new(
             BuiltInPermissionRuleIds.DenyDownloadAndRun,
             "deny",
@@ -926,7 +926,7 @@ internal static partial class PermissionPolicy
     [GeneratedRegex(@"(^|[\\\s""'=])(\.ssh|\.aws|\.azure|\.gnupg|\.kube|\.docker|\.config\\gcloud|\.gemini)(\\|$|[\s""'])|\.git-credentials|\.netrc\b|\.npmrc\b|\.pypirc\b|\\\.claude\\\.credentials|\\\.codex\\auth\.json|\\microsoft\\(credentials|protect|vault)\\|\\kanbanshift\\providers\\|id_(rsa|ed25519|ecdsa)\b", RegexOptions.IgnoreCase)]
     private static partial Regex CredentialPath();
 
-    [GeneratedRegex(@"^\s*(cmdkey|vaultcmd)\b|get-storedcredential|credentialmanager|git\s+credential\b|security\s+find-", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^\s*(cmdkey|vaultcmd|(/usr/bin/)?security)\b|get-storedcredential|credentialmanager|git\s+credential\b|security\s+find-", RegexOptions.IgnoreCase)]
     private static partial Regex CredentialTool();
 
     [GeneratedRegex(@"\b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b[^|]*\|\s*(sudo\s+)?(sh|bash|zsh|iex|invoke-expression|powershell|pwsh|python3?|node|cmd)\b|\b(iex|invoke-expression)\b\s*[\(\s]\s*\(?\s*(iwr|irm|invoke-webrequest|invoke-restmethod|new-object\s+(system\.)?net\.webclient)|downloadstring\s*\(", RegexOptions.IgnoreCase)]

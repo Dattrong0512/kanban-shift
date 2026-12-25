@@ -178,7 +178,7 @@ public sealed class GitDeliveryFlowTests
         await using var env = await SessionsTests.SetupAsync(description: WorkflowTests.WithAc);
         using var cli = FakeAgent.Create(ProviderKind.ClaudeCode);
         var path = Environment.GetEnvironmentVariable("PATH");
-        Environment.SetEnvironmentVariable("PATH", cli.AsGitHubCli() + ";" + path);
+        Environment.SetEnvironmentVariable("PATH", cli.AsGitHubCli() + Path.PathSeparator + path);
         try
         {
             // A GitHub address whose SSH command reaches the local repository.

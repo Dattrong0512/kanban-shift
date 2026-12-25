@@ -78,6 +78,7 @@ import {
 } from './fileEdits'
 import { FileTypeIcon } from './fileTypeIcon'
 import type { WorkspaceChangesDto, WorkspaceFileChangeDto } from './gitApi'
+import { shortcut } from '../../lib/platform'
 import { OpenWith } from './OpenWith'
 import { useScrollSync } from './useScrollSync'
 
@@ -1052,7 +1053,7 @@ function DiffFileCard({
               type="button"
               disabled={fileEdit.saving}
               aria-label={`Save ${file.path}`}
-              title="Save (Ctrl+S)"
+              title={`Save (${shortcut('Ctrl+S')})`}
               onClick={() => onSave(file.path)}
               className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-control bg-primary px-2 font-sans text-meta font-medium text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
             >

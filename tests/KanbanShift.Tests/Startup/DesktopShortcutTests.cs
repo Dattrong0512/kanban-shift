@@ -5,7 +5,7 @@ namespace KanbanShift.Tests;
 
 public sealed class DesktopShortcutTests
 {
-    [Fact]
+    [Fact(Skip = "Windows only", SkipUnless = nameof(TestOs.IsWindows), SkipType = typeof(TestOs))]
     public void Creates_an_app_shortcut_and_updates_its_target()
     {
         using var desktop = new TempDir();
@@ -29,7 +29,7 @@ public sealed class DesktopShortcutTests
         ReadShortcut(link, shortcut => Assert.Equal(updated, (string)shortcut.TargetPath));
     }
 
-    [Fact]
+    [Fact(Skip = "Windows only", SkipUnless = nameof(TestOs.IsWindows), SkipType = typeof(TestOs))]
     public void Preserves_custom_shortcuts_with_the_same_name()
     {
         using var desktop = new TempDir();

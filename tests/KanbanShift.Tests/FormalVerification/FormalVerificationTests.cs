@@ -218,7 +218,7 @@ public sealed class FormalVerificationTests
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification", new
         {
             name = "check",
-            command = "if not exist login.txt exit /b 1",
+            command = TestOs.Command("if not exist login.txt exit /b 1"),
             timeoutSeconds = 30,
             required = true,
         });
@@ -263,7 +263,7 @@ public sealed class FormalVerificationTests
             var archive = Path.Combine(root, "z3.zip");
             using (var zip = ZipFile.Open(archive, ZipArchiveMode.Create))
             {
-                foreach (var name in new[] { "z3/bin/z3.exe", "z3/bin/vcruntime140.dll", "z3/bin/libz3.dll", "z3/LICENSE.txt", "z3/bin/python/evil.py" })
+                foreach (var name in new[] { "z3/bin/" + TestOs.Exe("z3"), "z3/bin/vcruntime140.dll", "z3/bin/libz3.dll", "z3/LICENSE.txt", "z3/bin/python/evil.py" })
                 {
                     using var writer = new StreamWriter(zip.CreateEntry(name).Open());
                     writer.Write(name);
@@ -274,7 +274,7 @@ public sealed class FormalVerificationTests
             Assert.False(Directory.Exists(Path.Combine(root, "refused")));
 
             Z3.Extract(archive, Path.Combine(root, "z3"), Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(archive))));
-            Assert.Equal(["LICENSE.txt", "vcruntime140.dll", "z3.exe"], Directory.GetFiles(Path.Combine(root, "z3")).Select(Path.GetFileName).Order(StringComparer.OrdinalIgnoreCase));
+            Assert.Equal(["LICENSE.txt", "vcruntime140.dll", TestOs.Exe("z3")], Directory.GetFiles(Path.Combine(root, "z3")).Select(Path.GetFileName).Order(StringComparer.OrdinalIgnoreCase));
         }
         finally
         {

@@ -759,10 +759,10 @@ public sealed class UsageTests
     }
 
     [Fact]
-    public void ClaudeWorkspaceSlug_encodes_windows_paths_consistently()
+    public void ClaudeWorkspaceSlug_encodes_paths_consistently()
     {
-        var slug = SessionLogLocator.ClaudeWorkspaceSlug(@"C:\Users\dev\repo.worktrees\SHOP-1054\");
-        Assert.Equal("C--Users-dev-repo-worktrees-SHOP-1054", slug);
+        var slug = SessionLogLocator.ClaudeWorkspaceSlug(TestOs.Rooted(@"C:\Users\dev\repo.worktrees\SHOP-1054\"));
+        Assert.Equal((OperatingSystem.IsWindows() ? "C-" : "") + "-Users-dev-repo-worktrees-SHOP-1054", slug);
     }
 
     [Fact]

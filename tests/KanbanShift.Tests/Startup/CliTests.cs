@@ -175,7 +175,7 @@ public class CliTests
         psi.ArgumentList.Add(launcher);
         psi.ArgumentList.Add(".");
         psi.Environment["KANBANSHIFT_BINARY"] = exe;
-        psi.Environment["KANBANSHIFT_INSTANCE"] = f.Identity.PipeName["KanbanShift-".Length..];
+        psi.Environment["KANBANSHIFT_INSTANCE"] = OperatingSystem.IsWindows() ? f.Identity.PipeName["KanbanShift-".Length..] : Path.GetFileNameWithoutExtension(f.Identity.PipeName);
 
         using var process = Process.Start(psi)!;
         var stdout = process.StandardOutput.ReadToEndAsync();
@@ -211,7 +211,7 @@ public class CliTests
             root = root.Parent!;
         }
 
-        var exe = Path.Combine(root.FullName, "backend", "KanbanShift", "bin", configuration, tfm, bin.Name, "kanban-shift.exe");
+        var exe = Path.Combine(root.FullName, "backend", "KanbanShift", "bin", configuration, tfm, bin.Name, TestOs.Exe("kanban-shift"));
         return (root.FullName, exe);
     }
 }

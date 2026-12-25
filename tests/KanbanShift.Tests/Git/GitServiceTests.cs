@@ -224,6 +224,7 @@ public class GitServiceTests
         using var repo = await GitTestRepo.CreateAsync();
         var hook = Path.Combine(repo.Path, ".git", "hooks", "pre-commit");
         await File.WriteAllTextAsync(hook, "#!/bin/sh\necho 'lint failed: fix me' >&2\nexit 1\n", new UTF8Encoding(false));
+        TestOs.MakeExecutable(hook);
         repo.Write("a.txt", "a");
 
         var ex = await Assert.ThrowsAsync<GitOperationException>(() => Service().CommitAsync(repo.Path, "msg", ["a.txt"]));

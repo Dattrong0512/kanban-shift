@@ -374,7 +374,7 @@
 
   <main>
     <section class="container hero" id="home">
-      <p class="eyebrow">Windows x64 · Jira · Local development</p>
+      <p class="eyebrow">Windows x64 and macOS · Jira · Local development</p>
       <h1>KanbanShift</h1>
       <p class="intro">Turn a Jira ticket into reviewed, tested code with the agent you already use.
         Explore the ticket workflow and follow requests through the local app.</p>
@@ -845,19 +845,19 @@
             <a href="https://github.com/Dattrong0512/kanban-shift/blob/main/backend/KanbanShift/AppModules.cs">Module registration</a>
           </div>
           <div data-detail="tickets">
-            <p>Tickets saves imported tickets, their versions, and acceptance criteria. It asks IssueTracking, the only module that talks to Jira. IssueTracking reads its token from Windows Credential Manager and calls approved read-only tools.</p>
+            <p>Tickets saves imported tickets, their versions, and acceptance criteria. It asks IssueTracking, the only module that talks to Jira. IssueTracking reads its token from Windows Credential Manager or the macOS Keychain and calls approved read-only tools.</p>
             <a href="https://github.com/Dattrong0512/kanban-shift/blob/main/backend/KanbanShift/Modules/Tickets/TicketsService.cs">Tickets service</a>
           </div>
           <div data-detail="agents">
-            <p>Claude Code, Codex, and Gemini CLI run workflow steps over structured stdio / <code>--acp</code> with D15 guardrails. Interactive Claude Code and Codex tabs run over Windows ConPTY with the CLI's own prompts, paste, focus, and resize intact. Windows Job Objects manage child process lifetime.</p>
+            <p>Claude Code, Codex, and Gemini CLI run workflow steps over structured stdio / <code>--acp</code> with D15 guardrails. Interactive Claude Code and Codex tabs run over Windows ConPTY, or a pseudo terminal on macOS, with the CLI's own prompts, paste, focus, and resize intact. Every child process ends together with KanbanShift.</p>
             <a href="https://github.com/Dattrong0512/kanban-shift/blob/main/docs/cli-compatibility.md">CLI compatibility</a>
           </div>
           <div data-detail="qa">
-            <p><code>BrowserQa</code> lets any signed-in agent test your running app through Playwright, in a clean browser that stays on the address of that app. Passwords stay in Windows Credential Manager and never enter a prompt. <code>FormalVerification</code> turns the rules of a ticket into a model and asks Z3 for a counterexample. Neither blocks Done.</p>
+            <p><code>BrowserQa</code> lets any signed-in agent test your running app through Playwright, in a clean browser that stays on the address of that app. Passwords stay in Windows Credential Manager or the macOS Keychain and never enter a prompt. <code>FormalVerification</code> turns the rules of a ticket into a model and asks Z3 for a counterexample. Neither blocks Done.</p>
             <a href="https://github.com/Dattrong0512/kanban-shift/blob/main/docs/decisions.md">Decisions D36 and D37</a>
           </div>
           <div data-detail="terminals">
-            <p>The Terminals module runs Claude Code, Codex, or a plain shell in a Windows ConPTY. Keys go in and output comes back through the SignalR hub. The output is never saved to the database.</p>
+            <p>The Terminals module runs Claude Code, Codex, or a plain shell in a Windows ConPTY or a macOS pseudo terminal. Keys go in and output comes back through the SignalR hub. The output is never saved to the database.</p>
             <a href="https://github.com/Dattrong0512/kanban-shift/blob/main/backend/KanbanShift/Modules/Terminals/TerminalManager.cs">Terminal manager</a>
           </div>
           <div data-detail="events">
@@ -873,7 +873,7 @@
             <a href="https://github.com/Dattrong0512/kanban-shift/blob/main/docs/decisions.md#d17-concurrency-and-workspace-locking">Workspace locking</a>
           </div>
           <div data-detail="credentials">
-            <p>Windows Credential Manager holds Jira credentials and configured provider API keys. Only the host reads them; agents receive scoped MCP tokens and a strict environment allowlist.</p>
+            <p>Windows Credential Manager, or the macOS Keychain, holds Jira credentials and configured provider API keys. Only the host reads them; agents receive scoped MCP tokens and a strict environment allowlist.</p>
             <a href="https://github.com/Dattrong0512/kanban-shift/blob/main/docs/decisions.md#d5-subscription-authentication-and-safeguards">Authentication decision</a>
           </div>
           <div data-detail="atlassian">

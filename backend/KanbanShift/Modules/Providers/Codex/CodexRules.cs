@@ -114,6 +114,13 @@ internal static class CodexRules
                 justification = "KanbanShift D15: agents may never access Windows Credential Manager.",
             )
             """),
+        (BuiltInPermissionRuleIds.DenyCredentials, """
+            prefix_rule(
+                pattern = ["security"],
+                decision = "forbidden",
+                justification = "KanbanShift D15: agents may never access the macOS Keychain.",
+            )
+            """),
     ];
 
     public static string Content => BuildContent(null);

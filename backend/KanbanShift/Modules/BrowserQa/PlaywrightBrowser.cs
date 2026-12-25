@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using KanbanShift.Infrastructure.MacOs;
 using KanbanShift.Infrastructure.Processes;
 using KanbanShift.Infrastructure.Security;
 using KanbanShift.Modules.BrowserQa.Contracts;
@@ -56,6 +57,11 @@ internal sealed class PlaywrightBrowser : IAsyncDisposable
             ["PWTEST_DAEMON_SESSION_DIR"] = Path.Combine(folder, "daemon"),
             ["PWTEST_CLI_GLOBAL_CONFIG"] = _configFile,
         };
+        if (_job.Mark is { } mark)
+        {
+            // The background process leaves the session of the command that starts it. This is how the job still finds it on macOS.
+            _environment[ProcessTree.MarkVariable] = mark;
+        }
     }
 
     public Uri App { get; }

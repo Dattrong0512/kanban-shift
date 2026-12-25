@@ -4,7 +4,7 @@ Bug reports, ideas, documentation and pull requests are welcome. Please open an 
 
 ## Set up
 
-You need Windows x64, Git for Windows, the .NET SDK from [`global.json`](global.json) and Node.js 22.
+You need Windows x64 or macOS, Git, the .NET SDK from [`global.json`](global.json) and Node.js 22.
 
 ```powershell
 git clone https://github.com/Dattrong0512/kanban-shift

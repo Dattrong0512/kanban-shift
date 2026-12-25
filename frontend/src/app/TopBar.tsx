@@ -7,6 +7,7 @@ import { UpdateButton } from '../features/system/UpdateButton'
 import type { ConnectionStatus } from '../lib/realtime'
 import type { Theme } from '../lib/theme'
 import type { Project } from '../lib/types'
+import { shortcut } from '../lib/platform'
 
 const NEXT_THEME: Record<Theme, { next: Theme; label: string; icon: LucideIcon }> = {
   light: { next: 'dark', label: 'Switch to dark theme', icon: Sun },
@@ -141,13 +142,13 @@ export const TopBar = memo(function TopBar({
         <button
           type="button"
           onClick={onOpenPalette}
-          aria-label="Open command palette (Ctrl+K)"
-          title="Search or run command (Ctrl+K)"
+          aria-label={`Open command palette (${shortcut('Ctrl+K')})`}
+          title={`Search or run command (${shortcut('Ctrl+K')})`}
           className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-full border border-input bg-card px-3 text-ui text-muted-foreground shadow-card transition-colors duration-150 ease-out hover:bg-muted hover:text-foreground"
         >
           <Search aria-hidden="true" className="size-3.5 shrink-0" />
           <span className="hidden sm:inline">Search…</span>
-          <kbd className="rounded-pill border border-border bg-muted px-1.5 py-0.5 font-mono text-code text-muted-foreground">Ctrl+K</kbd>
+          <kbd className="rounded-pill border border-border bg-muted px-1.5 py-0.5 font-mono text-code text-muted-foreground">{shortcut('Ctrl+K')}</kbd>
         </button>
         <ConnectionIndicator status={connection} />
         <UpdateButton variant="topbar" />

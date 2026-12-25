@@ -272,7 +272,7 @@ public sealed class GeminiAcpTests
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification", new
         {
             name = "Check app file",
-            command = "if not exist app.txt exit /b 1",
+            command = TestOs.Command("if not exist app.txt exit /b 1"),
             timeoutSeconds = 30,
             required = true,
         });

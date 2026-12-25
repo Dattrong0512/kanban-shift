@@ -78,6 +78,7 @@ import { LocalMerge, PullRequest } from './DeliveryDialogs'
 import { workflowAction } from '../workflow/workflowApi'
 import { BranchPicker, CheckoutPicker, Stashes } from './CheckoutTools'
 import { GitFileList } from './GitFileList'
+import { shortcut } from '../../lib/platform'
 import { GitMenu, type GitMenuItem } from './GitMenu'
 import { PICKER_BUTTON_CLASS } from '../../shared/ui/OptionPicker'
 import { changedPaths, gitGenerateCommitMessage, gitRevertCommit, type CommitInfo, type DiffMode, type PublishPreview } from './gitApi'
@@ -580,7 +581,7 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
               rows={3}
               value={draft}
               placeholder="Commit message or optional stash message"
-              title="Ctrl+Enter commits"
+              title={`${shortcut('Ctrl+Enter')} commits`}
               onChange={(e) => {
                 setBlocked(null)
                 setCommitDraft(projectId, checkout.id, e.target.value)

@@ -59,7 +59,7 @@ internal sealed class ProjectsService(
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
         {
-            return Fail("That is not a valid Windows path.", "path_invalid");
+            return Fail("That is not a valid path.", "path_invalid");
         }
         if (!Directory.Exists(full))
         {
@@ -72,7 +72,7 @@ internal sealed class ProjectsService(
             return Fail("This folder is not inside a Git repository. Run `git init` first or pick the repository folder.", "not_git");
         }
 
-        var root = repo.Root.Replace('/', '\\');
+        var root = repo.Root.Replace('/', Path.DirectorySeparatorChar);
         var displayName = string.IsNullOrWhiteSpace(name) ? new DirectoryInfo(root).Name : name.Trim();
         if (displayName.Length > 100)
         {

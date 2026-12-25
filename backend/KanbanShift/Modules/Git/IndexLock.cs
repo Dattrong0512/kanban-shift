@@ -1,3 +1,6 @@
+using KanbanShift.Infrastructure.MacOs;
+using Microsoft.Win32.SafeHandles;
+
 namespace KanbanShift.Modules.Git;
 
 /// <param name="Exists">A lock file is there now.</param>
@@ -34,8 +37,7 @@ internal static class IndexLock
 
         try
         {
-            // A running Git keeps its handle open, so Windows refuses to open the file exclusively.
-            using var handle = File.OpenHandle(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            using var handle = OpenAlone(path, FileOptions.None);
             age = utcNow - File.GetLastWriteTimeUtc(handle);
             return age > StaleAfter ? new IndexLockState(true, Seconds(age), null) : TooYoung(age);
         }
@@ -66,7 +68,7 @@ internal static class IndexLock
 
         try
         {
-            using var handle = File.OpenHandle(PathOf(checkout)!, FileMode.Open, FileAccess.ReadWrite, FileShare.None, FileOptions.DeleteOnClose);
+            using var handle = OpenAlone(PathOf(checkout)!, FileOptions.DeleteOnClose);
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -77,6 +79,12 @@ internal static class IndexLock
             throw new GitOperationException("lock_in_use", "The lock could not be removed. A running program is using it.", ex.Message);
         }
     }
+
+    /// <summary>A running Git keeps its handle open. Windows then refuses to open the file exclusively; macOS has to be asked.</summary>
+    private static SafeFileHandle OpenAlone(string path, FileOptions options) =>
+        OperatingSystem.IsMacOS() && MacProcess.HasOpen(path)
+            ? throw new IOException("Another program has the file open.")
+            : File.OpenHandle(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None, options);
 
     private static IndexLockState Gone => new(false, 0, "This checkout has no Git lock now. Try again.");
 

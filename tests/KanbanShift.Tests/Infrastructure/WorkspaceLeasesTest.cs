@@ -20,17 +20,17 @@ public class WorkspaceLeasesTest
         var released = 0;
         leases.Released += () => released++;
 
-        Assert.Null(await leases.TryAcquireAsync(@"C:\Repo\wt\PROJ-1", "session", "s1", "t1"));
-        Assert.Null(await leases.TryAcquireAsync(@"C:\Repo\wt\PROJ-1", "session", "s1", "t1"));
-        var holder = await leases.TryAcquireAsync(@"c:\repo\WT\PROJ-1\", "verification", "v1", "t1");
+        Assert.Null(await leases.TryAcquireAsync(TestOs.Rooted(@"C:\Repo\wt\PROJ-1"), "session", "s1", "t1"));
+        Assert.Null(await leases.TryAcquireAsync(TestOs.Rooted(@"C:\Repo\wt\PROJ-1"), "session", "s1", "t1"));
+        var holder = await leases.TryAcquireAsync(TestOs.Rooted(@"c:\repo\WT\PROJ-1\"), "verification", "v1", "t1");
         Assert.Equal(("session", "s1"), (holder!.HolderKind, holder.HolderId));
-        Assert.Null(await leases.TryAcquireAsync(@"C:\Repo\wt\PROJ-2", "verification", "v2", "t2"));
+        Assert.Null(await leases.TryAcquireAsync(TestOs.Rooted(@"C:\Repo\wt\PROJ-2"), "verification", "v2", "t2"));
 
         await leases.ReleaseAsync("s1");
 
         Assert.Equal(1, released);
-        Assert.Null(await leases.TryAcquireAsync(@"C:\Repo\wt\PROJ-1", "verification", "v1", "t1"));
-        Assert.Equal("v1", (await leases.HolderAsync(@"C:\REPO\wt\PROJ-1"))!.HolderId);
+        Assert.Null(await leases.TryAcquireAsync(TestOs.Rooted(@"C:\Repo\wt\PROJ-1"), "verification", "v1", "t1"));
+        Assert.Equal("v1", (await leases.HolderAsync(TestOs.Rooted(@"C:\REPO\wt\PROJ-1")))!.HolderId);
     }
 
     [Fact]
@@ -38,15 +38,18 @@ public class WorkspaceLeasesTest
     {
         var (db, leases) = await CreateAsync();
         await using var _ = db;
-        await leases.TryAcquireAsync(@"C:\Repo\a", "session", "mine", null);
+        await leases.TryAcquireAsync(TestOs.Rooted(@"C:\Repo\a"), "session", "mine", null);
         await db.Db.WriteAsync((c, tx) => c.ExecuteAsync(
             """
             INSERT INTO workspace_leases(workspace, holder_kind, holder_id, ticket_id, process_id, process_started_at, acquired_at)
-            VALUES ('c:\repo\b', 'session', 'dead', NULL, 999999, 1, 1)
-            """, transaction: tx));
+            VALUES (@workspace, 'session', 'dead', NULL, 999999, 1, 1)
+            """, new
+            {
+                workspace = TestOs.Rooted(@"c:\repo\b"),
+            }, tx));
 
         Assert.Equal(1, await leases.RecoverAsync());
-        Assert.Null(await leases.HolderAsync(@"C:\Repo\b"));
-        Assert.Equal("mine", (await leases.HolderAsync(@"C:\Repo\a"))!.HolderId);
+        Assert.Null(await leases.HolderAsync(TestOs.Rooted(@"C:\Repo\b")));
+        Assert.Equal("mine", (await leases.HolderAsync(TestOs.Rooted(@"C:\Repo\a")))!.HolderId);
     }
 }

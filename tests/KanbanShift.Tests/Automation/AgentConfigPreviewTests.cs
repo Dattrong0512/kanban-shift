@@ -346,7 +346,7 @@ public sealed class AgentConfigPreviewTests
 
         // Repository-suggested hook whose script changes on disk after trust: preview stays read-only and marks it inactive.
         var repoHookDir = Directory.CreateDirectory(Path.Combine(env.Repo.Path, ".kanbanshift")).FullName;
-        var scriptPath = Path.Combine(repoHookDir, "repo_guard.cmd");
+        var scriptPath = Path.Combine(repoHookDir, "repo_guard" + RepositoryManifestReader.ScriptExtension);
         await File.WriteAllTextAsync(scriptPath, "echo repo-v1");
         await File.WriteAllTextAsync(Path.Combine(repoHookDir, "hooks.json"),
             """[{"name":"repo_guard","event":"BeforeStepStart","script":true,"blocking":true,"order":12}]""");

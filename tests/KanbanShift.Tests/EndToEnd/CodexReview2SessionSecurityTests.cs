@@ -19,7 +19,7 @@ namespace KanbanShift.Tests;
 /// <summary>Regression tests for Round 2 Batch B session, approval, shell policy, redaction, and process findings.</summary>
 public sealed class CodexReview2SessionSecurityTests
 {
-    private const string Workspace = @"C:\ks\wt\p1\PROJ-1";
+    private static readonly string Workspace = TestOs.Rooted(@"C:\ks\wt\p1\PROJ-1");
     private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(45);
 
     private static string SessionStatusOf(JsonElement detail) => detail.GetProperty("session").GetProperty("status").GetString()!;
@@ -225,7 +225,7 @@ public sealed class CodexReview2SessionSecurityTests
         env.Codex.SetState(new
         {
             loggedIn = true,
-            hangMethod = "windowsSandbox/readiness",
+            hangMethod = OperatingSystem.IsWindows() ? "windowsSandbox/readiness" : "initialize",
         });
 
         var launcher = env.Ctx.F.App.Services.GetRequiredService<ProcessLauncher>();
@@ -573,11 +573,7 @@ public sealed class CodexReview2SessionSecurityTests
         await using var t = await TestDb.CreateAsync();
         var registry = new ProcessRegistry(t.Db, TimeProvider.System, NullLogger<ProcessRegistry>.Instance);
 
-        using var child = Process.Start(new ProcessStartInfo("cmd.exe", "/c ping -n 30 127.0.0.1 >nul")
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        })!;
+        using var child = TestOs.StartShell(TestOs.WaitInChild);
         try
         {
             var startTicks = ProcessInfo.CreationTimeUtcTicks(child.SafeHandle)!.Value;

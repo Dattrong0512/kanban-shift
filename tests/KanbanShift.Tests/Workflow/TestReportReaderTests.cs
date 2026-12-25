@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using KanbanShift.Modules.Workflow.TestRuns;
 
 namespace KanbanShift.Tests;
@@ -6,7 +7,12 @@ namespace KanbanShift.Tests;
 /// <summary>D34: the reports of real runs, and broken or hostile ones.</summary>
 public sealed class TestReportReaderTests
 {
-    internal static string Fixture(string name) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "TestReports", name));
+    /// <summary>The reports come from Windows. Elsewhere their full paths get the form of this system.</summary>
+    internal static string Fixture(string name)
+    {
+        var text = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "TestReports", name));
+        return TestOs.IsWindows ? text : Regex.Replace(text, @"C:((?:/|\\\\)[\w.-]+)+", m => m.Value[2..].Replace(@"\\", "/", StringComparison.Ordinal));
+    }
 
     private static MemoryStream Stream(string text) => new(Encoding.UTF8.GetBytes(text));
 

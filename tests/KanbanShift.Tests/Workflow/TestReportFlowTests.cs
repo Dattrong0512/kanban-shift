@@ -12,6 +12,8 @@ namespace KanbanShift.Tests;
 /// <summary>D34 end to end: an approved command leaves single tests, evidence, history and a report in the ticket.</summary>
 public sealed class TestReportFlowTests
 {
+    private static readonly string Approved = OperatingSystem.IsWindows() ? "tools\\playwright.cmd test" : "tools/playwright test";
+
     private static object[] Agent =>
     [
         new { match = "Current step: Explain.", structured = new { summary = "Sign-in form.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
@@ -21,17 +23,23 @@ public sealed class TestReportFlowTests
         new { match = "Current step: CodeReview.", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
     ];
 
-    private static async Task<(SessionsTests.Env Env, string Control)> SetupAsync(string command = "tools\\playwright.cmd test")
+    private static async Task<(SessionsTests.Env Env, string Control)> SetupAsync(string? command = null)
     {
         var env = await SessionsTests.SetupAsync(description: WithAc);
         var control = Path.Combine(env.Repo.Root, "control");
         Directory.CreateDirectory(control);
         env.Repo.Write("playwright.config.ts", "export default {}");
         env.Repo.Write("tests/shop.spec.ts", string.Join('\n', Enumerable.Range(1, 40).Select(i => "// line " + i)));
-        env.Repo.Write("tools/playwright.cmd", $"@\"{env.Claude.Exe}\" --test-runner \"{control}\" %*\r\n");
+        var runner = TestOs.WriteScript(Directory.CreateDirectory(Path.Combine(env.Repo.Path, "tools")).FullName, "playwright", $"@\"{env.Claude.Exe}\" --test-runner \"{control}\" %*\r\n",
+            $"exec \"{env.Claude.Exe}\" --test-runner \"{control}\" \"$@\"\n");
+        if (!OperatingSystem.IsWindows())
+        {
+            File.Move(runner, Path.ChangeExtension(runner, null));
+        }
+
         await env.Repo.GitAsync("add", "-A");
         await env.Repo.GitAsync("commit", "-q", "-m", "tests");
-        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification", new { name = "e2e", command });
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification", new { name = "e2e", command = command ?? Approved });
         Script(env.Claude, Agent);
         return (env, control);
     }
@@ -51,13 +59,13 @@ public sealed class TestReportFlowTests
                 {
                     status = result,
                     duration = 120,
-                    error = error is null || result == "passed" ? null : new { message = error, location = new { file = "WORKSPACE\\tests\\shop.spec.ts", line = 22 } },
+                    error = error is null || result == "passed" ? null : new { message = error, location = new { file = Path.Combine("WORKSPACE", "tests", "shop.spec.ts"), line = 22 } },
                     attachments = new[]
                     {
-                        new { name = "screenshot", path = "EVIDENCE\\output\\a\\shot.png" },
-                        new { name = "video", path = "EVIDENCE\\output\\a\\video.webm" },
-                        new { name = "trace", path = "EVIDENCE\\output\\a\\trace.zip" },
-                        new { name = "page", path = "EVIDENCE\\output\\a\\page.html" },
+                        new { name = "screenshot", path = Path.Combine("EVIDENCE", "output", "a", "shot.png") },
+                        new { name = "video", path = Path.Combine("EVIDENCE", "output", "a", "video.webm") },
+                        new { name = "trace", path = Path.Combine("EVIDENCE", "output", "a", "trace.zip") },
+                        new { name = "page", path = Path.Combine("EVIDENCE", "output", "a", "page.html") },
                     },
                 }),
             },
@@ -108,7 +116,7 @@ public sealed class TestReportFlowTests
         // "passed" and not "stale": the evidence run changed nothing in the workspace.
         Assert.Equal(("passed", 1), (first.GetProperty("status").GetString(), first.GetProperty("runNumber").GetInt32()));
         Assert.Equal(2, first.GetProperty("commands")[0].GetProperty("tests").GetProperty("passed").GetInt32());
-        Assert.Equal("tools\\playwright.cmd test", first.GetProperty("commands")[0].GetProperty("command").GetString());
+        Assert.Equal(Approved, first.GetProperty("commands")[0].GetProperty("command").GetString());
         Assert.StartsWith("test --config ", (await File.ReadAllLinesAsync(Path.Combine(control, "calls.txt")))[0], StringComparison.Ordinal);
 
         // The same test fails in the next run, another one is flaky. Three failures would end the loop; one passing run is enough here.
@@ -167,7 +175,7 @@ public sealed class TestReportFlowTests
 
         // A stored path that leaves the evidence folder is refused, and a deleted file says so.
         var db = env.Ctx.F.App.Services.GetRequiredService<SqliteDatabase>();
-        await db.WriteAsync((c, tx) => c.ExecuteAsync("UPDATE test_evidence SET relative_path = '..\\..\\config.json' WHERE id = @id", new { id = evidence["Trace"] }, tx));
+        await db.WriteAsync((c, tx) => c.ExecuteAsync("UPDATE test_evidence SET relative_path = '../../config.json' WHERE id = @id", new { id = evidence["Trace"] }, tx));
         await GetAsync(env, "evidence/" + evidence["Trace"], HttpStatusCode.NotFound);
         await db.WriteAsync((c, tx) => c.ExecuteAsync("UPDATE test_evidence SET deleted_at = 1 WHERE id = @id", new { id = evidence["Screenshot"] }, tx));
         Assert.Equal("evidence_deleted", (await GetAsync(env, "evidence/" + evidence["Screenshot"], HttpStatusCode.Gone)).GetProperty("code").GetString());

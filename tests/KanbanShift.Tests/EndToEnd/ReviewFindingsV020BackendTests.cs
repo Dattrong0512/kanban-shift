@@ -2,6 +2,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using KanbanShift.Modules.Automation;
 using KanbanShift.Modules.Automation.Contracts;
 using KanbanShift.Modules.Git.Contracts;
 using KanbanShift.Modules.McpProxy;
@@ -198,7 +199,7 @@ public sealed class ReviewFindingsV020BackendTests
         await File.WriteAllTextAsync(skillPath, initialSkillText, utf8);
         var initialSkillBytes = await File.ReadAllBytesAsync(skillPath);
 
-        await File.WriteAllTextAsync(Path.Combine(manifestDir, "check_status.cmd"), "git status --short", utf8);
+        await File.WriteAllTextAsync(Path.Combine(manifestDir, "check_status" + RepositoryManifestReader.ScriptExtension), "git status --short", utf8);
         await File.WriteAllTextAsync(
             Path.Combine(manifestDir, "hooks.json"),
             """{"hooks":[{"name":"check_status","event":"BeforeStepStart","script":true}]}""",

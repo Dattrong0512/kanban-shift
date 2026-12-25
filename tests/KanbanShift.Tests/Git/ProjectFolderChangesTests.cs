@@ -91,6 +91,6 @@ public sealed class ProjectFolderChangesTests
     [Fact]
     public void Repro_E_tracked_file_in_a_build_named_folder()
     {
-        Assert.False(RepoWatcher.IsIgnoredPath(@"C:\repo", @"C:\repo\tools\bin\run.ps1"));
+        Assert.False(RepoWatcher.IsIgnoredPath(TestOs.Rooted(@"C:\repo"), TestOs.Rooted(@"C:\repo\tools\bin\run.ps1")));
     }
 }

@@ -1,4 +1,7 @@
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using KanbanShift.Infrastructure.MacOs;
+using KanbanShift.Infrastructure.Hosting;
 
 namespace KanbanShift.Infrastructure.Windows;
 
@@ -13,9 +16,14 @@ internal static class DesktopShortcut
         if (!Environment.UserInteractive
             || !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("KANBANSHIFT_HOME"))
             || Environment.ProcessPath is not { } executable
-            || !string.Equals(Path.GetFileName(executable), "kanban-shift.exe", StringComparison.OrdinalIgnoreCase))
+            || !string.Equals(Path.GetFileName(executable), AppInfo.ExecutableName, StringComparison.OrdinalIgnoreCase))
         {
             return null;
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            return EnsureOnMac(executable);
         }
 
         var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
@@ -30,7 +38,23 @@ internal static class DesktopShortcut
         }
     }
 
+    [UnsupportedOSPlatform("windows")]
+    private static string? EnsureOnMac(string executable)
+    {
+        var applications = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Applications");
+        try
+        {
+            return AppBundle.Ensure(applications, executable) ? Path.Combine(applications, AppBundle.Name) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine("KanbanShift could not create its app in ~/Applications.");
+            return null;
+        }
+    }
+
     /// <returns>True when the shortcut was written.</returns>
+    [SupportedOSPlatform("windows")]
     internal static bool Ensure(string desktop, string executable)
     {
         if (!Directory.Exists(desktop) || !File.Exists(executable))

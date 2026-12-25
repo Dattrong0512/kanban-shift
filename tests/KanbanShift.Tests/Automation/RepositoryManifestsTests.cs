@@ -43,7 +43,7 @@ public sealed class RepositoryManifestsTests
             """,
             new UTF8Encoding(false));
 
-        await File.WriteAllTextAsync(Path.Combine(dir, "script_check.cmd"), "echo script-ok", new UTF8Encoding(false));
+        await File.WriteAllTextAsync(Path.Combine(dir, "script_check" + RepositoryManifestReader.ScriptExtension), "echo script-ok", new UTF8Encoding(false));
         await File.WriteAllTextAsync(
             Path.Combine(dir, "hooks.json"),
             """
@@ -145,22 +145,6 @@ public sealed class RepositoryManifestsTests
             name = item.GetProperty("name").GetString(),
             sourceHash = item.GetProperty("sourceHash").GetString(),
         }, expected);
-    }
-
-    private static void CreateJunction(string linkPath, string targetPath)
-    {
-        using var process = Process.Start(new ProcessStartInfo
-        {
-            FileName = Path.Combine(Environment.SystemDirectory, "cmd.exe"),
-            Arguments = $"/d /s /c \"mklink /J \"{linkPath}\" \"{targetPath}\"\"",
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        }) ?? throw new InvalidOperationException("Could not start cmd.exe.");
-
-        process.WaitForExit(10_000);
-        Assert.Equal(0, process.ExitCode);
     }
 
     private static string FindRepoRoot()
@@ -362,7 +346,7 @@ public sealed class RepositoryManifestsTests
         var dir = Path.Combine(env.Repo.Path, ".kanbanshift");
         var skillPath = Path.Combine(dir, "skills", "my-skill.md");
         var hooksPath = Path.Combine(dir, "hooks.json");
-        var scriptPath = Path.Combine(dir, "script_check.cmd");
+        var scriptPath = Path.Combine(dir, "script_check" + RepositoryManifestReader.ScriptExtension);
         var mcpPath = Path.Combine(dir, "mcp.json");
         var verificationPath = Path.Combine(dir, "verification.json");
         var permissionsPath = Path.Combine(dir, "permissions.json");
@@ -768,7 +752,7 @@ public sealed class RepositoryManifestsTests
 
         // 1. Directory junction for .kanbanshift -> outside folder is rejected on both suggestions and export.
         var manifestJunction = Path.Combine(env.Repo.Path, ".kanbanshift");
-        CreateJunction(manifestJunction, outside.Path);
+        TestOs.LinkFolder(manifestJunction, outside.Path);
         try
         {
             var suggestions = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{env.ProjectId}/agent-config/suggestions");
@@ -790,7 +774,7 @@ public sealed class RepositoryManifestsTests
         var manifestDir = Directory.CreateDirectory(manifestJunction).FullName;
         await File.WriteAllTextAsync(Path.Combine(outside.Path, "linked.md"), "# Linked\nBody", new UTF8Encoding(false));
         var skillsJunction = Path.Combine(manifestDir, "skills");
-        CreateJunction(skillsJunction, outside.Path);
+        TestOs.LinkFolder(skillsJunction, outside.Path);
         try
         {
             var suggestions = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{env.ProjectId}/agent-config/suggestions");

@@ -7,7 +7,7 @@
 **Shift Jira tickets into verified code, with the AI agent you already use.**
 
 [![npm](https://img.shields.io/npm/v/kanban-shift)](https://www.npmjs.com/package/kanban-shift)
-![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078D6)
+![Platform](https://img.shields.io/badge/platform-Windows%20x64%20%7C%20macOS-0078D6)
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue)
 
 </div>
@@ -31,22 +31,22 @@
 
 ## Quick start
 
-Requires **Windows 10/11 x64**, Git, and one signed-in CLI. Node.js 18+ is needed only for `npx`.
+Requires **Windows 10/11 x64** or **macOS 15+** (Apple silicon or Intel), Git, and one signed-in CLI. Node.js 18+ is needed only for `npx`.
 
 ```powershell
 npx kanban-shift
 ```
 
-Or download the [portable ZIP](https://github.com/Dattrong0512/kanban-shift/releases) and follow the [install guide](docs/release/INSTALL.md). Run `kanban-shift .` inside a repo to open it directly, or `kanban-shift doctor` to check prerequisites.
+Or download the [portable program](https://github.com/Dattrong0512/kanban-shift/releases) and follow the [install guide](docs/release/INSTALL.md). Run `kanban-shift .` inside a repo to open it directly, or `kanban-shift doctor` to check prerequisites.
 
-KanbanShift runs in the background, without a terminal window. **To stop it, right-click its icon next to the clock and choose Stop KanbanShift.** Double-click the icon to open the dashboard again.
+KanbanShift runs in the background, without a terminal window. **To stop it, right-click its icon next to the clock and choose Stop KanbanShift.** On a Mac the icon is in the menu bar. The same menu opens the dashboard again.
 
-Data lives under `%LOCALAPPDATA%\KanbanShift` (override with `KANBANSHIFT_HOME`). The first start adds a **KanbanShift** desktop shortcut and installs the Playwright CLI and Z3 into that folder when they are missing.
+Data lives under `%LOCALAPPDATA%\KanbanShift`, or `~/Library/Application Support/KanbanShift` on a Mac (override with `KANBANSHIFT_HOME`). The first start adds a **KanbanShift** desktop shortcut (an app in `~/Applications` on a Mac) and installs the Playwright CLI and Z3 into that folder when they are missing.
 
 ## How it works
 
 1. **Import from Jira:** connect read-only via OAuth 2.1 or API token, pick your **Site**, choose a project or paste a board/issue link, then **Load** and **Import** tickets into Backlog.
-2. **Let the agent work.** Each step runs your CLI with the permission level you choose, and you can send it a message at any time. Claude Code, Codex and PowerShell also open as interactive terminals.
+2. **Let the agent work.** Each step runs your CLI with the permission level you choose, and you can send it a message at any time. Claude Code, Codex and your shell also open as interactive terminals.
 3. **Discuss the plan.** Click a ticket once for a preview on the right or double-click to open its chat workspace. Ask follow-up questions in read-only chat. Click a paragraph to edit it. When Plan Review needs a decision, choose **Answer & implement** to authorize implementation once the revised plan passes review.
 4. **Verify and deliver.** Review the current diff in **Changes**. In **Git changes**, select the ticket worktree or **Main** before staging and committing. Commits check for unresolved files and new conflict markers. Choose **Merge into** to compare a local branch with the selected checkout and merge it. To request remote review, publish your ticket branch and select **More → Create pull request**. With GitHub CLI signed in, the ticket then shows its pull request, reviews and checks.
 

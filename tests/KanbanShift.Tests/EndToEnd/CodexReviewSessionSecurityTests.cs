@@ -26,7 +26,7 @@ namespace KanbanShift.Tests;
 /// <summary>Regression tests for Codex Round 1 Batch B findings (sessions, approval security, streaming redaction, process and credentials).</summary>
 public sealed class CodexReviewSessionSecurityTests
 {
-    private const string Workspace = @"C:\ks\wt\p1\PROJ-1";
+    private static readonly string Workspace = TestOs.Rooted(@"C:\ks\wt\p1\PROJ-1");
     private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(45);
 
     private static string SessionStatusOf(JsonElement detail) => detail.GetProperty("session").GetProperty("status").GetString()!;
@@ -606,7 +606,7 @@ public sealed class CodexReviewSessionSecurityTests
         var launcher = new ProcessLauncher(registry, redactor);
         var capturedPid = 0;
 
-        var spec = new ProcessSpec("cmd.exe", ["/c", "ping -n 30 127.0.0.1 >nul"], Path.GetTempPath(), "test");
+        var spec = new ProcessSpec(TestOs.Shell, TestOs.ShellArguments(TestOs.WaitInChild), Path.GetTempPath(), "test");
         await Assert.ThrowsAsync<Win32Exception>(() => launcher.StartAsync(spec, (_, process) =>
         {
             capturedPid = process.Id;
@@ -626,11 +626,7 @@ public sealed class CodexReviewSessionSecurityTests
         await using var testDb = await TestDb.CreateAsync();
         var registry = new ProcessRegistry(testDb.Db, TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<ProcessRegistry>.Instance);
 
-        using var child = Process.Start(new ProcessStartInfo("cmd.exe", "/c ping -n 30 127.0.0.1 >nul")
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        })!;
+        using var child = TestOs.StartShell(TestOs.WaitInChild);
         try
         {
             var ticksFromHandle = ProcessInfo.CreationTimeUtcTicks(child.SafeHandle);
@@ -668,7 +664,7 @@ public sealed class CodexReviewSessionSecurityTests
     {
         await using var env = await SessionsTests.SetupAsync(description: WorkflowTests.WithAc);
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification",
-            new { name = "check", command = "if not exist login.txt exit /b 1", timeoutSeconds = 30, required = true });
+            new { name = "check", command = TestOs.Command("if not exist login.txt exit /b 1"), timeoutSeconds = 30, required = true });
 
         WorkflowTests.Script(env.Claude,
             new { match = "Current step: Explain.", structured = new { summary = "Login", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
@@ -843,7 +839,7 @@ public sealed class CodexReviewSessionSecurityTests
         await using var env = await SessionsTests.SetupAsync(description: WorkflowTests.WithAc);
         // Verification requires BOTH step1.txt (from turn 1) and followup.txt (from the queued follow-up turn 2).
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification",
-            new { name = "check", command = "if not exist step1.txt exit /b 1 & if not exist followup.txt exit /b 1", timeoutSeconds = 30, required = true });
+            new { name = "check", command = TestOs.Command("if not exist step1.txt exit /b 1 & if not exist followup.txt exit /b 1"), timeoutSeconds = 30, required = true });
 
         WorkflowTests.Script(env.Claude,
             new { match = "Current step: Explain.", structured = new { summary = "Login", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },

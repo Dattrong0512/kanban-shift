@@ -43,7 +43,7 @@ internal static partial class TestFailureRules
     [GeneratedRegex(@"\bMSB302[17]\b|being used by another process", RegexOptions.IgnoreCase)]
     private static partial Regex LockedFile();
 
-    [GeneratedRegex(@"\bENOSPC\b|not enough space on the disk", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\bENOSPC\b|not enough space on the disk|no space left on device", RegexOptions.IgnoreCase)]
     private static partial Regex DiskFull();
 
     [GeneratedRegex(@"Cannot connect to the Docker daemon|docker daemon is not running|error during connect:[^\r\n]*docker", RegexOptions.IgnoreCase)]

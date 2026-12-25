@@ -394,7 +394,7 @@ public sealed partial class BrowserQaTests
             Assert.Equal("port_in_use", Code(await WaitEndAsync(s)));
         }
 
-        await SaveAsync(s, "cmd /c exit 3", s.Url);
+        await SaveAsync(s, OperatingSystem.IsWindows() ? "cmd /c exit 3" : "exit 3", s.Url);
         await RunAsync(s);
         var run = await WaitEndAsync(s);
         Assert.Equal("app_failed", Code(run));

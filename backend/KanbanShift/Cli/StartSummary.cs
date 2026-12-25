@@ -16,7 +16,7 @@ internal static class StartSummary
         Console.WriteLine($"  Program:      {Environment.ProcessPath}");
         if (shortcut is not null)
         {
-            Console.WriteLine($"  Desktop icon: {shortcut}");
+            Console.WriteLine($"  {(OperatingSystem.IsMacOS() ? "App:         " : "Desktop icon:")} {shortcut}");
         }
     }
 }

@@ -8,9 +8,9 @@ Read this index before changing code. Open a detail file only for the area you t
 
 Add abstractions only at real runtime boundaries, never ahead of an unbuilt feature. → [D01](decisions/D01-phased-delivery-without-speculative-abstractions.md)
 
-## D2. Windows x64 only
+## D2. Windows x64 and macOS
 
-Windows x64 only; use Job Objects, Credential Manager, Named Mutex and Named Pipe directly. → [D02](decisions/D02-windows-x64-only.md)
+Windows x64 and macOS from one code base; use the primitives of each system directly, macOS ones in `Infrastructure/MacOs/`. → [D02](decisions/D02-windows-x64-and-macos.md)
 
 ## D3. UI/UX and visual identity
 
@@ -18,7 +18,7 @@ Pure-white light default, neutral dark theme, indigo accent for actions only, In
 
 ## D4. Official agent CLI integration over structured stdio
 
-Workflow steps spawn the official CLIs over structured stdio with a strict environment allowlist; interactive terminals use ConPTY. → [D04](decisions/D04-official-agent-cli-integration-over.md)
+Workflow steps spawn the official CLIs over structured stdio with a strict environment allowlist; interactive terminals use ConPTY or a macOS pseudo terminal. → [D04](decisions/D04-official-agent-cli-integration-over.md)
 
 ## D5. Subscription authentication and safeguards
 
@@ -38,7 +38,7 @@ Chat uses explicit Ask / Change code / Change scope modes; Ask is read-only at t
 
 ## D9. Process management and crash recovery
 
-Every child process runs in a kill-on-close Job Object; restart marks sessions `Interrupted`, never auto-resumes. → [D09](decisions/D09-process-management-and-crash-recovery.md)
+Every child process runs in a kill-on-close Job Object (a followed process tree on macOS); restart marks sessions `Interrupted`, never auto-resumes. → [D09](decisions/D09-process-management-and-crash-recovery.md)
 
 ## D10. Verification (Testing)
 
