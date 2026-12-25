@@ -791,6 +791,10 @@ describe('AppShell', () => {
           )
         }
 
+        if (url.endsWith('/projects/p1/approval-modes')) {
+          return Promise.resolve(Response.json({ projectId: 'p1', fullAccessConfirmed: true, fullAccessConfirmedAt: 1, providers: [] }))
+        }
+
         if (method === 'POST' && url.endsWith('/workflow/start')) {
           started = true
           return Promise.resolve(
@@ -1135,6 +1139,10 @@ describe('AppShell', () => {
               reviewProfileId: 'prof-review',
             }),
           )
+        }
+
+        if (url.endsWith('/projects/p1/approval-modes')) {
+          return Promise.resolve(Response.json({ projectId: 'p1', fullAccessConfirmed: true, fullAccessConfirmedAt: 1, providers: [] }))
         }
 
         if (method === 'POST' && url.endsWith('/tickets/t1/workflow/start')) {

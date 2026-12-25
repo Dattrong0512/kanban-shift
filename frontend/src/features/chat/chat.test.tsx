@@ -2280,6 +2280,7 @@ describe('TicketChatPane integration', () => {
 describe('StartTicketModal', () => {
   it('renders the start dialog with project defaults pre-loaded, Worktree/Local branch toggle, Base/Existing branch controls, collapsed Agent & options, and submits Start Explain', async () => {
     const startRequests: unknown[] = []
+    const accessRequests: unknown[] = []
     const claudeProvider = makeProvider({ kind: 'claudeCode', displayName: 'Claude Code' })
     const codexProvider = makeProvider({
       kind: 'codex',
@@ -2336,6 +2337,11 @@ describe('StartTicketModal', () => {
               problems: [],
             }),
           )
+        }
+
+        if (method === 'PUT' && url.includes('/approval-mode')) {
+          accessRequests.push([url, JSON.parse(String(init?.body ?? '{}'))])
+          return Promise.resolve(Response.json({ projectId: 'p1', fullAccessConfirmed: true, fullAccessConfirmedAt: 1, providers: [] }))
         }
 
         if (method === 'POST' && url.endsWith('/workflow/start')) {
@@ -2399,7 +2405,21 @@ describe('StartTicketModal', () => {
     await waitFor(() => expect(submitBtn).toBeEnabled())
     fireEvent.click(submitBtn)
 
+    // Implementation has Full access by default. The user confirms it once per project; Escape goes back to the form.
+    expect(within(dialog).getByRole('alertdialog')).toHaveTextContent('Enable Full access')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(within(dialog).queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(within(dialog).getByLabelText('Implementation permissions')).toHaveValue('fullAccess')
+    expect(onClose).not.toHaveBeenCalled()
+    expect(startRequests).toHaveLength(0)
+
+    fireEvent.click(submitBtn)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Enable Full access' }))
     await waitFor(() => expect(startRequests).toHaveLength(1))
+    expect(accessRequests).toEqual([
+      ['/api/projects/p1/approval-modes/codex', { approvalMode: 'fullAccess', confirmFullAccess: true }],
+      ['/api/tickets/t-quick/approval-mode', { provider: 'codex', approvalMode: 'fullAccess', confirmFullAccess: false }],
+    ])
     expect(startRequests[0]).toMatchObject({
       workspaceMode: 'localBranch',
       branchName: 'PROJ-42-Custom',

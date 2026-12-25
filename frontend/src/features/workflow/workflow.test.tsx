@@ -301,6 +301,21 @@ describe('Board', () => {
           return Promise.resolve(json(startPreview()))
         }
 
+        if (url.endsWith('/approval-modes')) {
+          const supportedModes = ['ask', 'autoEdits', 'fullAccess']
+          return Promise.resolve(
+            json({
+              projectId: 'p1',
+              fullAccessConfirmed: true,
+              fullAccessConfirmedAt: 1,
+              providers: [
+                { provider: 'claudeCode', approvalMode: 'ask', supportedModes, updatedAt: null },
+                { provider: 'codex', approvalMode: 'ask', supportedModes, updatedAt: 1 },
+              ],
+            }),
+          )
+        }
+
         if (url.includes('/git/branches')) {
           return Promise.resolve(json({ local: [{ name: 'main', isCurrent: true }], remote: [], defaultBase: 'main' }))
         }
@@ -328,17 +343,17 @@ describe('Board', () => {
     await waitFor(() => expect(codeSelect.value).toBe('claudeCode'))
     expect(reviewSelect.value).toBe('claudeCode')
 
-    // Collapsed Advanced options holds CLI permission mode defaulting to Full access for Implementation.
-    expect(within(form).queryByLabelText('CLI permission mode')).not.toBeInTheDocument()
+    // Collapsed Advanced options holds the permissions of Implementation: Full access, or what the project saved for the provider.
+    expect(within(form).queryByLabelText('Implementation permissions')).not.toBeInTheDocument()
     fireEvent.click(within(form).getByRole('button', { name: 'Advanced options' }))
-    const permissionSelect = within(form).getByLabelText('CLI permission mode') as HTMLSelectElement
-    expect(permissionSelect.value).toBe('bypassPermissions')
-
-    fireEvent.change(codeSelect, { target: { value: 'codex' } })
+    const permissionSelect = within(form).getByLabelText('Implementation permissions') as HTMLSelectElement
     expect(permissionSelect.value).toBe('fullAccess')
 
+    fireEvent.change(codeSelect, { target: { value: 'codex' } })
+    expect(permissionSelect.value).toBe('ask')
+
     fireEvent.change(codeSelect, { target: { value: 'claudeCode' } })
-    expect(permissionSelect.value).toBe('bypassPermissions')
+    expect(permissionSelect.value).toBe('fullAccess')
 
     const codeModelSelect = within(form).getByLabelText('Code agent model') as HTMLSelectElement
     const reviewModelSelect = within(form).getByLabelText('Reviewer model') as HTMLSelectElement
@@ -364,6 +379,7 @@ describe('Board', () => {
         reviewModel: 'opus',
         reviewEffort: 'max',
         permissionMode: 'bypassPermissions',
+        approvalMode: 'fullAccess',
         team: {
           implementation: { mode: 'single', selection: 'auto', maxWorkers: 2, workers: [] },
           codeReview: { mode: 'single', selection: 'auto', maxWorkers: 2, workers: [] },

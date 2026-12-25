@@ -110,6 +110,10 @@ describe('StartTicketForm Agent & options team editor', () => {
           return Promise.resolve(json(preview))
         }
 
+        if (url.endsWith('/approval-modes')) {
+          return Promise.resolve(json({ projectId: 'p1', fullAccessConfirmed: true, fullAccessConfirmedAt: 1, providers: [] }))
+        }
+
         if (url.includes('/git/branches')) {
           return Promise.resolve(json({ local: [{ name: 'main', isCurrent: true }], remote: [], defaultBase: 'main' }))
         }

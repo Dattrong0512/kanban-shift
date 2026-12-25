@@ -1,6 +1,7 @@
 import { api, ApiError } from '../../lib/api'
 import type { FileDiff } from '../git/gitApi'
 import type { ProviderKind } from '../providers/providerApi'
+import type { ApprovalMode } from '../agents/approvals'
 import type { TerminalPermissionMode } from '../agents/terminalApi'
 
 export type Column = 'backlog' | 'explain' | 'plan' | 'implement' | 'testing' | 'codeReview' | 'done'
@@ -470,6 +471,8 @@ export interface StartTicketBody {
   reviewEffort?: string
   openTerminal?: boolean
   permissionMode?: TerminalPermissionMode
+  /** D15: the approval level of the ticket. The setup dialog saves it before the first step starts. */
+  approvalMode?: ApprovalMode
   targetColumn?: Column
   /** D26: the user confirmed that the steps before targetColumn are skipped. */
   skip?: boolean

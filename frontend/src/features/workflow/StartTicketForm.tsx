@@ -11,7 +11,16 @@ import {
   refreshProvider,
   type ProviderKind,
 } from '../providers/providerApi'
-import type { TerminalPermissionMode } from '../agents/terminalApi'
+import {
+  APPROVAL_MODES,
+  listProjectApprovalModes,
+  setProjectApprovalMode,
+  supportedApprovalModesFor,
+  type ApprovalMode,
+  type ProjectApprovalModes,
+} from '../agents/approvals'
+import { FullAccessConfirmDialog } from '../../shared/ui/FullAccessConfirmDialog'
+import { apiErrorMessage } from '../../lib/api'
 import {
   columnLabel,
   getProjectTeam,
@@ -24,7 +33,7 @@ import {
   type WorkspaceMode,
   stepsBetween,
 } from './workflowApi'
-import { permissionModesForProvider } from '../agents/terminalPermissions'
+import { terminalPermissionFor } from '../agents/terminalPermissions'
 import { BaseBranchCombobox, resolveRecommendedBase } from '../git/BaseBranchCombobox'
 import { DEFAULT_CHOICE, type ModelChoice } from '../providers/ModelEffortPicker'
 import { ProviderSignIn } from '../providers/ProviderSignIn'
@@ -47,25 +56,16 @@ export function needsWorktreeEscapeHatch(message: string): boolean {
   return lower.includes('main working tree has uncommitted changes') || lower.includes('is already working on a local branch')
 }
 
-/** Full Access is the default CLI permission mode for Implementation. */
-export function defaultSetupPermissionMode(provider: ProviderKind | ''): TerminalPermissionMode {
-  if (provider === 'claudeCode') {
-    return 'bypassPermissions'
-  }
-
-  if (provider === 'codex') {
-    return 'fullAccess'
-  }
-
-  return 'default'
-}
-
-function formatPermissionOptionLabel(value: TerminalPermissionMode, label: string): string {
-  if (value === 'bypassPermissions') {
-    return 'Full access (bypass permissions)'
-  }
-
-  return label
+/** Implementation starts with Full access, unless the project saved another level for the provider (D15). */
+function startApprovalLevel(
+  provider: ProviderKind | '',
+  picked: ApprovalMode | null,
+  saved: ProjectApprovalModes | null,
+  levels: readonly ApprovalMode[],
+): ApprovalMode | null {
+  const row = saved?.providers?.find((p) => p.provider === provider)
+  const wanted = picked ?? (row?.updatedAt ? row.approvalMode : 'fullAccess')
+  return levels.includes(wanted) ? wanted : (levels[0] ?? null)
 }
 
 interface Props {
@@ -120,7 +120,11 @@ export function StartTicketForm({
   const [codeChoice, setCodeChoice] = useState<ModelChoice>(DEFAULT_CHOICE)
   const [reviewChoice, setReviewChoice] = useState<ModelChoice>(DEFAULT_CHOICE)
   const [team, setTeam] = useState<Team>(() => createDefaultTeam())
-  const [permissionMode, setPermissionMode] = useState<TerminalPermissionMode>('fullAccess')
+  const [approvals, setApprovals] = useState<ProjectApprovalModes | null>(null)
+  const [pickedLevel, setPickedLevel] = useState<ApprovalMode | null>(null)
+  const [confirmingAccess, setConfirmingAccess] = useState(false)
+  const [savingAccess, setSavingAccess] = useState(false)
+  const [accessError, setAccessError] = useState<string | null>(null)
   const [openTerminal, setOpenTerminal] = useState<boolean>(defaultOpenTerminal ?? false)
   const [preview, setPreview] = useState<StartPreview | null>(null)
   const [previewError, setPreviewError] = useState<string | null>(null)
@@ -146,12 +150,14 @@ export function StartTicketForm({
       loadTeamProviders(),
       getProjectWorkflowDefaults(projectId).catch(() => null),
       getProjectTeam(projectId).catch(() => null),
+      listProjectApprovalModes(projectId).catch(() => null),
     ])
-      .then(([{ codeProviders, reviewProviders: reviewList }, defaults, projectTeam]) => {
+      .then(([{ codeProviders, reviewProviders: reviewList }, defaults, projectTeam, savedApprovals]) => {
         if (cancelled) {
           return
         }
 
+        setApprovals(Array.isArray(savedApprovals?.providers) ? savedApprovals : null)
         setProviders(codeProviders)
         setReviewProviders(reviewList)
 
@@ -167,7 +173,6 @@ export function StartTicketForm({
 
         if (!userPickedCodeRef.current && resolvedCode) {
           setCode(resolvedCode)
-          setPermissionMode(defaultSetupPermissionMode(resolvedCode))
 
           const resolvedEntry = codeProviders.find((p) => p.kind === resolvedCode)
           const defaultModel = resolvedEntry ? resolveEffectiveModel(resolvedEntry.models, '') : undefined
@@ -491,10 +496,6 @@ export function StartTicketForm({
       const reviewDefaultModel = reviewEntry ? resolveEffectiveModel(reviewEntry.models, '') : undefined
       setReviewChoice({ model: '', effort: defaultEffortForModel(reviewDefaultModel) })
     }
-
-    if (nextKind === 'claudeCode' || nextKind === 'codex') {
-      setPermissionMode(defaultSetupPermissionMode(nextKind))
-    }
   }
 
   const handleReviewProviderChange = (nextKind: ProviderKind) => {
@@ -523,9 +524,48 @@ export function StartTicketForm({
 
   const skipped = targetColumn ? stepsBetween('backlog', targetColumn) : []
 
+  const approvalLevels = code ? supportedApprovalModesFor(code, approvals).filter((level) => level !== 'readOnly') : []
+  const approvalLevel = startApprovalLevel(code, pickedLevel, approvals, approvalLevels)
+
   const submit = (e: FormEvent) => {
     e.preventDefault()
 
+    if (approvalLevel === 'fullAccess' && !approvals?.fullAccessConfirmed) {
+      setAccessError(null)
+      setConfirmingAccess(true)
+      return
+    }
+
+    start()
+  }
+
+  const enableFullAccess = async () => {
+    if (!code) {
+      return
+    }
+
+    setSavingAccess(true)
+
+    try {
+      setApprovals(await setProjectApprovalMode(projectId, code, 'fullAccess', true))
+      setConfirmingAccess(false)
+      start()
+    } catch (e) {
+      setConfirmingAccess(false)
+      setAccessError(apiErrorMessage(e, 'Could not enable Full access.'))
+    } finally {
+      setSavingAccess(false)
+    }
+  }
+
+  // Without Full access, the user picks another level before the ticket starts.
+  const declineFullAccess = () => {
+    setConfirmingAccess(false)
+    setAgentOptionsOpen(true)
+    setAdvancedOpen(true)
+  }
+
+  const start = () => {
     if (!code || !preview || problems.length > 0 || fetching || busy) {
       return
     }
@@ -547,16 +587,15 @@ export function StartTicketForm({
       reviewModel: reviewChoice.model || undefined,
       reviewEffort: resolvedReviewEffort || undefined,
       openTerminal: launchLiveTerminal ? true : undefined,
-      permissionMode: canOpenInteractiveTerminal ? permissionMode : undefined,
+      permissionMode: canOpenInteractiveTerminal && approvalLevel ? terminalPermissionFor(code, approvalLevel) : undefined,
+      approvalMode: approvalLevel ?? undefined,
       targetColumn: launchLiveTerminal || skipped.length > 0 ? (targetColumn ?? 'explain') : undefined,
       skip: skipped.length > 0 ? true : undefined,
       team,
     })
   }
 
-  const permissionOptions = canOpenInteractiveTerminal ? permissionModesForProvider(code) : []
-  const selectedPermissionOption = permissionOptions.find((opt) => opt.value === permissionMode) ?? permissionOptions[0]
-  const hasAdvancedOptions = (canOpenInteractiveTerminal && permissionOptions.length > 0) || showTerminalToggle
+  const hasAdvancedOptions = approvalLevel !== null || showTerminalToggle
 
   const agentOptionsSummary = (() => {
     if (!code) {
@@ -820,27 +859,27 @@ export function StartTicketForm({
                 className="border-0 bg-transparent"
               >
                 <div className="flex flex-col gap-3">
-                  {canOpenInteractiveTerminal && permissionOptions.length > 0 && (
+                  {approvalLevel && (
                     <div className="flex flex-col gap-1">
                       <label htmlFor={`start-${ticketId}-permission`} className="text-meta font-medium text-muted-foreground">
-                        CLI permission mode
+                        Implementation permissions
                       </label>
                       <select
                         id={`start-${ticketId}-permission`}
-                        value={permissionMode}
+                        value={approvalLevel}
                         disabled={busy}
-                        onChange={(e) => setPermissionMode(e.target.value as TerminalPermissionMode)}
+                        onChange={(e) => setPickedLevel(e.target.value as ApprovalMode)}
                         className="h-9 w-full rounded-pill border border-input bg-card px-3 text-ui text-foreground disabled:opacity-50"
                       >
-                        {permissionOptions.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {formatPermissionOptionLabel(opt.value, opt.label)}
+                        {approvalLevels.map((level) => (
+                          <option key={level} value={level}>
+                            {APPROVAL_MODES[level].label}
                           </option>
                         ))}
                       </select>
-                      {selectedPermissionOption && (
-                        <p className="text-meta text-muted-foreground">{selectedPermissionOption.hint}</p>
-                      )}
+                      <p className="text-meta text-muted-foreground">
+                        {APPROVAL_MODES[approvalLevel].help} Explain, Plan and Code Review are read-only.
+                      </p>
                     </div>
                   )}
 
@@ -892,6 +931,20 @@ export function StartTicketForm({
           <span>This skips {skipped.map(columnLabel).join(', ')}.</span>
         </p>
       )}
+
+      {accessError && (
+        <p role="alert" className="flex items-start gap-1.5 text-meta text-danger">
+          <XCircle aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+          <span>{accessError}</span>
+        </p>
+      )}
+
+      <FullAccessConfirmDialog
+        open={confirmingAccess}
+        busy={savingAccess}
+        onCancel={declineFullAccess}
+        onConfirm={() => void enableFullAccess()}
+      />
 
       <div className="flex items-center justify-end gap-2 pt-1">
         {onCancel && (

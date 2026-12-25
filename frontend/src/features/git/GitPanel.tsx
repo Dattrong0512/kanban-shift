@@ -488,7 +488,7 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
               setGitSection(next)
             }}
             items={[
-              { id: 'changes', label: 'Changes' },
+              { id: 'changes', label: 'Local changes' },
               { id: 'pr', label: 'Pull request' },
             ]}
           />
