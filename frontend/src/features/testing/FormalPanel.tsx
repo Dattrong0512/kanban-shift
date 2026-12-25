@@ -1,30 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { AlertTriangle, CheckCircle2, CircleHelp, Play, Send, Sigma, Square, XCircle } from 'lucide-react'
-import { apiErrorMessage } from '../../lib/api'
-import { useRealtimeEvents, type EventEnvelope, type Realtime } from '../../lib/realtime'
+import type { Realtime } from '../../lib/realtime'
 import { Button, Card, CardHeader, CardTitle, Chip } from '../../shared/ui'
 import { AgentActivityLog } from '../agents/AgentActivityLog'
 import { useAgentActivity } from '../agents/agentActivity'
 import { workflowAction } from '../workflow/workflowApi'
-import {
-  cancelFormal,
-  getFormal,
-  runFormal,
-  saveFormalSettings,
-  violationReport,
-  type FormalCheck,
-  type FormalResult,
-  type FormalRun,
-  type FormalVerification,
-} from './formalApi'
+import { violationReport, type FormalCheck, type FormalResult, type FormalRun } from './formalApi'
 import type { TestPanelProps } from './panelProps'
 import { formalResult, type LaneResult } from './testLanes'
-
-const EVENTS = ['FormalVerificationChanged'] as const
+import { useFormalState, type FormalState } from './verificationState'
 
 const RESULTS: Record<FormalResult, LaneResult> = {
   violated: { label: 'Can break', tone: 'danger', icon: XCircle },
-  invalid: { label: 'Not checked', tone: 'warning', icon: AlertTriangle },
+  invalid: { label: 'Could not be checked', tone: 'warning', icon: AlertTriangle },
   unknown: { label: 'No answer', tone: 'warning', icon: CircleHelp },
   holds: { label: 'Holds', tone: 'success', icon: CheckCircle2 },
 }
@@ -35,77 +23,23 @@ interface Props extends TestPanelProps {
   realtime: Realtime | null
   /** Gets every new state of the latest run. */
   onRun?: (run: FormalRun | null) => void
+  /** Optional shared state lifted into TestWorkspace. */
+  state?: FormalState
+  /** Render directly inside the Formal Verification expandable row without an outer card. */
+  embedded?: boolean
 }
 
 /** Rules of the ticket that the Z3 solver checks in a model of the code. It never blocks Done. */
-export function FormalPanel({ projectId, ticketId, ticket, realtime, onRun }: Props) {
-  const [formal, setFormal] = useState<FormalVerification | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
+export function FormalPanel({ projectId, ticketId, ticket, realtime, onRun, state, embedded = false }: Props) {
+  const internal = useFormalState(projectId, ticketId, ticket.workflow, realtime, !state)
+  const active = state ?? internal
+  const { formal, error, busy, start, cancel, setAutomatic } = active
   const [sent, setSent] = useState<ReadonlySet<string>>(new Set())
   const [sendFailed, setSendFailed] = useState(false)
-  const requestRef = useRef(0)
-
-  const load = useCallback(() => {
-    const request = ++requestRef.current
-    return getFormal(ticketId)
-      .then((next) => {
-        if (request === requestRef.current) {
-          setFormal(next)
-        }
-      })
-      .catch((e: unknown) => {
-        if (request === requestRef.current) {
-          setError(apiErrorMessage(e, 'Could not load formal verification.'))
-        }
-      })
-  }, [ticketId])
-
-  // A new state of the ticket can mean new code, which makes the run out of date.
-  const workflow = ticket.workflow
-  useEffect(() => {
-    void load()
-  }, [load, workflow])
 
   useEffect(() => {
     onRun?.(formal?.run ?? null)
   }, [formal, onRun])
-
-  const onEvent = useCallback(
-    (events?: EventEnvelope[]) => {
-      if (!events || events.some((e) => e.ticketId === ticketId)) {
-        void load()
-      }
-    },
-    [load, ticketId],
-  )
-  useRealtimeEvents(realtime, EVENTS, projectId, onEvent)
-
-  const act = async (action: () => Promise<FormalVerification>, fallback: string) => {
-    setBusy(true)
-    setError(null)
-
-    try {
-      const next = await action()
-      requestRef.current += 1
-      setFormal(next)
-    } catch (e) {
-      setError(apiErrorMessage(e, fallback))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const setAutomatic = async (automatic: boolean) => {
-    setError(null)
-
-    try {
-      await saveFormalSettings(projectId, automatic)
-      setFormal((old) => (old ? { ...old, automatic } : old))
-    } catch (e) {
-      setError(apiErrorMessage(e, 'Could not save this setting.'))
-    }
-  }
 
   const send = async (key: string, check: FormalCheck) => {
     const ok = await ticket.run(() => workflowAction(ticketId, 'changeCode', violationReport(check)))
@@ -116,6 +50,7 @@ export function FormalPanel({ projectId, ticketId, ticket, realtime, onRun }: Pr
     }
   }
 
+  const workflow = ticket.workflow
   const live = formal?.run?.status === 'running' ? formal.run : null
   const activity = useAgentActivity({ realtime, id: live?.id ?? null, kind: 'activity', projectId, ticketId })
 
@@ -128,6 +63,79 @@ export function FormalPanel({ projectId, ticketId, ticket, realtime, onRun }: Pr
   const result = formalResult(run)
   const hasWorkspace = !!workflow.workspacePath
   const checks = [...(run?.checks ?? [])].sort((a, b) => ORDER.indexOf(a.result) - ORDER.indexOf(b.result) || a.number - b.number)
+
+  const actionButton = running ? (
+    <Button variant="secondary" disabled={busy} onClick={() => void cancel()}>
+      <Square aria-hidden="true" className="size-4" />
+      {busy ? 'Cancelling…' : 'Cancel'}
+    </Button>
+  ) : (
+    <Button variant={run ? 'secondary' : 'primary'} disabled={busy || !hasWorkspace} onClick={() => void start()}>
+      <Play aria-hidden="true" className="size-4" />
+      {run ? 'Check again' : 'Check the rules'}
+    </Button>
+  )
+
+  const body = (
+    <div className={embedded ? 'flex flex-col gap-4' : 'flex flex-col gap-4 p-4'}>
+      {embedded && (
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <p className="min-w-0 flex-1 text-ui text-muted-foreground">
+            This checks a model of the business rules written from the code, not the running code itself. Z3 looks for a counterexample that breaks a rule.
+          </p>
+          {actionButton}
+        </div>
+      )}
+      {error && (
+        <p role="alert" className="flex items-start gap-2 text-ui text-danger">
+          <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+          <span>{error}</span>
+        </p>
+      )}
+      {!hasWorkspace && <p className="text-ui text-muted-foreground">Start the ticket first. The check reads the code in its workspace.</p>}
+      {run?.stale && !running && <p className="text-ui text-foreground">The code changed after this check. Check again before you rely on it.</p>}
+      {live && live.phase !== 'installing' && <AgentActivityLog activity={activity} startedAt={live.startedAt} />}
+      {run?.detail && <p className="break-words text-ui text-foreground">{run.detail}</p>}
+      {run?.summary && <p className="break-words text-ui text-foreground">{run.summary}</p>}
+      {checks.length > 0 && run && (
+        <ul aria-label="Rules" className="flex flex-col divide-y divide-border rounded-card border border-border">
+          {checks.map((check) => {
+            const key = `${run.id}-${check.number}`
+            return (
+              <RuleRow
+                key={key}
+                check={check}
+                canSend={!run.stale && !ticket.busy && workflow.allowedActions.includes('changeCode')}
+                sent={sent.has(key)}
+                onSend={() => void send(key, check)}
+              />
+            )
+          })}
+        </ul>
+      )}
+      {sendFailed && ticket.error && (
+        <p role="alert" className="text-ui text-danger">
+          {ticket.error}
+        </p>
+      )}
+      {run?.status === 'completed' && checks.length > 0 && (
+        <p className="text-meta text-muted-foreground">Z3 checks the rules as the AI read them from the code. It doesn&apos;t prove the code itself.</p>
+      )}
+      {formal && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <label className="inline-flex cursor-pointer items-center gap-2 text-ui text-foreground">
+            <input type="checkbox" checked={formal.automatic} onChange={(e) => void setAutomatic(e.target.checked)} className="size-4 accent-primary" />
+            Run with every Testing step of this project
+          </label>
+          {!formal.solverFound && <span className="text-meta text-muted-foreground">The first check downloads Z3 {formal.solverVersion} (about 74 MB).</span>}
+        </div>
+      )}
+    </div>
+  )
+
+  if (embedded) {
+    return body
+  }
 
   return (
     <Card as="section" id="test-lane-formal" aria-label="Formal verification" padding="none">
@@ -145,72 +153,12 @@ export function FormalPanel({ projectId, ticketId, ticket, realtime, onRun }: Pr
             )}
           </span>
           <p className="text-ui text-muted-foreground">
-            An agent writes the rules in the code as logic, and the Z3 solver looks for a case that breaks one. It never blocks Done.
+            This checks a model of the rules written from the code, not the running code itself. The Z3 solver looks for a case that breaks one. It never blocks Done.
           </p>
         </div>
-        {running ? (
-          <Button variant="secondary" disabled={busy} onClick={() => void act(() => cancelFormal(ticketId), 'Could not cancel the check.')}>
-            <Square aria-hidden="true" className="size-4" />
-            {busy ? 'Cancelling…' : 'Cancel'}
-          </Button>
-        ) : (
-          <Button
-            variant={run ? 'secondary' : 'primary'}
-            disabled={busy || !hasWorkspace}
-            onClick={() => void act(() => runFormal(ticketId), 'Could not start the check.')}
-          >
-            <Play aria-hidden="true" className="size-4" />
-            {run ? 'Check again' : 'Check the rules'}
-          </Button>
-        )}
+        {actionButton}
       </CardHeader>
-
-      <div className="flex flex-col gap-4 p-4">
-        {error && (
-          <p role="alert" className="flex items-start gap-2 text-ui text-danger">
-            <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-            <span>{error}</span>
-          </p>
-        )}
-        {!hasWorkspace && <p className="text-ui text-muted-foreground">Start the ticket first. The check reads the code in its workspace.</p>}
-        {run?.stale && !running && <p className="text-ui text-foreground">The code changed after this check. Check again before you rely on it.</p>}
-        {live && live.phase !== 'installing' && <AgentActivityLog activity={activity} startedAt={live.startedAt} />}
-        {run?.detail && <p className="break-words text-ui text-foreground">{run.detail}</p>}
-        {run?.summary && <p className="break-words text-ui text-foreground">{run.summary}</p>}
-        {checks.length > 0 && run && (
-          <ul aria-label="Rules" className="flex flex-col divide-y divide-border rounded-card border border-border">
-            {checks.map((check) => {
-              const key = `${run.id}-${check.number}`
-              return (
-                <RuleRow
-                  key={key}
-                  check={check}
-                  canSend={!run.stale && !ticket.busy && workflow.allowedActions.includes('changeCode')}
-                  sent={sent.has(key)}
-                  onSend={() => void send(key, check)}
-                />
-              )
-            })}
-          </ul>
-        )}
-        {sendFailed && ticket.error && (
-          <p role="alert" className="text-ui text-danger">
-            {ticket.error}
-          </p>
-        )}
-        {run?.status === 'completed' && checks.length > 0 && (
-          <p className="text-meta text-muted-foreground">Z3 checks the rules as the AI read them from the code. It doesn't prove the code itself.</p>
-        )}
-        {formal && (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <label className="inline-flex cursor-pointer items-center gap-2 text-ui text-foreground">
-              <input type="checkbox" checked={formal.automatic} onChange={(e) => void setAutomatic(e.target.checked)} className="size-4 accent-primary" />
-              Run with every Testing step of this project
-            </label>
-            {!formal.solverFound && <span className="text-meta text-muted-foreground">The first check downloads Z3 {formal.solverVersion} (about 74 MB).</span>}
-          </div>
-        )}
-      </div>
+      {body}
     </Card>
   )
 }

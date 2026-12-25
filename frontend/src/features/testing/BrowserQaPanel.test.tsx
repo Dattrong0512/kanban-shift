@@ -196,7 +196,7 @@ describe('BrowserQaPanel', () => {
     expect(qaResult(qaRun()).label).toBe('No bugs found')
     expect(qaResult(qaRun({ criteria: [{ key: 'AC-1', text: '', result: 'notTested' }] })).label).toBe('Partly tested')
     expect(qaResult(qaRun({ workspaceChanged: true })).label).toBe('Code changed during QA')
-    expect(qaResult(qaRun({ status: 'failed' })).label).toBe('QA did not finish')
+    expect(qaResult(qaRun({ status: 'failed' }))).toMatchObject({ label: 'Could not be checked', tone: 'warning' })
     expect(qaResult(qaRun({ status: 'cancelled' })).label).toBe('Cancelled')
     expect(qaResult(qaRun({ status: 'failed', bugs: [bug] })).label).toBe('1 bug found')
   })

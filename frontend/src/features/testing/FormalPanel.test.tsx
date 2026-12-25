@@ -5,7 +5,7 @@ import type { TicketWorkflow } from '../workflow/useTicketWorkflow'
 import type { TestResult } from '../workflow/workflowApi'
 import type { FormalCheck, FormalRun, FormalVerification } from './formalApi'
 import { FormalPanel } from './FormalPanel'
-import { formalResult, NOT_RUN, overall, testsResult } from './testLanes'
+import { formalResult, NOT_RUN, overall, SETUP_REQUIRED, testsResult, verificationOverall } from './testLanes'
 import { TestingSummary } from './TestingSummary'
 
 vi.mock('../../lib/api', async (original) => ({
@@ -111,12 +111,22 @@ describe('Test results together', () => {
   it.each([
     [run({ checks: [check()] }), '1 rule holds', 'success'],
     [run({ checks: [check(), check({ number: 2, result: 'invalid' })] }), '1 of 2 rules hold', 'warning'],
+    [run({ checks: [check({ number: 2, result: 'invalid' })] }), 'Could not be checked', 'warning'],
     [run(), '1 rule can break', 'danger'],
     [run({ stale: true }), 'Out of date', 'warning'],
     [run({ checks: [] }), 'No rules to check', 'neutral'],
-    [run({ status: 'failed', checks: [check()] }), 'Did not finish', 'warning'],
+    [run({ status: 'failed', checks: [check()] }), 'Could not be checked', 'warning'],
   ])('never calls an incomplete check a pass', (value, label, tone) => {
     expect(formalResult(value)).toMatchObject({ label, tone })
+  })
+
+  it('computes the overall verification badge without calling inconclusive checks Passed', () => {
+    const passed = testsResult(tests('passed'))
+    expect(verificationOverall({ tests: NOT_RUN, formal: NOT_RUN, browser: SETUP_REQUIRED }).label).toBe('Not started')
+    expect(verificationOverall({ tests: passed, formal: NOT_RUN, browser: NOT_RUN }).label).toBe('Passed')
+    expect(verificationOverall({ tests: passed, formal: formalResult(run({ status: 'failed' })), browser: NOT_RUN }).label).toBe('Needs attention')
+    expect(verificationOverall({ tests: passed, formal: formalResult(run()), browser: NOT_RUN }).label).toBe('Failed')
+    expect(verificationOverall({ tests: testsResult(tests('running')), formal: NOT_RUN, browser: NOT_RUN }).label).toBe('Running')
   })
 
   it('adds the kinds up', () => {
@@ -129,10 +139,21 @@ describe('Test results together', () => {
     expect(overall([testsResult(tests('running')), formalResult(run()), NOT_RUN])).toBe('Still running.')
   })
 
-  it('names all three kinds', () => {
-    render(<TestingSummary tests={testsResult(tests('failed'))} formal={NOT_RUN} browser={NOT_RUN} />)
-    expect(screen.getByRole('button', { name: /Unit and integration tests\s*Failed/ })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Formal verification\s*Not run/ })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Browser QA\s*Not run/ })).toBeInTheDocument()
+  it('renders the Verification header, overall badge and three KPI tiles', () => {
+    render(
+      <TestingSummary
+        tests={testsResult(tests('failed'))}
+        formal={NOT_RUN}
+        browser={NOT_RUN}
+        passedCount={4}
+        failedCount={1}
+        acVerified={1}
+        acTotal={2}
+      />,
+    )
+    expect(screen.getByRole('heading', { name: 'Verification' })).toBeInTheDocument()
+    expect(screen.getByText('Failed', { selector: 'span' })).toBeInTheDocument()
+    const totals = screen.getByLabelText('Verification totals')
+    expect(totals).toHaveTextContent('Passed4Failed1AC verified1/2')
   })
 })
