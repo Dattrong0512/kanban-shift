@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { InlineCodeText } from '../../shared/ui/InlineCodeText'
 import { QuotaMeter } from './QuotaMeter'
 import { ProviderSignIn } from './ProviderSignIn'
+import { LongLivedSignIn } from './LongLivedSignIn'
 import { ProviderTest } from './ProviderTest'
 import { ConcurrencyLimitsCard } from './ConcurrencyLimitsCard'
 import { filterVisibleModels, formatModelOptionLabel } from './ModelEffortPicker'
@@ -287,6 +288,8 @@ function ProviderCard({
             Save path
           </button>
         </form>
+
+        {!compact && p.installed && p.kind === 'claudeCode' && <LongLivedSignIn provider={p} busy={busy !== null} run={run} onChange={onChange} />}
 
         {!compact && <Profiles provider={p} busy={busy !== null} run={run} onReload={onReload} />}
 

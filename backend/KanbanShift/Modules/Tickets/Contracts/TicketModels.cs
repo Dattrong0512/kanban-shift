@@ -28,7 +28,11 @@ public sealed record TicketCardDto(
     int Version,
     int AcCount,
     bool AcFound,
-    long LastActivityAt);
+    long LastActivityAt)
+{
+    /// <summary>Opens the ticket in Jira. Null when the stored address is not a safe web address.</summary>
+    public string? JiraUrl { get; init; }
+}
 
 /// <summary>AC in a version. State: active (unchanged), added (new in this version), modified, removed.</summary>
 public sealed record AcDto(string Key, string Text, string State);

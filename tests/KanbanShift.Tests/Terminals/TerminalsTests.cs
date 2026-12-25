@@ -94,6 +94,16 @@ public sealed partial class TerminalsTests
             McpConfigDirectory: tmp.Path));
         try
         {
+            Assert.Empty(claudePlan.Environment);
+            var longLived = TerminalCommandBuilder.Build(new TerminalCommandInput("TERM01", claudeProfile with
+            {
+                SignInEnvironment = new Dictionary<string, string>
+                {
+                    ["CLAUDE_CODE_OAUTH_TOKEN"] = "sk-ant-oat01-test",
+                    ["ANTHROPIC_MODEL"] = "never-passed-on",
+                },
+            }, "opus", "high", TerminalPermissionMode.AcceptEdits, IsReadOnly: false, ResumeCliSessionId: null, McpAccess: null, McpConfigDirectory: tmp.Path));
+            Assert.Equal("CLAUDE_CODE_OAUTH_TOKEN", Assert.Single(longLived.Environment).Key);
             Assert.NotNull(claudePlan.CliSessionId);
             Assert.True(Guid.TryParse(claudePlan.CliSessionId, out _));
             Assert.Contains("--session-id", claudePlan.Arguments);

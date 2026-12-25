@@ -625,7 +625,10 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
             (int)r.Current_Ticket_Version,
             counts.GetValueOrDefault(r.Id),
             r.Ac_Found == 1,
-            r.Last_Activity_At))];
+            r.Last_Activity_At)
+        {
+            JiraUrl = JiraSafeUrl.Sanitize(r.Jira_Url),
+        })];
     }
 
     private sealed record Snapshot(string Id, string Title, string Description);

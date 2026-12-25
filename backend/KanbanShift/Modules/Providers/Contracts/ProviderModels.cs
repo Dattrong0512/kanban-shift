@@ -84,6 +84,12 @@ public sealed record QuotaWindowDto(string Name, double UsedPercent, long? Reset
 /// </summary>
 public sealed record ProviderQuotaDto(IReadOnlyList<QuotaWindowDto> Windows, bool Limited, long? ResetsAt, bool UsingOverage, string? Plan, long UpdatedAt);
 
+public static class ProviderEnvironment
+{
+    /// <summary>The variable in which Claude Code expects the token from <c>claude setup-token</c>.</summary>
+    public const string ClaudeLongLivedToken = "CLAUDE_CODE_OAUTH_TOKEN";
+}
+
 /// <summary>Everything a session needs to spawn a provider with a profile (the API key never leaves the backend).</summary>
 public sealed record ResolvedProfile(
     ProviderKind Kind,
@@ -95,7 +101,7 @@ public sealed record ResolvedProfile(
     string? CodexHome,
     string? ProviderHome = null)
 {
-    /// <summary>D5: the sign-in from the user's own CLI settings, as variables for the CLI process. Holds a token: never log or store it.</summary>
+    /// <summary>D5: the sign-in from the user's own CLI settings or the long-lived one, as variables for the CLI process. Holds a token: never log it or write it to the database.</summary>
     public IReadOnlyDictionary<string, string>? SignInEnvironment { get; init; }
 }
 

@@ -188,6 +188,45 @@ describe('ProvidersSettings', () => {
     expect(calls).toContain('POST /api/providers/claudeCode/refresh')
   })
 
+  it('saves a long-lived Claude sign-in and removes it again', async () => {
+    const token = 'sk-ant-oat01-example'
+    const calls: string[] = []
+    const active = { ...claude, auth: { ...claude.auth, state: 'loggedIn' as const, method: 'longLived', detail: 'Long-lived sign-in, saved on 2026-12-25.' } }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        calls.push(`${init?.method ?? 'GET'} ${url} ${typeof init?.body === 'string' ? init.body : ''}`.trim())
+
+        if (url.endsWith('/long-lived/open')) {
+          return Promise.resolve(json({ opened: true }))
+        }
+
+        if (url.endsWith('/long-lived')) {
+          return Promise.resolve(json(init?.method === 'DELETE' ? claude : active))
+        }
+
+        return Promise.resolve(json([claude, codex]))
+      }),
+    )
+    render(<ProvidersSettings />)
+
+    const card = await screen.findByRole('region', { name: 'Claude Code' })
+    fireEvent.click(within(card).getByRole('button', { name: 'Set up' }))
+    fireEvent.click(within(card).getByRole('button', { name: 'Open console' }))
+    await waitFor(() => expect(calls).toContain('POST /api/providers/claudeCode/long-lived/open'))
+    const field = within(card).getByLabelText(/Paste the token here/)
+    expect(field).toHaveAttribute('type', 'password')
+    fireEvent.change(field, { target: { value: token } })
+    await waitFor(() => expect(within(card).getByRole('button', { name: 'Save' })).toBeEnabled())
+    fireEvent.click(within(card).getByRole('button', { name: 'Save' }))
+
+    expect(await within(card).findByText(/Long-lived sign-in, saved on/)).toBeInTheDocument()
+    expect(calls).toContain(`PUT /api/providers/claudeCode/long-lived ${JSON.stringify({ token })}`)
+    fireEvent.click(within(card).getByRole('button', { name: 'Remove' }))
+    expect(await within(card).findByText('Signed out')).toBeInTheDocument()
+    expect(within(screen.getByRole('region', { name: 'Codex' })).queryByText('Long-lived sign-in')).not.toBeInTheDocument()
+  })
+
   it('adds an API-key profile without echoing the key and surfaces server errors', async () => {
     const bodies: unknown[] = []
     vi.stubGlobal(

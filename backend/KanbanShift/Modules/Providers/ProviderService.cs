@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -25,6 +26,7 @@ internal sealed partial class ProviderService(
     AdditionalCli additional,
     ISignInFiles signInFiles,
     ClaudeSettingsReader claudeSettings,
+    ClaudeLongLivedSignIn longLived,
     CredentialStore credentials,
     ITerminalLauncher terminal,
     AppPaths paths,
@@ -41,6 +43,7 @@ internal sealed partial class ProviderService(
     internal static readonly TimeSpan ReturnCheckAge = TimeSpan.FromMinutes(10);
     internal static readonly TimeSpan RuntimeExpiryGuardWindow = TimeSpan.FromMinutes(30);
     internal const string SettingsMethod = "settings";
+    internal const string LongLivedMethod = "longLived";
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(30);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -219,6 +222,12 @@ internal sealed partial class ProviderService(
 
     private string? SignInStamp(ProviderKind kind)
     {
+        // The account sign-in of the CLI does not matter while a long-lived one is in use.
+        if (kind == ProviderKind.ClaudeCode && longLived.SavedAt is { } savedAt)
+        {
+            return $"{LongLivedMethod} {savedAt.ToUnixTimeMilliseconds()}";
+        }
+
         var files = SignInPaths.For(kind, options, paths);
         if (files.Count == 0)
         {
@@ -650,6 +659,12 @@ internal sealed partial class ProviderService(
 
     private async Task<AuthProbeResult> ProbeClaudeAuthAsync(string exe, string cwd, CancellationToken ct)
     {
+        if (longLived.SavedAt is { } savedAt)
+        {
+            return new AuthProbeResult(AuthState.LoggedIn, LongLivedMethod, null, null,
+                string.Create(CultureInfo.InvariantCulture, $"Long-lived sign-in, saved on {savedAt:yyyy-MM-dd}. It lasts one year."));
+        }
+
         // The status command only repeats that the settings hold a token. Whether the endpoint accepts it is known after a real request.
         if (claudeSettings.Read() is { } signIn)
         {
@@ -699,7 +714,7 @@ internal sealed partial class ProviderService(
         {
             await using var p = await launcher.StartAsync(new ProcessSpec(exe,
                 ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--setting-sources", ""], cwd, "probe",
-                claudeSettings.Read()?.Environment), ct)
+                ClaudeEnvironment()), ct)
                 .ConfigureAwait(false);
             await p.Process.StandardInput.WriteLineAsync("""{"type":"control_request","request_id":"ks-init","request":{"subtype":"initialize"}}""")
                 .ConfigureAwait(false);
@@ -1173,7 +1188,7 @@ internal sealed partial class ProviderService(
             return;
         }
 
-        if (kind == ProviderKind.ClaudeCode && claudeSettings.Reject())
+        if (kind == ProviderKind.ClaudeCode && longLived.SavedAt is null && claudeSettings.Reject())
         {
             // A refused token says nothing about the account sign-in: ask for that one, so the step can go on with it.
             log.LogInformation("The endpoint in the Claude Code settings refused its token. Using the account sign-in.");
@@ -1334,6 +1349,8 @@ internal sealed partial class ProviderService(
         Task exitTask;
         if (kind == ProviderKind.ClaudeCode)
         {
+            // The app offers this only when the current sign-in does not work. A long-lived one would hide the new account.
+            longLived.Remove();
             exitTask = terminal.Open("Claude Code login", status.ExecutablePath, ["auth", "login"], ct: _shutdown.Token);
         }
         else
@@ -1358,6 +1375,34 @@ internal sealed partial class ProviderService(
             await StartOrJoinProbeAsync(kind, force: true, isBackgroundStartup: true, _shutdown.Token, allowClearExpired: true).ConfigureAwait(false);
         });
     }
+
+    /// <summary>D5: opens a console with <c>claude setup-token</c>. The user copies the token that it prints into the app.</summary>
+    public async Task OpenLongLivedLoginAsync(CancellationToken ct = default)
+    {
+        var status = await GetAsync(ProviderKind.ClaudeCode, ct).ConfigureAwait(false);
+        if (!status.Installed || status.ExecutablePath is null)
+        {
+            throw new ProviderException("not_installed", $"{status.DisplayName} is not installed. {status.InstallHint}");
+        }
+
+        var closed = terminal.Open("Claude Code long-lived sign-in", status.ExecutablePath, ["setup-token"], ct: _shutdown.Token);
+        RunInBackground(ProviderKind.ClaudeCode, () => closed);
+    }
+
+    public async Task<ProviderStatusDto> SaveLongLivedAsync(string? token, CancellationToken ct = default)
+    {
+        longLived.Save(token);
+        return await RefreshAsync(ProviderKind.ClaudeCode, ct).ConfigureAwait(false);
+    }
+
+    public async Task<ProviderStatusDto> RemoveLongLivedAsync(CancellationToken ct = default)
+    {
+        longLived.Remove();
+        return await RefreshAsync(ProviderKind.ClaudeCode, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The sign-in that sessions get as variables. Null means that the CLI uses its own account sign-in.</summary>
+    private IReadOnlyDictionary<string, string>? ClaudeEnvironment() => longLived.Environment ?? claudeSettings.Read()?.Environment;
 
     private void RunInBackground(ProviderKind kind, Func<Task> action)
     {
@@ -1545,7 +1590,7 @@ internal sealed partial class ProviderService(
             kind == ProviderKind.Codex ? EnsureCodexHome() : null)
         {
             SignInEnvironment = kind == ProviderKind.ClaudeCode && profile.AuthMode == ProfileAuthMode.Subscription
-                ? claudeSettings.Read()?.Environment
+                ? ClaudeEnvironment()
                 : null,
         };
     }

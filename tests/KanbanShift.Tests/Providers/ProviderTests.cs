@@ -227,6 +227,9 @@ public sealed class ProviderTests
         Assert.Equal(["auth", "login"], terminal.Opened[1].Args);
         Assert.Null(terminal.Opened[1].Env);
 
+        await ctx.JsonAsync(HttpMethod.Post, "/api/providers/claudeCode/long-lived/open");
+        Assert.Equal(["setup-token"], terminal.Opened[2].Args);
+
         // Clearing the override falls back to discovery (PATH / well-known folders).
         var cleared = await SetPathAsync(ctx, "codex", "");
         Assert.False(cleared.GetProperty("pathOverridden").GetBoolean());

@@ -280,6 +280,7 @@ public class TicketsApiTests
         Assert.Equal("backlog", card.GetProperty("column").GetString());
         Assert.Equal(3, card.GetProperty("acCount").GetInt32());
         Assert.True(card.GetProperty("acFound").GetBoolean());
+        Assert.EndsWith("/browse/PROJ-1", card.GetProperty("jiraUrl").GetString(), StringComparison.Ordinal);
 
         var detail = await ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{ticketId}");
         Assert.Equal(["AC-1", "AC-2", "AC-3"], detail.GetProperty("acceptanceCriteria").EnumerateArray().Select(a => a.GetProperty("key").GetString()));
