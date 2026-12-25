@@ -4,6 +4,7 @@ using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions.AgentSummaries;
 using KanbanShift.Modules.Sessions.Contracts;
 using KanbanShift.Modules.Sessions.SessionLogs;
+using KanbanShift.Modules.Sessions.SlashCommands;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -71,6 +72,9 @@ public sealed class SessionsModule : IAppModule
         services.AddSingleton<AgentSummaryService>();
         services.AddSingleton<IAgentSummaries>(sp => sp.GetRequiredService<AgentSummaryService>());
         services.AddHostedService(sp => sp.GetRequiredService<AgentSummaryService>());
+        services.TryAddSingleton(new SlashCommandOptions());
+        services.AddSingleton<ObservedSlashCommands>();
+        services.AddSingleton<SlashCommandService>();
     }
 
     public void MapEndpoints(IEndpointRouteBuilder api)
@@ -164,6 +168,21 @@ public sealed class SessionsModule : IAppModule
 
         api.MapGet("/projects/{projectId}/agents", async (string projectId, IAgentSummaries summaries, CancellationToken ct) =>
             Results.Ok(await summaries.ListForProjectAsync(projectId, ct).ConfigureAwait(false)));
+
+        api.MapGet("/projects/{projectId}/slash-commands", (string projectId, string? provider, string? ticketId, SlashCommandService slashCommands,
+            CancellationToken ct) =>
+        {
+            if (!ProviderWireNames.TryParse(provider, out var kind))
+            {
+                return Task.FromResult(Results.Json(new
+                {
+                    error = "Provider must be claudeCode, codex or geminiCli.",
+                    code = "invalid_provider",
+                }, statusCode: StatusCodes.Status400BadRequest));
+            }
+
+            return Run(() => slashCommands.ListAsync(projectId, kind, ticketId, ct));
+        });
 
         // D15 user rules and per-project switchable built-in rules (structured runs; all ON by default).
         var rules = api.MapGroup("/projects/{projectId}/permission-rules");

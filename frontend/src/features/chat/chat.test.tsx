@@ -356,13 +356,38 @@ describe('ChatStream', () => {
 })
 
 describe('ModelEffortPopover & PermissionModePopover', () => {
-  it('opens Claude-style Model + Effort popover, expands Effort and More models, emits selection, and closes on Escape', () => {
+  it('opens Model and reasoning popover with Provider, Model and only supported Reasoning efforts, applies selection, shows pending Next badge, and closes on Escape', () => {
     const onChange = vi.fn()
+    const codexProvider = makeProvider({
+      kind: 'codex',
+      displayName: 'Codex',
+      models: [
+        {
+          id: 'gpt-5.4',
+          displayName: 'GPT-5.4',
+          isDefault: true,
+          efforts: ['medium', 'high'],
+          defaultEffort: 'high',
+        },
+      ],
+    })
+    const geminiProvider = makeProvider({
+      kind: 'geminiCli',
+      displayName: 'Gemini CLI',
+      models: [
+        {
+          id: 'gemini-2.5-pro',
+          displayName: 'Gemini 2.5 Pro',
+          isDefault: true,
+          efforts: [],
+        },
+      ],
+    })
 
-    render(
+    const { rerender } = render(
       <ModelEffortPopover
         provider="claudeCode"
-        providers={[makeProvider()]}
+        providers={[makeProvider(), codexProvider, geminiProvider]}
         model="claude-opus-5-5"
         effort="medium"
         onChange={onChange}
@@ -374,39 +399,51 @@ describe('ModelEffortPopover & PermissionModePopover', () => {
     expect(trigger).toHaveTextContent('Medium')
 
     fireEvent.click(trigger)
-    const dialog = screen.getByRole('dialog', { name: 'Model and effort' })
+    const dialog = screen.getByRole('dialog', { name: 'Model and reasoning' })
     expect(dialog.className).toContain('left-0')
     expect(dialog.className).not.toContain('right-0')
-    expect(within(dialog).getByText('Opus 5.5')).toBeInTheDocument()
-    expect(within(dialog).getByText('Max')).toBeInTheDocument()
-    expect(within(dialog).getByText('For complex work and everyday tasks')).toBeInTheDocument()
 
-    // Expand Effort -> pick High.
-    fireEvent.click(within(dialog).getByRole('button', { name: /Effort/ }))
-    fireEvent.click(within(dialog).getByRole('radio', { name: /High/ }))
-    expect(onChange).toHaveBeenCalledWith({
-      provider: 'claudeCode',
-      model: 'claude-opus-5-5',
-      effort: 'high',
-    })
-
-    // Reopen -> expand More models -> pick Sonnet 5.5.
-    fireEvent.click(trigger)
-    const dialog2 = screen.getByRole('dialog', { name: 'Model and effort' })
-    fireEvent.click(within(dialog2).getByRole('button', { name: /More models/ }))
-    fireEvent.click(within(dialog2).getByRole('button', { name: /Sonnet 5\.5/ }))
+    // Pick Sonnet 5.5 + High and Apply.
+    fireEvent.click(within(dialog).getByRole('radio', { name: /Sonnet 5\.5/ }))
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'High' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Apply' }))
     expect(onChange).toHaveBeenCalledWith({
       provider: 'claudeCode',
       model: 'claude-sonnet-5-5',
-      effort: 'medium',
+      effort: 'high',
     })
 
-    // Escape closes popover and restores focus to trigger.
+    // Switching to Codex shows ONLY its supported efforts (Medium, High — not Low).
     fireEvent.click(trigger)
-    expect(screen.getByRole('dialog', { name: 'Model and effort' })).toBeInTheDocument()
+    const dialog2 = screen.getByRole('dialog', { name: 'Model and reasoning' })
+    fireEvent.click(within(dialog2).getByRole('radio', { name: 'Codex' }))
+    const reasoningGroup = within(dialog2).getByRole('radiogroup', { name: 'Reasoning' })
+    expect(within(reasoningGroup).getByRole('radio', { name: 'Medium' })).toBeInTheDocument()
+    expect(within(reasoningGroup).getByRole('radio', { name: 'High' })).toBeInTheDocument()
+    expect(within(reasoningGroup).queryByRole('radio', { name: 'Low' })).not.toBeInTheDocument()
+
+    // Switching to a model with no efforts hides the Reasoning group.
+    fireEvent.click(within(dialog2).getByRole('radio', { name: 'Gemini CLI' }))
+    expect(within(dialog2).queryByRole('radiogroup', { name: 'Reasoning' })).not.toBeInTheDocument()
+
+    // Escape closes popover without applying and restores focus to trigger.
     fireEvent.keyDown(document, { key: 'Escape' })
-    expect(screen.queryByRole('dialog', { name: 'Model and effort' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'Model and reasoning' })).not.toBeInTheDocument()
     expect(trigger).toHaveFocus()
+    expect(onChange).toHaveBeenCalledTimes(1)
+
+    // Pending Next badge shows alongside the current model while a turn runs.
+    rerender(
+      <ModelEffortPopover
+        provider="claudeCode"
+        providers={[makeProvider(), codexProvider]}
+        model="claude-opus-5-5"
+        effort="medium"
+        pendingNext={{ provider: 'codex', model: 'gpt-5.4', effort: 'high' }}
+        onChange={onChange}
+      />,
+    )
+    expect(screen.getByTestId('pending-lead-badge')).toHaveTextContent('Next: Codex · GPT-5.4 · High')
   })
 
   it('strips redundant parenthesized slug and leading Claude prefix so model renders cleanly as Opus 5.5', () => {
@@ -771,10 +808,11 @@ describe('TicketChatPane integration', () => {
       expect(calls.some((c) => c.url.endsWith('/sessions/sess-live'))).toBe(true),
     )
 
-    // Mid-session effort switch calls PATCH /api/sessions/sess-live/settings.
+    // Mid-session effort switch calls PATCH /api/sessions/sess-live/settings when workflow.lead is not set.
     fireEvent.click(screen.getByRole('button', { name: 'Model Opus 5.5, effort Medium' }))
-    fireEvent.click(screen.getByRole('button', { name: /Effort/ }))
-    fireEvent.click(screen.getByRole('radio', { name: /High/ }))
+    const modelDialog = screen.getByRole('dialog', { name: 'Model and reasoning' })
+    fireEvent.click(within(modelDialog).getByRole('radio', { name: 'High' }))
+    fireEvent.click(within(modelDialog).getByRole('button', { name: 'Apply' }))
 
     await waitFor(() =>
       expect(calls).toContainEqual({
@@ -1029,8 +1067,25 @@ describe('TicketChatPane integration', () => {
     expect(localStorage.getItem('kanbanshift.chatDraft.t-err')).toBeNull()
   })
 
-  function stubModelSave(session: Session | null, saveModels: () => Response) {
+  function stubLeadSave(
+    session: Session | null,
+    initialWorkflow: Workflow,
+    saveLead: (body: unknown) => Response,
+  ) {
     const saves: Array<{ url: string; keepalive: boolean | undefined; body: unknown }> = []
+    const codexProvider = makeProvider({
+      kind: 'codex',
+      displayName: 'Codex',
+      models: [
+        {
+          id: 'gpt-5.4',
+          displayName: 'GPT-5.4',
+          isDefault: true,
+          efforts: ['low', 'medium', 'high'],
+          defaultEffort: 'high',
+        },
+      ],
+    })
 
     vi.stubGlobal(
       'fetch',
@@ -1038,14 +1093,14 @@ describe('TicketChatPane integration', () => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
         const method = (init?.method ?? 'GET').toUpperCase()
 
-        if (method !== 'GET') {
-          saves.push({ url, keepalive: init?.keepalive, body: init?.body ? JSON.parse(String(init.body)) : undefined })
-          // The running session never answers: the ticket must be saved without waiting for it.
-          return url.endsWith('/workflow/models') ? Promise.resolve(saveModels()) : new Promise<Response>(() => undefined)
+        if (method === 'PUT' && url.endsWith('/workflow/lead')) {
+          const body = init?.body ? JSON.parse(String(init.body)) : undefined
+          saves.push({ url, keepalive: init?.keepalive, body })
+          return Promise.resolve(saveLead(body))
         }
 
         if (url === '/api/providers') {
-          return Promise.resolve(Response.json([makeProvider()]))
+          return Promise.resolve(Response.json([makeProvider(), codexProvider]))
         }
 
         if (url.endsWith('/approval-modes')) {
@@ -1057,7 +1112,7 @@ describe('TicketChatPane integration', () => {
         }
 
         if (url.endsWith('/tickets/t-save/workflow')) {
-          return Promise.resolve(Response.json(makeWorkflow({ ticketId: 't-save', column: 'implement', substate: 'idle' })))
+          return Promise.resolve(Response.json(initialWorkflow))
         }
 
         if (url.endsWith('/tickets/t-save/sessions')) {
@@ -1090,111 +1145,95 @@ describe('TicketChatPane integration', () => {
 
   async function pickSonnet() {
     fireEvent.click(await screen.findByRole('button', { name: 'Model Opus 5.5, effort Medium' }))
-    fireEvent.click(screen.getByRole('button', { name: /More models/ }))
-    fireEvent.click(screen.getByRole('button', { name: /Sonnet 5\.5/ }))
+    const dialog = screen.getByRole('dialog', { name: 'Model and reasoning' })
+    fireEvent.click(within(dialog).getByRole('radio', { name: /Sonnet 5\.5/ }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Apply' }))
   }
 
-  it('saves a picked model at once, and the save outlives a page reload', async () => {
-    const saves = stubModelSave(makeSession({ id: 'sess-save', status: 'running' }), () =>
-      Response.json(makeWorkflow({ ticketId: 't-save', column: 'implement', codeModel: 'claude-sonnet-5-5' })),
+  it('calls PUT /workflow/lead for set-up tickets without confirmation and shows Next badge while a turn runs', async () => {
+    const initialWf = makeWorkflow({
+      ticketId: 't-save',
+      column: 'implement',
+      substate: 'idle',
+      lead: {
+        selected: { provider: 'claudeCode', model: 'claude-opus-5-5', effort: 'medium' },
+        switches: [],
+      },
+    })
+    const saves = stubLeadSave(makeSession({ id: 'sess-save', status: 'running' }), initialWf, () =>
+      Response.json(
+        makeWorkflow({
+          ticketId: 't-save',
+          column: 'implement',
+          substate: 'idle',
+          codeModel: 'claude-sonnet-5-5',
+          codeEffort: 'medium',
+          lead: {
+            selected: { provider: 'claudeCode', model: 'claude-sonnet-5-5', effort: 'medium' },
+            switches: [
+              {
+                id: 'sw-1',
+                from: { provider: 'claudeCode', model: 'claude-opus-5-5', effort: 'medium' },
+                to: { provider: 'claudeCode', model: 'claude-sonnet-5-5', effort: 'medium' },
+                status: 'pending',
+                detail: null,
+                createdAt: 2000,
+                settledAt: null,
+              },
+            ],
+          },
+        }),
+      ),
     )
+
     await screen.findByRole('button', { name: 'Stop response' })
     await pickSonnet()
 
-    await waitFor(() => expect(saves.map((save) => save.url)).toContain('/api/sessions/sess-save/settings'))
-    expect(saves.map((save) => save.url)).toContain('/api/tickets/t-save/workflow/models')
-    expect(saves.every((save) => save.keepalive === true)).toBe(true)
+    await waitFor(() => expect(saves.map((save) => save.url)).toContain('/api/tickets/t-save/workflow/lead'))
+    expect(saves[0]?.keepalive).toBe(true)
+    expect(saves[0]?.body).toEqual({ provider: 'claudeCode', model: 'claude-sonnet-5-5', effort: 'medium' })
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+
+    // While running with a pending change, shows both current model and Next: <model>.
+    expect(screen.getByRole('button', { name: 'Model Opus 5.5, effort Medium' })).toBeInTheDocument()
+    expect(screen.getByTestId('pending-lead-badge')).toHaveTextContent('Next: Sonnet 5.5 · Medium')
+    // Lead change also shows in the stream.
+    expect(screen.getByText('Lead changed to Claude Code · Sonnet 5.5 · Medium')).toBeInTheDocument()
   })
 
-  it('says when the picked model could not be saved for the ticket', async () => {
-    stubModelSave(null, () => Response.json({ error: 'The database is busy.' }, { status: 503 }))
-    await pickSonnet()
-
-    expect(await screen.findByText('The database is busy.')).toBeInTheDocument()
-  })
-
-  it('does not overwrite saved ticket workflow models when picking a model from another provider', async () => {
-    const modelPatches: Array<{ url: string; body: unknown }> = []
-    const claudeProvider = makeProvider({ kind: 'claudeCode', displayName: 'Claude Code' })
-    const codexProvider = makeProvider({
-      kind: 'codex',
-      displayName: 'Codex',
-      models: [
-        {
-          id: 'gpt-5.4',
-          displayName: 'GPT-5.4',
-          isDefault: true,
-          efforts: ['low', 'medium', 'high'],
-          defaultEffort: 'medium',
-        },
-      ],
+  it('shows backend validation message when PUT /workflow/lead fails and shows failed LeadSwitch detail once', async () => {
+    const failedWf = makeWorkflow({
+      ticketId: 't-save',
+      column: 'implement',
+      substate: 'idle',
+      lead: {
+        selected: { provider: 'claudeCode', model: 'claude-opus-5-5', effort: 'medium' },
+        switches: [
+          {
+            id: 'sw-fail-once',
+            from: { provider: 'claudeCode', model: 'claude-opus-5-5', effort: 'medium' },
+            to: { provider: 'codex', model: 'gpt-5.4', effort: 'high' },
+            status: 'failed',
+            detail: 'Codex sandbox is not ready.',
+            createdAt: 1000,
+            settledAt: 1010,
+          },
+        ],
+      },
     })
 
-    vi.stubGlobal(
-      'fetch',
-      vi.fn((input: string | URL | Request, init?: RequestInit) => {
-        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-        const method = (init?.method ?? 'GET').toUpperCase()
+    stubLeadSave(null, failedWf, () => Response.json({ error: 'Codex is not signed in.' }, { status: 400 }))
 
-        if (method === 'PUT' && url.endsWith('/workflow/models')) {
-          modelPatches.push({ url, body: init?.body ? JSON.parse(String(init.body)) : undefined })
-          return Promise.resolve(Response.json(makeWorkflow({ ticketId: 't-cross', column: 'implement' })))
-        }
+    // Failed LeadSwitch detail appears once as a dismissible notice.
+    const notice = await screen.findByTestId('chat-notice')
+    expect(notice).toHaveTextContent('Codex sandbox is not ready.')
+    fireEvent.click(within(notice).getByRole('button', { name: 'Dismiss notice' }))
+    expect(screen.queryByTestId('chat-notice')).not.toBeInTheDocument()
 
-        if (url === '/api/providers') {
-          return Promise.resolve(Response.json([claudeProvider, codexProvider]))
-        }
-
-        if (url.endsWith('/approval-modes')) {
-          return Promise.resolve(Response.json({ projectId: 'p1', fullAccessConfirmed: false, providers: [] }))
-        }
-
-        if (url.endsWith('/tickets/t-cross')) {
-          return Promise.resolve(Response.json({ id: 't-cross', projectId: 'p1', issueKey: 'PROJ-77', title: 'Cross provider' }))
-        }
-
-        if (url.endsWith('/tickets/t-cross/workflow')) {
-          return Promise.resolve(
-            Response.json(
-              makeWorkflow({
-                ticketId: 't-cross',
-                column: 'implement',
-                substate: 'idle',
-                codeProvider: 'claudeCode',
-                codeModel: 'claude-opus-5-5',
-              }),
-            ),
-          )
-        }
-
-        if (url.endsWith('/tickets/t-cross/sessions')) {
-          return Promise.resolve(Response.json([]))
-        }
-
-        return Promise.resolve(Response.json({}))
-      }),
-    )
-
-    render(
-      <TicketChatPane
-        projectId="p1"
-        projectName="shop-api"
-        ticketId="t-cross"
-        realtime={null}
-        diffStats={{ filesChanged: 0, linesAdded: 0, linesRemoved: 0 }}
-        activeTerminal={null}
-        onFocusChanges={vi.fn()}
-        onFocusTerminal={vi.fn()}
-      />,
-    )
-
-    const trigger = await screen.findByRole('button', { name: 'Model Opus 5.5, effort Medium' })
-    fireEvent.click(trigger)
-    fireEvent.click(screen.getByRole('button', { name: /More models/ }))
-    fireEvent.click(screen.getByRole('button', { name: /GPT-5\.4/ }))
-
-    await waitFor(() => expect(screen.getByRole('button', { name: /Model GPT-5\.4/ })).toBeInTheDocument())
-    expect(modelPatches).toHaveLength(0)
+    // Rejected switchLead surfaces the 400 validation message.
+    await pickSonnet()
+    expect(await screen.findByRole('alert')).toHaveTextContent('Codex is not signed in.')
+    expect(screen.queryByTestId('chat-notice')).not.toBeInTheDocument()
   })
 
   it('reloads session queue when cancelQueuedFollowUp fails with 404/409 so already-dequeued prompts clear', async () => {
@@ -1672,22 +1711,12 @@ describe('TicketChatPane integration', () => {
     const textarea = screen.getByRole('textbox', { name: 'Message to agent' }) as HTMLTextAreaElement
     expect(textarea.value).toContain('Rotate refresh tokens on every use.')
 
-    // Switch provider to Codex and send a new message -> prior history is NEVER wiped!
+    // Switch provider to Codex directly without a confirmation dialog -> prior history is NEVER wiped!
     fireEvent.click(screen.getByRole('button', { name: 'Model Opus 5.5, effort Medium' }))
-    fireEvent.click(screen.getByRole('button', { name: /More models/ }))
-    fireEvent.click(screen.getByRole('button', { name: /GPT-6\.2 Sol/ }))
-
-    // Changing agent ends the conversation, so it asks first. Cancel keeps Claude.
-    fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Switch to Codex?' })).getByRole('button', { name: 'Cancel' }))
-    expect(screen.getByRole('button', { name: 'Model Opus 5.5, effort Medium' })).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Model Opus 5.5, effort Medium' }))
-    fireEvent.click(screen.getByRole('button', { name: /More models/ }))
-    fireEvent.click(screen.getByRole('button', { name: /GPT-6\.2 Sol/ }))
-    const dialog = await screen.findByRole('alertdialog', { name: 'Switch to Codex?' })
-    expect(within(dialog).getByRole('checkbox', { name: /Include a summary/ })).toBeChecked()
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Switch to Codex' }))
-    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    const switchPopover = screen.getByRole('dialog', { name: 'Model and reasoning' })
+    fireEvent.click(within(switchPopover).getByRole('radio', { name: 'Codex' }))
+    fireEvent.click(within(switchPopover).getByRole('button', { name: 'Apply' }))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
     expect(startedBodies).toHaveLength(0)
 
     fireEvent.change(textarea, { target: { value: 'Add unit tests' } })
@@ -1962,37 +1991,10 @@ describe('TicketChatPane integration', () => {
     })
   })
 
-  it('replaces a broken model with one from the same provider, and never changes provider or resends on its own', async () => {
+  it('never switches models automatically on error and still renders stored notices from older versions', async () => {
     const claudeProvider = makeProvider({ kind: 'claudeCode', displayName: 'Claude Code' })
-    const codexProvider = makeProvider({
-      kind: 'codex',
-      displayName: 'Codex',
-      models: [
-        {
-          id: 'gpt-6.2-sol',
-          displayName: 'GPT-6.2 Sol',
-          isDefault: true,
-          efforts: ['low', 'medium', 'high'],
-          defaultEffort: 'medium',
-        },
-      ],
-    })
-    const geminiProvider = makeProvider({
-      kind: 'geminiCli',
-      displayName: 'Gemini CLI',
-      supportedApprovalModes: ['ask', 'autoEdits', 'fullAccess'],
-      models: [
-        {
-          id: 'gemini-2.5-pro',
-          displayName: 'Gemini 2.5 Pro',
-          isDefault: true,
-          efforts: [],
-        },
-      ],
-    })
-
     const startBodies: Array<{ provider: string; model?: string | null; text: string }> = []
-    let scenario: 'same-provider-model' | 'provider-error' | 'busy' = 'same-provider-model'
+    const priorWithLegacyNotice = makeSession({ id: 'sess-legacy', status: 'completed', createdAt: 500 })
 
     vi.stubGlobal(
       'fetch',
@@ -2001,7 +2003,7 @@ describe('TicketChatPane integration', () => {
         const method = (init?.method ?? 'GET').toUpperCase()
 
         if (url === '/api/providers') {
-          return Promise.resolve(Response.json([claudeProvider, codexProvider, geminiProvider]))
+          return Promise.resolve(Response.json([claudeProvider]))
         }
 
         if (url.endsWith('/approval-modes')) {
@@ -2009,7 +2011,7 @@ describe('TicketChatPane integration', () => {
         }
 
         if (url.endsWith('/tickets/t-switch')) {
-          return Promise.resolve(Response.json({ id: 't-switch', projectId: 'p1', issueKey: 'PROJ-70', title: 'Auto switch', acceptanceCriteria: [] }))
+          return Promise.resolve(Response.json({ id: 't-switch', projectId: 'p1', issueKey: 'PROJ-70', title: 'No auto switch', acceptanceCriteria: [] }))
         }
 
         if (url.endsWith('/tickets/t-switch/workflow')) {
@@ -2017,55 +2019,33 @@ describe('TicketChatPane integration', () => {
         }
 
         if (method === 'GET' && url.endsWith('/tickets/t-switch/sessions')) {
-          return Promise.resolve(Response.json([]))
+          return Promise.resolve(Response.json([priorWithLegacyNotice]))
+        }
+
+        if (url.endsWith('/sessions/sess-legacy')) {
+          return Promise.resolve(
+            Response.json({
+              session: priorWithLegacyNotice,
+              messages: [],
+              events: [
+                { seq: 1, type: 'notice', at: 501, data: { message: 'Switched to Sonnet by an older version.' } },
+              ],
+            }),
+          )
         }
 
         if (method === 'POST' && url.endsWith('/tickets/t-switch/sessions')) {
           const body = JSON.parse(String(init?.body ?? '{}')) as { provider: string; model?: string | null; text: string }
           startBodies.push(body)
-
-          if (scenario === 'same-provider-model') {
-            if (body.model === 'claude-opus-5-5') {
-              return Promise.resolve(
-                new Response(JSON.stringify({ code: 'model_unavailable', error: 'Opus 5.5 is temporarily unavailable' }), {
-                  status: 503,
-                  headers: { 'Content-Type': 'application/json' },
-                }),
-              )
-            }
-
-            const okSession = makeSession({ id: 'sess-sonnet', provider: 'claudeCode', model: 'claude-sonnet-5-5', status: 'completed' })
-            return Promise.resolve(Response.json(okSession))
-          }
-
-          if (scenario === 'provider-error') {
-            return Promise.resolve(
-              new Response(JSON.stringify({ code: 'rate_limited', error: 'Rate limit reached' }), {
-                status: 429,
-                headers: { 'Content-Type': 'application/json' },
-              }),
-            )
-          }
-
           return Promise.resolve(
-            new Response(JSON.stringify({ code: 'ticket_busy', error: 'Plan Review is running. Wait for it to finish or stop it first.' }), {
-              status: 409,
+            new Response(JSON.stringify({ code: 'model_unavailable', error: 'Opus 5.5 is temporarily unavailable' }), {
+              status: 503,
               headers: { 'Content-Type': 'application/json' },
             }),
           )
         }
 
-        if (url.endsWith('/sessions/sess-sonnet')) {
-          return Promise.resolve(
-            Response.json({
-              session: makeSession({ id: 'sess-sonnet', provider: 'claudeCode', model: 'claude-sonnet-5-5', status: 'completed' }),
-              messages: [{ id: 'a-s', role: 'assistant', content: 'Handled by Sonnet 5.5', seq: 1, seqLast: 1, status: 'complete', createdAt: 1000, completedAt: 1000 }],
-              events: [],
-            }),
-          )
-        }
-
-        return Promise.resolve(Response.json({}))
+        return Promise.resolve(Response.json([]))
       }),
     )
 
@@ -2082,40 +2062,18 @@ describe('TicketChatPane integration', () => {
       />,
     )
 
-    await screen.findByRole('button', { name: 'Model Opus 5.5, effort Medium' })
-    const textarea = screen.getByRole('textbox', { name: 'Message to agent' })
+    // Stored notice from an older version still renders in the stream.
+    expect(await screen.findByText('Switched to Sonnet by an older version.')).toBeInTheDocument()
 
-    // 1. Model-specific error falls back to another model on the same ready provider first (Opus -> Sonnet).
+    const textarea = screen.getByRole('textbox', { name: 'Message to agent' })
     fireEvent.change(textarea, { target: { value: 'Refactor the cart' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
 
-    expect(await screen.findByText('Handled by Sonnet 5.5')).toBeInTheDocument()
-    const notice1 = screen.getByTestId('chat-auto-switch-notice')
-    expect(notice1).toHaveTextContent('Switched to Claude Code (claude-sonnet-5-5)')
-    expect(startBodies.map((b) => `${b.provider}:${b.model}`)).toEqual([
-      'claudeCode:claude-opus-5-5',
-      'claudeCode:claude-sonnet-5-5',
-    ])
-
-    // 2. A provider error is reported. The message is not sent anywhere else and stays in the composer.
-    startBodies.length = 0
-    scenario = 'provider-error'
-    fireEvent.change(textarea, { target: { value: 'Write tests' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
-
-    expect(await screen.findByRole('alert')).toHaveTextContent('Rate limit reached')
-    expect(startBodies.map((b) => `${b.provider}:${b.model}`)).toEqual(['claudeCode:claude-sonnet-5-5'])
-    expect(textarea).toHaveValue('Write tests')
-    expect(screen.queryByTestId('chat-auto-switch-notice')).not.toBeInTheDocument()
-
-    // 3. A busy ticket is reported as is: no fallback model is tried.
-    startBodies.length = 0
-    scenario = 'busy'
-    fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
-
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Plan Review is running.'))
-    expect(startBodies).toHaveLength(1)
-    expect(textarea).toHaveValue('Write tests')
+    // Reports the failure directly and NEVER retries on another model.
+    expect(await screen.findByRole('alert')).toHaveTextContent('Opus 5.5 is temporarily unavailable')
+    expect(startBodies).toEqual([expect.objectContaining({ provider: 'claudeCode', model: 'claude-opus-5-5', text: 'Refactor the cart' })])
+    expect(textarea).toHaveValue('Refactor the cart')
+    expect(screen.getByRole('button', { name: 'Model Opus 5.5, effort Medium' })).toBeInTheDocument()
   })
 
   it('explains a failed answer and lets the user decide who gets the message next, without sending it twice in the chat', async () => {
@@ -2309,14 +2267,10 @@ describe('TicketChatPane integration', () => {
     expect(startBodies).toHaveLength(1)
 
     fireEvent.click(within(stopped).getByRole('button', { name: 'Switch to Codex' }))
-    const dialog = await screen.findByRole('alertdialog', { name: 'Switch to Codex?' })
-    expect(dialog).toHaveTextContent('Your last message is sent again.')
-    fireEvent.click(within(dialog).getByRole('checkbox', { name: /Include a summary/ }))
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Switch to Codex' }))
 
     expect(await screen.findByText('Recovered via Codex async fallback')).toBeInTheDocument()
     expect(startBodies).toHaveLength(2)
-    expect(startBodies[1]).toMatchObject({ provider: 'codex', model: 'gpt-6.2-sol', text: 'Fix async bug', includeSummary: false })
+    expect(startBodies[1]).toMatchObject({ provider: 'codex', model: 'gpt-6.2-sol', text: 'Fix async bug' })
     expect(screen.queryByRole('region', { name: 'Agent stopped' })).not.toBeInTheDocument()
     expect(screen.getAllByText('Fix async bug')).toHaveLength(1)
     expect(screen.getByText('Switched from Claude Code to Codex')).toBeInTheDocument()

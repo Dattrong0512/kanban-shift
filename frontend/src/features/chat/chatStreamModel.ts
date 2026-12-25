@@ -1,7 +1,9 @@
 import type { AgentMode, Session, SessionEvent, SessionMessage } from '../agents/sessionApi'
 import { terminalProviderLabel } from '../agents/terminalApi'
+import type { ProviderStatus } from '../providers/providerApi'
 import { columnLabel, type Column, type UserRequest, type Workflow } from '../workflow/workflowApi'
 import type { StepMessage } from './chatApi'
+import { formatLeadChoiceLabel } from './providerDisplay'
 
 export type ToolRowStatus = 'running' | 'completed' | 'error'
 
@@ -881,7 +883,7 @@ export function buildChatTimeline(
     }
 
     if (event.type === 'notice') {
-      const text = readString(data.message)
+      const text = readString(data.message) ?? readString(data.text)
 
       if (text) {
         timeline.push({ kind: 'notice', id: scopeEntryId(`ev-notice-${event.seq}`, sessionId), seq: event.seq, text, at: event.at })
@@ -1076,6 +1078,7 @@ export function buildMultiSessionTimeline(
   priorSessions: readonly ChatHistorySession[],
   activeSession: ChatHistorySession | null,
   activeRunning: boolean,
+  options?: { suppressProviderSwitchNotices?: boolean },
 ): ChatTimelineEntry[] {
   const activeId = activeSession?.session.id ?? null
   const orderedPrior = priorSessions
@@ -1094,7 +1097,7 @@ export function buildMultiSessionTimeline(
         ? entries.filter((entry) => entry !== firstUser)
         : entries
 
-    if (previous && previous.provider !== session.provider && entries.length > 0) {
+    if (!options?.suppressProviderSwitchNotices && previous && previous.provider !== session.provider && entries.length > 0) {
       combined.push({
         kind: 'notice',
         id: `switch-${session.id}`,
@@ -1193,7 +1196,7 @@ const TEST_OUTCOME: Record<string, Pick<ChatStepEntry, 'outcome' | 'label'>> = {
   stale: { outcome: 'neutral', label: 'Stale' },
 }
 
-function workflowMilestones(workflow: Workflow): ChatTimelineEntry[] {
+function workflowMilestones(workflow: Workflow, providers: readonly ProviderStatus[] = []): ChatTimelineEntry[] {
   const entries: ChatTimelineEntry[] = []
 
   // The API lists the newest run first; the chat reads the other way, also when two entries share a timestamp.
@@ -1206,6 +1209,20 @@ function workflowMilestones(workflow: Workflow): ChatTimelineEntry[] {
       status: 'complete',
       caption: REQUEST_CAPTION[request.action],
       at: request.at,
+    })
+  }
+
+  for (const sw of [...(workflow.lead?.switches ?? [])].reverse()) {
+    if (sw.status !== 'applied' && sw.status !== 'pending') {
+      continue
+    }
+
+    entries.push({
+      kind: 'notice',
+      id: `lead-switch-${sw.id}`,
+      seq: 0,
+      text: `Lead changed to ${formatLeadChoiceLabel(sw.to, providers)}`,
+      at: sw.createdAt,
     })
   }
 
@@ -1225,7 +1242,7 @@ function workflowMilestones(workflow: Workflow): ChatTimelineEntry[] {
       title: columnLabel(step.step),
       ...outcome,
       summary: review?.summary ?? step.outcomeDetail,
-      tab: step.step === 'plan' || step.step === 'planReview' ? 'plan' : step.step === 'implement' || step.step === 'codeReview' ? 'changes' : null,
+      tab: step.step === 'plan' ? 'plan' : step.step === 'implement' || step.step === 'codeReview' ? 'changes' : null,
       at: step.endedAt,
     })
   }
@@ -1248,11 +1265,12 @@ function workflowMilestones(workflow: Workflow): ChatTimelineEntry[] {
   return entries
 }
 
-/** Places finished steps and what the user told the workflow between the chat messages, by time. */
+/** Places finished steps, Lead changes and what the user told the workflow between the chat messages, by time. */
 export function withWorkflowMilestones(
   timeline: readonly ChatTimelineEntry[],
   workflow: Workflow | null,
   stepMessages: readonly StepMessage[] = [],
+  providers: readonly ProviderStatus[] = [],
 ): ChatTimelineEntry[] {
   const milestones = [
     ...stepMessages.map<ChatTimelineEntry>((message) => ({
@@ -1264,7 +1282,7 @@ export function withWorkflowMilestones(
       caption: `To ${columnLabel(message.step as Column)}`,
       at: message.at,
     })),
-    ...(workflow ? workflowMilestones(workflow) : []),
+    ...(workflow ? workflowMilestones(workflow, providers) : []),
   ].sort((a, b) => a.at - b.at)
 
   if (milestones.length === 0) {

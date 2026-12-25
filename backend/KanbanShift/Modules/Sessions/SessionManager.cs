@@ -16,6 +16,7 @@ using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions.AgentSummaries;
 using KanbanShift.Modules.Sessions.Contracts;
 using KanbanShift.Modules.Sessions.SessionLogs;
+using KanbanShift.Modules.Sessions.SlashCommands;
 using KanbanShift.Modules.Tickets.Contracts;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Hosting;
@@ -70,7 +71,8 @@ internal sealed partial class SessionManager(
     IEnumerable<ITicketWorkspaceLookup> workspaceLookups,
     TimeProvider time,
     ILogger<SessionManager> log,
-    ITerminalHandoff? terminalHandoff = null) : ISessions, IHostedService, IDisposable
+    ITerminalHandoff? terminalHandoff = null,
+    ObservedSlashCommands? observedSlashCommands = null) : ISessions, IHostedService, IDisposable
 {
     private const int FlushBytes = 4096;
     private const int ToolOutputLimit = 4000;

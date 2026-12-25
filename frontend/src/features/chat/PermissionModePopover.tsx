@@ -8,6 +8,8 @@ export interface PermissionModePopoverProps {
   readOnlyReason?: string
   supportsFullAccess?: boolean
   disabled?: boolean
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
   onSelect: (mode: ApprovalMode) => void
 }
 
@@ -37,11 +39,22 @@ export function PermissionModePopover({
   readOnlyReason = 'Ask intent runs read-only without mutating files or workflow state.',
   supportsFullAccess = true,
   disabled = false,
+  open: controlledOpen,
+  onOpenChange,
   onSelect,
 }: PermissionModePopoverProps) {
-  const [open, setOpen] = useState(false)
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
+  const open = controlledOpen !== undefined ? controlledOpen : uncontrolledOpen
   const containerRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
+
+  const setOpen = (next: boolean) => {
+    if (controlledOpen === undefined) {
+      setUncontrolledOpen(next)
+    }
+
+    onOpenChange?.(next)
+  }
 
   useEffect(() => {
     if (!open) {
@@ -57,6 +70,7 @@ export function PermissionModePopover({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault()
+        event.stopPropagation()
         setOpen(false)
         triggerRef.current?.focus()
       }
@@ -68,7 +82,7 @@ export function PermissionModePopover({
       document.removeEventListener('mousedown', onMouseDown)
       document.removeEventListener('keydown', onKeyDown)
     }
-  }, [open])
+  })
 
   const label = triggerLabelFor(mode, readOnlyLocked)
 
@@ -100,8 +114,8 @@ export function PermissionModePopover({
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={`Permission mode: ${label}`}
-        onClick={() => setOpen((prev) => !prev)}
-        className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-[8px] px-2.5 text-meta font-medium transition-colors duration-150 hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50 ${
+        onClick={() => setOpen(!open)}
+        className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-[8px] px-2 text-meta font-medium transition-colors duration-150 hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50 ${
           open ? 'bg-muted text-foreground' : 'text-foreground'
         }`}
       >

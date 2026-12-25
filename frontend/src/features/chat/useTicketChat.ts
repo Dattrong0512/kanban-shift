@@ -19,7 +19,6 @@ import {
   type SessionMessage,
   type SessionStatus,
 } from '../agents/sessionApi'
-import { terminalProviderLabel } from '../agents/terminalApi'
 import { patchWorkflowCardModels, useWorkflowCard } from '../board/useWorkflowCards'
 import { getTicket, type TicketDetail } from '../jira/jiraApi'
 import { filterVisibleModels } from '../providers/ModelEffortPicker'
@@ -29,8 +28,9 @@ import { getSessionStats } from '../usage/usageApi'
 import {
   columnLabel,
   getWorkflow,
-  updateTicketModels,
+  switchLead,
   workflowAction,
+  type AgentChoice,
   type Column,
   type Workflow,
 } from '../workflow/workflowApi'
@@ -41,6 +41,7 @@ import {
   getTicketApprovalMode,
   interruptSession,
   listSessionQueue,
+  listSlashCommands,
   listStepMessages,
   listTicketSessions,
   resolveApproval,
@@ -51,22 +52,22 @@ import {
   updateSessionSettings,
   type ChatIntent,
   type QueuedFollowUpMessage,
+  type SlashCommand,
   type StepMessage,
 } from './chatApi'
-import type { PendingAgentSwitch } from './SwitchAgentDialog'
 import {
   buildMultiSessionTimeline,
   unansweredPrompt,
   type ChatHistorySession,
   type ChatTimelineEntry,
 } from './chatStreamModel'
+import { formatLeadChoiceLabel } from './providerDisplay'
 
 const WORKFLOW_EVENTS = ['WorkflowChanged', 'WorkflowWaitingChanged', 'WorkflowDeliveryChanged'] as const
 const SESSION_EVENTS = ['SessionChanged'] as const
 const PROVIDER_EVENTS = ['ProviderChanged'] as const
 
 const MAX_PRIOR_CHAT_SESSIONS = 10
-const MAX_AUTO_SWITCHES_PER_PROMPT = 2
 
 /** The context check may delay a message by this much at most; after that the message goes out as usual. */
 const CONTEXT_CHECK_TIMEOUT_MS = 5000
@@ -77,74 +78,6 @@ const TERMINAL_SESSION_STATUSES = new Set<SessionStatus>([
   'cancelled',
   'interrupted',
 ])
-
-const NON_SWITCHABLE_ERROR_CODES = new Set([
-  'full_access_confirmation_required',
-  'ticket_busy',
-  'busy',
-  'workspace_busy',
-  'not_started',
-  'workspace_missing',
-  'workspace_invalid',
-  'branch_changed',
-  'cancelled',
-  'interrupted',
-  'not_found',
-  'validation_error',
-  'invalid_request',
-  'policy_denied',
-  'internal_error',
-])
-
-const MODEL_ERROR_CODES = new Set([
-  'model_unavailable',
-  'invalid_model',
-  'model_not_found',
-  'unsupported_model',
-  'model_error',
-  'model_overloaded',
-  'context_length_exceeded',
-  'model_capacity',
-])
-
-const PROVIDER_ERROR_CODES = new Set([
-  'rate_limited',
-  'auth_expired',
-  'provider_unavailable',
-  'provider_policy',
-  'quota_exceeded',
-  'overloaded',
-  'service_unavailable',
-  'auth_source_mismatch',
-  'cli_unavailable',
-  'cli_not_found',
-  'provider_error',
-  'billing_error',
-  'insufficient_quota',
-  'subscription_limit',
-])
-
-type AutoSwitchCategory = 'model' | 'provider' | 'generic'
-
-interface FallbackCandidate {
-  provider: ProviderKind
-  model: string | null
-  effort: string | null
-  providerLabel: string
-}
-
-interface PromptAutoSwitchState {
-  promptText: string
-  intent: ChatIntent
-  activeSessionId: string | null
-  switchesUsed: number
-  triedKeys: Set<string>
-  /** The prompt starts a compacted conversation, so a retry must not reopen the old one. */
-  compact: boolean
-  autoCompactedAt: number | null
-  handledErrorKeys: Set<string>
-  inFlight: boolean
-}
 
 interface ActiveStreamState {
   sessionId: string | null
@@ -237,71 +170,6 @@ async function reachedAutoCompactSize(session: Session, history: readonly ChatHi
   }
 }
 
-function classifyAutoSwitchError(
-  code: string | null,
-  message: string | null,
-  source: 'sync' | 'async',
-): AutoSwitchCategory | null {
-  const normCode = code?.trim().toLowerCase() ?? ''
-  const normMsg = message?.trim() ?? ''
-
-  if (normCode && NON_SWITCHABLE_ERROR_CODES.has(normCode)) {
-    return null
-  }
-
-  if (normCode && MODEL_ERROR_CODES.has(normCode)) {
-    return 'model'
-  }
-
-  if (normCode && PROVIDER_ERROR_CODES.has(normCode)) {
-    return 'provider'
-  }
-
-  if (
-    /\bmodel\b.*(unavailable|not found|invalid|unsupported|does not exist|overloaded|deprecated|error|failed|denied|not supported|unknown)|\b(invalid|unknown|unsupported)\s+model\b/i.test(
-      normMsg,
-    )
-  ) {
-    return 'model'
-  }
-
-  if (
-    /rate.?limit|quota|429|auth.?expired|sign.?in expired|unauthenticated|unauthorized|provider.*unavailable|overloaded|capacity|temporarily unavailable|\b503\b|usage limit/i.test(
-      normMsg,
-    )
-  ) {
-    return 'provider'
-  }
-
-  if (source === 'async') {
-    return 'generic'
-  }
-
-  return null
-}
-
-function candidateKey(provider: ProviderKind, model: string | null): string {
-  return `${provider}:${(model ?? '').trim().toLowerCase()}`
-}
-
-function resolveCanonicalModelId(providerStatus: ProviderStatus | undefined, model: string | null): string | null {
-  const trimmed = model?.trim() ?? ''
-
-  if (!providerStatus) {
-    return trimmed || null
-  }
-
-  const visible = filterVisibleModels(providerStatus.models)
-
-  if (trimmed) {
-    const matched = visible.find((m) => m.id === trimmed || m.id.toLowerCase() === trimmed.toLowerCase())
-    return matched ? matched.id : trimmed
-  }
-
-  const fallback = visible.find((m) => m.isDefault) ?? visible[0]
-  return fallback ? fallback.id : null
-}
-
 function isProviderCompatibleWithMode(
   providerStatus: ProviderStatus,
   targetMode: 'ask' | 'write',
@@ -349,70 +217,6 @@ function resolveApprovalModeForProvider(
   return fromProject === 'readOnly' ? 'ask' : fromProject
 }
 
-function pickFallbackCandidate(params: {
-  currentProvider: ProviderKind
-  currentModel: string | null
-  category: AutoSwitchCategory
-  targetMode: 'ask' | 'write'
-  providers: readonly ProviderStatus[]
-  approvalDefaults: ProjectApprovalModes | null
-  triedKeys: ReadonlySet<string>
-}): FallbackCandidate | null {
-  const { currentProvider, currentModel, category, targetMode, providers, approvalDefaults, triedKeys } = params
-
-  const sameProviderCandidates = (): FallbackCandidate[] => {
-    const status = providers.find((p) => p.kind === currentProvider)
-
-    if (!status || !isProviderCompatibleWithMode(status, targetMode, approvalDefaults)) {
-      return []
-    }
-
-    const visible = filterVisibleModels(status.models)
-    const ordered = [
-      ...visible.filter((m) => m.isDefault),
-      ...visible.filter((m) => !m.isDefault),
-    ]
-    const list: FallbackCandidate[] = []
-
-    for (const model of ordered) {
-      const key = candidateKey(currentProvider, model.id)
-
-      if (triedKeys.has(key) || (currentModel && model.id.toLowerCase() === currentModel.trim().toLowerCase())) {
-        continue
-      }
-
-      list.push({
-        provider: currentProvider,
-        model: model.id,
-        effort: currentProvider === 'geminiCli' ? null : (model.defaultEffort ?? model.efforts?.[0] ?? null),
-        providerLabel: status.displayName,
-      })
-    }
-
-    return list
-  }
-
-  // D5: only a broken model is replaced automatically, and only by the same provider. Changing provider ends the
-  // conversation and sends it elsewhere, so the user decides that.
-  return category === 'model' ? (sameProviderCandidates()[0] ?? null) : null
-}
-
-function formatAutoSwitchNotice(
-  fromProvider: ProviderKind,
-  fromModel: string | null,
-  next: FallbackCandidate,
-  reason: string | null,
-  providers: readonly ProviderStatus[],
-): string {
-  const fromProviderLabel =
-    providers.find((p) => p.kind === fromProvider)?.displayName ?? terminalProviderLabel(fromProvider)
-  const fromTarget =
-    fromProvider === next.provider && fromModel ? `${fromProviderLabel} (${fromModel})` : fromProviderLabel
-  const toTarget = next.model ? `${next.providerLabel} (${next.model})` : next.providerLabel
-  const cleanReason = reason?.trim() || 'Model error'
-  return `Switched to ${toTarget} because ${fromTarget} failed: ${cleanReason}`
-}
-
 function upsertPriorSession(
   existing: readonly ChatHistorySession[],
   incoming: ChatHistorySession,
@@ -422,16 +226,6 @@ function upsertPriorSession(
     (a, b) => (a.session.createdAt - b.session.createdAt) || a.session.id.localeCompare(b.session.id),
   )
   return next.slice(-MAX_PRIOR_CHAT_SESSIONS)
-}
-
-function readEventString(data: Record<string, unknown> | undefined, key: string): string | null {
-  const value = data?.[key]
-
-  if (typeof value === 'string' && value.trim().length > 0) {
-    return value.trim()
-  }
-
-  return null
 }
 
 /** The latest chat session failed; rebuilt from the saved session, so it survives a reload. */
@@ -462,6 +256,11 @@ export interface UseTicketChatResult {
   provider: ProviderKind
   model: string | null
   effort: string | null
+  /** Pending Lead change queued for the next turn while a turn or step is currently running. */
+  pendingNext: AgentChoice | null
+  /** Provider whose slash commands are currently shown (matches the selected Lead). */
+  slashCommandProvider: ProviderKind
+  slashCommands: SlashCommand[]
   approvalMode: ApprovalMode
   intent: ChatIntent
   isUnconfiguredBacklog: boolean
@@ -471,20 +270,20 @@ export interface UseTicketChatResult {
   approvalBusyId: string | null
   approvalError: string | null
   streamError: string | null
-  autoSwitchNotice: string | null
+  notice: string | null
   fullAccessDialogOpen: boolean
   failure: ChatFailure | null
-  pendingSwitch: PendingAgentSwitch | null
-  confirmSwitch: (includeSummary: boolean) => Promise<boolean>
-  cancelSwitch: () => void
   retryFailed: () => Promise<boolean>
-  switchAfterFailure: () => void
+  switchAfterFailure: () => Promise<void>
   setIntent: (intent: ChatIntent) => void
-  dismissAutoSwitchNotice: () => void
+  showNotice: (text: string) => void
+  dismissNotice: () => void
   sendMessage: (text: string) => Promise<boolean>
   cancelQueuedFollowUp: (messageId: string) => Promise<string | null>
   compactNext: boolean
   toggleCompact: () => void
+  requestCompact: () => void
+  startNewConversation: () => Promise<void>
   stopStreaming: () => Promise<void>
   updateModelEffort: (next: { provider: ProviderKind; model: string; effort: string }) => Promise<void>
   requestApprovalMode: (next: ApprovalMode) => Promise<void>
@@ -521,6 +320,7 @@ export function useTicketChat(
   const [stepMessages, setStepMessages] = useState<StepMessage[]>([])
   const [queuedMessages, setQueuedMessages] = useState<QueuedFollowUpMessage[]>([])
   const [pendingApprovals, setPendingApprovals] = useState<Array<{ sessionId: string; approval: PendingApproval }>>([])
+  const [slashCommands, setSlashCommands] = useState<SlashCommand[]>([])
 
   const [selectedProvider, setSelectedProvider] = useState<ProviderKind | null>(null)
   const [selectedModel, setSelectedModel] = useState<string | null>(null)
@@ -534,33 +334,25 @@ export function useTicketChat(
   const [approvalBusyId, setApprovalBusyId] = useState<string | null>(null)
   const [approvalError, setApprovalError] = useState<string | null>(null)
   const [streamError, setStreamError] = useState<string | null>(null)
-  const [autoSwitchNotice, setAutoSwitchNotice] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
   const [fullAccessDialogOpen, setFullAccessDialogOpen] = useState(false)
-  const [pendingSwitch, setPendingSwitch] = useState<PendingAgentSwitch | null>(null)
   const [fullAccessConfirmedLocal, setFullAccessConfirmedLocal] = useState(false)
+  const [compactSession, setCompactSession] = useState<string | null>(null)
 
   const ticketIdRef = useRef(ticketId)
   const projectIdRef = useRef(projectId)
   const activeSessionIdRef = useRef<string | null>(null)
   const sessionRef = useRef<Session | null>(null)
   const activeStreamRef = useRef<ActiveStreamState>(EMPTY_ACTIVE_STREAM)
-  const providersRef = useRef<ProviderStatus[]>([])
-  const approvalDefaultsRef = useRef<ProjectApprovalModes | null>(null)
-  const selectedApprovalModeRef = useRef<ApprovalMode | null>(null)
   const fullAccessConfirmedRef = useRef(false)
   const lastSeqRef = useRef(0)
   const pendingFullAccessPromptRef = useRef<string | null>(null)
-  /** The user's choice in the switch dialog, used by the next new session. */
-  const includeSummaryRef = useRef(true)
-  const [compactSession, setCompactSession] = useState<string | null>(null)
+  const freshConversationRef = useRef(false)
+  const seenFailedSwitchIdsRef = useRef<Set<string>>(new Set())
   const snapshotRequestIdRef = useRef(0)
   const sessionsRequestIdRef = useRef(0)
   const queueRequestIdRef = useRef(0)
   const priorDetailsCacheRef = useRef<Map<string, SessionDetail>>(new Map())
-  const autoSwitchStateRef = useRef<PromptAutoSwitchState | null>(null)
-  const asyncSwitchRef = useRef<
-    (failedSession: Session, errorCode: string | null, errorMessage: string | null, errorKey: string) => Promise<void>
-  >(async () => undefined)
 
   useEffect(() => {
     ticketIdRef.current = ticketId
@@ -575,18 +367,6 @@ export function useTicketChat(
   useEffect(() => {
     activeStreamRef.current = activeStream
   }, [activeStream])
-
-  useEffect(() => {
-    providersRef.current = providers
-  }, [providers])
-
-  useEffect(() => {
-    approvalDefaultsRef.current = approvalDefaults
-  }, [approvalDefaults])
-
-  useEffect(() => {
-    selectedApprovalModeRef.current = selectedApprovalMode
-  }, [selectedApprovalMode])
 
   useEffect(() => {
     const maxEventSeq = activeStream.events.reduce((acc, ev) => Math.max(acc, ev.seq), 0)
@@ -729,24 +509,6 @@ export function useTicketChat(
         } else {
           setQueuedMessages([])
         }
-
-        const switchState = autoSwitchStateRef.current
-
-        if (switchState && switchState.activeSessionId === detail.session.id) {
-          if (detail.session.status === 'failed') {
-            const latestErrorEvent = [...nextEvents].reverse().find((ev) => ev.type === 'error')
-            const errCode =
-              readEventString(latestErrorEvent?.data, 'code') ?? detail.session.statusCode ?? null
-            const errDetail =
-              readEventString(latestErrorEvent?.data, 'message') ??
-              readEventString(latestErrorEvent?.data, 'detail') ??
-              detail.session.statusDetail ??
-              null
-            void asyncSwitchRef.current(detail.session, errCode, errDetail, `${detail.session.id}:failed`)
-          } else if (detail.session.status === 'idle' || detail.session.status === 'completed') {
-            autoSwitchStateRef.current = null
-          }
-        }
       } catch {
         // Keep current stream visible if snapshot refresh fails transiently.
       }
@@ -798,6 +560,7 @@ export function useTicketChat(
         }
 
         setRunningStep(pickRunningStep(list))
+
         const chatOnly = list
           .filter((s) => !s.workflowStep)
           .sort((a, b) => (a.createdAt - b.createdAt) || a.id.localeCompare(b.id))
@@ -930,14 +693,15 @@ export function useTicketChat(
     setStepMessages([])
     setQueuedMessages([])
     setPendingApprovals([])
+    setSlashCommands([])
     setApprovalError(null)
     setStreamError(null)
-    setAutoSwitchNotice(null)
+    setNotice(null)
     setSelectedProvider(null)
     setSelectedModel(null)
     setSelectedEffort(null)
     setSelectedApprovalMode(null)
-    setPendingSwitch(null)
+    setCompactSession(null)
   }
 
   useEffect(() => {
@@ -949,8 +713,8 @@ export function useTicketChat(
     activeStreamRef.current = EMPTY_ACTIVE_STREAM
     lastSeqRef.current = 0
     pendingFullAccessPromptRef.current = null
-    includeSummaryRef.current = true
-    autoSwitchStateRef.current = null
+    freshConversationRef.current = false
+    seenFailedSwitchIdsRef.current.clear()
     priorDetailsCacheRef.current.clear()
 
     loadTicket()
@@ -1027,8 +791,6 @@ export function useTicketChat(
 
       const incoming: SessionEvent[] = []
       let shouldReloadSession = false
-      let asyncErrorEvent: { seq: number; code: string | null; message: string | null } | null = null
-      let succeededTurn = false
 
       for (const envelope of batch) {
         if (envelope.type !== 'SessionEvent' || envelope.ticketId !== ticketId || envelope.sessionId !== targetSessionId) {
@@ -1061,20 +823,6 @@ export function useTicketChat(
           data,
         })
 
-        if (evType === 'error') {
-          asyncErrorEvent = {
-            seq,
-            code: readEventString(data, 'code'),
-            message: readEventString(data, 'message') ?? readEventString(data, 'detail') ?? readEventString(data, 'error'),
-          }
-        } else if (evType === 'turnCompleted') {
-          const outcome = readEventString(data, 'outcomeStatus') ?? readEventString(data, 'status')
-
-          if (!outcome || outcome === 'ok' || outcome === 'completed' || outcome === 'success') {
-            succeededTurn = true
-          }
-        }
-
         if (
           evType === 'status' ||
           evType === 'turnCompleted' ||
@@ -1094,17 +842,6 @@ export function useTicketChat(
           messages: prev.sessionId === targetSessionId ? prev.messages : [],
           events: prev.sessionId === targetSessionId ? mergeEventsBySeq(prev.events, incoming) : incoming,
         }))
-      }
-
-      if (asyncErrorEvent && sessionRef.current && sessionRef.current.id === targetSessionId) {
-        void asyncSwitchRef.current(
-          sessionRef.current,
-          asyncErrorEvent.code,
-          asyncErrorEvent.message,
-          `${targetSessionId}:err:${asyncErrorEvent.seq}`,
-        )
-      } else if (succeededTurn && autoSwitchStateRef.current?.activeSessionId === targetSessionId) {
-        autoSwitchStateRef.current = null
       }
 
       if (shouldReloadSession) {
@@ -1154,7 +891,53 @@ export function useTicketChat(
     }
   }, [realtime, ticketId, loadSessionSnapshot, loadSessionsAndApprovals])
 
+  const streaming = Boolean(
+    session &&
+      (session.status === 'queued' || session.status === 'starting' || session.status === 'running'),
+  )
+
+  const lead = workflow?.lead ?? null
+  const pendingLeadSwitch = useMemo(
+    () => lead?.switches.find((item) => item.status === 'pending') ?? null,
+    [lead],
+  )
+  const isTurnRunning = streaming || workflow?.substate === 'running'
+  const pendingNext: AgentChoice | null = isTurnRunning && pendingLeadSwitch ? pendingLeadSwitch.to : null
+
+  // Show each failed Lead switch detail once as a dismissible notice in the chat.
+  useEffect(() => {
+    const failed = workflow?.lead?.switches.find((item) => item.status === 'failed') ?? null
+
+    if (!failed || seenFailedSwitchIdsRef.current.has(failed.id)) {
+      return
+    }
+
+    seenFailedSwitchIdsRef.current.add(failed.id)
+    const toLabel = formatLeadChoiceLabel(failed.to, providers)
+    const fromLabel = formatLeadChoiceLabel(failed.from, providers)
+    const detail = failed.detail?.trim() ?? ''
+    const suffix = detail ? (/[.!?]$/.test(detail) ? detail : `${detail}.`) : null
+    setNotice(
+      suffix
+        ? `Lead switch to ${toLabel} failed: ${suffix} Back on ${fromLabel}.`
+        : `Lead switch to ${toLabel} failed. Back on ${fromLabel}.`,
+    )
+  }, [workflow?.lead?.switches, providers])
+
+  // Provider/model/effort shown as currently active in the toolbar.
   const effectiveProvider: ProviderKind = useMemo(() => {
+    if (pendingNext && pendingLeadSwitch) {
+      if (streaming && session) {
+        return session.provider
+      }
+
+      return pendingLeadSwitch.from.provider
+    }
+
+    if (lead) {
+      return lead.selected.provider
+    }
+
     if (selectedProvider) {
       return selectedProvider
     }
@@ -1169,27 +952,102 @@ export function useTicketChat(
 
     const ready = providers.find(isProviderReady)
     return ready?.kind ?? providers[0]?.kind ?? 'claudeCode'
-  }, [selectedProvider, session?.provider, workflow?.codeProvider, providers])
+  }, [pendingNext, pendingLeadSwitch, streaming, session, lead, selectedProvider, workflow?.codeProvider, providers])
 
-  const providerMatchesSession = session?.provider === effectiveProvider
-  const providerMatchesWorkflow = workflow?.codeProvider === effectiveProvider
-  const effectiveModel =
-    selectedModel ??
-    (providerMatchesSession ? session?.model : null) ??
-    (providerMatchesWorkflow ? workflow?.codeModel : null) ??
-    null
-  const effectiveEffort =
-    selectedEffort ??
-    (providerMatchesSession ? session?.effort : null) ??
-    (providerMatchesWorkflow ? workflow?.codeEffort : null) ??
-    null
+  const effectiveModel: string | null = useMemo(() => {
+    if (pendingNext && pendingLeadSwitch) {
+      if (streaming && session) {
+        return session.model
+      }
+
+      return pendingLeadSwitch.from.model ?? null
+    }
+
+    if (lead) {
+      return lead.selected.model ?? null
+    }
+
+    const providerMatchesSession = session?.provider === effectiveProvider
+    const providerMatchesWorkflow = workflow?.codeProvider === effectiveProvider
+    return (
+      selectedModel ??
+      (providerMatchesSession ? session?.model : null) ??
+      (providerMatchesWorkflow ? workflow?.codeModel : null) ??
+      null
+    )
+  }, [pendingNext, pendingLeadSwitch, streaming, session, lead, effectiveProvider, selectedModel, workflow?.codeProvider, workflow?.codeModel])
+
+  const effectiveEffort: string | null = useMemo(() => {
+    if (pendingNext && pendingLeadSwitch) {
+      if (streaming && session) {
+        return session.effort ?? null
+      }
+
+      return pendingLeadSwitch.from.effort ?? null
+    }
+
+    if (lead) {
+      return lead.selected.effort ?? null
+    }
+
+    const providerMatchesSession = session?.provider === effectiveProvider
+    const providerMatchesWorkflow = workflow?.codeProvider === effectiveProvider
+    return (
+      selectedEffort ??
+      (providerMatchesSession ? session?.effort : null) ??
+      (providerMatchesWorkflow ? workflow?.codeEffort : null) ??
+      null
+    )
+  }, [pendingNext, pendingLeadSwitch, streaming, session, lead, effectiveProvider, selectedEffort, workflow?.codeProvider, workflow?.codeEffort])
+
+  // The provider that the next turn uses (used for sending messages and slash commands).
+  const nextAgent: AgentTarget = useMemo(() => {
+    if (lead) {
+      return {
+        provider: lead.selected.provider,
+        model: lead.selected.model ?? null,
+        effort: lead.selected.effort ?? null,
+      }
+    }
+
+    return {
+      provider: effectiveProvider,
+      model: effectiveModel,
+      effort: effectiveEffort,
+    }
+  }, [lead, effectiveProvider, effectiveModel, effectiveEffort])
+
+  const slashCommandProvider = nextAgent.provider
+
+  // Load slash commands for the chosen provider; refreshes when provider changes or a live session starts/settles.
+  const sessionRefreshKey = session ? `${session.id}:${session.status === 'idle' ? 'idle' : 'other'}` : ''
+
+  useEffect(() => {
+    if (!projectId) {
+      return undefined
+    }
+
+    const controller = new AbortController()
+    listSlashCommands(projectId, slashCommandProvider, ticketId, controller.signal)
+      .then((list) => {
+        if (!controller.signal.aborted) {
+          setSlashCommands(list)
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setSlashCommands([])
+        }
+      })
+    return () => controller.abort()
+  }, [projectId, slashCommandProvider, ticketId, sessionRefreshKey])
 
   const sessionApprovalMode = session?.approvalMode ?? null
 
   const effectiveApprovalMode: ApprovalMode = useMemo(() => {
-    const activeProviderStatus = providers.find((item) => item.kind === effectiveProvider) ?? null
+    const activeProviderStatus = providers.find((item) => item.kind === nextAgent.provider) ?? null
     const supported = supportedApprovalModesFor(
-      effectiveProvider,
+      nextAgent.provider,
       approvalDefaults,
       activeProviderStatus?.supportedApprovalModes,
     )
@@ -1207,12 +1065,12 @@ export function useTicketChat(
     }
 
     const fromProject = defaultApprovalModeFor(
-      effectiveProvider,
+      nextAgent.provider,
       approvalDefaults,
       activeProviderStatus?.supportedApprovalModes,
     )
     return fromProject === 'readOnly' ? 'ask' : fromProject
-  }, [providers, selectedApprovalMode, sessionApprovalMode, effectiveProvider, approvalDefaults])
+  }, [providers, selectedApprovalMode, sessionApprovalMode, nextAgent.provider, approvalDefaults])
 
   const fullAccessConfirmed = fullAccessConfirmedLocal || Boolean(approvalDefaults?.fullAccessConfirmed)
 
@@ -1220,7 +1078,7 @@ export function useTicketChat(
     fullAccessConfirmedRef.current = fullAccessConfirmed
   }, [fullAccessConfirmed])
 
-  const planning = [workflow?.column, workflowCard?.column].some((column) => column === 'plan' || column === 'planReview')
+  const planning = [workflow?.column, workflowCard?.column].some((column) => column === 'plan')
   const intent = planning && selectedIntent === 'changeCode' ? 'ask' : selectedIntent
   // Every step takes messages. Outside planning, Ask stays a read-only side question that leaves the step alone.
   const messageStep = runningStep && intent === (planning ? 'ask' : 'changeCode') ? runningStep : null
@@ -1230,11 +1088,6 @@ export function useTicketChat(
     : (workflow?.column ?? workflowCard?.column ?? null)
   const isUnconfiguredBacklog = (!effectiveWorkflowColumn || effectiveWorkflowColumn === 'backlog') && !hasStartedBranch
 
-  const streaming = Boolean(
-    session &&
-      (session.status === 'queued' || session.status === 'starting' || session.status === 'running'),
-  )
-
   const timeline = useMemo(() => {
     const activeEntry: ChatHistorySession | null = session
       ? {
@@ -1243,163 +1096,18 @@ export function useTicketChat(
           events: activeStream.sessionId === session.id ? activeStream.events : [],
         }
       : null
-    return buildMultiSessionTimeline(priorSessions, activeEntry, streaming)
-  }, [priorSessions, session, activeStream, streaming])
+    const hasLeadSwitches = Boolean(lead && lead.switches.length > 0)
+    return buildMultiSessionTimeline(priorSessions, activeEntry, streaming, {
+      suppressProviderSwitchNotices: hasLeadSwitches,
+    })
+  }, [priorSessions, session, activeStream, streaming, lead])
 
-  const triggerAsyncAutoSwitch = useCallback(
-    async (
-      failedSession: Session,
-      errorCode: string | null,
-      errorMessage: string | null,
-      errorKey: string,
-    ): Promise<void> => {
-      if (failedSession.workflowStep) {
-        return
-      }
+  const showNotice = useCallback((text: string) => {
+    setNotice(text)
+  }, [])
 
-      const state = autoSwitchStateRef.current
-
-      if (
-        !state ||
-        state.inFlight ||
-        state.activeSessionId !== failedSession.id ||
-        state.handledErrorKeys.has(errorKey) ||
-        state.switchesUsed >= MAX_AUTO_SWITCHES_PER_PROMPT
-      ) {
-        return
-      }
-
-      const category = classifyAutoSwitchError(errorCode, errorMessage, 'async')
-
-      if (!category) {
-        return
-      }
-
-      const currentProviders = providersRef.current
-      const currentDefaults = approvalDefaultsRef.current
-      const targetMode = state.intent === 'ask' ? 'ask' : 'write'
-      const canonicalFailed = resolveCanonicalModelId(
-        currentProviders.find((p) => p.kind === failedSession.provider),
-        failedSession.model,
-      )
-      state.triedKeys.add(candidateKey(failedSession.provider, failedSession.model))
-
-      if (canonicalFailed) {
-        state.triedKeys.add(candidateKey(failedSession.provider, canonicalFailed))
-      }
-
-      let currentFromProvider: ProviderKind = failedSession.provider
-      let currentFromModel: string | null = failedSession.model
-      let currentCategory: AutoSwitchCategory = category
-      let currentReason: string | null = errorMessage ?? errorCode
-
-      state.handledErrorKeys.add(errorKey)
-      state.inFlight = true
-      const requestTicketId = ticketIdRef.current
-
-      try {
-        while (state.switchesUsed < MAX_AUTO_SWITCHES_PER_PROMPT) {
-          const fallback = pickFallbackCandidate({
-            currentProvider: currentFromProvider,
-            currentModel: currentFromModel,
-            category: currentCategory,
-            targetMode,
-            providers: currentProviders,
-            approvalDefaults: currentDefaults,
-            triedKeys: state.triedKeys,
-          })
-
-          if (!fallback) {
-            return
-          }
-
-          state.switchesUsed += 1
-          state.triedKeys.add(candidateKey(fallback.provider, fallback.model))
-
-          archiveCurrentSessionIntoHistory()
-          setSelectedProvider(fallback.provider)
-          setSelectedModel(fallback.model)
-          setSelectedEffort(fallback.effort)
-          setStreamError(null)
-          setAutoSwitchNotice(
-            formatAutoSwitchNotice(currentFromProvider, currentFromModel, fallback, currentReason, currentProviders),
-          )
-
-          const fallbackApproval = resolveApprovalModeForProvider(
-            fallback.provider,
-            targetMode,
-            currentProviders,
-            currentDefaults,
-            selectedApprovalModeRef.current,
-          )
-
-          try {
-            const created = await startChatSession(requestTicketId, {
-              provider: fallback.provider,
-              mode: targetMode,
-              text: state.promptText,
-              model: fallback.model,
-              effort: fallback.effort,
-              approvalMode: fallbackApproval,
-              confirmFullAccess: fallbackApproval === 'fullAccess' && fullAccessConfirmedRef.current,
-              continueConversation: !state.compact,
-              includeSummary: state.compact || includeSummaryRef.current,
-              ...(state.autoCompactedAt !== null ? { autoCompactedAt: state.autoCompactedAt } : {}),
-            })
-
-            if (ticketIdRef.current !== requestTicketId) {
-              return
-            }
-
-            state.activeSessionId = created.id
-            sessionsRequestIdRef.current += 1
-            setSession(created)
-            sessionRef.current = created
-            activeSessionIdRef.current = created.id
-            setActiveStream({
-              sessionId: created.id,
-              messages: [],
-              events: [],
-            })
-            await loadSessionSnapshot(created.id)
-
-            if (isActive(created.status)) {
-              await loadSessionQueue(created.id)
-            }
-
-            return
-          } catch (retryError: unknown) {
-            const retryCode = retryError instanceof ApiError ? retryError.code : null
-            const retryMessage = apiErrorMessage(retryError, 'Could not retry on fallback model.')
-            const retryCategory = classifyAutoSwitchError(retryCode, retryMessage, 'sync')
-
-            if (!retryCategory || state.switchesUsed >= MAX_AUTO_SWITCHES_PER_PROMPT) {
-              if (ticketIdRef.current === requestTicketId) {
-                setStreamError(retryMessage)
-              }
-
-              return
-            }
-
-            currentFromProvider = fallback.provider
-            currentFromModel = fallback.model
-            currentCategory = retryCategory
-            currentReason = retryMessage
-          }
-        }
-      } finally {
-        state.inFlight = false
-      }
-    },
-    [archiveCurrentSessionIntoHistory, loadSessionSnapshot, loadSessionQueue],
-  )
-
-  useEffect(() => {
-    asyncSwitchRef.current = triggerAsyncAutoSwitch
-  }, [triggerAsyncAutoSwitch])
-
-  const dismissAutoSwitchNotice = useCallback(() => {
-    setAutoSwitchNotice(null)
+  const dismissNotice = useCallback(() => {
+    setNotice(null)
   }, [])
 
   const executeSendMessage = useCallback(
@@ -1412,7 +1120,6 @@ export function useTicketChat(
 
       setBusy(true)
       setStreamError(null)
-      setAutoSwitchNotice(null)
       const requestTicketId = ticketId
 
       try {
@@ -1422,7 +1129,6 @@ export function useTicketChat(
           setIntent('changeCode')
           onStepStarted?.('plan')
           pendingFullAccessPromptRef.current = null
-          autoSwitchStateRef.current = null
           return true
         }
 
@@ -1441,28 +1147,21 @@ export function useTicketChat(
 
         const targetMode: 'ask' | 'write' = intent === 'ask' ? 'ask' : 'write'
         const isFullAccessConfirmed = confirmedFullAccessOverride ?? fullAccessConfirmed
-        const firstTarget: AgentTarget = target ?? {
-          provider: effectiveProvider,
-          model: effectiveModel,
-          effort: effectiveEffort,
-        }
-        const initialCanonical = resolveCanonicalModelId(
-          providers.find((p) => p.kind === firstTarget.provider),
-          firstTarget.model,
-        )
-        const triedKeys = new Set<string>([candidateKey(firstTarget.provider, firstTarget.model)])
+        const firstTarget: AgentTarget = target ?? nextAgent
 
-        if (initialCanonical) {
-          triedKeys.add(candidateKey(firstTarget.provider, initialCanonical))
-        }
-
+        const startFresh = freshConversationRef.current
         const mayCompact =
+          !startFresh &&
           target === undefined &&
           session !== null &&
           !session.workflowStep &&
           session.provider === firstTarget.provider &&
           (session.status === 'idle' || TERMINAL_SESSION_STATUSES.has(session.status))
-        const compactRequested = session !== null && compactSession === session.id && session.provider === firstTarget.provider
+        const compactRequested =
+          !startFresh &&
+          session !== null &&
+          compactSession === session.id &&
+          session.provider === firstTarget.provider
         let autoCompactedAt: number | null = null
 
         if (mayCompact && !compactRequested && queuedMessages.length === 0) {
@@ -1480,139 +1179,81 @@ export function useTicketChat(
         }
 
         const compact = compactRequested || autoCompactedAt !== null
-        const switchState: PromptAutoSwitchState = {
-          promptText: trimmed,
-          intent,
-          activeSessionId: null,
-          switchesUsed: 0,
-          triedKeys,
-          compact,
-          autoCompactedAt,
-          handledErrorKeys: new Set<string>(),
-          inFlight: false,
-        }
-        autoSwitchStateRef.current = switchState
-
-        let attemptProvider: ProviderKind = firstTarget.provider
-        let attemptModel: string | null = firstTarget.model
-        let attemptEffort: string | null = firstTarget.effort
-        let attemptApproval: ApprovalMode =
+        const attemptApproval: ApprovalMode =
           targetMode === 'ask'
             ? 'readOnly'
             : target
               ? resolveApprovalModeForProvider(target.provider, targetMode, providers, approvalDefaults, selectedApprovalMode)
               : effectiveApprovalMode
-        let forceNewSession = target !== undefined || compact
+        const forceNewSession = target !== undefined || compact || startFresh
+        const canReuseSession = Boolean(
+          !forceNewSession &&
+            session &&
+            !session.workflowStep &&
+            isActive(session.status) &&
+            session.mode === targetMode &&
+            session.provider === firstTarget.provider,
+        )
 
-        while (true) {
-          const canReuseSession = Boolean(
-            !forceNewSession &&
-              session &&
-              !session.workflowStep &&
-              isActive(session.status) &&
-              session.mode === targetMode &&
-              session.provider === attemptProvider,
-          )
+        try {
+          let updated: Session
 
-          try {
-            let updated: Session
+          if (canReuseSession && session) {
+            updated = await sendChatMessage(session.id, {
+              text: trimmed,
+              delivery: 'now',
+              approvalMode: attemptApproval,
+              confirmFullAccess: attemptApproval === 'fullAccess' && isFullAccessConfirmed,
+            })
+          } else {
+            updated = await startChatSession(requestTicketId, {
+              provider: firstTarget.provider,
+              mode: targetMode,
+              text: trimmed,
+              model: firstTarget.model,
+              effort: firstTarget.effort,
+              approvalMode: attemptApproval,
+              confirmFullAccess: attemptApproval === 'fullAccess' && isFullAccessConfirmed,
+              continueConversation: !compact && !startFresh,
+              includeSummary: startFresh ? false : true,
+              ...(autoCompactedAt !== null ? { autoCompactedAt } : {}),
+            })
+            freshConversationRef.current = false
+            setCompactSession(null)
+            archiveCurrentSessionIntoHistory()
+            setActiveStream({
+              sessionId: updated.id,
+              messages: [],
+              events: [],
+            })
+          }
 
-            if (canReuseSession && session) {
-              updated = await sendChatMessage(session.id, {
-                text: trimmed,
-                delivery: 'now',
-                approvalMode: attemptApproval,
-                confirmFullAccess: attemptApproval === 'fullAccess' && isFullAccessConfirmed,
-              })
-            } else {
-              updated = await startChatSession(requestTicketId, {
-                provider: attemptProvider,
-                mode: targetMode,
-                text: trimmed,
-                model: attemptModel,
-                effort: attemptEffort,
-                approvalMode: attemptApproval,
-                confirmFullAccess: attemptApproval === 'fullAccess' && isFullAccessConfirmed,
-                continueConversation: !compact,
-                includeSummary: compact || includeSummaryRef.current,
-                ...(autoCompactedAt !== null ? { autoCompactedAt } : {}),
-              })
-              setCompactSession(null)
-              includeSummaryRef.current = true
-              archiveCurrentSessionIntoHistory()
-              setActiveStream({
-                sessionId: updated.id,
-                messages: [],
-                events: [],
-              })
-            }
-
-            if (ticketIdRef.current !== requestTicketId) {
-              return true
-            }
-
-            pendingFullAccessPromptRef.current = null
-            switchState.activeSessionId = updated.id
-            sessionsRequestIdRef.current += 1
-            setSession(updated)
-            sessionRef.current = updated
-            activeSessionIdRef.current = updated.id
-            await loadSessionSnapshot(updated.id)
-
-            if (isActive(updated.status)) {
-              await loadSessionQueue(updated.id)
-            }
-
+          if (ticketIdRef.current !== requestTicketId) {
             return true
-          } catch (error: unknown) {
-            if (error instanceof ApiError && error.code === 'full_access_confirmation_required') {
-              pendingFullAccessPromptRef.current = trimmed
-              setFullAccessDialogOpen(true)
-              return false
-            }
+          }
 
-            const errCode = error instanceof ApiError ? error.code : null
-            const errMessage = apiErrorMessage(error, 'Could not send the message.') || 'Could not send the message.'
-            const category = classifyAutoSwitchError(errCode, errMessage, 'sync')
+          pendingFullAccessPromptRef.current = null
+          sessionsRequestIdRef.current += 1
+          setSession(updated)
+          sessionRef.current = updated
+          activeSessionIdRef.current = updated.id
+          await loadSessionSnapshot(updated.id)
 
-            if (category && switchState.switchesUsed < MAX_AUTO_SWITCHES_PER_PROMPT) {
-              const fallback = pickFallbackCandidate({
-                currentProvider: attemptProvider,
-                currentModel: attemptModel,
-                category,
-                targetMode,
-                providers,
-                approvalDefaults,
-                triedKeys: switchState.triedKeys,
-              })
+          if (isActive(updated.status)) {
+            await loadSessionQueue(updated.id)
+          }
 
-              if (fallback) {
-                switchState.switchesUsed += 1
-                switchState.triedKeys.add(candidateKey(fallback.provider, fallback.model))
-                setSelectedProvider(fallback.provider)
-                setSelectedModel(fallback.model)
-                setSelectedEffort(fallback.effort)
-                setAutoSwitchNotice(
-                  formatAutoSwitchNotice(attemptProvider, attemptModel, fallback, errMessage, providers),
-                )
-                attemptProvider = fallback.provider
-                attemptModel = fallback.model
-                attemptEffort = fallback.effort
-                attemptApproval = resolveApprovalModeForProvider(
-                  fallback.provider,
-                  targetMode,
-                  providers,
-                  approvalDefaults,
-                  selectedApprovalMode,
-                )
-                forceNewSession = true
-                continue
-              }
-            }
-
-            setStreamError(errMessage)
+          return true
+        } catch (error: unknown) {
+          if (error instanceof ApiError && error.code === 'full_access_confirmation_required') {
+            pendingFullAccessPromptRef.current = trimmed
+            setFullAccessDialogOpen(true)
             return false
           }
+
+          // The app never changes the model by itself: report the error directly.
+          setStreamError(apiErrorMessage(error, 'Could not send the message.'))
+          return false
         }
       } finally {
         setBusy(false)
@@ -1628,9 +1269,7 @@ export function useTicketChat(
       onStepStarted,
       effectiveApprovalMode,
       session,
-      effectiveProvider,
-      effectiveModel,
-      effectiveEffort,
+      nextAgent,
       fullAccessConfirmed,
       providers,
       approvalDefaults,
@@ -1685,7 +1324,6 @@ export function useTicketChat(
     }
 
     setStreamError(null)
-    autoSwitchStateRef.current = null
 
     try {
       await interruptSession(session.id)
@@ -1702,78 +1340,65 @@ export function useTicketChat(
     }
   }, [session, loadSessionSnapshot])
 
-  const priorProviders = useMemo(
-    () => new Set([...priorSessions.map((item) => item.session), session].filter((s) => s?.cliSessionId).map((s) => s!.provider)),
-    [priorSessions, session],
-  )
-
-  /** Changing provider ends the conversation, so it is confirmed first (D8). Returns false when there is nothing to confirm. */
-  const askToSwitch = useCallback(
-    (target: AgentTarget, resendText: string | null): boolean => {
-      if (!session || session.provider === target.provider || timeline.length === 0) {
-        return false
-      }
-
-      setPendingSwitch({
-        from: session.provider,
-        ...target,
-        returning: priorProviders.has(target.provider),
-        running: streaming || session.status === 'awaitingApproval',
-        resendText,
-      })
-      return true
-    },
-    [session, timeline.length, priorProviders, streaming],
-  )
-
-  const confirmSwitch = useCallback(
-    async (includeSummary: boolean): Promise<boolean> => {
-      const next = pendingSwitch
-
-      if (!next) {
-        return false
-      }
-
-      setBusy(true)
+  const updateModelEffort = useCallback(
+    async (next: { provider: ProviderKind; model: string; effort: string }) => {
       setStreamError(null)
-      autoSwitchStateRef.current = null
+      const normalizedChoice: AgentChoice = {
+        provider: next.provider,
+        model: next.model || null,
+        effort: next.effort || null,
+      }
 
-      try {
-        if (session && isActive(session.status)) {
-          const ended = await stopSession(session.id, 'switched_agent')
-          setSession(ended)
-          sessionRef.current = ended
+      // Set-up tickets (D39): change the Lead via PUT /api/tickets/{id}/workflow/lead without a confirmation dialog.
+      if (workflow?.lead) {
+        try {
+          const nextWf = await switchLead(ticketId, normalizedChoice)
+
+          if (ticketIdRef.current !== ticketId) {
+            return
+          }
+
+          if (nextWf && Array.isArray(nextWf.allowedActions)) {
+            setWorkflow(nextWf)
+            patchWorkflowCardModels(projectId, nextWf)
+          }
+
+          setSelectedProvider(null)
+          setSelectedModel(null)
+          setSelectedEffort(null)
+          loadSessionsAndApprovals()
+        } catch (error: unknown) {
+          if (ticketIdRef.current === ticketId) {
+            setStreamError(apiErrorMessage(error, 'Could not change the model for this ticket.'))
+          }
         }
-      } catch (error: unknown) {
-        setStreamError(apiErrorMessage(error, 'Could not stop the current agent.'))
-        setPendingSwitch(null)
-        setBusy(false)
-        return false
+
+        return
       }
 
-      includeSummaryRef.current = includeSummary
+      // Tickets without a set-up workflow keep choosing the chat's agent directly.
       setSelectedProvider(next.provider)
-      setSelectedModel(next.model)
-      setSelectedEffort(next.effort)
-      setPendingSwitch(null)
-      setBusy(false)
+      setSelectedModel(next.model || null)
+      setSelectedEffort(next.effort || null)
 
-      if (next.resendText) {
-        return executeSendMessage(next.resendText, undefined, next)
+      if (session && isActive(session.status) && session.provider === next.provider) {
+        try {
+          const updated = await updateSessionSettings(session.id, {
+            model: next.model || null,
+            effort: next.effort || null,
+          })
+          setSession(updated)
+          sessionRef.current = updated
+        } catch (error: unknown) {
+          setStreamError(apiErrorMessage(error, 'Could not change the model of the running session. It applies to the next one.'))
+        }
       }
-
-      setAutoSwitchNotice(`${terminalProviderLabel(next.provider)} answers your next message.`)
-      return true
     },
-    [pendingSwitch, session, executeSendMessage],
+    [workflow?.lead, ticketId, projectId, session, loadSessionsAndApprovals],
   )
-
-  const cancelSwitch = useCallback(() => {
-    setPendingSwitch(null)
-  }, [])
 
   const failure = useMemo((): ChatFailure | null => {
-    if (!session || session.status !== 'failed' || effectiveProvider !== session.provider) {
+    if (!session || session.status !== 'failed' || nextAgent.provider !== session.provider) {
       return null
     }
 
@@ -1794,13 +1419,13 @@ export function useTicketChat(
       prompt: unansweredPrompt(timeline),
       alternative: alternative?.kind ?? null,
     }
-  }, [session, workflow?.steps, effectiveProvider, providers, approvalDefaults, timeline])
+  }, [session, workflow?.steps, nextAgent.provider, providers, approvalDefaults, timeline])
 
   const retryFailed = useCallback(async (): Promise<boolean> => {
     return failure?.prompt ? executeSendMessage(failure.prompt) : false
   }, [failure, executeSendMessage])
 
-  const switchAfterFailure = useCallback(() => {
+  const switchAfterFailure = useCallback(async () => {
     if (!failure?.alternative) {
       return
     }
@@ -1808,71 +1433,68 @@ export function useTicketChat(
     const status = providers.find((p) => p.kind === failure.alternative)
     const visible = filterVisibleModels(status?.models ?? [])
     const model = visible.find((m) => m.isDefault) ?? visible[0]
-    askToSwitch(
-      {
-        provider: failure.alternative,
-        model: model?.id ?? null,
-        effort: failure.alternative === 'geminiCli' ? null : (model?.defaultEffort ?? null),
-      },
-      failure.prompt,
-    )
-  }, [failure, providers, askToSwitch])
+    const nextTarget: AgentTarget = {
+      provider: failure.alternative,
+      model: model?.id ?? null,
+      effort: model?.efforts && model.efforts.length > 0 ? (model.defaultEffort ?? model.efforts[0] ?? null) : null,
+    }
 
-  const updateModelEffort = useCallback(
-    async (next: { provider: ProviderKind; model: string; effort: string }) => {
-      if (askToSwitch({ provider: next.provider, model: next.model || null, effort: next.effort || null }, null)) {
+    if (workflow?.lead) {
+      try {
+        const nextWf = await switchLead(ticketId, nextTarget)
+
+        if (ticketIdRef.current !== ticketId) {
+          return
+        }
+
+        if (nextWf && Array.isArray(nextWf.allowedActions)) {
+          setWorkflow(nextWf)
+          patchWorkflowCardModels(projectId, nextWf)
+        }
+      } catch (error: unknown) {
+        if (ticketIdRef.current === ticketId) {
+          setStreamError(apiErrorMessage(error, 'Could not switch the Lead agent.'))
+        }
+
         return
       }
+    } else {
+      setSelectedProvider(nextTarget.provider)
+      setSelectedModel(nextTarget.model)
+      setSelectedEffort(nextTarget.effort)
+    }
 
-      setSelectedProvider(next.provider)
-      setSelectedModel(next.model || null)
-      setSelectedEffort(next.effort || null)
-      setStreamError(null)
-      setAutoSwitchNotice(null)
+    if (failure.prompt) {
+      await executeSendMessage(failure.prompt, undefined, nextTarget)
+    }
+  }, [failure, providers, workflow?.lead, ticketId, projectId, executeSendMessage])
 
-      if (workflow && workflow.column !== 'backlog' && next.provider === workflow.codeProvider) {
-        void updateTicketModels(ticketId, {
-          codeModel: next.model || null,
-          codeEffort: next.effort || null,
-          reviewModel: workflow.reviewModel ?? null,
-          reviewEffort: workflow.reviewEffort ?? null,
-        })
-          .then((nextWf) => {
-            if (nextWf && Array.isArray(nextWf.allowedActions)) {
-              setWorkflow(nextWf)
-              patchWorkflowCardModels(projectId, nextWf)
-            } else {
-              setWorkflow((prev) =>
-                prev
-                  ? {
-                      ...prev,
-                      codeModel: next.model || null,
-                      codeEffort: next.effort || null,
-                    }
-                  : prev,
-              )
-            }
-          })
-          .catch((error: unknown) => {
-            setStreamError(apiErrorMessage(error, 'Could not save the model for this ticket. Its next step uses the previous one.'))
-          })
+  const requestCompact = useCallback(() => {
+    if (session && !session.workflowStep) {
+      setCompactSession(session.id)
+      setNotice('Your next message will start a fresh, summarized conversation.')
+    } else {
+      setNotice('Nothing to compact yet.')
+    }
+  }, [session])
+
+  const startNewConversation = useCallback(async () => {
+    freshConversationRef.current = true
+    setCompactSession(null)
+    setStreamError(null)
+
+    if (session && !session.workflowStep && session.status === 'idle') {
+      try {
+        const stopped = await stopSession(session.id)
+        setSession(stopped)
+        sessionRef.current = stopped
+      } catch {
+        // The next message still starts a fresh session via freshConversationRef.
       }
+    }
 
-      if (session && isActive(session.status) && session.provider === next.provider) {
-        try {
-          const updated = await updateSessionSettings(session.id, {
-            model: next.model || null,
-            effort: next.effort || null,
-          })
-          setSession(updated)
-          sessionRef.current = updated
-        } catch (error: unknown) {
-          setStreamError(apiErrorMessage(error, 'Could not change the model of the running session. It applies to the next one.'))
-        }
-      }
-    },
-    [askToSwitch, session, workflow, ticketId, projectId],
-  )
+    setNotice('Started a new conversation. Your next message begins fresh.')
+  }, [session])
 
   const applyApprovalMode = useCallback(
     async (nextMode: ApprovalMode, confirmed: boolean) => {
@@ -1880,7 +1502,7 @@ export function useTicketChat(
       setStreamError(null)
 
       try {
-        await saveTicketApprovalMode(ticketId, effectiveProvider, nextMode, confirmed)
+        await saveTicketApprovalMode(ticketId, nextAgent.provider, nextMode, confirmed)
         // Open questions that the new level answers are gone now.
         loadSessionsAndApprovals()
       } catch (error: unknown) {
@@ -1898,7 +1520,7 @@ export function useTicketChat(
         setStreamError(apiErrorMessage(error, 'Could not update permission mode.'))
       }
     },
-    [ticketId, effectiveProvider, selectedApprovalMode, loadSessionsAndApprovals],
+    [ticketId, nextAgent.provider, selectedApprovalMode, loadSessionsAndApprovals],
   )
 
   const requestApprovalMode = useCallback(
@@ -1936,15 +1558,14 @@ export function useTicketChat(
     async (terminalId: string) => {
       setBusy(true)
       setStreamError(null)
-      autoSwitchStateRef.current = null
 
       try {
         const created = await startChatSession(ticketId, {
-          provider: effectiveProvider,
+          provider: nextAgent.provider,
           mode: 'write',
           text: '',
-          model: effectiveModel,
-          effort: effectiveEffort,
+          model: nextAgent.model,
+          effort: nextAgent.effort,
           approvalMode: effectiveApprovalMode,
           confirmFullAccess: effectiveApprovalMode === 'fullAccess' && fullAccessConfirmed,
           resumeTerminalId: terminalId,
@@ -1968,9 +1589,7 @@ export function useTicketChat(
     },
     [
       ticketId,
-      effectiveProvider,
-      effectiveModel,
-      effectiveEffort,
+      nextAgent,
       effectiveApprovalMode,
       fullAccessConfirmed,
       archiveCurrentSessionIntoHistory,
@@ -2061,6 +1680,9 @@ export function useTicketChat(
     provider: effectiveProvider,
     model: effectiveModel,
     effort: effectiveEffort,
+    pendingNext,
+    slashCommandProvider,
+    slashCommands,
     approvalMode: effectiveApprovalMode,
     intent,
     isUnconfiguredBacklog,
@@ -2070,20 +1692,20 @@ export function useTicketChat(
     approvalBusyId,
     approvalError,
     streamError,
-    autoSwitchNotice,
+    notice,
     fullAccessDialogOpen,
     failure,
-    pendingSwitch,
-    confirmSwitch,
-    cancelSwitch,
     retryFailed,
     switchAfterFailure,
     setIntent,
-    dismissAutoSwitchNotice,
+    showNotice,
+    dismissNotice,
     sendMessage,
     cancelQueuedFollowUp,
     compactNext: compactSession !== null && compactSession === session?.id,
     toggleCompact: () => setCompactSession((id) => (id === session?.id ? null : session?.id ?? null)),
+    requestCompact,
+    startNewConversation,
     stopStreaming,
     updateModelEffort,
     requestApprovalMode,

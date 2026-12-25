@@ -104,10 +104,15 @@ public sealed record AgentSessionSpec(
     public long? AutoCompactAtTokens { get; init; }
 }
 
+/// <summary>One slash command reported live by a structured CLI session (Claude init or ACP available_commands_update).</summary>
+public sealed record AgentSlashCommand(string Name, string? Description = null, string? ArgumentHint = null);
+
 public enum AgentEventKind
 {
     /// <summary>The CLI reported its own session/thread id (resume key) and model.</summary>
     Started,
+    /// <summary>The CLI reported the slash commands that work in this structured session.</summary>
+    AvailableCommands,
     MessageDelta,
     ReasoningDelta,
     MessageCompleted,
@@ -132,6 +137,7 @@ public sealed record AgentEvent(AgentEventKind Kind)
 {
     public string? CliSessionId { get; init; }
     public string? Model { get; init; }
+    public IReadOnlyList<AgentSlashCommand>? SlashCommands { get; init; }
     public string? MessageId { get; init; }
     public string? Text { get; init; }
     public string? CallId { get; init; }
