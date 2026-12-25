@@ -221,7 +221,7 @@ try {
       ? { width: nativeWindow.bounds.width, height: nativeWindow.bounds.height }
       : { width: 1500, height: 970 }
   )
-  const readTerminalSize = async () => {
+  const askTerminalSize = async () => {
     const beforeSnapshot = await waitForTerminal(() => true, 'terminal snapshot')
     const beforeCount = (beforeSnapshot.scrollback.match(/SIZE:\d+x\d+/g) ?? []).length
     await input.focus()
@@ -235,6 +235,20 @@ try {
     const match = /SIZE:(\d+)x(\d+)/.exec(matches[matches.length - 1])
     return { cols: Number(match[1]), rows: Number(match[2]) }
   }
+  // macOS tells the program about a new size with a signal, so its first answer can still be the old size.
+  const readTerminalSize = async () => {
+    const deadline = Date.now() + 45000
+    for (;;) {
+      const size = await askTerminalSize()
+      const { terminal } = await waitForTerminal(() => true, 'terminal snapshot')
+      if (size.cols === terminal.cols && size.rows === terminal.rows) {
+        return size
+      }
+      assert.ok(Date.now() < deadline, `The program still sees ${size.cols}x${size.rows}, not ${terminal.cols}x${terminal.rows}`)
+    }
+  }
+  // A scroll bar can take one column without any change of the window.
+  const shrank = (size, from) => size.cols < from.cols - 2 || size.rows < from.rows - 2
 
   // Validate normal input, ConPTY resize on compact window, and restoration when the window grows.
   await input.focus()
@@ -250,7 +264,7 @@ try {
   const resizesBeforeCompact = resizes.length
   await setWindowSize(compactSize)
   const compactSnapshot = await waitForTerminal(
-    (snap) => snap.terminal.cols < initialBackendSize.cols || snap.terminal.rows < initialBackendSize.rows,
+    (snap) => shrank(snap.terminal, initialBackendSize),
     'compact terminal resize',
   )
   const compactBackendSize = { cols: compactSnapshot.terminal.cols, rows: compactSnapshot.terminal.rows }
@@ -264,18 +278,18 @@ try {
   await waitForTerminal((snap) => snap.scrollback.includes('ECHOED:COMPACT_OK'), 'ECHOED:COMPACT_OK output')
   const compactTermSize = await readTerminalSize()
   assert.ok(
-    compactTermSize.cols < initialTermSize.cols || compactTermSize.rows < initialTermSize.rows,
+    shrank(compactTermSize, initialTermSize),
     `Expected compact PTY size (${compactTermSize.cols}x${compactTermSize.rows}) to shrink from ${initialTermSize.cols}x${initialTermSize.rows}`,
   )
   await setWindowSize(restoreSize)
   const restoredSnapshot = await waitForTerminal(
-    (snap) => snap.terminal.cols > compactBackendSize.cols || snap.terminal.rows > compactBackendSize.rows,
+    (snap) => shrank(compactBackendSize, snap.terminal),
     'restored terminal resize',
   )
   const restoredBackendSize = { cols: restoredSnapshot.terminal.cols, rows: restoredSnapshot.terminal.rows }
   const restoredTermSize = await readTerminalSize()
   assert.ok(
-    restoredTermSize.cols > compactTermSize.cols || restoredTermSize.rows > compactTermSize.rows,
+    shrank(compactTermSize, restoredTermSize),
     `Expected restored PTY size (${restoredTermSize.cols}x${restoredTermSize.rows}) to grow from ${compactTermSize.cols}x${compactTermSize.rows}`,
   )
   console.log(

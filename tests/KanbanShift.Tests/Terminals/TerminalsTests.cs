@@ -260,8 +260,18 @@ public sealed partial class TerminalsTests
                 cols = 144,
                 rows = 42,
             }, HttpStatusCode.NoContent);
-            await terminalHub.InvokeAsync("SendTerminalInput", terminalId, "SIZE\r");
-            await WaitScrollbackContainsAsync(env, terminalId, "SIZE:144x42");
+            // macOS tells the program with a signal, so the program can answer once with the old size. Ask until it knows.
+            JsonElement sized;
+            var asked = DateTime.UtcNow;
+            do
+            {
+                await terminalHub.InvokeAsync("SendTerminalInput", terminalId, "SIZE\r");
+                await Task.Delay(500);
+                sized = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/terminals/{terminalId}");
+            }
+            while (!sized.GetProperty("scrollback").GetString()!.Contains("SIZE:144x42", StringComparison.Ordinal) && DateTime.UtcNow - asked < WaitLimit);
+
+            Assert.Contains("SIZE:144x42", sized.GetProperty("scrollback").GetString(), StringComparison.Ordinal);
 
             // Spawn a grandchild inside the ConPTY job and verify Stop terminates the entire process tree.
             await terminalHub.InvokeAsync("SendTerminalInput", terminalId, "SPAWN_CHILD\r");

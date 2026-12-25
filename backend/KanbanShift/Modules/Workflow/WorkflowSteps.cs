@@ -679,7 +679,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
 
     internal sealed record ResumePlan(string SessionId, string Delta);
 
-    private sealed record PreviousRun(long RowId, string Status, string? Session_Id, string? Brief_Sections_Json);
+    private sealed record PreviousRun(long RowId, string Status, string? Session_Id, string? Brief_Sections_Json, long Started_At);
 
     /// <summary>
     /// D24/B08: a rerun of the same step in the same revision continues the previous run's session when:
@@ -698,7 +698,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
         await using (var c = await db.OpenReadAsync().ConfigureAwait(false))
         {
             previous = await c.QueryFirstOrDefaultAsync<PreviousRun>(new CommandDefinition("""
-                SELECT rowid AS RowId, status, session_id, brief_sections_json FROM step_runs
+                SELECT rowid AS RowId, status, session_id, brief_sections_json, started_at FROM step_runs
                 WHERE ticket_id = @ticketId AND step = @step AND revision = @revision
                 ORDER BY started_at DESC, rowid DESC LIMIT 1
                 """, new
@@ -707,6 +707,10 @@ internal sealed partial class WorkflowEngine : IEventHandler
                 step = ColumnDb(step),
                 revision,
             })).ConfigureAwait(false);
+            if (previous is not null && step != Column.CodeReview && await LeadChangedSinceAsync(c, ticketId, previous.Started_At).ConfigureAwait(false))
+            {
+                return null;
+            }
         }
 
         if (previous is not { Status: "succeeded" or "rejected" or "failed", Session_Id: { } sessionId })
@@ -721,8 +725,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
         }
 
         var session = await sessions.GetAsync(sessionId).ConfigureAwait(false);
-        if (session is null || session.Provider != provider || session.ProfileId != profile || session.Mode != spec.Mode || session.Effort != effort
-            || (step != Column.CodeReview && session.Model != model))
+        if (session is null || session.Provider != provider || session.ProfileId != profile || session.Mode != spec.Mode || session.Effort != effort)
         {
             return null;
         }

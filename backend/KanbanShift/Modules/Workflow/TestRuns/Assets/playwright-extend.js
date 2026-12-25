@@ -56,6 +56,9 @@ function extend(userConfig, settings, node) {
   const servers = (value) => (Array.isArray(value) ? value.map(server) : server(value))
 
   // Video needs Playwright's own ffmpeg. Without it every test would fail, for example in projects that use the installed Edge or Chrome.
+  const isMac = process.platform === 'darwin'
+  const cacheFolder = () =>
+    isMac ? path.join(process.env.HOME, 'Library', 'Caches') : process.env.LOCALAPPDATA || path.join(process.env.USERPROFILE, 'AppData', 'Local')
   const canRecordVideo = () => {
     try {
       let from = fromUser
@@ -76,8 +79,8 @@ function extend(userConfig, settings, node) {
           ? path.join(root, '.local-browsers')
           : set
             ? path.resolve(process.env.INIT_CWD || process.cwd(), set)
-            : path.join(process.env.LOCALAPPDATA || path.join(process.env.USERPROFILE, 'AppData', 'Local'), 'ms-playwright')
-      return fs.existsSync(path.join(browsers, 'ffmpeg-' + ffmpeg.revision, 'ffmpeg-win64.exe'))
+            : path.join(cacheFolder(), 'ms-playwright')
+      return fs.existsSync(path.join(browsers, 'ffmpeg-' + ffmpeg.revision, isMac ? 'ffmpeg-mac' : 'ffmpeg-win64.exe'))
     } catch {
       return false
     }
