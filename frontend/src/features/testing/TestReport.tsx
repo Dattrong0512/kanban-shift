@@ -17,10 +17,20 @@ type View = 'all' | 'failed' | 'passed' | 'history'
 const TABS_ID = 'test-report'
 const NO_CASES: TestCaseRow[] = []
 
+interface Props extends TestPanelProps {
+  /** Optional externally selected run id (for example when picked from Run History). */
+  selectedRunId?: string | null
+  onSelectRunId?: (id: string | null) => void
+  /** Omit redundant header chrome when embedded inside the Automated Tests check row. */
+  embedded?: boolean
+}
+
 /** The latest test run with its cases, evidence and history. */
-export function TestReport({ ticketId, ticket }: TestPanelProps) {
+export function TestReport({ ticketId, ticket, selectedRunId, onSelectRunId, embedded = false }: Props) {
   const { workflow, loadError, busy, error, run: runAction } = ticket
-  const [pickedRunId, setPickedRunId] = useState<string | null>(null)
+  const [internalPickedRunId, setInternalPickedRunId] = useState<string | null>(null)
+  const pickedRunId = selectedRunId !== undefined ? selectedRunId : internalPickedRunId
+  const setPickedRunId = onSelectRunId ?? setInternalPickedRunId
   const tests = workflow?.tests ?? []
 
   if (loadError) {
@@ -34,7 +44,12 @@ export function TestReport({ ticketId, ticket }: TestPanelProps) {
   const shown = tests.find((t) => t.id === pickedRunId) ?? tests[0]
 
   if (!workflow || !shown) {
-    return <p className="text-ui text-muted-foreground">No test run yet.</p>
+    return (
+      <div className="flex flex-col gap-2">
+        <p className="text-ui text-muted-foreground">No test run yet.</p>
+        {embedded && workflow && !waitsForDecision(workflow) && <FormFeedback error={error} />}
+      </div>
+    )
   }
 
   const action = rerunAction(workflow)
@@ -74,7 +89,7 @@ const waitsForDecision = (workflow: Workflow) =>
   workflow.allowedActions.includes('fixTests') || workflow.allowedActions.includes('approveTestChanges')
 
 /** Null when the server would refuse to run the tests now. */
-function rerunAction(workflow: Workflow): 'runTests' | 'retry' | null {
+export function rerunAction(workflow: Workflow): 'runTests' | 'retry' | null {
   if (workflow.allowedActions.includes('runTests')) {
     return 'runTests'
   }

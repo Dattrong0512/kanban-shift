@@ -38,7 +38,19 @@ internal sealed partial class SessionManager
                 {
                     model = e.Model,
                 }, persist: true, default).ConfigureAwait(false);
+                if (e.SlashCommands is { Count: > 0 })
+                {
+                    observedSlashCommands?.Record(live.Kind, live.ProjectId, e.SlashCommands);
+                }
+
                 summaryTracker.OnStarted(live.Id, live.ProjectId, live.TicketId, live.Kind, live.Model, live.Effort, live.Mode, live.WorkflowStep);
+                break;
+            case AgentEventKind.AvailableCommands:
+                if (e.SlashCommands is not null)
+                {
+                    observedSlashCommands?.Record(live.Kind, live.ProjectId, e.SlashCommands);
+                }
+
                 break;
             case AgentEventKind.MessageDelta:
                 await OnDeltaAsync(live, e.Text ?? string.Empty).ConfigureAwait(false);

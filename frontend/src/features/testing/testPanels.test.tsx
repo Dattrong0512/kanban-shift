@@ -67,7 +67,7 @@ const workflow = (over: Partial<Workflow> = {}): Workflow => ({
   reason: 'testCauseUnknown',
   detail: 'The AI could not tell.',
   revision: 1,
-  budget: { planReviewUsed: 0, testingUsed: 0, codeReviewUsed: 0, implementationUsed: 0, limits: { planReview: 3, testing: 3, codeReview: 3, implementation: 5 } },
+  budget: { testingUsed: 0, codeReviewUsed: 0, implementationUsed: 0, limits: { testing: 3, codeReview: 3, implementation: 5 } } as Workflow['budget'],
   workspacePath: 'C:/wt/PROJ-1',
   workspaceMode: 'worktree',
   branch: 'PROJ-1',
@@ -190,7 +190,7 @@ describe('Test triage panel', () => {
         acceptanceCriteria: { ticketVersion: 1, source: 'jira', status: 'confirmed', items: [{ key: 'AC-1', text: 'Sign in works' }] },
       }),
     })
-    await screen.findByRole('region', { name: 'Acceptance criteria' })
+    await screen.findByRole('region', { name: 'Acceptance Criteria' })
     expect(screen.queryByText('Finding out why the tests failed')).not.toBeInTheDocument()
   })
 
@@ -346,8 +346,8 @@ describe('Acceptance panel', () => {
       ...over,
     })
   const row = async (id: string) => {
-    const panel = await screen.findByRole('region', { name: 'Acceptance criteria' })
-    return within(panel).getByText(id).closest('li') as HTMLElement
+    const panel = await screen.findByRole('region', { name: 'Acceptance Criteria' })
+    return within(panel).getByText(id).closest('tr') as HTMLElement
   }
 
   afterEach(() => {
@@ -359,20 +359,61 @@ describe('Acceptance panel', () => {
     expect(criterionKey('AC-30')).toBe('AC-30')
   })
 
-  it('shows tests and plan of a criterion, and marks the rest for a check by hand', async () => {
+  it('shows tests, plan, progress bar and statuses for criteria', async () => {
     renderTab({ workflow: criteria() })
+    const panel = await screen.findByRole('region', { name: 'Acceptance Criteria' })
+    expect(within(panel).getByText('1 of 2 verified')).toBeInTheDocument()
+    const bar = within(panel).getByRole('progressbar', { name: 'Acceptance criteria verified' })
+    expect(bar).toHaveAttribute('aria-valuenow', '1')
+    expect(bar).toHaveAttribute('aria-valuemax', '2')
+
     const first = await row('AC-1')
-    expect(within(first).getByText('Tests passed')).toBeInTheDocument()
+    expect(within(first).getByText('Verified')).toBeInTheDocument()
+    expect(within(first).getByText('1 test')).toBeInTheDocument()
     fireEvent.click(within(first).getByRole('button', { name: 'Details of AC-1' }))
-    expect(within(first).getByText('Add the sign-in form')).toBeInTheDocument()
-    expect(within(first).getByText('AC-1 signs in')).toBeInTheDocument()
-    expect(within(await row('AC-2')).getByText('Check by hand')).toBeInTheDocument()
+    expect(within(panel).getByText('Add the sign-in form')).toBeInTheDocument()
+    expect(within(panel).getByText('AC-1 signs in')).toBeInTheDocument()
+
+    const second = await row('AC-2')
+    expect(within(second).getByText('Unverified')).toBeInTheDocument()
+    expect(within(second).getByText('—')).toBeInTheDocument()
     expect(screen.getByText(/1 criterion has no passing test and no check from you/)).toBeInTheDocument()
+  })
+
+  it('shows Failed and Unclear statuses from tests and code review', async () => {
+    renderTab({
+      workflow: criteria({
+        tests: [testRun({ status: 'failed', cases: [testCase({ status: 'failed', criterionIds: ['AC-1'] })] })],
+        reviews: [
+          {
+            id: 'rev1',
+            kind: 'code',
+            revision: 1,
+            ticketVersion: 1,
+            planVersion: 1,
+            aiVerdict: 'changes_requested',
+            effective: 'rejected',
+            summary: null,
+            findings: [],
+            acceptanceCriteria: [{ criterionId: 'AC-2', status: 'unclear', evidence: 'Needs manual check.' }],
+            gateProblems: [],
+            createdAt: 1,
+            resolved: [],
+            followups: [],
+            questions: [],
+            answers: null,
+            stepRunId: null,
+          },
+        ],
+      }),
+    })
+    expect(within(await row('AC-1')).getByText('Failed')).toBeInTheDocument()
+    expect(within(await row('AC-2')).getByText('Unclear')).toBeInTheDocument()
   })
 
   it('does not count a passed test of older code', async () => {
     renderTab({ workflow: criteria(), acceptance: { fingerprint: 'tree2', ticketVersion: 1, confirmations: [] } })
-    await waitFor(async () => expect(within(await row('AC-1')).getByText('Tests out of date')).toBeInTheDocument())
+    await waitFor(async () => expect(within(await row('AC-1')).getByText('Outdated')).toBeInTheDocument())
   })
 
   it('binds the confirmation to the code and ticket version that the user saw', async () => {
@@ -391,6 +432,226 @@ describe('Acceptance panel', () => {
       acceptance: { fingerprint: 'tree1', ticketVersion: 1, confirmations: [{ criterionId: 'AC-2', ticketVersion: 1, confirmedAt: 1, current: false }] },
     })
     expect(await screen.findByText(/changed after you checked this/)).toBeInTheDocument()
+    expect(within(await row('AC-2')).getByText('Outdated')).toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: 'AC-2 works, checked by me' })).not.toBeChecked()
+  })
+})
+
+describe('Verification tab layout', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    localStorage.clear()
+    sessionStorage.clear()
+  })
+
+  it('shows header, tiles, expandable checks and empty run history when nothing has run', async () => {
+    const openSettings = vi.fn()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+
+        if (url.includes('/acceptance')) {
+          return Promise.resolve(Response.json({ fingerprint: 'tree1', ticketVersion: 1, confirmations: [] }))
+        }
+
+        if (url.endsWith('/test-changes')) {
+          return Promise.resolve(Response.json(changes({ status: 'clean', hash: null, files: [] })))
+        }
+
+        if (url.endsWith('/formal')) {
+          return Promise.resolve(Response.json({ solverFound: true, solverVersion: '5.5.0', automatic: false, run: null }))
+        }
+
+        if (url.endsWith('/qa')) {
+          return Promise.resolve(
+            Response.json({
+              setup: { cliFound: true, cliVersion: '0.1.27', cliPackage: '@playwright/cli', nodeFound: true, browser: 'msedge', providers: [] },
+              applications: [],
+              run: null,
+            }),
+          )
+        }
+
+        return Promise.resolve(
+          Response.json(
+            workflow({
+              column: 'implement',
+              substate: 'idle',
+              reason: null,
+              tests: [],
+              allowedActions: ['runTests'],
+              acceptanceCriteria: {
+                ticketVersion: 1,
+                source: 'jira',
+                status: 'confirmed',
+                items: [
+                  { key: 'AC-1', text: 'Remember me is unchecked by default' },
+                  { key: 'AC-2', text: 'Session lasts 30 days when checked' },
+                ],
+              },
+            }),
+          ),
+        )
+      }),
+    )
+
+    render(<TestWorkspace projectId="p1" ticketId="t1" realtime={null} onOpenVerificationSettings={openSettings} />)
+
+    expect(await screen.findByRole('heading', { name: 'Verification' })).toBeInTheDocument()
+    const headerRegion = screen.getByRole('region', { name: 'Verification' })
+    expect(await within(headerRegion).findByText('0/2')).toBeInTheDocument()
+    expect(within(headerRegion).getByText('Not started')).toBeInTheDocument()
+
+    fireEvent.click(within(headerRegion).getByRole('button', { name: 'Verification settings' }))
+    expect(openSettings).toHaveBeenCalledOnce()
+
+    const checksRegion = screen.getByRole('region', { name: 'Checks' })
+    const testsToggle = within(checksRegion).getByRole('button', { name: /Automated Tests/ })
+    const formalToggle = within(checksRegion).getByRole('button', { name: /Formal Verification/ })
+    const qaToggle = within(checksRegion).getByRole('button', { name: /Browser QA/ })
+
+    expect(testsToggle).toHaveAttribute('aria-expanded', 'true')
+    expect(formalToggle).toHaveAttribute('aria-expanded', 'false')
+    expect(qaToggle).toHaveAttribute('aria-expanded', 'false')
+    expect(within(checksRegion).getByText('Setup required')).toBeInTheDocument()
+    expect(within(checksRegion).getByRole('button', { name: 'Run tests' })).toBeEnabled()
+
+    // Expanding Formal Verification shows clear model disclaimer while Automated Tests stays open.
+    fireEvent.click(formalToggle)
+    expect(formalToggle).toHaveAttribute('aria-expanded', 'true')
+    expect(testsToggle).toHaveAttribute('aria-expanded', 'true')
+    expect(await screen.findByText(/model of the business rules written from the code, not the running code itself/)).toBeInTheDocument()
+
+    // Empty Run History state.
+    const historyRegion = screen.getByRole('region', { name: 'Run History' })
+    expect(within(historyRegion).getByText('No verification runs yet')).toBeInTheDocument()
+  })
+
+  it('lists automated test, formal and browser QA runs newest first and opens the matching check', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+
+        if (url.includes('/acceptance')) {
+          return Promise.resolve(Response.json({ fingerprint: 'tree1', ticketVersion: 1, confirmations: [] }))
+        }
+
+        if (url.endsWith('/test-changes')) {
+          return Promise.resolve(Response.json(changes({ status: 'clean', hash: null, files: [] })))
+        }
+
+        if (url.endsWith('/formal')) {
+          return Promise.resolve(
+            Response.json({
+              solverFound: true,
+              solverVersion: '5.5.0',
+              automatic: false,
+              run: {
+                id: 'f1',
+                status: 'failed',
+                phase: 'solving',
+                checks: [],
+                revision: 1,
+                stale: false,
+                startedAt: 3_000,
+                endedAt: 4_000,
+              },
+            }),
+          )
+        }
+
+        if (url.endsWith('/qa')) {
+          return Promise.resolve(
+            Response.json({
+              setup: { cliFound: true, cliVersion: '0.1.27', cliPackage: '@playwright/cli', nodeFound: true, browser: 'msedge', providers: [] },
+              applications: [
+                {
+                  id: 'a1',
+                  name: 'Web',
+                  workingDirectory: '',
+                  startCommand: 'npm run dev',
+                  url: 'http://localhost:5173',
+                  timeLimitMinutes: 20,
+                  approvedAt: 1,
+                  accounts: [],
+                  parameters: [],
+                },
+              ],
+              run: {
+                id: 'q1',
+                number: 1,
+                status: 'completed',
+                phase: 'finishing',
+                criteria: [{ key: 'AC-1', text: 'Works', result: 'passed' }],
+                bugs: [],
+                files: [{ id: 'file1', kind: 'screenshot', name: 'shot.png', label: 'Home', sizeBytes: 10, deleted: false }],
+                actions: 4,
+                workspaceChanged: false,
+                revision: 1,
+                startedAt: 2_000,
+                endedAt: 2_500,
+              },
+            }),
+          )
+        }
+
+        return Promise.resolve(
+          Response.json(
+            workflow({
+              column: 'codeReview',
+              substate: 'idle',
+              reason: null,
+              allowedActions: ['runTests'],
+              tests: [
+                testRun({
+                  id: 'r1',
+                  runNumber: 1,
+                  status: 'passed',
+                  startedAt: 1_000,
+                  endedAt: 1_800,
+                  cases: [testCase({ status: 'passed' })],
+                  commands: [
+                    {
+                      name: 'unit',
+                      command: 'npm test',
+                      required: true,
+                      exitCode: 0,
+                      timedOut: false,
+                      durationMs: 800,
+                      output: '',
+                      tests: { passed: 1, failed: 0, flaky: 0, skipped: 0, stored: 1, browsers: [], notes: [] },
+                    },
+                  ],
+                }),
+              ],
+            }),
+          ),
+        )
+      }),
+    )
+
+    render(<TestWorkspace projectId="p1" ticketId="t1" realtime={null} />)
+
+    const historyList = await screen.findByRole('list', { name: 'Verification run history' })
+    const items = within(historyList).getAllByRole('listitem')
+    expect(items).toHaveLength(3)
+    // Newest first: Formal (3000) -> Browser QA (2000) -> Automated Tests (1000)
+    expect(items[0]).toHaveTextContent('Formal Verification')
+    expect(items[0]).toHaveTextContent('Could not be checked')
+    expect(items[1]).toHaveTextContent('Browser QA')
+    expect(items[1]).toHaveTextContent('No bugs found')
+    expect(items[2]).toHaveTextContent('Automated Tests')
+    expect(items[2]).toHaveTextContent('1 passed')
+
+    // Overall status must be "Needs attention" because Formal "Could not be checked" is never shown as Passed.
+    const headerRegion = screen.getByRole('region', { name: 'Verification' })
+    expect(within(headerRegion).getByText('Needs attention')).toBeInTheDocument()
+
+    // Clicking "Report & evidence" on Browser QA expands the Browser QA row.
+    fireEvent.click(within(items[1]!).getByRole('button', { name: 'Report & evidence' }))
+    const qaToggle = screen.getByRole('button', { name: /Browser QA User behavior · Playwright/ })
+    expect(qaToggle).toHaveAttribute('aria-expanded', 'true')
   })
 })

@@ -1,8 +1,8 @@
-import { AlertTriangle, AppWindow, Ban, CheckCircle2, CircleHelp, FileText, Loader2, PauseCircle, Send, XCircle, type LucideIcon } from 'lucide-react'
+import { AlertTriangle, AppWindow, Ban, CheckCircle2, CircleHelp, FileText, Loader2, PauseCircle, Send, XCircle } from 'lucide-react'
 import { Button, Chip, Disclosure, type ChipTone } from '../../shared/ui'
 import { qaFileUrl, type QaBug, type QaCriterion, type QaRun, type QaSeverity } from './browserQaApi'
 
-type Status = { label: string; tone: ChipTone; icon: LucideIcon }
+import type { LaneResult } from './testLanes'
 
 const PHASES: Record<string, string> = {
   installing: 'Installing the Playwright CLI',
@@ -21,14 +21,14 @@ const SEVERITIES: Record<QaSeverity, { label: string; tone: ChipTone }> = {
 
 const SEVERITY_ORDER: QaSeverity[] = ['critical', 'high', 'medium', 'low']
 
-const CRITERIA: Record<QaCriterion['result'], Status> = {
+const CRITERIA: Record<QaCriterion['result'], LaneResult> = {
   passed: { label: 'Worked', tone: 'success', icon: CheckCircle2 },
   failed: { label: 'Failed', tone: 'danger', icon: XCircle },
   notTested: { label: 'Not tested', tone: 'neutral', icon: CircleHelp },
 }
 
 /** "No bugs found" needs a run that finished, tested every criterion and left the code unchanged. */
-export function qaResult(run: QaRun): Status {
+export function qaResult(run: QaRun): LaneResult {
   if (run.status === 'running') {
     return { label: PHASES[run.phase] ?? 'Running', tone: 'running', icon: Loader2 }
   }
@@ -38,23 +38,23 @@ export function qaResult(run: QaRun): Status {
   }
 
   if (run.status === 'cancelled') {
-    return { label: 'Cancelled', tone: 'neutral', icon: Ban }
+    return { label: 'Cancelled', tone: 'neutral', icon: Ban, inconclusive: true }
   }
 
   if (run.status === 'interrupted') {
-    return { label: 'Interrupted', tone: 'warning', icon: PauseCircle }
+    return { label: 'Interrupted', tone: 'warning', icon: PauseCircle, inconclusive: true }
   }
 
   if (run.status === 'failed') {
-    return { label: 'QA did not finish', tone: 'warning', icon: AlertTriangle }
+    return { label: 'Could not be checked', tone: 'warning', icon: AlertTriangle, inconclusive: true }
   }
 
   if (run.workspaceChanged) {
-    return { label: 'Code changed during QA', tone: 'warning', icon: AlertTriangle }
+    return { label: 'Code changed during QA', tone: 'warning', icon: AlertTriangle, inconclusive: true }
   }
 
   return run.criteria.some((c) => c.result !== 'passed')
-    ? { label: 'Partly tested', tone: 'warning', icon: CircleHelp }
+    ? { label: 'Partly tested', tone: 'warning', icon: CircleHelp, inconclusive: true }
     : { label: 'No bugs found', tone: 'success', icon: CheckCircle2 }
 }
 

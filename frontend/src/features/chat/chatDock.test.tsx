@@ -74,7 +74,7 @@ function renderDock(over: Partial<ChatDockProps> = {}) {
 describe('ChatDock', () => {
   it('sends the user to the plan instead of approving it from the chat', () => {
     const props = renderDock({
-      workflow: workflow({ column: 'planReview', substate: 'awaitingUser', reason: 'approveImplementation', allowedActions: ['approveImplementation', 'changeScope'] }),
+      workflow: workflow({ column: 'plan', substate: 'awaitingUser', reason: 'approveImplementation', allowedActions: ['approveImplementation', 'changeScope'] }),
     })
     const row = screen.getByRole('region', { name: 'Plan ready' })
     expect(row).toHaveTextContent('Plan is ready for review')
@@ -175,7 +175,7 @@ describe('withWorkflowMilestones', () => {
         reviews: [review],
         steps: [
           step({ id: 's3', step: 'implement', status: 'running', startedAt: 500, endedAt: null }),
-          step({ id: 's2', step: 'planReview', status: 'rejected', startedAt: 210, endedAt: 300 }),
+          step({ id: 's2', step: 'codeReview', status: 'rejected', startedAt: 210, endedAt: 300 }),
           step({ id: 's1', outcomeDetail: 'Plan v2' }),
         ],
         requests: [{ stepRunId: 's1', action: 'changeScope', text: 'Also cover lockout', at: 100 }],
@@ -183,7 +183,7 @@ describe('withWorkflowMilestones', () => {
     )
     expect(merged.map((entry) => entry.id)).toEqual(['u1', 'a1', 'request-s1', 'step-s1', 'step-s2', 'u2'])
     expect(merged[2]).toMatchObject({ kind: 'user', text: 'Also cover lockout', caption: 'Change scope' })
-    expect(merged[4]).toMatchObject({ title: 'Plan Review', label: 'Changes requested', summary: 'Missing lockout.', tab: 'plan' })
+    expect(merged[4]).toMatchObject({ title: 'Code Review', label: 'Changes requested', summary: 'Missing lockout.', tab: 'changes' })
   })
 
   it('keeps the request of a run that a later run replaced', () => {
@@ -199,16 +199,59 @@ describe('withWorkflowMilestones', () => {
 
   it('calls an unanswered review question a question, not a rejection', () => {
     const review = { id: 'rv', stepRunId: 's1', effective: 'rejected', summary: '', questions: [{ id: 'F-1' }], answers: null } as unknown as ReviewResult
-    const [entry] = withWorkflowMilestones([], workflow({ reviews: [review], steps: [step({ step: 'planReview', status: 'blocked' })] }))
+    const [entry] = withWorkflowMilestones([], workflow({ reviews: [review], steps: [step({ step: 'codeReview', status: 'blocked' })] }))
     expect(entry).toMatchObject({ outcome: 'warning', label: 'Question for you' })
   })
 
   it('reads oldest first even when runs share a timestamp', () => {
     const merged = withWorkflowMilestones(
       [],
-      workflow({ steps: [step({ id: 'new', step: 'planReview', startedAt: 100, endedAt: 100 }), step({ id: 'old', startedAt: 100, endedAt: 100 })] }),
+      workflow({ steps: [step({ id: 'new', step: 'codeReview', startedAt: 100, endedAt: 100 }), step({ id: 'old', startedAt: 100, endedAt: 100 })] }),
     )
     expect(merged.map((entry) => entry.id)).toEqual(['step-old', 'step-new'])
+  })
+
+  it('inserts a Lead changed line in chronological order for applied and pending switches, skipping failed or replaced ones', () => {
+    const merged = withWorkflowMilestones(
+      chat,
+      workflow({
+        lead: {
+          selected: { provider: 'codex', model: 'gpt-5.4', effort: 'high' },
+          switches: [
+            {
+              id: 'sw-failed',
+              from: { provider: 'codex', model: 'gpt-5.4', effort: 'high' },
+              to: { provider: 'geminiCli', model: 'gemini-2.5-pro', effort: null },
+              status: 'failed',
+              detail: 'Quota exceeded',
+              createdAt: 400,
+              settledAt: 410,
+            },
+            {
+              id: 'sw-applied',
+              from: { provider: 'claudeCode', model: 'claude-opus-5-5', effort: 'medium' },
+              to: { provider: 'codex', model: 'gpt-5.4', effort: 'high' },
+              status: 'applied',
+              detail: null,
+              createdAt: 200,
+              settledAt: 210,
+            },
+            {
+              id: 'sw-replaced',
+              from: { provider: 'claudeCode', model: 'claude-opus-5-5', effort: 'medium' },
+              to: { provider: 'claudeCode', model: 'claude-sonnet-5-5', effort: 'low' },
+              status: 'replaced',
+              detail: null,
+              createdAt: 150,
+              settledAt: 160,
+            },
+          ],
+        },
+      }),
+    )
+
+    expect(merged.map((entry) => entry.id)).toEqual(['u1', 'a1', 'lead-switch-sw-applied', 'u2'])
+    expect(merged[2]).toMatchObject({ kind: 'notice', text: 'Lead changed to Codex · gpt-5.4 · High' })
   })
 
   it('leaves the chat alone without a workflow', () => {
