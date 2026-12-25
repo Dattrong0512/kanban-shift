@@ -18,9 +18,11 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
 
     /// <summary>
     /// Concurrent CredWrite/CredDelete calls from several threads can lose a write (observed under parallel tests): every
-    /// mutation in this process is serialized, and a write is read back before it counts as done.
+    /// mutation is serialized, also with other KanbanShift processes of the user, and a write is read back before it counts as done.
     /// </summary>
     private static readonly Lock MutationLock = new();
+
+    private static readonly Mutex? OtherProcesses = OperatingSystem.IsWindows() ? new Mutex(false, @"Local\KanbanShift.CredentialStore") : null;
 
     public string Target(string kind, string id) => $"{targetPrefix}/{kind}/{id}";
 
@@ -29,6 +31,7 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
         ArgumentException.ThrowIfNullOrEmpty(secret);
         lock (MutationLock)
         {
+            using var turn = new Turn();
             var target = Target(kind, id);
             var previous = ReadHeader(target);
             for (var attempt = 1; ; attempt++)
@@ -104,6 +107,7 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
     {
         lock (MutationLock)
         {
+            using var turn = new Turn();
             return ReadCore(kind, id);
         }
     }
@@ -147,6 +151,7 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
     {
         lock (MutationLock)
         {
+            using var turn = new Turn();
             var target = Target(kind, id);
             var header = ReadHeader(target);
             DeleteParts(target, header.Generation, 1, header.Count);
@@ -198,6 +203,7 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
     {
         lock (MutationLock)
         {
+            using var turn = new Turn();
             var deleted = 0;
             foreach (var target in ListTargets())
             {
@@ -209,6 +215,24 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
 
             return deleted;
         }
+    }
+
+    /// <summary>Waits until no other KanbanShift process changes a secret.</summary>
+    private readonly ref struct Turn
+    {
+        public Turn()
+        {
+            try
+            {
+                OtherProcesses?.WaitOne();
+            }
+            catch (AbandonedMutexException)
+            {
+                // The other process ended in the middle. This one has the turn now.
+            }
+        }
+
+        public void Dispose() => OtherProcesses?.ReleaseMutex();
     }
 
     private const string ChunkMarker = "\u0000kanbanshift-parts:";
