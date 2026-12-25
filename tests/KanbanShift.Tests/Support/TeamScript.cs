@@ -49,10 +49,13 @@ internal static class TeamScript
     // ------------------------------------------------------------------ what the agents answer
 
     /// <summary>The Lead divides the plan.</summary>
-    internal static object Split(params object[] tasks) => new
+    internal static object Split(params object[] tasks) => SplitOnce(null, tasks);
+
+    internal static object SplitOnce(int? times, params object[] tasks) => new
     {
         match = "Current step: Implement (split).",
         name = "split",
+        times,
         structured = new
         {
             summary = "Separate parts.",
@@ -60,14 +63,49 @@ internal static class TeamScript
         },
     };
 
-    /// <summary>A task of the split. Its paths are the only place the worker should change.</summary>
-    internal static object Part(int worker, params string[] paths) => new
+    /// <summary>The Lead reviewer divides the scope.</summary>
+    internal static object ReviewSplit(params object[] tasks) => new
     {
-        worker,
-        title = "Part " + worker,
-        instructions = $"Do part {worker} of the plan.",
-        criterionIds = new[] { "AC-1" },
+        match = "Current step: CodeReview (split).",
+        name = "review-split",
+        structured = new
+        {
+            summary = "Two scopes.",
+            tasks,
+        },
+    };
+
+    /// <summary>A task for a worker of the user's list. Its paths are the only place the worker should change.</summary>
+    internal static object Part(int worker, params string[] paths) => Part(worker, paths, needs: []);
+
+    internal static object Part(int worker, string[] paths, params int[] needs) => TaskOf(worker, paths, needs, worker, null);
+
+    /// <summary>A task with the agent that the Lead chose ("auto").</summary>
+    internal static object ChosenPart(int number, string provider, string[] paths, params int[] needs) => TaskOf(number, paths, needs, null, provider);
+
+    private static object TaskOf(int number, string[] paths, int[] needs, int? worker, string? provider) => new
+    {
+        id = "T" + number,
+        title = "Part " + number,
+        instructions = $"Do part {number} of the plan.",
+        criterionIds = new[] { "AC-" + Math.Min(number, 2) },
         paths,
+        dependsOn = needs.Select(n => "T" + n).ToArray(),
+        worker,
+        provider,
+        model = (string?)null,
+        effort = (string?)null,
+    };
+
+    private static readonly object NoHandoff = new
+    {
+        completed = Array.Empty<string>(),
+        decisions = Array.Empty<object>(),
+        interfaceChanges = Array.Empty<object>(),
+        constraints = Array.Empty<string>(),
+        unresolved = Array.Empty<string>(),
+        nextActions = Array.Empty<string>(),
+        evidence = Array.Empty<object>(),
     };
 
     /// <summary>A worker that writes one file. Its turns are reported as "worker-1", "worker-2" and so on (<see cref="FakeAgent.Scripted"/>).</summary>
@@ -83,11 +121,38 @@ internal static class TeamScript
         fail,
         structured = new
         {
+            status = "done",
             summary = $"Part {worker} is done.",
             filesChanged = files.Keys.ToArray(),
             notes = "",
+            question = (string?)null,
+            handoff = NoHandoff,
         },
         writeFiles = files,
+    };
+
+    /// <summary>A worker that asks before it goes on.</summary>
+    internal static object Asks(int worker, string question, int? times = 1) => new
+    {
+        match = $"Current step: Implement (worker {worker}).",
+        name = "asks-" + worker,
+        times,
+        structured = new
+        {
+            status = "needs_clarification",
+            summary = "One thing is open.",
+            filesChanged = Array.Empty<string>(),
+            notes = "",
+            question,
+            handoff = NoHandoff,
+        },
+    };
+
+    internal static object Clarify(string topic, string answer, bool assumption = false) => new
+    {
+        match = "Current step: Implement (clarify).",
+        name = "clarify",
+        structured = new { topic, answer, assumption },
     };
 
     /// <summary>The Lead completes the work. It also plays every Implement step without a team.</summary>
@@ -106,16 +171,45 @@ internal static class TeamScript
         writeFiles = files,
     };
 
-    /// <summary>The review of the reviewer with this focus, or of every reviewer.</summary>
-    internal static object CodeReview(object answer, string? focus = null, int? times = null, string? waitFor = null, string? fail = null) => new
+    /// <summary>One reviewer of the team, or with null the last turn of the Lead reviewer, which is also the only turn of a single reviewer.</summary>
+    internal static object CodeReview(object answer, int? reviewer = null, int? times = null, string? waitFor = null, string? fail = null) => new
     {
-        match = focus is null ? "Current step: CodeReview." : "Look mainly at " + focus,
-        name = focus is null ? "review" : "review " + focus,
+        match = reviewer is null ? "Current step: CodeReview." : $"Current step: CodeReview (reviewer {reviewer}).",
+        name = reviewer is null ? "review" : "reviewer-" + reviewer,
         times,
         waitFor,
         fail,
         structured = answer,
     };
+
+    /// <summary>What one reviewer says about its criterion.</summary>
+    internal static object PartReview(string criterion, string status = "met", params object[] findings) => new
+    {
+        verdict = findings.Length == 0 ? "approved" : "changes_requested",
+        summary = $"Read the code of {criterion}.",
+        findings,
+        acceptanceCriteria = new[] { new { criterionId = criterion, status, evidence = "login.txt:1" } },
+        previousFindings = Array.Empty<object>(),
+    };
+
+    internal static object Finding(string id, string severity, string title) => new { id, severity, title, detail = title + " in detail.", file = "one/a.txt", line = 1 };
+
+    /// <summary>The final review of the Lead reviewer, with its decision about the findings of the others.</summary>
+    internal static object FinalReview(string verdict, object[] findings, object[] replies, string second = "met") => new
+    {
+        verdict,
+        summary = "All parts together.",
+        findings,
+        acceptanceCriteria = new[]
+        {
+            new { criterionId = "AC-1", status = "met", evidence = "one/a.txt:1" },
+            new { criterionId = "AC-2", status = second, evidence = "two/b.txt:1" },
+        },
+        previousFindings = verdict == "approved" ? new[] { "F-1", "F-2", "F-3" }.Select(id => new { id, status = "resolved", note = "Handled now." }).ToArray() : [],
+        reviewerFindings = replies,
+    };
+
+    internal static object Reply(string id, string status, string? findingId = null, string note = "Checked.") => new { id, status, findingId, note };
 
     /// <summary>A review without findings, for the ticket text <see cref="WorkflowTests.WithAc"/>.</summary>
     internal static readonly object Approved = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met"));

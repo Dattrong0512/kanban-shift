@@ -41,9 +41,6 @@ internal sealed record BriefInput(
     /// <summary>Open questions recorded by Explain, carried forward into Plan and reviews as untrusted context.</summary>
     public IReadOnlyList<string> ExplainQuestions { get; init; } = [];
 
-    /// <summary>D38: what one of several reviewers looks at most. Null with one reviewer.</summary>
-    public string? ReviewFocus { get; init; }
-
     /// <summary>D40: the facts that the agents of this ticket share, ready to use. Null when there are none.</summary>
     public string? SharedContext { get; init; }
 
@@ -71,7 +68,6 @@ internal static class BriefKeys
     public const string Decisions = "decisions";
     public const string Feedback = "feedback";
     public const string Skills = "skills";
-    public const string ReviewFocus = "reviewFocus";
     public const string Team = "team";
     public const string SharedContext = "sharedContext";
 }
@@ -374,14 +370,6 @@ internal static class StepContracts
 
         AppendDialogue(sections, b, spec.Step, t);
 
-        if (!string.IsNullOrWhiteSpace(t.ReviewFocus))
-        {
-            b.AppendLine();
-            b.Append("Look mainly at ").Append(t.ReviewFocus.Trim())
-                .AppendLine(", but still report every blocker you see and judge every acceptance criterion.");
-            Flush(sections, BriefKeys.ReviewFocus, b);
-        }
-
         if (!string.IsNullOrWhiteSpace(t.Team))
         {
             b.AppendLine();
@@ -543,7 +531,6 @@ internal static class StepContracts
         BriefKeys.Skills => "the selected skills",
         BriefKeys.LinkedContext => "the linked Jira context",
         BriefKeys.AcceptanceCriteria => "the acceptance criteria",
-        BriefKeys.ReviewFocus => "your review focus",
         BriefKeys.Team => "the work of the agent team",
         BriefKeys.SharedContext => "the shared facts",
         _ => key,
