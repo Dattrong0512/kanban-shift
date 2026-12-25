@@ -183,17 +183,7 @@ internal sealed partial class WorkflowEngine
             failureCode = code;
             var message = StringProp(p, "message");
             failureMessage = message;
-            result = code switch
-            {
-                "auth_expired" => new StepOutcome(OutcomeKind.Failed, WorkflowReasons.AuthExpired,
-                    message ?? "The provider sign-in expired. Sign in again from Settings → Providers, then click Retry."),
-                "rate_limited" => new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.RateLimited,
-                    "The provider's usage limit was reached. Retry the step after the limit resets (it is not retried automatically)."),
-                "provider_policy" => new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.ProviderPolicy,
-                    "The provider refused requests from this account. Check its usage policy; to continue on API billing, choose an "
-                    + "API key profile in Settings → Providers and retry."),
-                _ => new StepOutcome(OutcomeKind.Failed, WorkflowReasons.StepFailed, message ?? "The agent reported an error."),
-            };
+            result = AgentFailure(code, message);
         }
         else
         {
@@ -242,6 +232,19 @@ internal sealed partial class WorkflowEngine
         await EndSessionQuietlyAsync(sessionId, SessionStatus.Completed, "step_completed").ConfigureAwait(false);
         await CompleteAsync(stepRun.Ticket_Id, step, (int)stepRun.Revision, stepRun.Id, result, learnings, (int)stepRun.Ticket_Version).ConfigureAwait(false);
     }
+
+    /// <summary>What a failed turn means for its step, and what the user can do.</summary>
+    internal static StepOutcome AgentFailure(string? code, string? message) => code switch
+    {
+        "auth_expired" => new StepOutcome(OutcomeKind.Failed, WorkflowReasons.AuthExpired,
+            message ?? "The provider sign-in expired. Sign in again from Settings → Providers, then click Retry."),
+        "rate_limited" => new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.RateLimited,
+            "The provider's usage limit was reached. Retry the step after the limit resets (it is not retried automatically)."),
+        "provider_policy" => new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.ProviderPolicy,
+            "The provider refused requests from this account. Check its usage policy; to continue on API billing, choose an "
+            + "API key profile in Settings → Providers and retry."),
+        _ => new StepOutcome(OutcomeKind.Failed, WorkflowReasons.StepFailed, message ?? "The agent reported an error."),
+    };
 
     internal Learning[] ReadLearnings(JsonArray items)
     {
@@ -482,12 +485,11 @@ internal sealed partial class WorkflowEngine
                         return new StepOutcome(OutcomeKind.Invalid, WorkflowReasons.InvalidStructuredOutput, "The Implement answer did not match the schema.");
                     }
 
-                    if (run.Phase is not null && ImplementTeam is { } team)
+                    if (run.Phase is not null && ImplementTeam is { } team
+                        && (await ReadRowAsync(run.Ticket_Id, default).ConfigureAwait(false))?.Workspace_Path is { } folder
+                        && await team.FinishProblemAsync(folder, run.TeamState).ConfigureAwait(false) is { } unfinished)
                     {
-                        if (await team.FinishProblemAsync(run.Id).ConfigureAwait(false) is { } unfinished)
-                        {
-                            return new StepOutcome(OutcomeKind.Invalid, WorkflowReasons.InvalidStructuredOutput, unfinished);
-                        }
+                        return new StepOutcome(OutcomeKind.Invalid, WorkflowReasons.InvalidStructuredOutput, unfinished);
                     }
 
                     if (await CheckResponsesAsync(run, output).ConfigureAwait(false) is { } invalid)
@@ -643,6 +645,13 @@ internal sealed partial class WorkflowEngine
         var review = StepContracts.ParseReview(output);
         var recheck = run.OpenFindings;
         var followups = ReviewDialogue.ParseFollowups(output, recheck);
+        string invalidReason = "The review did not match the schema.";
+        if (review is not null && run.Phase == TeamPhases.Combine && ReviewTeam is { } team)
+        {
+            (review, var missing) = await team.MergeAsync(run, review!, output).ConfigureAwait(false);
+            invalidReason = missing ?? invalidReason;
+        }
+
         if (review is not null && followups is not null)
         {
             review = review with { Findings = ReviewDialogue.Renumber(review.Findings, await LastFindingNumberAsync(run.Ticket_Id).ConfigureAwait(false)) };
@@ -658,7 +667,7 @@ internal sealed partial class WorkflowEngine
         if (review is null)
         {
             await SaveReviewAsync(run, kind, null, "invalid", [], output, fingerprintEnd).ConfigureAwait(false);
-            return new StepOutcome(OutcomeKind.Invalid, WorkflowReasons.InvalidStructuredOutput, "The review did not match the schema.");
+            return new StepOutcome(OutcomeKind.Invalid, WorkflowReasons.InvalidStructuredOutput, invalidReason);
         }
 
         var ticketForReview = await tickets.GetAsync(run.Ticket_Id).ConfigureAwait(false);
@@ -977,11 +986,11 @@ internal sealed partial class WorkflowEngine
     internal static string? StringProp(JsonElement element, string name) =>
         element.TryGetProperty(name, out var value) ? value.GetString() : null;
 
-    internal async Task<string?> TryFingerprintAsync(string path)
+    internal async Task<string?> TryFingerprintAsync(string path, CancellationToken ct = default)
     {
         try
         {
-            return (await workspaces.FingerprintAsync(path).ConfigureAwait(false)).Tree;
+            return (await workspaces.FingerprintAsync(path, ct).ConfigureAwait(false)).Tree;
         }
         catch (Exception ex) when (ex is WorkspaceException or IOException or InvalidOperationException)
         {

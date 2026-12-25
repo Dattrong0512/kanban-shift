@@ -22,6 +22,9 @@ internal sealed record TeamRunState
     /// <summary>Files that a worker changed outside the paths of its task.</summary>
     public IReadOnlyList<string> Outside { get; init; } = [];
 
+    /// <summary>Why a task is left to the Lead, by the position of the task.</summary>
+    public IReadOnlyDictionary<int, string> Open { get; init; } = new Dictionary<int, string>();
+
     /// <summary>Why the Lead works alone, in words for the user. Null when the team works as configured.</summary>
     public string? Note { get; init; }
 
@@ -40,6 +43,7 @@ internal sealed record TeamRunState
             {
                 Conflicts = state.Conflicts ?? [],
                 Outside = state.Outside ?? [],
+                Open = state.Open ?? new Dictionary<int, string>(),
             };
         }
         catch (JsonException)

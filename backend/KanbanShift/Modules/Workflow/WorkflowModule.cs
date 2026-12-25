@@ -40,7 +40,10 @@ public sealed class WorkflowModule : IAppModule
         services.AddSingleton<StepAgents>();
         services.AddSingleton<AgentChoices>();
         services.AddSingleton<SharedContext>();
+        services.AddSingleton<TeamSessions>();
+        services.AddSingleton<TeamServices>();
         services.AddSingleton<TeamImplement>();
+        services.AddSingleton<KanbanShift.Modules.Projects.Contracts.IProjectRemovalHook, TeamRemoval>();
         services.AddSingleton<TeamReview>();
         services.AddSingleton<WorkflowEngine>();
         services.AddSingleton<Git.Contracts.ICheckoutTickets>(sp => sp.GetRequiredService<WorkflowEngine>());

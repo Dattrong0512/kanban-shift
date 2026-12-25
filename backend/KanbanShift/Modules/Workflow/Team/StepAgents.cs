@@ -16,6 +16,9 @@ internal static class StepAgentRoles
 
     public const string Worker = "worker";
     public const string Reviewer = "reviewer";
+
+    /// <summary>The Lead, while it answers a question of a worker.</summary>
+    public const string Clarify = "clarify";
 }
 
 internal static class StepAgentStatus

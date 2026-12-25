@@ -265,7 +265,7 @@ internal sealed partial class WorkflowEngine
             throw new WorkflowException("not_started", "This ticket has no workspace yet.");
         }
 
-        var fingerprint = await TryFingerprintAsync(path).ConfigureAwait(false)
+        var fingerprint = await TryFingerprintAsync(path, ct).ConfigureAwait(false)
                           ?? throw new WorkflowException("workspace_missing", "KanbanShift could not read the ticket's workspace.");
         return (row, await ReadTestProtectionAsync(row, fingerprint, patches, ct).ConfigureAwait(false));
     }

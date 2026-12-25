@@ -150,7 +150,8 @@ internal sealed partial class WorkflowEngine
         {
             return start.Step switch
             {
-                Column.Implement when start.Team.Implementation.Mode == TeamModes.MultiAgent && ImplementTeam is { } team => await team.TryStartAsync(start).ConfigureAwait(false),
+                // Also for a single agent: the user can have changed the team while its work is not finished.
+                Column.Implement when ImplementTeam is { } team => await team.TryStartAsync(start).ConfigureAwait(false),
                 Column.CodeReview when start.Team.CodeReview.Mode == TeamModes.MultiAgent && ReviewTeam is { } team =>
                     await team.TryStartAsync(start).ConfigureAwait(false),
                 _ => false,
@@ -183,16 +184,9 @@ internal sealed partial class WorkflowEngine
             return false;
         }
 
-        if (agent.Role == StepAgentRoles.Reviewer)
+        if (agent.IsRunning && services?.GetService<TeamSessions>() is { } team)
         {
-            if (ReviewTeam is { } reviewers)
-            {
-                await reviewers.HandleAsync(agent, envelope, ct).ConfigureAwait(false);
-            }
-        }
-        else if (ImplementTeam is { } workers)
-        {
-            await workers.HandleAsync(agent, envelope, ct).ConfigureAwait(false);
+            await team.HandleAsync(sessionId, envelope).ConfigureAwait(false);
         }
 
         return true;
@@ -203,6 +197,11 @@ internal sealed partial class WorkflowEngine
         if (ImplementTeam is { } team)
         {
             await team.StoppedAsync(ticketId).ConfigureAwait(false);
+        }
+
+        if (ReviewTeam is { } reviewers)
+        {
+            await reviewers.StoppedAsync(ticketId).ConfigureAwait(false);
         }
     }
 

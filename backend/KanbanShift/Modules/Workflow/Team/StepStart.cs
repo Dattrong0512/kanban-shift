@@ -15,7 +15,7 @@ internal sealed class StepStart
 
     public required int Revision { get; init; }
 
-    public required StepSpec Spec { get; init; }
+    public required StepSpec Spec { get; set; }
 
     /// <summary>The agent of the step: the Lead, or the reviewer that leads the review.</summary>
     public required AgentChoiceDto Agent { get; init; }

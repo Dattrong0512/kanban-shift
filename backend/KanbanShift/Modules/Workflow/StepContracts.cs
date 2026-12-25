@@ -158,23 +158,6 @@ internal static class StepContracts
              "properties":{"id":{"type":"string"},"status":{"type":"string","enum":["fixed","wont_fix"]},"note":{"type":"string"}}}}}}
         """;
 
-    /// <summary>D38: how the Lead divides the plan between the workers.</summary>
-    public const string SplitSchema = """
-        {"type":"object","additionalProperties":false,"required":["summary","tasks"],
-         "properties":{
-           "summary":{"type":"string"},
-           "tasks":{"type":"array","items":{"type":"object","additionalProperties":false,
-             "required":["worker","title","instructions","criterionIds","paths"],
-             "properties":{"worker":{"type":"integer"},"title":{"type":"string"},"instructions":{"type":"string"},
-               "criterionIds":{"type":"array","items":{"type":"string"}},"paths":{"type":"array","items":{"type":"string"}}}}}}}
-        """;
-
-    /// <summary>D38: what a worker reports. KanbanShift computes the changed files itself.</summary>
-    public const string WorkerSchema = """
-        {"type":"object","additionalProperties":false,"required":["summary","filesChanged","notes"],
-         "properties":{"summary":{"type":"string"},"filesChanged":{"type":"array","items":{"type":"string"}},"notes":{"type":"string"}}}
-        """;
-
     private const string QuestionRule =
         "If something can only be decided by the user (an ambiguous requirement, a missing number or rule), add a finding with severity "
         + "\"question\" instead of guessing and fill its question object; question is null for every other severity. " + QuestionStyle;
@@ -259,7 +242,10 @@ internal static class StepContracts
         if (spec.Step is Column.Explain or Column.Plan or Column.Implement)
         {
             b.AppendLine("This conversation can hold earlier steps and a chat about this ticket. These instructions replace the earlier ones.");
-            b.AppendLine(AgentHandoff.Rule);
+            if (spec.Schema?.Contains("\"handoff\"", StringComparison.Ordinal) == true)
+            {
+                b.AppendLine(AgentHandoff.Rule);
+            }
         }
 
         b.AppendLine("Answer with JSON matching the provided schema.");
@@ -808,49 +794,5 @@ internal static class StepContracts
         }
 
         return new ImplementOutput(summary, filesChanged);
-    }
-
-    /// <param name="Worker">The position of the worker in the ticket's team, starting with 1.</param>
-    /// <param name="Paths">The files and folders this task may change. An entry that ends in / is a folder.</param>
-    public sealed record SplitTask(int Worker, string Title, string Instructions, IReadOnlyList<string> CriterionIds, IReadOnlyList<string> Paths);
-
-    public sealed record SplitOutput(string Summary, IReadOnlyList<SplitTask> Tasks);
-
-    /// <summary>Checks the shape only. Whether the workers, criteria and paths fit the ticket is a separate check.</summary>
-    public static SplitOutput? ParseSplit(JsonNode? n)
-    {
-        if (n is not JsonObject o || Str(o["summary"]) is not { } summary || o["tasks"] is not JsonArray tasks)
-        {
-            return null;
-        }
-
-        var items = new List<SplitTask>();
-        foreach (var x in tasks)
-        {
-            if (x is not JsonObject t || t["worker"] is not JsonValue wv || !wv.TryGetValue<int>(out var worker)
-                || Str(t["title"]) is not { } title || Str(t["instructions"]) is not { } instructions
-                || Strings(t["criterionIds"]) is not { } criterionIds || Strings(t["paths"]) is not { } paths)
-            {
-                return null;
-            }
-
-            items.Add(new SplitTask(worker, title.Trim(), instructions.Trim(), [.. criterionIds.Select(c => c.Trim())], [.. paths.Select(p => p.Trim())]));
-        }
-
-        return new SplitOutput(summary, items);
-    }
-
-    /// <param name="FilesChanged">What the agent says. KanbanShift shows and merges only the files it found itself.</param>
-    public sealed record WorkerOutput(string Summary, IReadOnlyList<string> FilesChanged, string Notes);
-
-    public static WorkerOutput? ParseWorker(JsonNode? n)
-    {
-        if (n is not JsonObject o || Str(o["summary"]) is not { } summary || Strings(o["filesChanged"]) is not { } filesChanged
-            || Str(o["notes"]) is not { } notes)
-        {
-            return null;
-        }
-
-        return new WorkerOutput(summary, filesChanged, notes);
     }
 }

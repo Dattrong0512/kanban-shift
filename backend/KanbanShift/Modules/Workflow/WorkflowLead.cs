@@ -149,7 +149,7 @@ internal sealed partial class WorkflowEngine
     }
 
     /// <summary>A turn of this session worked: a pending change to its agent is now proven.</summary>
-    private async Task ConfirmSwitchAsync(string ticketId, string sessionId, AgentChoiceDto? agent = null)
+    internal async Task ConfirmSwitchAsync(string ticketId, string sessionId, AgentChoiceDto? agent = null)
     {
         if (await SwitchOfTurnAsync(ticketId, sessionId, agent).ConfigureAwait(false) is not { } pending)
         {
@@ -174,7 +174,7 @@ internal sealed partial class WorkflowEngine
             : null;
 
     /// <summary>The same for an agent that could not even start.</summary>
-    private async Task<string?> UndoSwitchAsync(string ticketId, AgentChoiceDto agent, string? reason)
+    internal async Task<string?> UndoSwitchAsync(string ticketId, AgentChoiceDto agent, string? reason)
     {
         await using var c = await db.OpenReadAsync().ConfigureAwait(false);
         return await PendingSwitchAsync(c, null, ticketId).ConfigureAwait(false) is { } pending && pending.To == agent
@@ -257,7 +257,7 @@ internal sealed partial class WorkflowEngine
         return ticket is null ? [] : await sharedContext.ReadAsync(ticketId, ticket.Version, ct).ConfigureAwait(false);
     }
 
-    private async Task<string?> SharedSectionAsync(string ticketId, int ticketVersion) =>
+    internal async Task<string?> SharedSectionAsync(string ticketId, int ticketVersion) =>
         SharedContext.Section(await sharedContext.ReadAsync(ticketId, ticketVersion).ConfigureAwait(false), rulesOnly: false);
 
     private async Task SaveHandoffAsync(StepRow run, JsonNode? output)
@@ -281,7 +281,7 @@ internal sealed partial class WorkflowEngine
     /// Whether the Lead's conversation is still about this ticket. After a new ticket version it is full of requirements that no longer hold, so the
     /// Lead starts a new one with the current facts.
     /// </summary>
-    private async Task<bool> IsLeadConversationCurrentAsync(StepStart start, string runId)
+    internal async Task<bool> IsLeadConversationCurrentAsync(StepStart start, string runId)
     {
         await using var c = await db.OpenReadAsync().ConfigureAwait(false);
         var version = await c.ExecuteScalarAsync<long?>(new CommandDefinition(

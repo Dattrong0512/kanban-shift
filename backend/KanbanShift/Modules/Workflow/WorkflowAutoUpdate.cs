@@ -211,7 +211,7 @@ internal sealed partial class WorkflowEngine
 
         var last = await LastCheckedContentAsync(row.Ticket_Id, ct).ConfigureAwait(false);
         var known = last is not null && last.Fingerprint_Start == last.Fingerprint_End && tree.Files.All(f => f.Kind != FileChangeKind.Staged)
-            && last.Fingerprint_End == await TryFingerprintAsync(path).ConfigureAwait(false);
+            && last.Fingerprint_End == await TryFingerprintAsync(path, ct).ConfigureAwait(false);
         return known ? null : "The worktree has edits that KanbanShift did not test. Commit or undo them first.";
     }
 
