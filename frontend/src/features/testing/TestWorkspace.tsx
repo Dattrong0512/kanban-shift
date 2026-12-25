@@ -237,7 +237,6 @@ export function TestWorkspace({ projectId, ticketId, realtime, onOpenQaSettings,
             ticket={ticket}
             realtime={realtime}
             state={formalState}
-            embedded
           />
         </CheckRow>
 
@@ -260,7 +259,6 @@ export function TestWorkspace({ projectId, ticketId, realtime, onOpenQaSettings,
             solverCases={solverCases}
             state={qaState}
             onOpenSettings={onOpenQaSettings ?? (() => setSettingsOpen(true))}
-            embedded
           />
         </CheckRow>
       </section>

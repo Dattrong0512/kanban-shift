@@ -1,13 +1,13 @@
-import { useEffect, useState } from 'react'
-import { AlertTriangle, CheckCircle2, CircleHelp, Play, Send, Sigma, Square, XCircle } from 'lucide-react'
+import { useState } from 'react'
+import { AlertTriangle, CheckCircle2, CircleHelp, Play, Send, Square, XCircle } from 'lucide-react'
 import type { Realtime } from '../../lib/realtime'
-import { Button, Card, CardHeader, CardTitle, Chip } from '../../shared/ui'
+import { Button, Chip } from '../../shared/ui'
 import { AgentActivityLog } from '../agents/AgentActivityLog'
 import { useAgentActivity } from '../agents/agentActivity'
 import { workflowAction } from '../workflow/workflowApi'
-import { violationReport, type FormalCheck, type FormalResult, type FormalRun } from './formalApi'
+import { violationReport, type FormalCheck, type FormalResult } from './formalApi'
 import type { TestPanelProps } from './panelProps'
-import { FORMAL_STATE_META, formalResult, type LaneResult } from './testLanes'
+import type { LaneResult } from './testLanes'
 import { useFormalState, type FormalState } from './verificationState'
 
 const RESULTS: Record<FormalResult, LaneResult> = {
@@ -21,25 +21,17 @@ const ORDER: FormalResult[] = ['violated', 'invalid', 'unknown', 'holds']
 
 interface Props extends TestPanelProps {
   realtime: Realtime | null
-  /** Gets every new state of the latest run. */
-  onRun?: (run: FormalRun | null) => void
-  /** Optional shared state lifted into TestWorkspace. */
+  /** State that TestWorkspace shares with its summary. */
   state?: FormalState
-  /** Render directly inside the Formal Verification expandable row without an outer card. */
-  embedded?: boolean
 }
 
-/** Rules of the ticket that the Z3 solver checks in a model of the code. It never blocks Done. */
-export function FormalPanel({ projectId, ticketId, ticket, realtime, onRun, state, embedded = false }: Props) {
+/** Rules of the ticket that the Z3 solver checks in a model of the code. Done needs them (D37). */
+export function FormalPanel({ projectId, ticketId, ticket, realtime, state }: Props) {
   const internal = useFormalState(projectId, ticketId, ticket.workflow, realtime, !state)
   const active = state ?? internal
   const { formal, error, busy, start, cancel, setAutomatic } = active
   const [sent, setSent] = useState<ReadonlySet<string>>(new Set())
   const [sendFailed, setSendFailed] = useState(false)
-
-  useEffect(() => {
-    onRun?.(formal?.run ?? null)
-  }, [formal, onRun])
 
   const send = async (key: string, check: FormalCheck) => {
     const ok = await ticket.run(() => workflowAction(ticketId, 'changeCode', violationReport(check)))
@@ -60,44 +52,27 @@ export function FormalPanel({ projectId, ticketId, ticket, realtime, onRun, stat
 
   const run = formal?.run ?? null
   const running = run?.status === 'running' || formal?.state === 'running'
-  const stateMeta = formal?.state ? FORMAL_STATE_META[formal.state] : null
-  const result = formalResult(run, formal?.state)
   const hasWorkspace = !!workflow.workspacePath
   const checks = [...(run?.checks ?? [])].sort((a, b) => ORDER.indexOf(a.result) - ORDER.indexOf(b.result) || a.number - b.number)
 
-  const actionButton = running ? (
-    <Button variant="secondary" disabled={busy} onClick={() => void cancel()}>
-      <Square aria-hidden="true" className="size-4" />
-      {busy ? 'Cancelling…' : 'Cancel'}
-    </Button>
-  ) : (
-    <Button variant={run ? 'secondary' : 'primary'} disabled={busy || !hasWorkspace} onClick={() => void start()}>
-      <Play aria-hidden="true" className="size-4" />
-      {run ? 'Check again' : 'Check the rules'}
-    </Button>
-  )
-
-  const body = (
-    <div className={embedded ? 'flex flex-col gap-4' : 'flex flex-col gap-4 p-4'}>
-      {embedded && (
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-            {stateMeta && (
-              <div className="flex flex-wrap items-center gap-2">
-                <span role="status">
-                  <Chip tone={stateMeta.tone} icon={stateMeta.icon} spin={formal?.state === 'running'}>
-                    {stateMeta.label}
-                  </Chip>
-                </span>
-              </div>
-            )}
-            <p className="text-ui text-muted-foreground">
-              This checks a model of the business rules written from the code, not the running code itself. Z3 looks for a counterexample that breaks a rule.
-            </p>
-          </div>
-          {actionButton}
-        </div>
-      )}
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <p className="min-w-0 flex-1 text-ui text-muted-foreground">
+          This checks a model of the business rules written from the code, not the running code itself. Z3 looks for a counterexample that breaks a rule.
+        </p>
+        {running ? (
+          <Button variant="secondary" disabled={busy} onClick={() => void cancel()}>
+            <Square aria-hidden="true" className="size-4" />
+            {busy ? 'Cancelling…' : 'Cancel'}
+          </Button>
+        ) : (
+          <Button variant={run ? 'secondary' : 'primary'} disabled={busy || !hasWorkspace} onClick={() => void start()}>
+            <Play aria-hidden="true" className="size-4" />
+            {run ? 'Check again' : 'Check the rules'}
+          </Button>
+        )}
+      </div>
       {formal?.waiver && (
         <div className="rounded-card border border-success/35 bg-surface px-3 py-2 text-ui">
           <p className="flex flex-wrap items-center gap-2 font-medium text-foreground">
@@ -157,34 +132,6 @@ export function FormalPanel({ projectId, ticketId, ticket, realtime, onRun, stat
     </div>
   )
 
-  if (embedded) {
-    return body
-  }
-
-  return (
-    <Card as="section" id="test-lane-formal" aria-label="Formal verification" padding="none">
-      <CardHeader>
-        <div className="flex min-w-0 flex-col gap-1.5">
-          <span className="inline-flex flex-wrap items-center gap-2">
-            <Sigma aria-hidden="true" className="size-4 text-muted-foreground" />
-            <CardTitle serif>Formal verification</CardTitle>
-            {(run || stateMeta) && (
-              <span role="status">
-                <Chip tone={(stateMeta ?? result).tone} icon={(stateMeta ?? result).icon} spin={running}>
-                  {(stateMeta ?? result).label}
-                </Chip>
-              </span>
-            )}
-          </span>
-          <p className="text-ui text-muted-foreground">
-            This checks a model of the rules written from the code, not the running code itself. The Z3 solver looks for a case that breaks one. It never blocks Done.
-          </p>
-        </div>
-        {actionButton}
-      </CardHeader>
-      {body}
-    </Card>
-  )
 }
 
 function RuleRow({ check, canSend, sent, onSend }: { check: FormalCheck; canSend: boolean; sent: boolean; onSend: () => void }) {

@@ -1,15 +1,15 @@
-import { useEffect, useState } from 'react'
-import { AlertTriangle, Globe, Play, Settings2, Square } from 'lucide-react'
+import { useState } from 'react'
+import { AlertTriangle, Play, Settings2, Square } from 'lucide-react'
 import type { Realtime } from '../../lib/realtime'
-import { Button, Card, CardHeader, CardTitle, Chip, Field, FIELD_INPUT_CLASS } from '../../shared/ui'
+import { Button, Field, FIELD_INPUT_CLASS } from '../../shared/ui'
 import { AgentActivityLog } from '../agents/AgentActivityLog'
 import { useAgentActivity } from '../agents/agentActivity'
 import { providerLabel } from '../board/cardMeta'
 import type { ProviderKind } from '../providers/providerApi'
 import { workflowAction } from '../workflow/workflowApi'
-import { bugReport, type QaBug, type QaRun } from './browserQaApi'
+import { bugReport, type QaBug } from './browserQaApi'
 import type { TestPanelProps } from './panelProps'
-import { QaRunReport, qaResult } from './QaRunReport'
+import { QaRunReport } from './QaRunReport'
 import { countCombinations, loadTicks, saveTicks, selectionOf, type QaTicks } from './qaSelection'
 import { QaTargetPicker } from './QaTargetPicker'
 import { useBrowserQaState, type BrowserQaState } from './verificationState'
@@ -18,28 +18,14 @@ interface Props extends TestPanelProps {
   realtime: Realtime | null
   /** Counterexamples of formal verification that the agent tries in the app. */
   solverCases?: number
-  /** Gets every new state of the latest run. */
-  onRun?: (run: QaRun | null) => void
   /** Opens Browser QA in the project settings. */
   onOpenSettings?: () => void
-  /** Optional shared state lifted into TestWorkspace. */
+  /** State that TestWorkspace shares with its summary. */
   state?: BrowserQaState
-  /** Render directly inside the Browser QA expandable row without an outer card. */
-  embedded?: boolean
 }
 
 /** Exploratory browser QA that the user starts by hand. It never blocks Done. */
-export function BrowserQaPanel({
-  projectId,
-  ticketId,
-  ticket,
-  realtime,
-  solverCases = 0,
-  onRun,
-  onOpenSettings,
-  state,
-  embedded = false,
-}: Props) {
+export function BrowserQaPanel({ projectId, ticketId, ticket, realtime, solverCases = 0, onOpenSettings, state }: Props) {
   const internal = useBrowserQaState(projectId, ticketId, realtime, !state)
   const active = state ?? internal
   const { qa, error, busy, start, cancel } = active
@@ -48,10 +34,6 @@ export function BrowserQaPanel({
   const [agent, setAgent] = useState<ProviderKind | null>(null)
   const [sent, setSent] = useState<ReadonlySet<string>>(new Set())
   const [sendFailed, setSendFailed] = useState(false)
-
-  useEffect(() => {
-    onRun?.(qa?.run ?? null)
-  }, [qa, onRun])
 
   const send = async (bug: QaBug) => {
     const ok = await ticket.run(() => workflowAction(ticketId, 'changeCode', bugReport(bug)))
@@ -82,34 +64,25 @@ export function BrowserQaPanel({
   const provider =
     [agent, reviewProvider, codeProvider, ...agents.map((a) => a.kind)].find((kind) => agents.some((a) => a.kind === kind && a.available)) ?? undefined
   const ready = canInstall && !!qa.setup.browser && hasWorkspace && combinations > 0 && !!provider
-  const result = run ? qaResult(run) : null
 
-  const controls = (
-    <div className="flex shrink-0 items-center gap-2">
-      {onOpenSettings && applications.length > 0 && (
-        <Button variant="icon" aria-label="Browser QA settings" onClick={onOpenSettings}>
-          <Settings2 aria-hidden="true" className="size-4" />
-        </Button>
-      )}
-      {running && (
-        <Button variant="secondary" disabled={busy} onClick={() => void cancel()}>
-          <Square aria-hidden="true" className="size-4" />
-          {busy ? 'Cancelling…' : 'Cancel'}
-        </Button>
-      )}
-    </div>
-  )
-
-  const body = (
-    <div className={embedded ? 'flex flex-col gap-4' : 'flex flex-col gap-4 p-4'}>
-      {embedded && (
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <p className="min-w-0 flex-1 text-ui text-muted-foreground">
-            An agent uses the app like a person and reports bugs. It is optional and never blocks Done.
-          </p>
-          {controls}
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <p className="min-w-0 flex-1 text-ui text-muted-foreground">An agent uses the app like a person and reports bugs. It is optional and never blocks Done.</p>
+        <div className="flex shrink-0 items-center gap-2">
+          {onOpenSettings && applications.length > 0 && (
+            <Button variant="icon" aria-label="Browser QA settings" onClick={onOpenSettings}>
+              <Settings2 aria-hidden="true" className="size-4" />
+            </Button>
+          )}
+          {running && (
+            <Button variant="secondary" disabled={busy} onClick={() => void cancel()}>
+              <Square aria-hidden="true" className="size-4" />
+              {busy ? 'Cancelling…' : 'Cancel'}
+            </Button>
+          )}
         </div>
-      )}
+      </div>
       {error && (
         <p role="alert" className="flex items-start gap-2 text-ui text-danger">
           <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
@@ -218,32 +191,5 @@ export function BrowserQaPanel({
         </p>
       )}
     </div>
-  )
-
-  if (embedded) {
-    return body
-  }
-
-  return (
-    <Card as="section" id="test-lane-browser" aria-label="Browser QA" padding="none">
-      <CardHeader>
-        <div className="flex min-w-0 flex-col gap-1.5">
-          <span className="inline-flex flex-wrap items-center gap-2">
-            <Globe aria-hidden="true" className="size-4 text-muted-foreground" />
-            <CardTitle serif>Browser QA</CardTitle>
-            {result && (
-              <span role="status">
-                <Chip tone={result.tone} icon={result.icon} spin={running}>
-                  {result.label}
-                </Chip>
-              </span>
-            )}
-          </span>
-          <p className="text-ui text-muted-foreground">An agent uses the app like a person and reports bugs. It is optional and never blocks Done.</p>
-        </div>
-        {controls}
-      </CardHeader>
-      {body}
-    </Card>
   )
 }

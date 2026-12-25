@@ -5,7 +5,7 @@ import type { TicketWorkflow } from '../workflow/useTicketWorkflow'
 import type { TestResult } from '../workflow/workflowApi'
 import type { FormalCheck, FormalRun, FormalVerification } from './formalApi'
 import { FormalPanel } from './FormalPanel'
-import { formalResult, NOT_RUN, overall, SETUP_REQUIRED, testsResult, verificationOverall } from './testLanes'
+import { formalResult, NOT_RUN, SETUP_REQUIRED, testsResult, verificationOverall } from './testLanes'
 import { TestingSummary } from './TestingSummary'
 
 vi.mock('../../lib/api', async (original) => ({
@@ -113,8 +113,7 @@ describe('Formal verification panel', () => {
       }),
     )
 
-    expect(await screen.findByText('Waived')).toBeInTheDocument()
-    expect(screen.getByText('Not applicable')).toBeInTheDocument()
+    expect(await screen.findByText('Not applicable')).toBeInTheDocument()
     expect(screen.getByText('Only styling changed.')).toBeInTheDocument()
     expect(formalResult(null, 'waived')).toMatchObject({ label: 'Waived', tone: 'success' })
   })
@@ -138,20 +137,13 @@ describe('Test results together', () => {
   it('computes the overall verification badge without calling inconclusive checks Passed', () => {
     const passed = testsResult(tests('passed'))
     expect(verificationOverall({ tests: NOT_RUN, formal: NOT_RUN, browser: SETUP_REQUIRED }).label).toBe('Not started')
-    expect(verificationOverall({ tests: passed, formal: NOT_RUN, browser: NOT_RUN }).label).toBe('Passed')
+    expect(verificationOverall({ tests: NOT_RUN, formal: formalResult(null, 'missing'), browser: SETUP_REQUIRED }).label).toBe('Not started')
+    expect(verificationOverall({ tests: passed, formal: formalResult(null, 'missing'), browser: NOT_RUN }).label).toBe('Not finished')
+    expect(verificationOverall({ tests: passed, formal: formalResult(run({ checks: [check()] })), browser: SETUP_REQUIRED }).label).toBe('Passed')
+    expect(verificationOverall({ tests: passed, formal: formalResult(null, 'waived'), browser: NOT_RUN }).label).toBe('Passed')
     expect(verificationOverall({ tests: passed, formal: formalResult(run({ status: 'failed' })), browser: NOT_RUN }).label).toBe('Needs attention')
     expect(verificationOverall({ tests: passed, formal: formalResult(run()), browser: NOT_RUN }).label).toBe('Failed')
     expect(verificationOverall({ tests: testsResult(tests('running')), formal: NOT_RUN, browser: NOT_RUN }).label).toBe('Running')
-  })
-
-  it('adds the kinds up', () => {
-    const passed = testsResult(tests('passed'))
-    expect(overall([NOT_RUN, NOT_RUN, NOT_RUN])).toBe('Nothing has run yet.')
-    expect(overall([passed, NOT_RUN, NOT_RUN])).toBe('No problem found so far. 2 not run.')
-    expect(overall([passed, passed, passed])).toBe('No problem found.')
-    expect(overall([passed, formalResult(run()), NOT_RUN])).toBe('1 kind of test found a problem.')
-    expect(overall([passed, formalResult(run({ checks: [] })), passed])).toBe('Some results are incomplete.')
-    expect(overall([testsResult(tests('running')), formalResult(run()), NOT_RUN])).toBe('Still running.')
   })
 
   it('renders the Verification header, overall badge and three KPI tiles', () => {

@@ -67,6 +67,9 @@ public sealed record FormalCounterexample(string Title, string Rule, string Case
 
 public interface IFormalVerification
 {
+    /// <summary>The latest run with its rules, and the user's reason when the verification does not apply.</summary>
+    Task<FormalVerificationDto> GetAsync(string ticketId, CancellationToken ct = default);
+
     /// <summary>Counterexamples of the latest complete run, or nothing when the code changed since.</summary>
     Task<IReadOnlyList<FormalCounterexample>> CounterexamplesAsync(string ticketId, CancellationToken ct = default);
 

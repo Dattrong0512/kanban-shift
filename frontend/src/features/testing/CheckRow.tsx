@@ -58,11 +58,11 @@ export function CheckRow({
         className="flex w-full cursor-pointer flex-wrap items-center gap-x-3 gap-y-2 rounded-card px-4 py-3 text-left transition-colors duration-150 ease-out hover:bg-muted/40"
       >
         <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-        <span className="flex min-w-0 flex-1 flex-col">
+        <span className="flex min-w-0 flex-1 basis-48 flex-col">
           <span className="text-ui font-semibold text-foreground">{title}</span>{' '}
           <span className="text-meta text-muted-foreground">{subtitle}</span>
         </span>{' '}
-        <span className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+        <span className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
           {badge && (
             <>
               <Chip tone={badge.tone} icon={badge.icon} className={badge.className}>

@@ -78,6 +78,12 @@ public sealed class FormalGateTests
 
     private static Task<JsonElement> FormalAsync(Setup s) => s.Env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{s.Env.Tickets[0]}/formal");
 
+    private static async Task<string> ReportAsync(Setup s)
+    {
+        using var response = await s.Env.Ctx.SendAsync(HttpMethod.Get, $"/api/tickets/{s.Env.Tickets[0]}/workflow/verification-report?format=md");
+        return await response.Content.ReadAsStringAsync();
+    }
+
     private static string[] Actions(JsonElement w) => [.. w.GetProperty("allowedActions").EnumerateArray().Select(a => a.GetString()!)];
 
     private static string? Review(JsonElement w) =>
@@ -109,6 +115,7 @@ public sealed class FormalGateTests
         Assert.Contains("Lock after failures", stopped.GetProperty("detail").GetString(), StringComparison.Ordinal);
         Assert.Contains("waiveFormal", Actions(stopped));
         Assert.Contains("changeCode", Actions(stopped));
+        Assert.Contains("| Lock after failures | violated | failures = 3 |", await ReportAsync(s), StringComparison.Ordinal);
 
         // New code makes the old result count no more, so the rules are checked again.
         Script(s.Env.Claude, Rules(null, null, Rule("sat unsat")),
@@ -130,6 +137,7 @@ public sealed class FormalGateTests
         Assert.Equal("done/idle", State(done));
         var formal = await FormalAsync(s);
         Assert.Equal(("waived", "Only a text changed."), (formal.GetProperty("state").GetString(), formal.GetProperty("waiver").GetProperty("reason").GetString()));
+        Assert.Contains("Does not apply. The user's reason: Only a text changed.", await ReportAsync(s), StringComparison.Ordinal);
         Assert.Equal("not_awaiting_formal", (await PostAsync(s, "workflow/waiveFormal", new { reason = "Again" }, HttpStatusCode.Conflict)).GetProperty("code").GetString());
 
         // The next change of the same requirement has no rules either: the user is not asked twice.

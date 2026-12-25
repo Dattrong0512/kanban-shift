@@ -155,7 +155,8 @@ describe('BrowserQaPanel', () => {
       (path) => Promise.resolve(path.endsWith('/run') ? { setup, applications, run: qaRun({ status: 'running', phase: 'testing' }) } : { setup, applications }) as never,
     )
     fireEvent.click(await screen.findByRole('button', { name: 'Run QA' }))
-    expect(await screen.findByText('Testing')).toBeInTheDocument()
+    expect(await screen.findByText(/The workspace is locked until QA ends/)).toBeInTheDocument()
+    expect(qaResult(qaRun({ status: 'running', phase: 'testing' }))).toMatchObject({ label: 'Testing', tone: 'running' })
     expect(screen.queryByRole('button', { name: 'Run QA' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(apiMock).toHaveBeenCalledWith('/api/tickets/t1/qa/cancel', { method: 'POST' }))
@@ -164,7 +165,7 @@ describe('BrowserQaPanel', () => {
   it('shows a bug with its steps, criterion and screenshot, and sends it to the agent once', async () => {
     const files = [{ id: 'f1', kind: 'screenshot' as const, name: 'screenshot-01.png', label: 'Wrong password', sizeBytes: 10, deleted: false }]
     show({ setup, applications, run: qaRun({ bugs: [bug], files }) })
-    expect(await screen.findByText('1 bug found')).toBeInTheDocument()
+    expect(await screen.findByText(`1. ${bug.title}`)).toBeInTheDocument()
     expect(screen.getByText('Enter a wrong password')).toBeInTheDocument()
     expect(screen.getByText('AC-2')).toBeInTheDocument()
     expect(screen.getByRole('img', { name: /Screenshot of bug 1/ })).toHaveAttribute('src', '/api/qa/files/f1')

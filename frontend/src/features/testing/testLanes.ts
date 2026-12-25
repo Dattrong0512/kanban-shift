@@ -57,7 +57,7 @@ export function testsResult(run: TestResult | undefined): LaneResult {
 }
 
 export const FORMAL_STATE_META: Record<FormalStateValue, LaneResult> = {
-  missing: { label: 'Not checked', tone: 'neutral', icon: Clock },
+  missing: NOT_RUN,
   running: { label: 'Checking rules', tone: 'running', icon: Loader2 },
   passed: { label: 'Rules hold', tone: 'success', icon: CheckCircle2 },
   counterexample: { label: 'Counterexample', tone: 'danger', icon: XCircle },
@@ -117,34 +117,7 @@ export function formalResult(run: FormalRun | null | undefined, state?: FormalSt
     : { label: proven === 1 ? '1 rule holds' : `All ${proven} rules hold`, tone: 'success', icon: CheckCircle2 }
 }
 
-/** One sentence about all kinds together. It never says more than the results do. */
-export function overall(lanes: LaneResult[]): string {
-  if (lanes.some((l) => l.tone === 'running')) {
-    return 'Still running.'
-  }
-
-  const problems = lanes.filter((l) => l.tone === 'danger').length
-
-  if (problems > 0) {
-    return problems === 1 ? '1 kind of test found a problem.' : `${problems} kinds of test found problems.`
-  }
-
-  if (lanes.every((l) => l.tone === 'success')) {
-    return 'No problem found.'
-  }
-
-  const unrun = lanes.filter((l) => l === NOT_RUN || l === SETUP_REQUIRED).length
-
-  if (unrun === lanes.length) {
-    return 'Nothing has run yet.'
-  }
-
-  return unrun > 0 && lanes.every((l) => l === NOT_RUN || l === SETUP_REQUIRED || l.tone === 'success')
-    ? `No problem found so far. ${unrun} not run.`
-    : 'Some results are incomplete.'
-}
-
-export type OverallStatus = 'notStarted' | 'running' | 'passed' | 'failed' | 'needsAttention'
+export type OverallStatus = 'notStarted' | 'running' | 'notFinished' | 'passed' | 'failed' | 'needsAttention'
 
 export interface OverallBadge {
   status: OverallStatus
@@ -210,6 +183,11 @@ export function verificationOverall(args: {
   // Automated tests are required; optional checks passing without automated tests still need attention.
   if (tests.tone !== 'success') {
     return { status: 'needsAttention', label: 'Needs attention', tone: 'warning', icon: AlertTriangle }
+  }
+
+  // The formal verification is required too. It starts after the code review.
+  if (formal === NOT_RUN) {
+    return { status: 'notFinished', label: 'Not finished', tone: 'neutral', icon: Clock }
   }
 
   return { status: 'passed', label: 'Passed', tone: 'success', icon: CheckCircle2 }
