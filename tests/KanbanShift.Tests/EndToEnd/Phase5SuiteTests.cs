@@ -30,7 +30,7 @@ namespace KanbanShift.Tests;
 /// </summary>
 public sealed class Phase5SuiteTests
 {
-    private const string Workspace = @"C:\ks\wt\p1\PROJ-1";
+    private static readonly string Workspace = TestOs.Rooted(@"C:\ks\wt\p1\PROJ-1");
 
     private static GitService Git() => new(new SecretRedactor());
 

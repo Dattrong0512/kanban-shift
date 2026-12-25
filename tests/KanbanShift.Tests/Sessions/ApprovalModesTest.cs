@@ -641,7 +641,7 @@ public sealed class ApprovalModesTest
     {
         await using var env = await SessionsTests.SetupAsync(description: WithAc);
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification",
-            new { name = "check", command = "if not exist login.txt exit /b 1", timeoutSeconds = 30, required = true });
+            new { name = "check", command = TestOs.Command("if not exist login.txt exit /b 1"), timeoutSeconds = 30, required = true });
 
         // Set project default to Full access; read-only steps must still ignore it.
         await env.Ctx.JsonAsync(HttpMethod.Put, $"/api/projects/{env.ProjectId}/approval-modes/claudeCode", new

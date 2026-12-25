@@ -354,13 +354,17 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
             return Keychain.Delete(target);
         }
 
-        if (CredDeleteW(target, CRED_TYPE_GENERIC, 0))
+        // Another program that writes at the same moment can bring the item back, so it is deleted until it is gone.
+        for (var attempt = 0; attempt < 5; attempt++)
         {
-            return true;
+            if (!CredDeleteW(target, CRED_TYPE_GENERIC, 0))
+            {
+                var err = Marshal.GetLastPInvokeError();
+                return err == ERROR_NOT_FOUND ? attempt > 0 : throw new Win32Exception(err);
+            }
         }
 
-        var err = Marshal.GetLastPInvokeError();
-        return err == ERROR_NOT_FOUND ? false : throw new Win32Exception(err);
+        throw new Win32Exception("The credential store of this computer did not delete the secret.");
     }
 
     [StructLayout(LayoutKind.Sequential)]

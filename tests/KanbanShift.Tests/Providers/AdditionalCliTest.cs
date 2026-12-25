@@ -229,13 +229,13 @@ public sealed class AdditionalCliTest
     [Fact]
     public void Permission_policy_covers_gemini_tool_names()
     {
-        var context = new PolicyContext(@"C:\ks\wt\p1\PROJ-1", [], []);
+        var context = new PolicyContext(TestOs.Rooted(@"C:\ks\wt\p1\PROJ-1"), [], []);
 
         Assert.Equal(PolicyVerdict.Deny, PermissionPolicy.Evaluate("run_shell_command", new JsonObject { ["command"] = "git push origin main" }, context).Verdict);
         Assert.Equal(PolicyVerdict.Deny, PermissionPolicy.Evaluate("bash", new JsonObject { ["command"] = "git reset --hard HEAD~1" }, context).Verdict);
-        Assert.Equal(PolicyVerdict.Deny, PermissionPolicy.Evaluate("write_file", new JsonObject { ["file_path"] = @"C:\other\a.txt" }, context).Verdict);
-        Assert.Equal(PolicyVerdict.Deny, PermissionPolicy.Evaluate("edit", new JsonObject { ["filePath"] = @"C:\ks\wt\p1\PROJ-1\.git\HEAD" }, context).Verdict);
-        Assert.Equal(PolicyVerdict.Deny, PermissionPolicy.Evaluate("read_file", new JsonObject { ["file_path"] = @"C:\Users\dev\.gemini\oauth_creds.json" }, context).Verdict);
+        Assert.Equal(PolicyVerdict.Deny, PermissionPolicy.Evaluate("write_file", new JsonObject { ["file_path"] = TestOs.Rooted(@"C:\other\a.txt") }, context).Verdict);
+        Assert.Equal(PolicyVerdict.Deny, PermissionPolicy.Evaluate("edit", new JsonObject { ["filePath"] = TestOs.Rooted(@"C:\ks\wt\p1\PROJ-1\.git\HEAD") }, context).Verdict);
+        Assert.Equal(PolicyVerdict.Deny, PermissionPolicy.Evaluate("read_file", new JsonObject { ["file_path"] = TestOs.Rooted(@"C:\Users\dev\.gemini\oauth_creds.json") }, context).Verdict);
 
         Assert.True(PermissionPolicy.IsReadOnlyTool("read_file"));
         Assert.True(PermissionPolicy.IsReadOnlyTool("mcp_kanbanshift_get_ticket_context"));
@@ -275,8 +275,8 @@ public sealed class AdditionalCliTest
         Assert.Equal(["ask"], legacyGemini.AllowedModes);
         Assert.Equal([ApprovalMode.ReadOnly], legacyGemini.SupportedApprovalModes);
 
-        var paths = new KanbanShift.Infrastructure.AppPaths(@"C:\ks-home");
-        Assert.Equal(@"C:\ks-home\providers\gemini", AdditionalCli.ProviderHome(ProviderKind.GeminiCli, paths));
+        var paths = new KanbanShift.Infrastructure.AppPaths(TestOs.Rooted(@"C:\ks-home"));
+        Assert.Equal(TestOs.Rooted(@"C:\ks-home\providers\gemini"), AdditionalCli.ProviderHome(ProviderKind.GeminiCli, paths));
     }
 
     [Fact]

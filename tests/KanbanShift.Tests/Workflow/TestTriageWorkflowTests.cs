@@ -81,7 +81,7 @@ public sealed class TestTriageWorkflowTests
         await env.Repo.GitAsync("add", "-A");
         await env.Repo.GitAsync("commit", "-q", "-m", "existing test");
         await env.Repo.GitAsync("push", "-q");
-        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification", new { name = "unit", command, timeoutSeconds = 60, required = true });
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification", new { name = "unit", command = TestOs.Command(command), timeoutSeconds = 60, required = true });
         return (env, collector);
     }
 

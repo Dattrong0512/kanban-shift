@@ -42,7 +42,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Content Remove="wwwroot\**" />
+    <Content Remove="wwwroot\**;packages.*.lock.json" />
     <None Remove="wwwroot\**" />
     <EmbeddedResource Include="wwwroot\**" />
     <EmbeddedResource Include="Assets\kanbanshift.ico" LogicalName="Assets/kanbanshift.ico" />

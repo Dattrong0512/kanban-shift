@@ -8,7 +8,7 @@ namespace KanbanShift.Tests;
 /// <summary>D15 three-tier policy: always denied → deny rules → automatic / allow rules → ask.</summary>
 public class PermissionPolicyTest
 {
-    private const string Workspace = @"C:\ks\wt\p1\PROJ-1";
+    private static readonly string Workspace = TestOs.Rooted(@"C:\ks\wt\p1\PROJ-1");
 
     private static PolicyContext Context(IReadOnlyList<PermissionRuleDto>? rules = null, params string[] approved) =>
         new(Workspace, approved, rules ?? []);

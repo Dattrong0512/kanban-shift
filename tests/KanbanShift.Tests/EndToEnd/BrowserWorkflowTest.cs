@@ -17,7 +17,7 @@ public sealed class BrowserWorkflowTest
         await using var env = await SessionsTests.SetupAsync(description: WithAc);
         env.Ctx.Fake.AddIssue("PROJ-2", "Add email validation", WithAc);
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification",
-            new { name = "check", command = "if not exist login.txt exit /b 1", timeoutSeconds = 30, required = true });
+            new { name = "check", command = TestOs.Command("if not exist login.txt exit /b 1"), timeoutSeconds = 30, required = true });
         Script(env.Claude,
             new { match = "Current step: Explain.", structured = new { summary = "Login", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
             new { match = "Current step: Plan.", structured = Plan },
@@ -226,7 +226,7 @@ public sealed class BrowserWorkflowTest
         });
         var ids = imported.EnumerateArray().Select(t => t.GetProperty("ticketId").GetString()!).ToArray();
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification",
-            new { name = "unit tests", command = "if not exist src\\login.ts exit /b 1", timeoutSeconds = 30, required = true });
+            new { name = "unit tests", command = TestOs.Command("if not exist src\\login.ts exit /b 1"), timeoutSeconds = 30, required = true });
 
         // PROJ-1 runs the whole workflow and is committed from the app.
         Script(env.Claude, Steps(0));

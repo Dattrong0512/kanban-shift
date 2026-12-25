@@ -554,7 +554,8 @@ test('bin/kanban-shift.js forwards arguments, repo cwd, and KANBANSHIFT_LAUNCHER
     })
 
     const parsed = JSON.parse(output.trim())
-    assert.equal(parsed.cwd.toLowerCase(), repoDir.toLowerCase())
+    // The temporary folder of macOS is behind a link.
+    assert.equal(parsed.cwd.toLowerCase(), fs.realpathSync(repoDir).toLowerCase())
     assert.deepEqual(parsed.argv, ['.'])
     assert.equal(parsed.launcher, 'npm')
   } finally {

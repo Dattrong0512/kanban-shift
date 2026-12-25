@@ -15,13 +15,16 @@ namespace KanbanShift.Tests;
 /// <summary>Phase 2: CLI session-log tailers, redaction, 2s SignalR coalescing, and GET /api/projects/{projectId}/agents.</summary>
 public sealed class AgentSummaryTests
 {
+    /// <summary>A path of macOS has no drive.</summary>
+    private static string Drive => OperatingSystem.IsWindows() ? "C-" : "";
+
     [Fact]
-    public void Claude_workspace_slug_encodes_windows_paths_deterministically()
+    public void Claude_workspace_slug_encodes_paths_deterministically()
     {
-        Assert.Equal("C--Users-dev-repo", SessionLogLocator.ClaudeWorkspaceSlug(@"C:\Users\dev\repo"));
-        Assert.Equal("C--Users-dev-repo", SessionLogLocator.ClaudeWorkspaceSlug(@"C:\Users\dev\repo\"));
-        Assert.Equal("C--Users-dev-repo-worktrees-SHOP-1054", SessionLogLocator.ClaudeWorkspaceSlug(@"C:\Users\dev\repo.worktrees\SHOP-1054"));
-        Assert.Equal("D--My-Work-my-app-v2", SessionLogLocator.ClaudeWorkspaceSlug(@"D:\My Work\my_app.v2"));
+        Assert.Equal(Drive + "-Users-dev-repo", SessionLogLocator.ClaudeWorkspaceSlug(TestOs.Rooted(@"C:\Users\dev\repo")));
+        Assert.Equal(Drive + "-Users-dev-repo", SessionLogLocator.ClaudeWorkspaceSlug(TestOs.Rooted(@"C:\Users\dev\repo\")));
+        Assert.Equal(Drive + "-Users-dev-repo-worktrees-SHOP-1054", SessionLogLocator.ClaudeWorkspaceSlug(TestOs.Rooted(@"C:\Users\dev\repo.worktrees\SHOP-1054")));
+        Assert.Equal(Drive + "-My-Work-my-app-v2", SessionLogLocator.ClaudeWorkspaceSlug(TestOs.Rooted(@"C:\My Work\my_app.v2")));
     }
 
     [Fact]
@@ -29,16 +32,16 @@ public sealed class AgentSummaryTests
     {
         using var tmp = new TempDir();
         var claudeRoot = Path.Combine(tmp.Path, ".claude", "projects");
-        var slugDir = Path.Combine(claudeRoot, SessionLogLocator.ClaudeWorkspaceSlug(@"C:\work\app"));
+        var slugDir = Path.Combine(claudeRoot, SessionLogLocator.ClaudeWorkspaceSlug(TestOs.Rooted(@"C:\work\app")));
         Directory.CreateDirectory(slugDir);
         File.WriteAllText(Path.Combine(tmp.Path, ".claude", ".credentials.json"), "{\"token\":\"secret\"}");
         var sessionFile = Path.Combine(slugDir, "sess-1234.jsonl");
         File.WriteAllText(sessionFile, "{}\n");
 
-        Assert.Equal(sessionFile, SessionLogLocator.FindClaudeSessionLog(@"C:\work\app", "sess-1234", claudeRoot));
-        Assert.Null(SessionLogLocator.FindClaudeSessionLog(@"C:\work\app", "../.credentials", claudeRoot));
-        Assert.Null(SessionLogLocator.FindClaudeSessionLog(@"C:\work\app", @"..\..\.credentials", claudeRoot));
-        Assert.Null(SessionLogLocator.FindClaudeSessionLog(@"C:\work\app", ".credentials.json", claudeRoot));
+        Assert.Equal(sessionFile, SessionLogLocator.FindClaudeSessionLog(TestOs.Rooted(@"C:\work\app"), "sess-1234", claudeRoot));
+        Assert.Null(SessionLogLocator.FindClaudeSessionLog(TestOs.Rooted(@"C:\work\app"), "../.credentials", claudeRoot));
+        Assert.Null(SessionLogLocator.FindClaudeSessionLog(TestOs.Rooted(@"C:\work\app"), @"..\..\.credentials", claudeRoot));
+        Assert.Null(SessionLogLocator.FindClaudeSessionLog(TestOs.Rooted(@"C:\work\app"), ".credentials.json", claudeRoot));
     }
 
     [Fact]
@@ -351,7 +354,7 @@ public sealed class AgentSummaryTests
                 payload = new
                 {
                     id = "codex-sess-7",
-                    cwd = @"C:\work\proj-a",
+                    cwd = TestOs.Rooted(@"C:\work\proj-a"),
                     context_window = 258400,
                 },
             }),
@@ -363,7 +366,7 @@ public sealed class AgentSummaryTests
                 {
                     model = "gpt-6-luna",
                     model_reasoning_effort = "medium",
-                    cwd = @"C:\work\proj-a",
+                    cwd = TestOs.Rooted(@"C:\work\proj-a"),
                 },
             }),
             JsonSerializer.Serialize(new
@@ -450,7 +453,7 @@ public sealed class AgentSummaryTests
             }));
         await File.WriteAllTextAsync(rollout, initial + "\n", Encoding.UTF8);
 
-        var discovered = SessionLogLocator.FindCodexRolloutLog(codexHome, cliSessionId: null, workspacePath: @"C:\work\proj-a");
+        var discovered = SessionLogLocator.FindCodexRolloutLog(codexHome, cliSessionId: null, workspacePath: TestOs.Rooted(@"C:\work\proj-a"));
         Assert.Equal(rollout, discovered);
 
         var tailer = reader.CreateTailer(ProviderKind.Codex, rollout);

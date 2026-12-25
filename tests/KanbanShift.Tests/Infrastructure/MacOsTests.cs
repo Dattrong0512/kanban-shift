@@ -11,6 +11,7 @@ namespace KanbanShift.Tests;
 public sealed class MacOsTests
 {
     private const string GuardFile = "KS_TEST_GUARD_FILE";
+    private const string OrphanFile = "KS_TEST_ORPHAN_FILE";
 
     public static bool IsMac => OperatingSystem.IsMacOS();
 
@@ -64,16 +65,46 @@ public sealed class MacOsTests
     {
         await using var db = await TestDb.CreateAsync();
         var launcher = new ProcessLauncher(new ProcessRegistry(db.Db, TimeProvider.System, NullLogger<ProcessRegistry>.Instance), new SecretRedactor());
-        // The second program starts in a session of its own and its parent ends at once.
-        const string Script = "perl -e 'use POSIX; exit 0 if fork; POSIX::setsid(); exec \"sleep\", \"60\"'; echo ready; sleep 60";
-        await using var child = await launcher.StartAsync(new ProcessSpec("/bin/sh", ["-c", Script], Path.GetTempPath(), "test"));
-        Assert.Equal("ready", await child.Process.StandardOutput.ReadLineAsync(TestContext.Current.CancellationToken));
+        // The second program starts in a session of its own and its parent ends at once. macOS shows the environment only of programs that are not its own.
+        const string Script = "perl -e 'use POSIX; exit 0 if fork; POSIX::setsid(); exec @ARGV' \"$0\" -method KanbanShift.Tests.MacOsTests.Orphan_helper; sleep 60; true";
+        using var folder = new TempDir();
+        var file = Path.Combine(folder.Path, "pid");
+        await using var child = await launcher.StartAsync(new ProcessSpec("/bin/sh", ["-c", Script, TestProgram], folder.Path, "test",
+            new Dictionary<string, string> { [OrphanFile] = file }));
+        await WaitForFileAsync(file);
+        var orphan = int.Parse(await File.ReadAllTextAsync(file, TestContext.Current.CancellationToken), System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Equal(1, MacProcess.Find(orphan)!.Value.Parent);
 
         var ids = child.Job.ProcessIds();
-        Assert.True(ids.Length >= 3, $"Expected the shell and both sleeps, got {ids.Length}.");
+        Assert.Contains(child.Process.Id, ids);
+        Assert.Contains(orphan, ids);
         await child.KillAsync();
 
         Assert.All(ids, id => Assert.False(ProcessInfo.IsAlive(id)));
+    }
+
+    [Fact]
+    public async Task Orphan_helper()
+    {
+        if (Environment.GetEnvironmentVariable(OrphanFile) is not { } file)
+        {
+            return;
+        }
+
+        await File.WriteAllTextAsync(file + ".new", Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture), TestContext.Current.CancellationToken);
+        File.Move(file + ".new", file);
+        await Task.Delay(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+    }
+
+    private static string TestProgram => Path.Combine(AppContext.BaseDirectory, "KanbanShift.Tests");
+
+    private static async Task WaitForFileAsync(string file)
+    {
+        var watch = Stopwatch.StartNew();
+        while (!File.Exists(file) && watch.Elapsed < TimeSpan.FromSeconds(30))
+        {
+            await Task.Delay(50, TestContext.Current.CancellationToken);
+        }
     }
 
     [Fact(Skip = "macOS only", SkipUnless = nameof(IsMac))]
@@ -81,22 +112,17 @@ public sealed class MacOsTests
     {
         using var folder = new TempDir();
         var file = Path.Combine(folder.Path, "pids");
-        var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "KanbanShift.Tests"), ["-method", "KanbanShift.Tests.MacOsTests.Guard_helper", "-reporter", "silent"])
+        var start = new ProcessStartInfo(TestProgram, ["-method", "KanbanShift.Tests.MacOsTests.Guard_helper", "-reporter", "silent"])
         {
             Environment = { [GuardFile] = file },
         };
         using var host = Process.Start(start)!;
-        var watch = Stopwatch.StartNew();
-        while (!File.Exists(file) && watch.Elapsed < TimeSpan.FromSeconds(30))
-        {
-            await Task.Delay(50, TestContext.Current.CancellationToken);
-        }
-
+        await WaitForFileAsync(file);
         var ids = (await File.ReadAllTextAsync(file, TestContext.Current.CancellationToken)).Split(' ').Select(int.Parse).ToList();
         Assert.True(ids.Count >= 2);
         host.Kill();
         await host.WaitForExitAsync(TestContext.Current.CancellationToken);
-        watch.Restart();
+        var watch = Stopwatch.StartNew();
         while (ids.Any(ProcessInfo.IsAlive) && watch.Elapsed < TimeSpan.FromSeconds(10))
         {
             await Task.Delay(50, TestContext.Current.CancellationToken);

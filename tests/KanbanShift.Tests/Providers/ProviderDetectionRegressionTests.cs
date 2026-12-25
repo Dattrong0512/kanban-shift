@@ -98,12 +98,12 @@ public sealed class ProviderDetectionRegressionTests
 
         var claudeRefreshed = await ctx.JsonAsync(HttpMethod.Post, "/api/providers/claudeCode/refresh");
         Assert.True(claudeRefreshed.GetProperty("installed").GetBoolean());
-        Assert.Equal(Path.Combine(pathDir.Path, "claude.exe"), claudeRefreshed.GetProperty("executablePath").GetString(), ignoreCase: true);
+        Assert.Equal(Path.Combine(pathDir.Path, TestOs.Exe("claude")), claudeRefreshed.GetProperty("executablePath").GetString(), ignoreCase: true);
         Assert.Equal("loggedIn", claudeRefreshed.GetProperty("auth").GetProperty("state").GetString());
 
         var codexRefreshed = await ctx.JsonAsync(HttpMethod.Post, "/api/providers/codex/refresh");
         Assert.True(codexRefreshed.GetProperty("installed").GetBoolean());
-        Assert.Equal(Path.Combine(pathDir.Path, "codex.exe"), codexRefreshed.GetProperty("executablePath").GetString(), ignoreCase: true);
+        Assert.Equal(Path.Combine(pathDir.Path, TestOs.Exe("codex")), codexRefreshed.GetProperty("executablePath").GetString(), ignoreCase: true);
         Assert.Equal("loggedIn", codexRefreshed.GetProperty("auth").GetProperty("state").GetString());
 
         // A second Refresh probes again instead of joining a finished probe: three --version runs in total.

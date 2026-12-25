@@ -320,11 +320,11 @@ public class AppUpdaterTests
     [Fact]
     public async Task Apply_handoff_args_and_can_apply_rules_are_strict()
     {
-        Assert.True(AppUpdater.CanApplyForProcessPath(@"C:\Tools\kanban-shift.exe"));
-        Assert.True(AppUpdater.CanApplyForProcessPath(@"C:\Downloads\kanban-shift-0.8.1-win-x64.exe"));
-        Assert.False(AppUpdater.CanApplyForProcessPath(@"C:\Program Files\dotnet\dotnet.exe"));
-        Assert.False(AppUpdater.CanApplyForProcessPath(@"C:\tests\testhost.exe"));
-        Assert.False(AppUpdater.CanApplyForProcessPath(@"C:\tests\KanbanShift.Tests.exe"));
+        Assert.True(AppUpdater.CanApplyForProcessPath(Path.Combine(TestOs.Rooted(@"C:\Tools"), AppInfo.ExecutableName)));
+        Assert.True(AppUpdater.CanApplyForProcessPath(Path.Combine(TestOs.Rooted(@"C:\Downloads"), AppInfo.ReleaseAsset("0.8.1"))));
+        Assert.False(AppUpdater.CanApplyForProcessPath(TestOs.Rooted(@"C:\Program Files\dotnet\dotnet.exe")));
+        Assert.False(AppUpdater.CanApplyForProcessPath(TestOs.Rooted(@"C:\tests\testhost.exe")));
+        Assert.False(AppUpdater.CanApplyForProcessPath(TestOs.Rooted(@"C:\tests\KanbanShift.Tests.exe")));
         Assert.False(AppUpdater.CanApplyForProcessPath(null));
 
         using var dir = new TempDir();
@@ -340,7 +340,7 @@ public class AppUpdaterTests
             ["--wait-pid", "102"],
             AppUpdater.BuildHandoffArguments(102, staged, paths.Bin, noBrowser: false));
 
-        var versionedPortable = Path.Combine(dir.Path, "downloads", "kanban-shift-0.8.0-win-x64.exe");
+        var versionedPortable = Path.Combine(dir.Path, "downloads", AppInfo.ReleaseAsset("0.8.0"));
         Assert.Equal(
             ["--wait-pid", "103", "--no-browser"],
             AppUpdater.BuildHandoffArguments(103, versionedPortable, paths.Bin, noBrowser: true));
@@ -362,7 +362,7 @@ public class AppUpdaterTests
         await using var f = await HostFixture.StartAsync(s => s.AddSingleton(new AppUpdaterOptions
         {
             CurrentVersionOverride = "0.8.1",
-            ProcessPathOverride = @"C:\Program Files\dotnet\dotnet.exe",
+            ProcessPathOverride = TestOs.Rooted(@"C:\Program Files\dotnet\dotnet.exe"),
         }));
 
         var (cookie, csrf) = await f.LoginAsync();
@@ -789,18 +789,18 @@ public class AppUpdaterTests
         AppUpdater.ValidateUrl(new Uri("http://127.0.0.1:5000/a.exe"), allowLoopback: true);
 
         var validHash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-        Assert.True(AppUpdater.TryParseChecksumForAsset($"{validHash.ToUpperInvariant()}  kanban-shift-0.9.0-win-x64.exe\n", Asset090, out var parsed));
+        Assert.True(AppUpdater.TryParseChecksumForAsset($"{validHash.ToUpperInvariant()}  {Asset090}\n", Asset090, out var parsed));
         Assert.Equal(validHash, parsed);
 
-        Assert.True(AppUpdater.TryParseChecksumForAsset($"{validHash} *./kanban-shift-0.9.0-win-x64.exe\n", Asset090, out parsed));
+        Assert.True(AppUpdater.TryParseChecksumForAsset($"{validHash} *./{Asset090}\n", Asset090, out parsed));
         Assert.Equal(validHash, parsed);
 
         // Short hash, missing entry, or conflicting duplicate hashes must fail.
-        Assert.False(AppUpdater.TryParseChecksumForAsset("deadbeef  kanban-shift-0.9.0-win-x64.exe\n", Asset090, out _));
+        Assert.False(AppUpdater.TryParseChecksumForAsset($"deadbeef  {Asset090}\n", Asset090, out _));
         Assert.False(AppUpdater.TryParseChecksumForAsset($"{validHash}  other.exe\n", Asset090, out _));
         var otherHash = new string('f', 64);
         Assert.False(AppUpdater.TryParseChecksumForAsset(
-            $"{validHash}  kanban-shift-0.9.0-win-x64.exe\n{otherHash}  kanban-shift-0.9.0-win-x64.exe\n",
+            $"{validHash}  {Asset090}\n{otherHash}  {Asset090}\n",
             Asset090,
             out _));
     }
@@ -824,7 +824,30 @@ public class AppUpdaterTests
             cmdLine);
     }
 
-    [Fact]
+    [Fact(Skip = "macOS only", SkipUnless = nameof(TestOs.IsMac), SkipType = typeof(TestOs))]
+    public async Task Detached_process_outlives_the_program_that_started_it()
+    {
+        using var dir = new TempDir();
+        var file = Path.Combine(dir.Path, "allow.txt");
+        using var job = new JobObject(allowBreakaway: true);
+        using var parent = StartHelperInJob(Path.Combine(AppContext.BaseDirectory, "KanbanShift.Tests"), job, "allow", file);
+        var line = await WaitForOutputFileAsync(file, parent, TimeSpan.FromSeconds(20));
+        var detached = int.Parse(line["SURVIVED:".Length..], System.Globalization.CultureInfo.InvariantCulture);
+        try
+        {
+            parent.Kill();
+            Assert.True(parent.WaitForExit(5000));
+            await Task.Delay(250, TestContext.Current.CancellationToken);
+            job.Dispose();
+            Assert.True(ProcessInfo.IsAlive(detached), "The detached program must survive the end of its parent.");
+        }
+        finally
+        {
+            KillProcessQuietly(detached);
+        }
+    }
+
+    [Fact(Skip = "Windows only", SkipUnless = nameof(TestOs.IsWindows), SkipType = typeof(TestOs))]
     public async Task Detached_process_breaks_away_from_allowBreakaway_job_while_default_job_traps_children()
     {
         using var dir = new TempDir();

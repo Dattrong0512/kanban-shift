@@ -19,7 +19,7 @@ namespace KanbanShift.Tests;
 /// <summary>Regression tests for Round 2 Batch B session, approval, shell policy, redaction, and process findings.</summary>
 public sealed class CodexReview2SessionSecurityTests
 {
-    private const string Workspace = @"C:\ks\wt\p1\PROJ-1";
+    private static readonly string Workspace = TestOs.Rooted(@"C:\ks\wt\p1\PROJ-1");
     private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(45);
 
     private static string SessionStatusOf(JsonElement detail) => detail.GetProperty("session").GetProperty("status").GetString()!;

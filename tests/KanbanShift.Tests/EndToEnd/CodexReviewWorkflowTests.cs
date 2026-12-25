@@ -211,7 +211,7 @@ public sealed class CodexReviewWorkflowTests
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification", new
         {
             name = "mutating-fail",
-            command = "echo mutated > mutated.txt & exit /b 1",
+            command = TestOs.Command("echo mutated > mutated.txt & exit /b 1"),
             timeoutSeconds = 30,
             required = true,
         });
@@ -432,7 +432,7 @@ public sealed class CodexReviewWorkflowTests
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification", new
         {
             name = "check",
-            command = "if not exist login.txt exit /b 1",
+            command = TestOs.Command("if not exist login.txt exit /b 1"),
             timeoutSeconds = 30,
             required = true,
         });

@@ -29,7 +29,7 @@ public sealed class VerificationTests
         env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification", new
         {
             name,
-            command,
+            command = TestOs.Command(command),
             cwd,
             timeoutSeconds = timeout,
             required,
@@ -198,7 +198,7 @@ public sealed class VerificationTests
         Assert.Equal("committed", delivery);
 
         // KanbanShift, not the agent, ran the commands: no agent spawn has them.
-        Assert.DoesNotContain(env.Claude.Log(), e => e.ToJsonString().Contains("exit /b 3", StringComparison.Ordinal));
+        Assert.DoesNotContain(env.Claude.Log(), e => e.ToJsonString().Contains("lint warnings", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -380,7 +380,7 @@ public sealed class VerificationTests
 
         await env.Ctx.JsonAsync(HttpMethod.Post, "/api/verification-commands/nope/approve", expected: HttpStatusCode.NotFound);
         await AddCommandAsync(env, "escape", "dir", cwd: "..\\other", expected: HttpStatusCode.BadRequest);
-        await AddCommandAsync(env, "abs", "dir", cwd: "C:\\Windows", expected: HttpStatusCode.BadRequest);
+        await AddCommandAsync(env, "abs", "dir", cwd: TestOs.Rooted("C:\\Windows"), expected: HttpStatusCode.BadRequest);
         await AddCommandAsync(env, "fast", "dir", timeout: 1, expected: HttpStatusCode.BadRequest);
         await AddCommandAsync(env, "dup", "npm test", expected: HttpStatusCode.Conflict);
     }

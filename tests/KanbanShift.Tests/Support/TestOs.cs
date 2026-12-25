@@ -1,10 +1,11 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 
 namespace KanbanShift.Tests;
 
 /// <summary>What differs between Windows and macOS for the tests.</summary>
-internal static class TestOs
+internal static partial class TestOs
 {
     /// <summary>For <c>SkipUnless</c>: the test covers something only this system has.</summary>
     public static bool IsWindows => OperatingSystem.IsWindows();
@@ -18,6 +19,29 @@ internal static class TestOs
     /// <summary>The same full path on this system: <c>C:\Repo\a</c> is <c>/Repo/a</c> on macOS.</summary>
     public static string Rooted(string windowsPath) =>
         IsWindows || !windowsPath.StartsWith("C:", StringComparison.OrdinalIgnoreCase) ? windowsPath : windowsPath[2..].Replace('\\', '/');
+
+    /// <summary>The same command for the shell of this system, for the few forms of cmd.exe that the tests use.</summary>
+    public static string Command(string windows)
+    {
+        if (IsWindows)
+        {
+            return windows;
+        }
+
+        var command = IfElse().Replace(windows, m => $"if [ -e {m.Groups[1].Value.Replace('\\', '/')} ]; then {m.Groups[2].Value}; else {m.Groups[3].Value}; fi");
+        command = IfMissing().Replace(command, m => $"if [ ! -e {m.Groups[1].Value.Replace('\\', '/')} ]; then {m.Groups[2].Value}; fi");
+        command = Wait().Replace(command, "sleep $1");
+        return command.Replace("exit /b", "exit", StringComparison.Ordinal).Replace(" & ", "; ", StringComparison.Ordinal);
+    }
+
+    [GeneratedRegex(@"if exist (\S+) \((.*?)\) else \((.*?)\)")]
+    private static partial Regex IfElse();
+
+    [GeneratedRegex(@"if not exist (\S+) ([^&]*[^& ])")]
+    private static partial Regex IfMissing();
+
+    [GeneratedRegex(@"ping -n (\d+) 127\.0\.0\.1 >nul")]
+    private static partial Regex Wait();
 
     /// <summary>Arguments of <see cref="Shell"/> for one command.</summary>
     public static string[] ShellArguments(string command) => OperatingSystem.IsWindows() ? ["/c", command] : ["-c", command];
