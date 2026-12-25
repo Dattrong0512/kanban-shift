@@ -44,17 +44,7 @@ public sealed class AdditionalCliTest
         var retained = Path.Combine(outside.FullName, "retained.txt");
         await File.WriteAllTextAsync(retained, "outside the probe");
         var linkPath = Path.Combine(old.FullName, "junction");
-        using (var junction = Process.Start(new ProcessStartInfo("cmd.exe")
-        {
-            Arguments = $"/d /s /c \"mklink /J \"{linkPath}\" \"{outside.FullName}\"\"",
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        })!)
-        {
-            await junction.WaitForExitAsync(TestContext.Current.CancellationToken);
-            Assert.Equal(0, junction.ExitCode);
-        }
-
+        TestOs.LinkFolder(linkPath, outside.FullName);
         old.LastWriteTimeUtc = unrelated.LastWriteTimeUtc = DateTime.UtcNow.AddDays(-2);
         AdditionalCli.CleanupOldProbes(new DirectoryInfo(temp.Path), DateTime.UtcNow.AddDays(-1));
         Assert.False(Directory.Exists(old.FullName));

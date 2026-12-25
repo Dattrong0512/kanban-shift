@@ -573,11 +573,7 @@ public sealed class CodexReview2SessionSecurityTests
         await using var t = await TestDb.CreateAsync();
         var registry = new ProcessRegistry(t.Db, TimeProvider.System, NullLogger<ProcessRegistry>.Instance);
 
-        using var child = Process.Start(new ProcessStartInfo("cmd.exe", "/c ping -n 30 127.0.0.1 >nul")
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        })!;
+        using var child = TestOs.StartShell(TestOs.WaitInChild);
         try
         {
             var startTicks = ProcessInfo.CreationTimeUtcTicks(child.SafeHandle)!.Value;

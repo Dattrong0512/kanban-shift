@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Modules.Git.Contracts;
 using KanbanShift.Modules.Onboarding.Contracts;
@@ -10,14 +11,19 @@ namespace KanbanShift.Modules.Onboarding;
 /// <summary>Shared by the onboarding screen and `kanban-shift doctor`.</summary>
 public sealed class EnvironmentChecker(GitFacade git, ProvidersFacade providers)
 {
-    internal const string GitInstallFix = "winget install Git.Git";
+    internal static readonly string GitInstallFix = OperatingSystem.IsWindows() ? "winget install Git.Git" : "xcode-select --install";
     internal const string LongPathsFix = @"Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled -Value 1";
 
     public async Task<EnvironmentReport> CheckAsync(CancellationToken ct = default)
     {
         var gitTask = git.DetectAsync(ct);
         var providersTask = providers.DetectAsync(ct);
-        List<EnvironmentCheck> checks = [Platform(), Sqlite(), LongPaths()];
+        List<EnvironmentCheck> checks = [Platform(), Sqlite()];
+        if (OperatingSystem.IsWindows())
+        {
+            checks.Add(LongPaths());
+        }
+
 
         var g = await gitTask.ConfigureAwait(false);
         checks.Add(BuildGitCheck(g));
@@ -66,11 +72,12 @@ public sealed class EnvironmentChecker(GitFacade git, ProvidersFacade providers)
 
     private static EnvironmentCheck Platform()
     {
-        var ok = OperatingSystem.IsWindows() && RuntimeInformation.OSArchitecture == Architecture.X64;
+        var ok = OperatingSystem.IsMacOS() || (OperatingSystem.IsWindows() && RuntimeInformation.OSArchitecture == Architecture.X64);
+        var name = OperatingSystem.IsMacOS() ? "macOS" : "Windows x64";
         var detail = $"{RuntimeInformation.OSDescription.Trim()} ({RuntimeInformation.OSArchitecture})";
         return ok
-            ? new EnvironmentCheck("platform", "Windows x64", CheckState.Ok, "Supported", detail)
-            : new EnvironmentCheck("platform", "Windows x64", CheckState.Error, "Unsupported", detail, "KanbanShift currently supports Windows x64 only.");
+            ? new EnvironmentCheck("platform", name, CheckState.Ok, "Supported", detail)
+            : new EnvironmentCheck("platform", name, CheckState.Error, "Unsupported", detail, "KanbanShift supports Windows x64 and macOS.");
     }
 
     private static EnvironmentCheck Sqlite()
@@ -79,7 +86,7 @@ public sealed class EnvironmentChecker(GitFacade git, ProvidersFacade providers)
         if (!probe.Ok)
         {
             return new EnvironmentCheck("sqlite", "SQLite", CheckState.Error, "Native library failed to load", probe.Error,
-                "Check that %TEMP% is writable and antivirus did not quarantine e_sqlite3.dll, or set DOTNET_BUNDLE_EXTRACT_BASE_DIR to a writable folder.");
+                "Check that the temporary folder is writable and antivirus did not quarantine the SQLite library, or set DOTNET_BUNDLE_EXTRACT_BASE_DIR to a writable folder.");
         }
 
         return probe.Fts5
@@ -87,18 +94,16 @@ public sealed class EnvironmentChecker(GitFacade git, ProvidersFacade providers)
             : new EnvironmentCheck("sqlite", "SQLite", CheckState.Error, "FTS5 unavailable", probe.Version, "This build of KanbanShift is broken; download it again.");
     }
 
+    [SupportedOSPlatform("windows")]
     private static EnvironmentCheck LongPaths()
     {
         int? value = null;
-        if (OperatingSystem.IsWindows())
+        try
         {
-            try
-            {
-                value = Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\FileSystem", "LongPathsEnabled", null) as int?;
-            }
-            catch (Exception ex) when (ex is System.Security.SecurityException or IOException or UnauthorizedAccessException)
-            {
-            }
+            value = Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\FileSystem", "LongPathsEnabled", null) as int?;
+        }
+        catch (Exception ex) when (ex is System.Security.SecurityException or IOException or UnauthorizedAccessException)
+        {
         }
 
         return BuildLongPathsCheck(value);

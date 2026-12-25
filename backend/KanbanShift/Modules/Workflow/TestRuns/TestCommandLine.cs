@@ -399,7 +399,7 @@ internal static partial class TestCommandLine
             var seen = 0;
             foreach (var file in ProjectFiles
                          .SelectMany(pattern => Directory.EnumerateFiles(workspace, pattern, options))
-                         .Where(f => !f.Contains(@"\node_modules\", StringComparison.OrdinalIgnoreCase)))
+                         .Where(f => !f.Split(Path.DirectorySeparatorChar).Contains("node_modules", StringComparer.OrdinalIgnoreCase)))
             {
                 if (++seen > 1_000 || MtpMarkers.Any(File.ReadAllText(file).Contains))
                 {

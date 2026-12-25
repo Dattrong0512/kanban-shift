@@ -137,14 +137,18 @@ public sealed record CliArgs(
         return new CliArgs(command ?? CliCommand.Launch, path, noBrowser, null, waitPid, replaceExePath, background);
     }
 
-    public const string HelpText = """
-        KanbanShift — shift tickets into code. Local-first agentic Kanban for Windows.
+    public static string HowToStop { get; } = OperatingSystem.IsWindows()
+        ? "right-click the KanbanShift icon next to the clock, then Stop KanbanShift."
+        : "click the KanbanShift icon in the menu bar, then Stop KanbanShift.";
+
+    public static string HelpText { get; } = $"""
+        KanbanShift — shift tickets into code. Local-first agentic Kanban for Windows and macOS.
 
         Usage:
           kanban-shift                 Start (or reuse) the local server in the background and open the dashboard
           kanban-shift .               Open the dashboard and offer to add the Git repository in this folder
           kanban-shift <path>          Same, for another folder
-          kanban-shift doctor          Check Windows, SQLite, Git, Claude Code, Codex and long paths
+          kanban-shift doctor          Check this computer, SQLite, Git, Claude Code and Codex
           kanban-shift status          Show whether the background server is running
           kanban-shift stop            Stop the background server safely (agents and child processes included)
           kanban-shift update          Check GitHub Releases for a newer version and show how to update
@@ -155,9 +159,9 @@ public sealed record CliArgs(
           --no-browser                 Start in this terminal, show the events and open no browser tab
           --background                 With --no-browser: start in the background
 
-        To stop: right-click the KanbanShift icon next to the clock, then Stop KanbanShift.
+        To stop: {HowToStop}
 
-        Data folder: %LOCALAPPDATA%\KanbanShift (override with KANBANSHIFT_HOME).
+        Data folder: {(OperatingSystem.IsWindows() ? @"%LOCALAPPDATA%\KanbanShift" : "~/Library/Application Support/KanbanShift")} (override with KANBANSHIFT_HOME).
         Docs: https://github.com/Dattrong0512/kanban-shift
         """;
 }

@@ -1,10 +1,11 @@
+using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 
 namespace KanbanShift.Infrastructure.Security;
 
-/// <summary>Creates short-lived files readable only by the current Windows user.</summary>
+/// <summary>Creates short-lived files readable only by the current user.</summary>
 internal static class PrivateFile
 {
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
@@ -16,18 +17,34 @@ internal static class PrivateFile
         Directory.CreateDirectory(directory);
         RemoveStale(directory);
         var path = Path.Combine(directory, $"{prefix}-{Guid.NewGuid():N}{extension}");
-        var security = new FileSecurity();
-        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-        using var identity = WindowsIdentity.GetCurrent();
-        var user = identity.User ?? throw new InvalidOperationException("The current Windows user has no SID.");
-        security.AddAccessRule(new FileSystemAccessRule(user, FileSystemRights.FullControl, AccessControlType.Allow));
-        using (var stream = new FileInfo(path).Create(FileMode.CreateNew, FileSystemRights.FullControl, FileShare.Read, 4096, FileOptions.None, security))
+        using (var stream = OperatingSystem.IsWindows() ? CreateOnWindows(path) : CreateOnMac(path))
         using (var writer = new StreamWriter(stream, Utf8NoBom))
         {
             writer.Write(content);
         }
 
         return path;
+    }
+
+    [UnsupportedOSPlatform("windows")]
+    private static FileStream CreateOnMac(string path) =>
+        new(path, new FileStreamOptions
+        {
+            Mode = FileMode.CreateNew,
+            Access = FileAccess.Write,
+            Share = FileShare.Read,
+            UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
+        });
+
+    [SupportedOSPlatform("windows")]
+    private static FileStream CreateOnWindows(string path)
+    {
+        var security = new FileSecurity();
+        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        using var identity = WindowsIdentity.GetCurrent();
+        var user = identity.User ?? throw new InvalidOperationException("The current Windows user has no SID.");
+        security.AddAccessRule(new FileSystemAccessRule(user, FileSystemRights.FullControl, AccessControlType.Allow));
+        return new FileInfo(path).Create(FileMode.CreateNew, FileSystemRights.FullControl, FileShare.Read, 4096, FileOptions.None, security);
     }
 
     public static void Delete(string? path)

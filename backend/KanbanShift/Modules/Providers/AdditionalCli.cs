@@ -601,16 +601,16 @@ internal sealed partial class AdditionalCli(
             }
             catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
             {
-                throw new ProviderException("invalid_path", "That is not a valid Windows path.");
+                throw new ProviderException("invalid_path", "That is not a valid path.");
             }
 
             var ext = Path.GetExtension(normalized);
-            var supported = ext.Equals(".exe", StringComparison.OrdinalIgnoreCase)
+            var supported = ExecutableFile.IsProgram(normalized)
                             || ext.Equals(".cmd", StringComparison.OrdinalIgnoreCase)
                             || ext.Equals(".bat", StringComparison.OrdinalIgnoreCase);
             if (!File.Exists(normalized) || !supported)
             {
-                throw new ProviderException("invalid_path", "Choose the provider's .exe or .cmd file.");
+                throw new ProviderException("invalid_path", OperatingSystem.IsWindows() ? "Choose the provider's .exe or .cmd file." : "Choose the provider's program file.");
             }
 
             _overrides[kind] = normalized;

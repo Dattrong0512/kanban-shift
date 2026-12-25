@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Diagnostics;
 using KanbanShift.Modules.Providers.Contracts;
@@ -49,7 +50,9 @@ internal static class ProviderCatalog
     public static string LoginCommand(ProviderKind kind, AppPaths paths) =>
         kind == ProviderKind.ClaudeCode
             ? "claude auth login"
-            : $"$env:CODEX_HOME=\"{CodexHome(paths)}\"; codex login";
+            : OperatingSystem.IsWindows()
+                ? $"$env:CODEX_HOME=\"{CodexHome(paths)}\"; codex login"
+                : $"CODEX_HOME=\"{CodexHome(paths)}\" codex login";
 
     public static bool TryParse(string value, out ProviderKind kind) => Enum.TryParse(value, ignoreCase: true, out kind) && All.Contains(kind);
 }
@@ -81,7 +84,7 @@ internal static class ProviderLocator
             return onPath;
         }
 
-        if (options?.PathVariableOverride is null)
+        if (options?.PathVariableOverride is null && OperatingSystem.IsWindows())
         {
             var local = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "agy", "bin", "agy.exe");
             if (File.Exists(local))
@@ -107,7 +110,7 @@ internal static class ProviderLocator
             return null;
         }
 
-        var local = Path.Combine(userProfile, ".local", "bin", "claude.exe");
+        var local = Path.Combine(userProfile, ".local", "bin", OperatingSystem.IsWindows() ? "claude.exe" : "claude");
         return File.Exists(local) ? local : null;
     }
 
@@ -118,6 +121,11 @@ internal static class ProviderLocator
         if (onPath is null)
         {
             return null;
+        }
+
+        if (OperatingSystem.IsMacOS())
+        {
+            return NativeBehindLink(onPath) ?? onPath;
         }
 
         if (onPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
@@ -135,6 +143,26 @@ internal static class ProviderLocator
         [
             Path.Combine(shimDirectory, @"node_modules\@openai\codex\node_modules\@openai\codex-win32-x64", Vendor),
             Path.Combine(shimDirectory, @"node_modules\@openai\codex-win32-x64", Vendor),
+        ];
+        return candidates.FirstOrDefault(File.Exists);
+    }
+
+    /// <summary>npm on macOS links the command to <c>@openai/codex/bin/codex.js</c>.</summary>
+    internal static string? NativeBehindLink(string command)
+    {
+        if (File.ResolveLinkTarget(command, returnFinalTarget: true)?.FullName is not { } script || !script.EndsWith(".js", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var (package, target) = RuntimeInformation.ProcessArchitecture == Architecture.Arm64
+            ? ("codex-darwin-arm64", "aarch64-apple-darwin")
+            : ("codex-darwin-x64", "x86_64-apple-darwin");
+        var codex = Path.GetDirectoryName(Path.GetDirectoryName(script))!;
+        string[] candidates =
+        [
+            Path.Combine(codex, "node_modules", "@openai", package, "vendor", target, "bin", "codex"),
+            Path.Combine(Path.GetDirectoryName(codex)!, package, "vendor", target, "bin", "codex"),
         ];
         return candidates.FirstOrDefault(File.Exists);
     }

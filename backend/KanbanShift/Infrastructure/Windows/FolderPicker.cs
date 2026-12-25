@@ -1,19 +1,16 @@
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using KanbanShift.Infrastructure.MacOs;
 
 namespace KanbanShift.Infrastructure.Windows;
 
-/// <summary>Shows the Windows "Select folder" dialog (IFileOpenDialog + FOS_PICKFOLDERS) on a dedicated STA thread.</summary>
+/// <summary>Shows the "Select folder" dialog of the system. On Windows: IFileOpenDialog + FOS_PICKFOLDERS on a dedicated STA thread.</summary>
 public static partial class FolderPicker
 {
     private static readonly SemaphoreSlim OneAtATime = new(1, 1);
 
     public static async Task<string?> PickAsync(string title, CancellationToken ct = default)
     {
-        if (!OperatingSystem.IsWindows())
-        {
-            return null;
-        }
-
         if (!await OneAtATime.WaitAsync(0, ct).ConfigureAwait(false))
         {
             return null; // a dialog is already open
@@ -21,25 +18,12 @@ public static partial class FolderPicker
 
         try
         {
-            var tcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var thread = new Thread(() =>
+            if (!OperatingSystem.IsWindows())
             {
-                try
-                {
-                    tcs.TrySetResult(Show(title));
-                }
-                catch (Exception ex) when (ex is COMException or InvalidCastException)
-                {
-                    tcs.TrySetResult(null);
-                }
-            })
-            {
-                IsBackground = true,
-                Name = "FolderPicker"
-            };
-            thread.SetApartmentState(ApartmentState.STA);
-            thread.Start();
-            return await tcs.Task.ConfigureAwait(false);
+                return (await AppleScript.ChooseFolderAsync(title, ct).ConfigureAwait(false))?.TrimEnd('/');
+            }
+
+            return await ShowAsync(title).ConfigureAwait(false);
         }
         finally
         {
@@ -47,6 +31,31 @@ public static partial class FolderPicker
         }
     }
 
+    [SupportedOSPlatform("windows")]
+    private static Task<string?> ShowAsync(string title)
+    {
+        var tcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                tcs.TrySetResult(Show(title));
+            }
+            catch (Exception ex) when (ex is COMException or InvalidCastException)
+            {
+                tcs.TrySetResult(null);
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "FolderPicker"
+        };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        return tcs.Task;
+    }
+
+    [SupportedOSPlatform("windows")]
     private static string? Show(string title)
     {
         var dialog = (IFileOpenDialog)new FileOpenDialogRCW();

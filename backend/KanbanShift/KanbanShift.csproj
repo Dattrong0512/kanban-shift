@@ -103,6 +103,7 @@
     <Exec Command="npm run build" WorkingDirectory="$(FrontendDir)" />
     <!-- File names change with their content: drop those of the last build. -->
     <ItemGroup>
+      <EmbeddedResource Remove="@(EmbeddedResource)" Condition="!Exists('%(FullPath)')" />
       <EmbeddedResource Remove="wwwroot\**" />
       <EmbeddedResource Include="wwwroot\**" />
     </ItemGroup>

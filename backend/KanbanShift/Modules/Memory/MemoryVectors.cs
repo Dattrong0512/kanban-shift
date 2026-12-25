@@ -19,7 +19,12 @@ internal sealed record VectorRequest(string Provider, string? Endpoint, string? 
 internal sealed class MemoryVectors(SqliteDatabase db, AppPaths paths, CredentialStore credentials, SecretRedactor redactor,
     ILogger<MemoryVectors> log) : IDisposable
 {
-    private const string Hash = "FCF98662A7AD9DCE394B96A88F91032047823831B951C76636787C312A6476E6";
+    /// <summary>The same pins as in KanbanShift.csproj.</summary>
+    private static readonly (string File, string Hash) Library = OperatingSystem.IsWindows()
+        ? ("vec0.dll", "FCF98662A7AD9DCE394B96A88F91032047823831B951C76636787C312A6476E6")
+        : RuntimeInformation.ProcessArchitecture == Architecture.Arm64
+            ? ("vec0.dylib", "193E480C50B59A55977D166F4AAF0E1BC8832D6963516E5950F39E4D2CE0B793")
+            : ("vec0.dylib", "D39D33D16D302D57440D9A9CDBE3CC095E8324AA96B979B5171F545A6346996D");
     private const string SecretKind = "memory-embedding";
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly HttpClient _http = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(15) };
@@ -123,16 +128,16 @@ internal sealed class MemoryVectors(SqliteDatabase db, AppPaths paths, Credentia
     internal static void LoadExtension(SqliteConnection c, string directory)
     {
         Directory.CreateDirectory(directory);
-        var path = Path.Combine(directory, "vec0.dll");
+        var path = Path.Combine(directory, Library.File);
         if (!File.Exists(path))
         {
-            using var src = typeof(MemoryVectors).Assembly.GetManifestResourceStream("native/vec0.dll") ?? throw new InvalidDataException();
+            using var src = typeof(MemoryVectors).Assembly.GetManifestResourceStream("native/" + Library.File) ?? throw new InvalidDataException();
             using var output = File.Open(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
             src.CopyTo(output);
         }
 
         using var file = File.OpenRead(path);
-        if (Convert.ToHexString(SHA256.HashData(file)) != Hash)
+        if (Convert.ToHexString(SHA256.HashData(file)) != Library.Hash)
         {
             throw new InvalidDataException("sqlite-vec digest mismatch.");
         }

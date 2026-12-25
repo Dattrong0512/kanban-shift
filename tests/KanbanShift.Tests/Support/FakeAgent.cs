@@ -15,13 +15,13 @@ public sealed class FakeAgent : IDisposable
 
     public ProviderKind Kind { get; }
     public string Dir { get; }
-    public string Exe => Path.Combine(Dir, Kind switch
+    public string Exe => Path.Combine(Dir, TestOs.Exe(Kind switch
     {
-        ProviderKind.ClaudeCode => "claude.exe",
-        ProviderKind.Codex => "codex.exe",
-        ProviderKind.GeminiCli => "gemini.exe",
+        ProviderKind.ClaudeCode => "claude",
+        ProviderKind.Codex => "codex",
+        ProviderKind.GeminiCli => "gemini",
         _ => throw new ArgumentOutOfRangeException(nameof(Kind), Kind, null),
-    });
+    }));
 
     public static FakeAgent Create(ProviderKind kind, object? state = null)
     {
@@ -32,8 +32,8 @@ public sealed class FakeAgent : IDisposable
             ProviderKind.GeminiCli => "Gemini",
             _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
         };
-        var config = AppContext.BaseDirectory.Contains(@"\Release\", StringComparison.OrdinalIgnoreCase) ? "Release" : "Debug";
-        var source = Path.Combine(RepoRoot(), "tests", "FakeAgents", name, "bin", config, "net11.0-windows");
+        var config = AppContext.BaseDirectory.Split(Path.DirectorySeparatorChar).Contains("Release", StringComparer.OrdinalIgnoreCase) ? "Release" : "Debug";
+        var source = Path.Combine(RepoRoot(), "tests", "FakeAgents", name, "bin", config, OperatingSystem.IsWindows() ? "net11.0-windows" : "net11.0");
         if (!Directory.Exists(source))
         {
             throw new InvalidOperationException($"Fake agent not built: {source}");
@@ -58,7 +58,7 @@ public sealed class FakeAgent : IDisposable
     /// <summary>The same program under the name of Antigravity CLI, which it then acts as.</summary>
     public string AsAntigravity()
     {
-        var path = Path.Combine(Dir, "agy.exe");
+        var path = Path.Combine(Dir, TestOs.Exe("agy"));
         File.Copy(Exe, path, overwrite: true);
         return path;
     }
@@ -66,7 +66,7 @@ public sealed class FakeAgent : IDisposable
     /// <summary>The same program as GitHub CLI. Returns its folder, for PATH.</summary>
     public string AsGitHubCli()
     {
-        File.Move(Exe, Path.Combine(Dir, "gh.exe"));
+        File.Move(Exe, Path.Combine(Dir, TestOs.Exe("gh")));
         return Dir;
     }
 

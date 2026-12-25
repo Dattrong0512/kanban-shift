@@ -1,9 +1,11 @@
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using KanbanShift.Infrastructure.MacOs;
 
 namespace KanbanShift.Infrastructure.Windows;
 
 /// <summary>
-/// Moves files to the Windows Recycle Bin (IFileOperation on an STA thread, no dialogs). Windows deletes a file for good when
+/// Moves files to the Trash of macOS or the Windows Recycle Bin (IFileOperation on an STA thread, no dialogs). Windows deletes a file for good when
 /// it cannot recycle it, for example on a network drive. The progress sink stops exactly that, so such a file stays.
 /// </summary>
 internal static partial class RecycleBin
@@ -18,7 +20,13 @@ internal static partial class RecycleBin
     private const int Abort = unchecked((int)0x80004004);
 
     /// <summary>Returns the files that are still in place.</summary>
-    public static Task<IReadOnlyList<string>> MoveAsync(IReadOnlyList<string> files)
+    public static Task<IReadOnlyList<string>> MoveAsync(IReadOnlyList<string> files) =>
+        OperatingSystem.IsWindows()
+            ? MoveOnWindowsAsync(files)
+            : Task.Run<IReadOnlyList<string>>(() => files.Where(file => !Trash.TryMove(file)).ToList());
+
+    [SupportedOSPlatform("windows")]
+    private static Task<IReadOnlyList<string>> MoveOnWindowsAsync(IReadOnlyList<string> files)
     {
         var done = new TaskCompletionSource<IReadOnlyList<string>>(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
@@ -41,6 +49,7 @@ internal static partial class RecycleBin
         return done.Task;
     }
 
+    [SupportedOSPlatform("windows")]
     private static bool TryMove(string file)
     {
         IFileOperation? operation = null;

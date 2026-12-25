@@ -606,7 +606,7 @@ public sealed class CodexReviewSessionSecurityTests
         var launcher = new ProcessLauncher(registry, redactor);
         var capturedPid = 0;
 
-        var spec = new ProcessSpec("cmd.exe", ["/c", "ping -n 30 127.0.0.1 >nul"], Path.GetTempPath(), "test");
+        var spec = new ProcessSpec(TestOs.Shell, TestOs.ShellArguments(TestOs.WaitInChild), Path.GetTempPath(), "test");
         await Assert.ThrowsAsync<Win32Exception>(() => launcher.StartAsync(spec, (_, process) =>
         {
             capturedPid = process.Id;
@@ -626,11 +626,7 @@ public sealed class CodexReviewSessionSecurityTests
         await using var testDb = await TestDb.CreateAsync();
         var registry = new ProcessRegistry(testDb.Db, TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<ProcessRegistry>.Instance);
 
-        using var child = Process.Start(new ProcessStartInfo("cmd.exe", "/c ping -n 30 127.0.0.1 >nul")
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        })!;
+        using var child = TestOs.StartShell(TestOs.WaitInChild);
         try
         {
             var ticksFromHandle = ProcessInfo.CreationTimeUtcTicks(child.SafeHandle);

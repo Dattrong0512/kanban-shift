@@ -1,6 +1,8 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
+using KanbanShift.Infrastructure.MacOs;
 using KanbanShift.Infrastructure.Processes;
 using KanbanShift.Infrastructure.Redaction;
 using Microsoft.Win32.SafeHandles;
@@ -30,6 +32,7 @@ public sealed class ConPtyProcess : IAsyncDisposable
 
     private readonly ProcessRegistry _registry;
     private readonly SafeProcessHandle _processHandle;
+    private readonly MacTerminal? _macTerminal;
     private readonly FileStream _inputStream;
     private readonly FileStream _outputStream;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
@@ -37,8 +40,8 @@ public sealed class ConPtyProcess : IAsyncDisposable
     private readonly TaskCompletionSource<int?> _processExited = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Task _readTask;
     private readonly Task _exitCompletionTask;
-    private readonly RegisteredWaitHandle _waitRegistration;
-    private readonly NativeWaitHandle _waitHandle;
+    private readonly RegisteredWaitHandle? _waitRegistration;
+    private readonly NativeWaitHandle? _waitHandle;
     private bool _handleRefAdded;
     private nint _pseudoConsole;
     private int _finished;
@@ -85,6 +88,30 @@ public sealed class ConPtyProcess : IAsyncDisposable
             TaskScheduler.Default);
 
         _exitCompletionTask = Task.Run(() => CompleteExitLifecycleAsync(onExited));
+    }
+
+    internal ConPtyProcess(MacTerminal terminal, JobObject job, string registryId, ConPtySpec spec, ProcessRegistry registry, Action<ReadOnlyMemory<byte>> onOutput,
+        Action<int?>? onExited)
+    {
+        Pid = terminal.Process.Id;
+        _macTerminal = terminal;
+        _processHandle = terminal.Process.SafeHandle;
+        Job = job;
+        _inputStream = new FileStream(terminal.Input, FileAccess.Write, bufferSize: 0, isAsync: false);
+        _outputStream = new FileStream(terminal.Output, FileAccess.Read, bufferSize: 0, isAsync: false);
+        RegistryId = registryId;
+        Spec = spec;
+        _registry = registry;
+        _readTask = Task.Factory.StartNew(() => ReadLoop(onOutput), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        _exitCompletionTask = Task.Run(() => CompleteExitLifecycleAsync(onExited));
+        _ = WaitForMacExitAsync(terminal.Process);
+    }
+
+    private async Task WaitForMacExitAsync(Process process)
+    {
+        await process.WaitForExitAsync().ConfigureAwait(false);
+        _exitCode = process.ExitCode;
+        _processExited.TrySetResult(_exitCode);
     }
 
     public int Pid { get; }
@@ -145,6 +172,11 @@ public sealed class ConPtyProcess : IAsyncDisposable
         var clampedRows = Math.Clamp(rows, (short)5, (short)200);
         lock (_ptyLock)
         {
+            if (_macTerminal is not null && !HasExited)
+            {
+                _macTerminal.Resize(clampedCols, clampedRows);
+            }
+
             if (_pseudoConsole == 0)
             {
                 return;
@@ -243,8 +275,8 @@ public sealed class ConPtyProcess : IAsyncDisposable
             // Reader thread unblocks once handle disposal finishes.
         }
 
-        _waitRegistration.Unregister(null);
-        _waitHandle.Dispose();
+        _waitRegistration?.Unregister(null);
+        _waitHandle?.Dispose();
         if (_handleRefAdded)
         {
             _processHandle.DangerousRelease();
@@ -253,6 +285,7 @@ public sealed class ConPtyProcess : IAsyncDisposable
 
         Job.Dispose();
         _processHandle.Dispose();
+        _macTerminal?.Dispose();
         _writeLock.Dispose();
     }
 
@@ -385,7 +418,7 @@ public sealed class ConPtyProcess : IAsyncDisposable
     private async Task CompleteExitLifecycleAsync(Action<int?>? onExited)
     {
         var code = await _processExited.Task.ConfigureAwait(false);
-        if (code is null)
+        if (code is null && _macTerminal is null)
         {
             code = TryReadExitCode(_processHandle);
             _exitCode = code;
@@ -485,6 +518,10 @@ public sealed class ConPtyLauncher(ProcessRegistry registry, SecretRedactor reda
 
         var cols = Math.Clamp(spec.Cols, (short)20, (short)500);
         var rows = Math.Clamp(spec.Rows, (short)5, (short)200);
+        if (!OperatingSystem.IsWindows())
+        {
+            return await StartOnMacAsync(spec, cols, rows, onOutput, onExited, ct).ConfigureAwait(false);
+        }
 
         nint inputRead = 0;
         nint inputWrite = 0;
@@ -695,6 +732,39 @@ public sealed class ConPtyLauncher(ProcessRegistry registry, SecretRedactor reda
             {
                 Marshal.FreeHGlobal(environmentBuffer);
             }
+        }
+    }
+
+    /// <summary>The same order as on Windows: start suspended, follow, register, resume.</summary>
+    private async Task<ConPtyProcess> StartOnMacAsync(ConPtySpec spec, short cols, short rows, Action<ReadOnlyMemory<byte>> onOutput, Action<int?>? onExited,
+        CancellationToken ct)
+    {
+        var job = new JobObject();
+        MacTerminal? terminal = null;
+        try
+        {
+            var environment = BuildTerminalEnvironment(spec.InjectEnvironment);
+            environment[ProcessTree.MarkVariable] = job.Mark!;
+            environment.TryAdd("LANG", "en_US.UTF-8");
+            terminal = MacTerminal.Start(spec, environment, cols, rows);
+            job.Assign(terminal.Process.SafeHandle);
+            var startTicks = ProcessInfo.CreationTimeUtcTicks(terminal.Process.Id) ?? throw new InvalidOperationException("The terminal process vanished before resume.");
+            var commandLine = redactor.Redact(BuildCommandLine(spec.FileName, spec.Arguments));
+            var registryId = await registry.RegisterAsync(spec.Kind, terminal.Process.Id, startTicks, commandLine, spec.SessionId, spec.WorkspaceId, ct).ConfigureAwait(false);
+            var running = new ConPtyProcess(terminal, job, registryId, spec, registry, onOutput, onExited);
+            if (OperatingSystem.IsMacOS())
+            {
+                terminal.Process.SafeHandle.Resume();
+            }
+
+            return running;
+        }
+        catch
+        {
+            terminal?.Process.Kill();
+            job.Dispose();
+            terminal?.Dispose();
+            throw;
         }
     }
 

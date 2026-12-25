@@ -384,8 +384,7 @@ internal sealed partial class WorkflowEngine
         ManagedProcess process;
         try
         {
-            process = await launcher.StartAsync(new ProcessSpec(Environment.GetEnvironmentVariable("COMSPEC") ?? "cmd.exe", [], cwd, "verification",
-                prepared.Environment, RedirectStdin: false, NewProcessGroup: true, RawArguments: $"/d /s /c \"{prepared.CommandLine}\""), ct).ConfigureAwait(false);
+            process = await launcher.StartAsync(CommandShell.Spec(prepared.CommandLine, cwd, "verification", prepared.Environment, redirectStdin: false), ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
         {
@@ -411,7 +410,7 @@ internal sealed partial class WorkflowEngine
 
             try
             {
-                // A grandchild that inherited the pipes can keep them open after cmd.exe exits; do not wait for it forever.
+                // A grandchild that inherited the pipes can keep them open after the shell exits; do not wait for it forever.
                 await Task.WhenAll(stdout, stderr).WaitAsync(TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
             }
             catch (TimeoutException)

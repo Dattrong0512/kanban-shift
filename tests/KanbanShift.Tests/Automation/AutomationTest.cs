@@ -18,7 +18,7 @@ public sealed class AutomationTest
     {
         await using var env = await SessionsTests.SetupAsync();
         var dir = Directory.CreateDirectory(Path.Combine(env.Repo.Path, ".kanbanshift")).FullName;
-        var script = Path.Combine(dir, "check.cmd");
+        var script = Path.Combine(dir, "check" + RepositoryManifestReader.ScriptExtension);
         await File.WriteAllTextAsync(script, "echo ok");
         await File.WriteAllTextAsync(Path.Combine(dir, "hooks.json"),
             """[{"name":"check","event":"BeforeStepStart","script":true}]""");

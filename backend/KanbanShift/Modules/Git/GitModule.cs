@@ -22,7 +22,15 @@ public sealed class GitModule : IAppModule
         services.AddSingleton<WorkspaceGitCache>();
         services.AddSingleton<GitService>();
         services.AddSingleton<CheckoutService>();
-        services.AddSingleton<IFileOpener, FileOpener>();
+        if (OperatingSystem.IsMacOS())
+        {
+            services.AddSingleton<IFileOpener, MacFileOpener>();
+        }
+        else
+        {
+            services.AddSingleton<IFileOpener, FileOpener>();
+        }
+
         services.AddSingleton<GitDiffService>();
         services.AddSingleton<FingerprintService>();
         services.AddSingleton<WorktreeService>();

@@ -778,11 +778,10 @@ internal sealed partial class ProviderService(
             await rpc.InitializeAsync(ct).ConfigureAwait(false);
             var auth = await ReadCodexAccountAsync(rpc, ct).ConfigureAwait(false);
             var list = await ReadCodexModelsAsync(rpc, ct).ConfigureAwait(false);
-            string? sandbox = null;
+            string? sandbox;
             try
             {
-                var readiness = await rpc.RequestAsync("windowsSandbox/readiness", new JsonObject(), ProbeTimeout, ct).ConfigureAwait(false);
-                sandbox = readiness?["status"]?.GetValue<string>();
+                sandbox = await CodexSandbox.StatusAsync(rpc, ProbeTimeout, ct).ConfigureAwait(false);
             }
             catch (CodexRpcException)
             {
@@ -1262,12 +1261,12 @@ internal sealed partial class ProviderService(
             }
             catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
             {
-                throw new ProviderException("invalid_path", "That is not a valid Windows path.");
+                throw new ProviderException("invalid_path", "That is not a valid path.");
             }
 
-            if (!File.Exists(normalized) || !normalized.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            if (!File.Exists(normalized) || !ExecutableFile.IsProgram(normalized))
             {
-                throw new ProviderException("invalid_path", "Choose the provider's .exe file.");
+                throw new ProviderException("invalid_path", OperatingSystem.IsWindows() ? "Choose the provider's .exe file." : "Choose the provider's program file.");
             }
         }
 

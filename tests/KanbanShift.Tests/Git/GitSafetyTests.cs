@@ -512,8 +512,7 @@ public class GitSafetyTests
         var outside = Path.Combine(repo.Root, "outside");
         Directory.CreateDirectory(outside);
         File.WriteAllText(Path.Combine(outside, "secret.txt"), "secret");
-        await KanbanShift.Infrastructure.Diagnostics.CommandProbe.RunAsync(
-            "cmd", ["/c", "mklink", "/J", Path.Combine(repo.Path, "link"), outside], TimeSpan.FromSeconds(10));
+        TestOs.LinkFolder(Path.Combine(repo.Path, "link"), outside);
         repo.Write("ignored.log", "log");
         repo.Write("README.md", "# staged\n");
         await repo.GitAsync("add", "README.md");

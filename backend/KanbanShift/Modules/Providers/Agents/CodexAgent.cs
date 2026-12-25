@@ -70,9 +70,8 @@ internal sealed class CodexAgent : IAgentSession
         try
         {
             await rpc.InitializeAsync(initTimeout, ct).ConfigureAwait(false);
-            var readiness = await rpc.RequestAsync("windowsSandbox/readiness", new JsonObject(), rpcTimeout, ct).ConfigureAwait(false);
-            var sandbox = readiness?["status"]?.GetValue<string>();
-            if (sandbox != "ready")
+            var sandbox = await CodexSandbox.StatusAsync(rpc, rpcTimeout, ct).ConfigureAwait(false);
+            if (sandbox != CodexSandbox.Ready)
             {
                 throw new AgentStartException("sandbox_not_ready",
                     $"The Codex Windows sandbox is not ready ({sandbox ?? "unknown"}). Open Settings → Providers → Codex and refresh after setting it up.");

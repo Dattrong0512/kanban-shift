@@ -524,12 +524,11 @@ public sealed class GitChangesTests
     public async Task CatFileBatch_wraps_truncated_stream_io_exception_as_diff_failed()
     {
         using var repo = await GitTestRepo.CreateAsync(withRemote: false);
-        var cmdExe = Environment.GetEnvironmentVariable("ComSpec") ?? @"C:\Windows\System32\cmd.exe";
         var fakeHeader = new string('a', 40) + " blob 100";
 
         var ex = await Assert.ThrowsAsync<GitOperationException>(() => GitRunner.CatFileBatchCoreAsync(
-            cmdExe,
-            ["/c", "echo " + fakeHeader],
+            TestOs.Shell,
+            TestOs.ShellArguments("echo " + fakeHeader),
             observerArgs: null,
             repo.Path,
             ["HEAD:README.md"],

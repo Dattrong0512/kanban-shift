@@ -75,19 +75,19 @@ internal sealed partial class QaApplications(QaStore store, CredentialStore cred
     /// <summary>A folder of the repository in the form backend\api, or empty for its root.</summary>
     public static string NormalizeDirectory(string? text, string root)
     {
-        var value = (text ?? "").Trim().Replace('/', '\\');
-        while (value.StartsWith(@".\", StringComparison.Ordinal))
+        var value = (text ?? "").Trim().Replace('/', Path.DirectorySeparatorChar);
+        while (value.StartsWith("." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
         {
             value = value[2..];
         }
 
-        value = value.TrimEnd('\\');
+        value = value.TrimEnd(Path.DirectorySeparatorChar);
         if (value is "" or ".")
         {
             return "";
         }
 
-        if (Path.IsPathRooted(value) || value.Split('\\').Contains("..") || !PathContainment.TryResolveInsideRoot(root, value, out _))
+        if (Path.IsPathRooted(value) || value.Split('\\', '/').Contains("..") || !PathContainment.TryResolveInsideRoot(root, value, out _))
         {
             throw Invalid("The working directory must be a folder of the repository.");
         }

@@ -1,11 +1,12 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
+using KanbanShift.Infrastructure.MacOs;
 
 namespace KanbanShift.Infrastructure.Credentials;
 
 /// <summary>
-/// Windows Credential Manager (P-7): CRED_TYPE_GENERIC, target "KanbanShift/&lt;kind&gt;/&lt;id&gt;",
+/// Windows Credential Manager (P-7): CRED_TYPE_GENERIC, or the login keychain on macOS. Target "KanbanShift/&lt;kind&gt;/&lt;id&gt;",
 /// persisted per user on this machine (not roamed). SQLite stores only the reference (target name), never the secret.
 /// </summary>
 public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
@@ -51,7 +52,7 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
 
                 if (attempt == 3)
                 {
-                    throw new Win32Exception("Windows Credential Manager did not keep the secret.");
+                    throw new Win32Exception("The credential store of this computer did not keep the secret.");
                 }
             }
         }
@@ -159,6 +160,11 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
     internal static IReadOnlyList<(string Name, DateTime WrittenUtc)> ListTargetMetadata(string prefix)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(prefix);
+        if (OperatingSystem.IsMacOS())
+        {
+            return Keychain.List(prefix);
+        }
+
         if (!CredEnumerateW(prefix + "*", 0, out var count, out var list))
         {
             var err = Marshal.GetLastPInvokeError();
@@ -267,6 +273,13 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
 
     private static void WriteBlob(string target, byte[] blob)
     {
+        if (OperatingSystem.IsMacOS())
+        {
+            Keychain.Write(target, blob);
+            Array.Clear(blob);
+            return;
+        }
+
         var handle = GCHandle.Alloc(blob, GCHandleType.Pinned);
         try
         {
@@ -301,6 +314,11 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
 
     private static byte[]? ReadBlob(string target)
     {
+        if (OperatingSystem.IsMacOS())
+        {
+            return Keychain.Read(target);
+        }
+
         if (!CredReadW(target, CRED_TYPE_GENERIC, 0, out var ptr))
         {
             var err = Marshal.GetLastPInvokeError();
@@ -331,6 +349,11 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
 
     private static bool DeleteTarget(string target)
     {
+        if (OperatingSystem.IsMacOS())
+        {
+            return Keychain.Delete(target);
+        }
+
         if (CredDeleteW(target, CRED_TYPE_GENERIC, 0))
         {
             return true;

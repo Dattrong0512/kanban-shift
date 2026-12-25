@@ -16,9 +16,10 @@ namespace KanbanShift.Tests;
 
 public class AppUpdaterTests
 {
+    private static readonly string Asset090 = AppInfo.ReleaseAsset("0.9.0");
+    private static readonly string PortableExe = Path.Combine(Path.GetTempPath(), "Portable", AppInfo.ExecutableName);
     private const string HelperModeEnv = "KS_TEST_BREAKAWAY_MODE";
     private const string HelperOutFileEnv = "KS_TEST_BREAKAWAY_OUTFILE";
-    private static readonly string CmdExe = Path.Combine(Environment.SystemDirectory, "cmd.exe");
 
     [Fact]
     public async Task Check_reports_available_and_up_to_date_using_semver()
@@ -29,7 +30,7 @@ public class AppUpdaterTests
         await using var f = await HostFixture.StartAsync(s => s.AddSingleton(new AppUpdaterOptions
         {
             CurrentVersionOverride = "0.8.1",
-            ProcessPathOverride = @"C:\Portable\kanban-shift.exe",
+            ProcessPathOverride = PortableExe,
             HttpHandler = handler,
         }));
 
@@ -71,7 +72,7 @@ public class AppUpdaterTests
         await using var f = await HostFixture.StartAsync(s => s.AddSingleton(new AppUpdaterOptions
         {
             CurrentVersionOverride = "0.8.1",
-            ProcessPathOverride = @"C:\Portable\kanban-shift.exe",
+            ProcessPathOverride = PortableExe,
             HttpHandler = handler,
         }));
 
@@ -108,7 +109,7 @@ public class AppUpdaterTests
         await using var f = await HostFixture.StartAsync(s => s.AddSingleton(new AppUpdaterOptions
         {
             CurrentVersionOverride = "0.8.1",
-            ProcessPathOverride = @"C:\Portable\kanban-shift.exe",
+            ProcessPathOverride = PortableExe,
             HttpHandler = handler,
         }));
 
@@ -150,7 +151,7 @@ public class AppUpdaterTests
         await using var f = await HostFixture.StartAsync(s => s.AddSingleton(new AppUpdaterOptions
         {
             CurrentVersionOverride = "0.8.1",
-            ProcessPathOverride = @"C:\Portable\kanban-shift.exe",
+            ProcessPathOverride = PortableExe,
             HttpHandler = handler,
             RespectEnvironmentOptOut = true,
             EnvironmentReader = key => string.Equals(key, envKey, StringComparison.OrdinalIgnoreCase) ? envValue : null,
@@ -171,10 +172,10 @@ public class AppUpdaterTests
     public async Task Apply_happy_path_verifies_sha256_stages_binary_broadcasts_events_and_triggers_shutdown()
     {
         using var portableDir = new TempDir();
-        var portableExe = Path.Combine(portableDir.Path, "kanban-shift.exe");
+        var portableExe = Path.Combine(portableDir.Path, AppInfo.ExecutableName);
         var fakeExeBytes = CreatePayload(256 * 1024);
         var sha256 = Convert.ToHexStringLower(SHA256.HashData(fakeExeBytes));
-        var exeAssetName = "kanban-shift-0.9.0-win-x64.exe";
+        var exeAssetName = Asset090;
         var githubExeUrl = $"https://github.com/Dattrong0512/kanban-shift/releases/download/v0.9.0/{exeAssetName}";
         var objectsExeUrl = $"https://objects.githubusercontent.com/github-production-release-asset/{exeAssetName}";
         var sumsUrl = "https://github.com/Dattrong0512/kanban-shift/releases/download/v0.9.0/SHA256SUMS.txt";
@@ -300,7 +301,7 @@ public class AppUpdaterTests
         }
 
         var paths = f.App.Services.GetRequiredService<AppPaths>();
-        var expectedStagedExe = Path.Combine(paths.Bin, "0.9.0", "kanban-shift.exe");
+        var expectedStagedExe = Path.Combine(paths.Bin, "0.9.0", AppInfo.ExecutableName);
         Assert.True(File.Exists(expectedStagedExe));
         Assert.Equal(fakeExeBytes, await File.ReadAllBytesAsync(expectedStagedExe));
         Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(expectedStagedExe)!, "*.download"));
@@ -329,12 +330,12 @@ public class AppUpdaterTests
         using var dir = new TempDir();
         var paths = dir.AppPaths;
 
-        var portable = Path.Combine(dir.Path, "portable", "kanban-shift.exe");
+        var portable = Path.Combine(dir.Path, "portable", AppInfo.ExecutableName);
         Assert.Equal(
             ["--wait-pid", "101", "--replace-exe", Path.GetFullPath(portable)],
             AppUpdater.BuildHandoffArguments(101, portable, paths.Bin, noBrowser: false));
 
-        var staged = Path.Combine(paths.Bin, "0.8.1", "kanban-shift.exe");
+        var staged = Path.Combine(paths.Bin, "0.8.1", AppInfo.ExecutableName);
         Assert.Equal(
             ["--wait-pid", "102"],
             AppUpdater.BuildHandoffArguments(102, staged, paths.Bin, noBrowser: false));
@@ -344,19 +345,19 @@ public class AppUpdaterTests
             ["--wait-pid", "103", "--no-browser"],
             AppUpdater.BuildHandoffArguments(103, versionedPortable, paths.Bin, noBrowser: true));
 
-        var siblingPrefix = Path.Combine(paths.Root, "bin-custom", "kanban-shift.exe");
+        var siblingPrefix = Path.Combine(paths.Root, "bin-custom", AppInfo.ExecutableName);
         Assert.Equal(
             ["--wait-pid", "104", "--replace-exe", Path.GetFullPath(siblingPrefix)],
             AppUpdater.BuildHandoffArguments(104, siblingPrefix, paths.Bin, noBrowser: false));
 
         var replaceDir = Path.Combine(dir.Path, "existing-portable");
         Directory.CreateDirectory(replaceDir);
-        var validReplace = Path.Combine(replaceDir, "kanban-shift.exe");
+        var validReplace = Path.Combine(replaceDir, AppInfo.ExecutableName);
         Assert.True(AppUpdater.IsValidReplaceTarget(validReplace, staged, out _, out _));
         Assert.False(AppUpdater.IsValidReplaceTarget(validReplace, validReplace, out _, out _));
         Assert.False(AppUpdater.IsValidReplaceTarget(Path.Combine(replaceDir, "other.exe"), staged, out _, out _));
-        Assert.False(AppUpdater.IsValidReplaceTarget("kanban-shift.exe", staged, out _, out _));
-        Assert.False(AppUpdater.IsValidReplaceTarget(Path.Combine(dir.Path, "missing-dir", "kanban-shift.exe"), staged, out _, out _));
+        Assert.False(AppUpdater.IsValidReplaceTarget(AppInfo.ExecutableName, staged, out _, out _));
+        Assert.False(AppUpdater.IsValidReplaceTarget(Path.Combine(dir.Path, "missing-dir", AppInfo.ExecutableName), staged, out _, out _));
 
         await using var f = await HostFixture.StartAsync(s => s.AddSingleton(new AppUpdaterOptions
         {
@@ -379,7 +380,7 @@ public class AppUpdaterTests
     {
         var actualBytes = CreatePayload(32 * 1024);
         var wrongHash = new string('a', 64);
-        var exeAssetName = "kanban-shift-0.9.0-win-x64.exe";
+        var exeAssetName = Asset090;
         var exeUrl = $"https://github.com/Dattrong0512/kanban-shift/releases/download/v0.9.0/{exeAssetName}";
         var sumsUrl = "https://github.com/Dattrong0512/kanban-shift/releases/download/v0.9.0/SHA256SUMS.txt";
 
@@ -403,7 +404,7 @@ public class AppUpdaterTests
         await using var f = await HostFixture.StartAsync(s => s.AddSingleton(new AppUpdaterOptions
         {
             CurrentVersionOverride = "0.8.1",
-            ProcessPathOverride = @"C:\Portable\kanban-shift.exe",
+            ProcessPathOverride = PortableExe,
             HttpHandler = handler,
             RestartFlushDelay = TimeSpan.Zero,
             StartDetachedOverride = (_, _, _) =>
@@ -430,7 +431,7 @@ public class AppUpdaterTests
 
         var paths = f.App.Services.GetRequiredService<AppPaths>();
         var versionDir = Path.Combine(paths.Bin, "0.9.0");
-        Assert.False(File.Exists(Path.Combine(versionDir, "kanban-shift.exe")));
+        Assert.False(File.Exists(Path.Combine(versionDir, AppInfo.ExecutableName)));
         if (Directory.Exists(versionDir))
         {
             Assert.Empty(Directory.GetFiles(versionDir, "*.download"));
@@ -440,7 +441,7 @@ public class AppUpdaterTests
     [Fact]
     public async Task Apply_rejects_disallowed_redirect_host_without_contacting_it()
     {
-        var exeAssetName = "kanban-shift-0.9.0-win-x64.exe";
+        var exeAssetName = Asset090;
         var exeUrl = $"https://github.com/Dattrong0512/kanban-shift/releases/download/v0.9.0/{exeAssetName}";
         var sumsUrl = "https://github.com/Dattrong0512/kanban-shift/releases/download/v0.9.0/SHA256SUMS.txt";
         var evilContacted = false;
@@ -482,7 +483,7 @@ public class AppUpdaterTests
         await using var f = await HostFixture.StartAsync(s => s.AddSingleton(new AppUpdaterOptions
         {
             CurrentVersionOverride = "0.8.1",
-            ProcessPathOverride = @"C:\Portable\kanban-shift.exe",
+            ProcessPathOverride = PortableExe,
             HttpHandler = handler,
             RestartFlushDelay = TimeSpan.Zero,
             StartDetachedOverride = (_, _, _) =>
@@ -512,7 +513,7 @@ public class AppUpdaterTests
     [Fact]
     public async Task Apply_rejects_missing_sha256sums_asset_without_downloading_exe()
     {
-        var exeAssetName = "kanban-shift-0.9.0-win-x64.exe";
+        var exeAssetName = Asset090;
         var exeUrl = $"https://github.com/Dattrong0512/kanban-shift/releases/download/v0.9.0/{exeAssetName}";
         var exeRequested = false;
 
@@ -551,7 +552,7 @@ public class AppUpdaterTests
         await using var f = await HostFixture.StartAsync(s => s.AddSingleton(new AppUpdaterOptions
         {
             CurrentVersionOverride = "0.8.1",
-            ProcessPathOverride = @"C:\Portable\kanban-shift.exe",
+            ProcessPathOverride = PortableExe,
             HttpHandler = handler,
             RestartFlushDelay = TimeSpan.Zero,
             StartDetachedOverride = (_, _, _) =>
@@ -583,7 +584,7 @@ public class AppUpdaterTests
     {
         var cachedBytes = CreatePayload(16 * 1024);
         var sha256 = Convert.ToHexStringLower(SHA256.HashData(cachedBytes));
-        var exeAssetName = "kanban-shift-0.9.0-win-x64.exe";
+        var exeAssetName = Asset090;
         var exeUrl = $"https://github.com/Dattrong0512/kanban-shift/releases/download/v0.9.0/{exeAssetName}";
         var sumsUrl = "https://github.com/Dattrong0512/kanban-shift/releases/download/v0.9.0/SHA256SUMS.txt";
         var exeRequests = 0;
@@ -622,7 +623,7 @@ public class AppUpdaterTests
         await using var f = await HostFixture.StartAsync(s => s.AddSingleton(new AppUpdaterOptions
         {
             CurrentVersionOverride = "0.8.1",
-            ProcessPathOverride = @"C:\Portable\kanban-shift.exe",
+            ProcessPathOverride = PortableExe,
             HttpHandler = handler,
             RestartFlushDelay = TimeSpan.Zero,
             StartDetachedOverride = (_, _, _) =>
@@ -636,7 +637,7 @@ public class AppUpdaterTests
         var paths = f.App.Services.GetRequiredService<AppPaths>();
         var versionDir = Path.Combine(paths.Bin, "0.9.0");
         Directory.CreateDirectory(versionDir);
-        await File.WriteAllBytesAsync(Path.Combine(versionDir, "kanban-shift.exe"), cachedBytes);
+        await File.WriteAllBytesAsync(Path.Combine(versionDir, AppInfo.ExecutableName), cachedBytes);
 
         var (cookie, csrf) = await f.LoginAsync();
         using var client = f.Client();
@@ -657,7 +658,7 @@ public class AppUpdaterTests
     {
         var payload = CreatePayload(16 * 1024);
         var sha256 = Convert.ToHexStringLower(SHA256.HashData(payload));
-        var exeAssetName = "kanban-shift-0.9.0-win-x64.exe";
+        var exeAssetName = Asset090;
         var exeUrl = $"https://github.com/Dattrong0512/kanban-shift/releases/download/v0.9.0/{exeAssetName}";
         var sumsUrl = "https://github.com/Dattrong0512/kanban-shift/releases/download/v0.9.0/SHA256SUMS.txt";
 
@@ -701,7 +702,7 @@ public class AppUpdaterTests
         await using var f = await HostFixture.StartAsync(s => s.AddSingleton(new AppUpdaterOptions
         {
             CurrentVersionOverride = "0.8.1",
-            ProcessPathOverride = @"C:\Portable\kanban-shift.exe",
+            ProcessPathOverride = PortableExe,
             HttpHandler = handler,
             RestartFlushDelay = TimeSpan.Zero,
             StartDetachedOverride = (_, _, _) =>
@@ -788,19 +789,19 @@ public class AppUpdaterTests
         AppUpdater.ValidateUrl(new Uri("http://127.0.0.1:5000/a.exe"), allowLoopback: true);
 
         var validHash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-        Assert.True(AppUpdater.TryParseChecksumForAsset($"{validHash.ToUpperInvariant()}  kanban-shift-0.9.0-win-x64.exe\n", "kanban-shift-0.9.0-win-x64.exe", out var parsed));
+        Assert.True(AppUpdater.TryParseChecksumForAsset($"{validHash.ToUpperInvariant()}  kanban-shift-0.9.0-win-x64.exe\n", Asset090, out var parsed));
         Assert.Equal(validHash, parsed);
 
-        Assert.True(AppUpdater.TryParseChecksumForAsset($"{validHash} *./kanban-shift-0.9.0-win-x64.exe\n", "kanban-shift-0.9.0-win-x64.exe", out parsed));
+        Assert.True(AppUpdater.TryParseChecksumForAsset($"{validHash} *./kanban-shift-0.9.0-win-x64.exe\n", Asset090, out parsed));
         Assert.Equal(validHash, parsed);
 
         // Short hash, missing entry, or conflicting duplicate hashes must fail.
-        Assert.False(AppUpdater.TryParseChecksumForAsset("deadbeef  kanban-shift-0.9.0-win-x64.exe\n", "kanban-shift-0.9.0-win-x64.exe", out _));
-        Assert.False(AppUpdater.TryParseChecksumForAsset($"{validHash}  other.exe\n", "kanban-shift-0.9.0-win-x64.exe", out _));
+        Assert.False(AppUpdater.TryParseChecksumForAsset("deadbeef  kanban-shift-0.9.0-win-x64.exe\n", Asset090, out _));
+        Assert.False(AppUpdater.TryParseChecksumForAsset($"{validHash}  other.exe\n", Asset090, out _));
         var otherHash = new string('f', 64);
         Assert.False(AppUpdater.TryParseChecksumForAsset(
             $"{validHash}  kanban-shift-0.9.0-win-x64.exe\n{otherHash}  kanban-shift-0.9.0-win-x64.exe\n",
-            "kanban-shift-0.9.0-win-x64.exe",
+            Asset090,
             out _));
     }
 
@@ -827,7 +828,7 @@ public class AppUpdaterTests
     public async Task Detached_process_breaks_away_from_allowBreakaway_job_while_default_job_traps_children()
     {
         using var dir = new TempDir();
-        var testHostExe = Path.Combine(AppContext.BaseDirectory, "KanbanShift.Tests.exe");
+        var testHostExe = Path.Combine(AppContext.BaseDirectory, TestOs.Exe("KanbanShift.Tests"));
         Assert.True(File.Exists(testHostExe), $"Expected test host executable at '{testHostExe}'.");
 
         // Part 1: Child inside JobObject(allowBreakaway: true) spawns grandchild via DetachedProcessLauncher.StartDetached.
@@ -910,7 +911,7 @@ public class AppUpdaterTests
 
         if (mode == "allow")
         {
-            var detachedPid = DetachedProcessLauncher.StartDetached(CmdExe, ["/c", "ping -n 60 127.0.0.1 > nul"]);
+            var detachedPid = DetachedProcessLauncher.StartDetached(TestOs.Shell, TestOs.ShellArguments(TestOs.WaitInChild));
             await WriteAtomicallyAsync(outFile, $"SURVIVED:{detachedPid}");
             await Task.Delay(TimeSpan.FromSeconds(30));
             return;
@@ -921,7 +922,7 @@ public class AppUpdaterTests
             var win32Error = 0;
             try
             {
-                var unexpectedPid = DetachedProcessLauncher.StartDetached(CmdExe, ["/c", "exit 0"]);
+                var unexpectedPid = DetachedProcessLauncher.StartDetached(TestOs.Shell, TestOs.ShellArguments("exit 0"));
                 KillProcessQuietly(unexpectedPid);
             }
             catch (Win32Exception ex)
@@ -929,11 +930,7 @@ public class AppUpdaterTests
                 win32Error = ex.NativeErrorCode;
             }
 
-            using var trapped = Process.Start(new ProcessStartInfo(CmdExe, "/c ping -n 60 127.0.0.1 > nul")
-            {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            })!;
+            using var trapped = TestOs.StartShell(TestOs.WaitInChild);
             await WriteAtomicallyAsync(outFile, $"DENIED:{win32Error};TRAPPED:{trapped.Id}");
             await Task.Delay(TimeSpan.FromSeconds(30));
         }
@@ -1043,7 +1040,7 @@ public class AppUpdaterTests
     private static string ReleaseJson(string tag, string? exeUrl = null, string? sumsUrl = null)
     {
         var cleanVersion = tag.TrimStart('v', 'V');
-        var assetName = $"kanban-shift-{cleanVersion}-win-x64.exe";
+        var assetName = AppInfo.ReleaseAsset(cleanVersion);
         exeUrl ??= $"https://github.com/Dattrong0512/kanban-shift/releases/download/{tag}/{assetName}";
         sumsUrl ??= $"https://github.com/Dattrong0512/kanban-shift/releases/download/{tag}/SHA256SUMS.txt";
 

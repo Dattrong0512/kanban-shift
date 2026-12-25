@@ -23,7 +23,7 @@ public sealed class OnboardingModule : IAppModule
             if (launch.PendingProjectPath is { } path)
             {
                 var repo = await git.FindRepositoryAsync(path, ct).ConfigureAwait(false);
-                var root = repo?.Root.Replace('/', '\\');
+                var root = repo?.Root.Replace('/', Path.DirectorySeparatorChar);
                 var list = await projects.ListAsync(ct).ConfigureAwait(false);
                 var existing = root is null ? null : list.FirstOrDefault(p => string.Equals(p.RepoPath, root, StringComparison.OrdinalIgnoreCase));
                 pending = new PendingProject(path, root, repo?.CurrentBranch, existing is not null, existing?.Id);

@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using KanbanShift.Infrastructure.MacOs;
 using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Infrastructure.Windows;
 
@@ -55,7 +56,7 @@ public sealed class ManagedProcess : IAsyncDisposable
         }
         if (Spec.NewProcessGroup)
         {
-            if (!Kernel32.GenerateConsoleCtrlEvent(Kernel32.CTRL_BREAK_EVENT, (uint)Process.Id))
+            if (!AskToStop(Process.Id))
             {
                 // No shared console (e.g. console-less launcher): skip waiting for an undelivered CTRL_BREAK and terminate the job directly.
                 await KillAsync().ConfigureAwait(false);
@@ -75,6 +76,12 @@ public sealed class ManagedProcess : IAsyncDisposable
         }
         await KillAsync().ConfigureAwait(false);
     }
+
+    /// <summary>On macOS every child leads its own group.</summary>
+    private static bool AskToStop(int group) =>
+        OperatingSystem.IsWindows()
+            ? Kernel32.GenerateConsoleCtrlEvent(Kernel32.CTRL_BREAK_EVENT, (uint)group)
+            : LibC.kill(-group, LibC.SIGTERM) == 0;
 
     /// <summary>Kill the whole tree immediately.</summary>
     public async Task KillAsync()
@@ -140,17 +147,26 @@ public sealed class ProcessLauncher(ProcessRegistry registry, SecretRedactor red
             UseShellExecute = false,
             // Share the parent console when a new process group needs CTRL_BREAK and a console exists;
             // otherwise hide the window so console-less launches never flash a console (PoC-Process F3).
-            CreateNoWindow = !(spec.NewProcessGroup && Kernel32.GetConsoleWindow() != 0),
+            CreateNoWindow = !(spec.NewProcessGroup && OperatingSystem.IsWindows() && Kernel32.GetConsoleWindow() != 0),
             RedirectStandardInput = spec.RedirectStdin,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             StandardOutputEncoding = System.Text.Encoding.UTF8,
             StandardErrorEncoding = System.Text.Encoding.UTF8,
-            StartSuspended = true,
-            KillOnParentExit = true,
             InheritedHandles = [],
-            CreateNewProcessGroup = spec.NewProcessGroup,
         };
+        if (OperatingSystem.IsWindows())
+        {
+            psi.StartSuspended = true;
+            psi.KillOnParentExit = true;
+            psi.CreateNewProcessGroup = spec.NewProcessGroup;
+        }
+        else if (OperatingSystem.IsMacOS())
+        {
+            psi.StartSuspended = true;
+            psi.StartDetached = true; // A session of its own, which JobObject follows.
+        }
+
         if (spec.RawArguments is not null)
         {
             // cmd.exe /s /c "<command>" needs the command verbatim; ArgumentList would escape its quotes as \".
@@ -171,6 +187,11 @@ public sealed class ProcessLauncher(ProcessRegistry registry, SecretRedactor red
         }
 
         var job = new JobObject();
+        if (job.Mark is { } mark)
+        {
+            psi.Environment[ProcessTree.MarkVariable] = mark;
+        }
+
         Process? p = null;
         var assigned = false;
         try
@@ -185,7 +206,7 @@ public sealed class ProcessLauncher(ProcessRegistry registry, SecretRedactor red
             var managed = new ManagedProcess(p, job, id, spec, registry);
             p.EnableRaisingEvents = true;
             p.Exited += (_, _) => managed.OnExited();
-            p.SafeHandle.Resume();
+            Resume(p);
             return managed;
         }
         catch
@@ -202,6 +223,14 @@ public sealed class ProcessLauncher(ProcessRegistry registry, SecretRedactor red
             job.Dispose();
             p?.Dispose();
             throw;
+        }
+    }
+
+    private static void Resume(Process process)
+    {
+        if (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())
+        {
+            process.SafeHandle.Resume();
         }
     }
 

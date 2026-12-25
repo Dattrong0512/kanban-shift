@@ -211,7 +211,7 @@ public class CliTests
             root = root.Parent!;
         }
 
-        var exe = Path.Combine(root.FullName, "backend", "KanbanShift", "bin", configuration, tfm, bin.Name, "kanban-shift.exe");
+        var exe = Path.Combine(root.FullName, "backend", "KanbanShift", "bin", configuration, tfm, bin.Name, TestOs.Exe("kanban-shift"));
         return (root.FullName, exe);
     }
 }

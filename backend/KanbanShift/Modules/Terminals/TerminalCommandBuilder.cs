@@ -4,6 +4,8 @@ using KanbanShift.Modules.McpProxy.Contracts;
 using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Terminals.Contracts;
 
+using KanbanShift.Infrastructure.MacOs;
+
 namespace KanbanShift.Modules.Terminals;
 
 internal sealed record TerminalCommandInput(
@@ -99,6 +101,12 @@ internal static class TerminalCommandBuilder
     /// </summary>
     public static TerminalCommandPlan BuildShell(string? pathVariable = null, string? systemRoot = null)
     {
+        if (OperatingSystem.IsMacOS())
+        {
+            // A login shell, like in Terminal: it reads the user's PATH.
+            return new TerminalCommandPlan(MacShell.UserShell(), ["-l"], new Dictionary<string, string> { ["PYTHONUTF8"] = "1" }, CliSessionId: null, McpConfigPath: null);
+        }
+
         var executable = ResolveShellExecutable(pathVariable, systemRoot);
         var args = new List<string>
         {

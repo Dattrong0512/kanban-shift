@@ -44,8 +44,7 @@ internal sealed class QaApp : IAsyncDisposable
     {
         try
         {
-            return new QaApp(await launcher.StartAsync(new ProcessSpec(Environment.GetEnvironmentVariable("COMSPEC") ?? "cmd.exe", [], directory,
-                "browserQaApp", environment, RedirectStdin: false, NewProcessGroup: true, RawArguments: $"/d /s /c \"{command}\""), ct).ConfigureAwait(false));
+            return new QaApp(await launcher.StartAsync(CommandShell.Spec(command, directory, "browserQaApp", environment, redirectStdin: false), ct).ConfigureAwait(false));
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
         {

@@ -1041,9 +1041,7 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
             ["KANBANSHIFT_EVENT"] = eventName,
             ["NoDefaultCurrentDirectoryInExePath"] = "1",
         };
-        var command = rule.Body.Trim();
-        var exe = Path.Combine(Environment.SystemDirectory, "cmd.exe");
-        var spec = new ProcessSpec(exe, [], cwd, "hook", env, NewProcessGroup: true, RawArguments: $"/d /s /c \"{command}\"");
+        var spec = CommandShell.Spec(rule.Body.Trim(), cwd, "hook", env);
         await using var process = await launcher.StartAsync(spec, ct).ConfigureAwait(false);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(rule.Timeout));

@@ -82,15 +82,13 @@ public class ProcessTests
         return (t, registry, new ProcessLauncher(registry, new SecretRedactor()));
     }
 
-    private static string Cmd => Path.Combine(Environment.SystemDirectory, "cmd.exe");
-
     [Fact]
     public async Task Kill_terminates_whole_tree_and_updates_registry()
     {
         var (t, registry, launcher) = await SetupAsync();
         await using var _ = t;
-        // cmd → ping (grandchild): both must die with the session job.
-        await using var p = await launcher.StartAsync(new ProcessSpec(Cmd, ["/c", "ping -n 60 127.0.0.1 > nul"], Path.GetTempPath(), "test"));
+        // shell → grandchild: both must die with the session job.
+        await using var p = await launcher.StartAsync(new ProcessSpec(TestOs.Shell, TestOs.ShellArguments(TestOs.WaitInChild), Path.GetTempPath(), "test"));
         var deadline = DateTime.UtcNow.AddSeconds(10);
         int[] tree;
         while ((tree = p.Job.ProcessIds()).Length < 2 && DateTime.UtcNow < deadline)
@@ -98,7 +96,7 @@ public class ProcessTests
             await Task.Delay(50);
         }
 
-        Assert.True(tree.Length >= 2, "expected cmd + ping in the session job");
+        Assert.True(tree.Length >= 2, "expected the shell and its child in the session job");
 
         await p.KillAsync();
         Assert.All(tree, pid => Assert.False(ProcessInfo.IsAlive(pid)));
@@ -118,13 +116,13 @@ public class ProcessTests
         Environment.SetEnvironmentVariable("OPENAI_API_KEY", "sk-should-not-leak");
         try
         {
-            await using var p = await launcher.StartAsync(new ProcessSpec(Cmd, ["/c", "set"], Path.GetTempPath(), "test",
+            await using var p = await launcher.StartAsync(new ProcessSpec(TestOs.Shell, TestOs.ShellArguments("set"), Path.GetTempPath(), "test",
                 InjectEnvironment: new Dictionary<string, string> { ["KS_INJECTED"] = "yes" }));
             var output = await p.Process.StandardOutput.ReadToEndAsync();
             await p.Process.WaitForExitAsync();
             Assert.DoesNotContain("should-not-leak", output, StringComparison.Ordinal);
             Assert.Contains("KS_INJECTED=yes", output, StringComparison.Ordinal);
-            Assert.Contains("SystemRoot=", output, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains(OperatingSystem.IsWindows() ? "SystemRoot=" : "HOME=", output, StringComparison.OrdinalIgnoreCase);
         }
         finally
         {
@@ -138,7 +136,7 @@ public class ProcessTests
     {
         var (t, registry, _) = await SetupAsync();
         await using var _ = t;
-        using var orphan = Process.Start(new ProcessStartInfo(Cmd, "/c ping -n 60 127.0.0.1 > nul") { UseShellExecute = false, CreateNoWindow = true })!;
+        using var orphan = TestOs.StartShell(TestOs.WaitInChild);
         await registry.RegisterAsync("agent", orphan.Id, ProcessInfo.CreationTimeUtcTicks(orphan.Id)!.Value, "cmd", null, null);
         var self = Environment.ProcessId;
         await registry.RegisterAsync("reused", self, ProcessInfo.CreationTimeUtcTicks(self)!.Value - 1, "x", null, null);
@@ -159,7 +157,7 @@ public class ProcessTests
     {
         var (t, _, launcher) = await SetupAsync();
         await using var _ = t;
-        await using var p = await launcher.StartAsync(new ProcessSpec(Cmd, ["/c", "ping -n 60 127.0.0.1 > nul"], Path.GetTempPath(), "test", NewProcessGroup: true));
+        await using var p = await launcher.StartAsync(new ProcessSpec(TestOs.Shell, TestOs.ShellArguments(TestOs.WaitInChild), Path.GetTempPath(), "test", NewProcessGroup: true));
         var deadline = DateTime.UtcNow.AddSeconds(10);
         int[] tree;
         while ((tree = p.Job.ProcessIds()).Length < 2 && DateTime.UtcNow < deadline)
@@ -167,7 +165,7 @@ public class ProcessTests
             await Task.Delay(50);
         }
 
-        Assert.True(tree.Length >= 2, "expected cmd + ping in the session job");
+        Assert.True(tree.Length >= 2, "expected the shell and its child in the session job");
 
         await p.StopAsync(TimeSpan.FromSeconds(5));
         Assert.All(tree, pid => Assert.False(ProcessInfo.IsAlive(pid)));

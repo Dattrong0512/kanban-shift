@@ -99,7 +99,7 @@ public sealed class CodexReview2JiraGitTests
         // 1. Direct PathContainment + GitDiffService untracked file read through a junction.
         using var repo = await GitTestRepo.CreateAsync(withRemote: false);
         var repoJunction = Path.Combine(repo.Path, "linked");
-        await CreateJunctionAsync(repoJunction, outside.Path);
+        TestOs.LinkFolder(repoJunction, outside.Path);
         try
         {
             Assert.False(PathContainment.TryResolveInsideRoot(repo.Path, "linked/secret.txt", out _, allowRoot: false));
@@ -129,8 +129,8 @@ public sealed class CodexReview2JiraGitTests
 
         var docsJunction = Path.Combine(workspace, "docs");
         var cwdJunction = Path.Combine(workspace, "escape");
-        await CreateJunctionAsync(docsJunction, outside.Path);
-        await CreateJunctionAsync(cwdJunction, outside.Path);
+        TestOs.LinkFolder(docsJunction, outside.Path);
+        TestOs.LinkFolder(cwdJunction, outside.Path);
         try
         {
             var exportErr = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/plan/export", expected: HttpStatusCode.BadRequest);
@@ -544,22 +544,6 @@ public sealed class CodexReview2JiraGitTests
 
         var hubEx = await Assert.ThrowsAsync<HubException>(() => hub2.InvokeAsync("SubscribeProject", "proj3"));
         Assert.Contains("unauthorized", hubEx.Message, StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static async Task CreateJunctionAsync(string linkPath, string targetPath)
-    {
-        var psi = new ProcessStartInfo(Environment.GetEnvironmentVariable("COMSPEC") ?? "cmd.exe")
-        {
-            Arguments = $"/d /s /c \"mklink /J \"{linkPath}\" \"{targetPath}\"\"",
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        using var process = Process.Start(psi);
-        Assert.NotNull(process);
-        await process.WaitForExitAsync();
-        Assert.Equal(0, process.ExitCode);
     }
 
     private static void RemoveJunction(string linkPath)

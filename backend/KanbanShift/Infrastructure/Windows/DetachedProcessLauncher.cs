@@ -1,11 +1,12 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 
 namespace KanbanShift.Infrastructure.Windows;
 
 /// <summary>
-/// Launches a detached Windows child process that breaks away from the current app Job Object (D2, D9).
+/// Launches a detached child process that breaks away from the current app Job Object (D2, D9).
 /// Used for self-update restart handoffs and for programs that the user opens: both survive the exit of KanbanShift.
 /// </summary>
 public static class DetachedProcessLauncher
@@ -16,6 +17,18 @@ public static class DetachedProcessLauncher
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(executablePath);
         ArgumentNullException.ThrowIfNull(arguments);
+        if (!OperatingSystem.IsWindows())
+        {
+            var start = new ProcessStartInfo(Path.GetFullPath(executablePath), arguments)
+            {
+                WorkingDirectory = workingDirectory ?? "",
+                StartDetached = true,
+                InheritedHandles = [],
+            };
+            using var process = Process.Start(start)!;
+            return process.Id;
+        }
+
         return StartCommandLine(executablePath, BuildCommandLine(Path.GetFullPath(executablePath), arguments), workingDirectory, Kernel32.CREATE_BREAKAWAY_FROM_JOB);
     }
 

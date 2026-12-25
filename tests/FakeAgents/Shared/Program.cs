@@ -31,7 +31,7 @@ internal static class Program
             return await FakePlaywright.RunAsync(args).ConfigureAwait(false);
         }
 
-        if (Path.GetFileName(Environment.ProcessPath) == "gh.exe")
+        if (Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "gh")
         {
             // GitHub CLI double: KanbanShift asks it for one thing, the address of the new pull request.
             Console.WriteLine("https://github.com/team/app/pull/7");

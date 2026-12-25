@@ -72,8 +72,8 @@ internal sealed partial class TestRunCollector(
         }
 
         var info = TestCommandLine.Inspect(command.Command, run.Workspace, directory);
-        // A percent sign in the path would be read as a variable by cmd.exe.
-        if (info.Runner == TestRunner.Other || plain.EvidenceDirectory.Contains('%', StringComparison.Ordinal))
+        // The shell would read these characters in the path as a variable or a command.
+        if (info.Runner == TestRunner.Other || plain.EvidenceDirectory.IndexOfAny(OperatingSystem.IsWindows() ? ['%'] : ['$', '`', '"', '\\']) >= 0)
         {
             return plain with { Report = ownReport, Note = ownReport is null ? info.Note : null };
         }
