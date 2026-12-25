@@ -113,10 +113,24 @@ internal static class GitRunner
     }
 
     /// <summary>Only a real program: a batch file would read special characters of a title or branch name as commands.</summary>
+    internal static string? TryFindGitHubCli() =>
+        CommandProbe.Find("gh") is { } path && ExecutableFile.IsProgram(path) ? path : null;
+
     internal static string FindGitHubCli() =>
-        CommandProbe.Find("gh") is { } path && ExecutableFile.IsProgram(path)
-            ? path
-            : throw new GitOperationException("gh_missing", "Install GitHub CLI and run gh auth login.");
+        TryFindGitHubCli()
+        ?? throw new GitOperationException("gh_missing", "Install GitHub CLI and run gh auth login.");
+
+    internal static string? TryFindGitLabCli() =>
+        CommandProbe.Find("glab") is { } path && ExecutableFile.IsProgram(path) ? path : null;
+
+    internal static string FindGitLabCli(string? host = null)
+    {
+        var login = string.IsNullOrWhiteSpace(host)
+            ? "glab auth login"
+            : $"glab auth login --hostname {host}";
+        return TryFindGitLabCli()
+            ?? throw new GitOperationException("glab_missing", $"Install GitLab CLI and run {login}.");
+    }
 
     public static async Task<GitResult> RunAsync(
         string workingDirectory,

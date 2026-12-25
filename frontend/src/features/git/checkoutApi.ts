@@ -196,19 +196,170 @@ export const startResolution = (project: string, id: string, branch: string, pre
 export const finishResolution = (project: string, id: string, expected: string, abort: boolean) =>
   post<CheckoutState>(project, id, abort ? 'abort-resolution' : 'continue-resolution', { expected })
 
-export interface PullRequestSnapshot {
-  repository: string
-  branch: string
-  number?: number
-  url?: string
-  state?: string
-  review?: string
-  head?: string
-  checks: string
-  failed?: { name: string; url?: string }[]
-  error?: string
+export interface PullReviewer {
+  name: string
+  login?: string | null
+  state: string
 }
 
-/** Reads the pull request of a ticket branch from GitHub. Every open view gets the change through PullRequestChanged. */
+export interface PullCommit {
+  sha: string
+  shortSha: string
+  title: string
+  author?: string | null
+  committedAt?: string | null
+  url?: string | null
+}
+
+export interface PullCheckRun {
+  name: string
+  workflow?: string | null
+  status: string
+  startedAt?: string | null
+  completedAt?: string | null
+  url?: string | null
+}
+
+export interface PullRequestSnapshot {
+  provider?: 'github' | 'gitlab' | string
+  host?: string
+  repository: string
+  branch: string
+  number?: number | null
+  url?: string | null
+  state?: string | null
+  review?: string | null
+  head?: string | null
+  checks: string
+  failed?: { name: string; url?: string | null }[] | null
+  error?: string | null
+  title?: string | null
+  body?: string | null
+  draft?: boolean
+  author?: string | null
+  sourceBranch?: string | null
+  targetBranch?: string | null
+  createdAt?: string | null
+  updatedAt?: string | null
+  commitCount?: number
+  additions?: number
+  deletions?: number
+  changedFiles?: number
+  labels?: string[]
+  assignees?: string[]
+  reviewers?: PullReviewer[]
+  mergeable?: string | null
+  hasConflicts?: boolean
+  checkRuns?: PullCheckRun[]
+  commits?: PullCommit[]
+  pipelineStatus?: string | null
+  pipelineUrl?: string | null
+}
+
+export interface PullRequestEvidenceItem {
+  id: string
+  source: string
+  runNumber: number
+  name: string
+  sizeBytes: number
+  contentType: string
+  previewUrl: string
+}
+
+export interface PullRequestPrepare {
+  provider: 'github' | 'gitlab' | 'unsupported' | string
+  host: string | null
+  repository: string | null
+  remoteName: string | null
+  cliAvailable: boolean
+  cliHint: string | null
+  remoteError: string | null
+  sourceBranch: string | null
+  targetBranch: string | null
+  hasChanges: boolean
+  hasUpstream: boolean
+  upstream: string | null
+  ahead: number
+  behind: number
+  defaultCommitMessage: string
+  defaultTitle: string
+  defaultDescription: string
+  evidence: PullRequestEvidenceItem[]
+  targetBranches: string[]
+}
+
+export interface PullRequestImageInput {
+  fileName: string
+  alt: string
+  dataBase64?: string | null
+  evidenceId?: string | null
+}
+
+export interface UploadedPrImage {
+  fileName: string
+  alt: string
+  url: string
+  markdown: string
+}
+
+export type PullRequestStepId = 'commit' | 'track' | 'sync' | 'push' | 'upload' | 'create'
+
+export type PullRequestStepStatus = 'waiting' | 'running' | 'done' | 'skipped' | 'failed'
+
+export interface PullRequestFlowRequest {
+  checkoutId: string
+  commitMessage?: string | null
+  title: string
+  description: string
+  targetBranch?: string | null
+  draft: boolean
+  images?: PullRequestImageInput[] | null
+  acknowledgeSecrets?: boolean
+  previewToken?: string | null
+  startFromStep?: PullRequestStepId | null
+  uploadedImages?: UploadedPrImage[] | null
+}
+
+export interface PullRequestStepResult {
+  step: PullRequestStepId
+  status: PullRequestStepStatus
+  detail?: string | null
+  error?: string | null
+  errorCode?: string | null
+  ahead: number
+  behind: number
+  diverged: boolean
+  secretWarnings?: string[] | null
+  secretScanFailed: boolean
+  previewToken?: string | null
+  uploadedImages?: UploadedPrImage[] | null
+  snapshot?: PullRequestSnapshot | null
+}
+
+/** Reads the cached pull request snapshot for a ticket branch. */
+export const getPullRequest = (ticketId: string, branch: string, signal?: AbortSignal) =>
+  api<{ snapshot?: PullRequestSnapshot | null }>(
+    `/api/tickets/${encodeURIComponent(ticketId)}/pull-request?branch=${encodeURIComponent(branch)}`,
+    { signal },
+  )
+
+/** Reads remote provider info, prefilled description and evidence screenshots for PR creation. */
+export const preparePullRequest = (ticketId: string, checkoutId: string, signal?: AbortSignal) =>
+  api<PullRequestPrepare>(
+    `/api/tickets/${encodeURIComponent(ticketId)}/pull-request/prepare?checkoutId=${encodeURIComponent(checkoutId)}`,
+    { signal },
+  )
+
+/** Runs one step of the explicit Create pull/merge request flow. */
+export const runPullRequestStep = (ticketId: string, step: PullRequestStepId, flow: PullRequestFlowRequest) =>
+  api<PullRequestStepResult>(`/api/tickets/${encodeURIComponent(ticketId)}/pull-request/step`, {
+    method: 'POST',
+    body: { step, flow },
+  })
+
+/** Reads the pull request of a ticket branch from GitHub or GitLab. Every open view gets the change through PullRequestChanged. */
 export const refreshPullRequest = (ticketId: string, checkoutId: string, createDraft = false) =>
-  api<{ snapshot: PullRequestSnapshot }>(`/api/tickets/${encodeURIComponent(ticketId)}/pull-request`, { method: 'POST', body: { checkoutId, createDraft } })
+  api<{ snapshot: PullRequestSnapshot }>(`/api/tickets/${encodeURIComponent(ticketId)}/pull-request`, {
+    method: 'POST',
+    body: { checkoutId, createDraft },
+  })
