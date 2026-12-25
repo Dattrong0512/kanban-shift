@@ -1,6 +1,12 @@
 <Project>
   <PropertyGroup>
-    <TargetFramework>net11.0-windows</TargetFramework>
+    <!-- D2: Windows x64, macOS on Apple silicon and Intel. The default is this computer; build for another one with -p:KanbanShiftRid=osx-arm64. -->
+    <KanbanShiftRid Condition="'$(KanbanShiftRid)' == '' And $([MSBuild]::IsOSPlatform('OSX')) And '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'X64'">osx-x64</KanbanShiftRid>
+    <KanbanShiftRid Condition="'$(KanbanShiftRid)' == '' And $([MSBuild]::IsOSPlatform('OSX'))">osx-arm64</KanbanShiftRid>
+    <KanbanShiftRid Condition="'$(KanbanShiftRid)' == ''">win-x64</KanbanShiftRid>
+    <!-- The plain -windows framework (no version) avoids the 25 MB WinRT projection assembly. -->
+    <TargetFramework Condition="'$(KanbanShiftRid)' == 'win-x64'">net11.0-windows</TargetFramework>
+    <TargetFramework Condition="'$(TargetFramework)' == ''">net11.0</TargetFramework>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -8,9 +14,9 @@
     <!-- .editorconfig style rules (braces, layout) are build warnings → errors in CI -->
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <TreatWarningsAsErrors Condition="'$(CI)' == 'true'">true</TreatWarningsAsErrors>
-    <!-- Windows x64 only (D2). Plain -windows TFM (no version) avoids pulling the ~25 MB WinRT projection assembly. -->
     <Deterministic>true</Deterministic>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <NuGetLockFilePath Condition="'$(KanbanShiftRid)' != 'win-x64'">packages.$(KanbanShiftRid).lock.json</NuGetLockFilePath>
     <RestoreLockedMode Condition="'$(CI)' == 'true'">true</RestoreLockedMode>
     <Company>KanbanShift contributors</Company>
     <Product>KanbanShift</Product>

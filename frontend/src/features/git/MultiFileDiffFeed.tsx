@@ -2,12 +2,16 @@ import type { FileDiffMetadata } from '@pierre/diffs'
 import { observeElementRect, useVirtualizer, type Range } from '@tanstack/react-virtual'
 import {
   AlertTriangle,
+  Archive,
   ArrowDown,
   ArrowUp,
   Check,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Copy,
+  Files,
+  FileText,
   Info,
   Loader2,
   Minus,
@@ -46,9 +50,11 @@ import {
   loadTicketChanges,
   refreshTicketChangesForPaths,
   setActiveFileInView,
+  setDiffOneFile,
   setDiffPathCollapsed,
   setTicketChangesSnapshot,
   toggleDiffPathCollapsed,
+  useActiveFileInView,
   useCollapsedDiffPaths,
   useDiffViewPrefs,
   useWorkspaceChanges,
@@ -72,6 +78,7 @@ import {
 } from './fileEdits'
 import { FileTypeIcon } from './fileTypeIcon'
 import type { WorkspaceChangesDto, WorkspaceFileChangeDto } from './gitApi'
+import { OpenWith } from './OpenWith'
 import { useScrollSync } from './useScrollSync'
 
 /** How far outside the viewport files are drawn, so scrolling does not reach an empty area. */
@@ -87,9 +94,11 @@ const CHANGE_TOP_PX = 100
 const MAX_CHANGE_SEARCH_STEPS = 60
 const ACTION_CLASS =
   'inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-control px-1.5 font-sans text-meta font-medium text-muted-foreground transition-colors duration-150 ease-out hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50'
+/** A narrow file card shows only the icons, so the file name always has room. */
+const LABEL_CLASS = 'hidden @3xl:inline'
 
 function canStageFile(file: WorkspaceFileChangeDto): boolean {
-  return file.kind !== 'nestedRepository' && file.status !== 'conflicted' && (file.unstaged || file.untracked)
+  return file.kind !== 'nestedRepository' && (file.unstaged || file.untracked || file.status === 'conflicted')
 }
 
 /** Repositories inside this one and merge conflicts are never undone from here. */
@@ -116,6 +125,10 @@ export interface MultiFileDiffFeedProps {
   emptyText?: string
   onToggleStage?: (file: WorkspaceFileChangeDto, nextStaged: boolean) => void | Promise<void>
   onStageAll?: (files: readonly WorkspaceFileChangeDto[]) => void | Promise<void>
+  /** Puts all changes aside. Returns the reason when it failed. */
+  onStash?: () => Promise<string | null>
+  /** Opens a file in another application of this computer. */
+  onOpenWith?: (path: string, app: string) => Promise<void>
   /** Asks the user, then takes these files back to the last commit. */
   onUndo?: (files: readonly WorkspaceFileChangeDto[]) => void
   /** Lets the user edit files in the diff. Writes the text, or throws with the reason. */
@@ -141,6 +154,8 @@ export function MultiFileDiffFeed({
   emptyText = 'No changes yet',
   onToggleStage,
   onStageAll,
+  onStash,
+  onOpenWith,
   onUndo,
   onSaveFile,
   onLoadFullDiff,
@@ -158,12 +173,20 @@ export function MultiFileDiffFeed({
 
   const effectiveChanges = isControlled ? controlledChanges : storeSlice.changes
   const edits = useFileEdits(viewKey)
-  const effectiveFiles = useMemo(() => {
+  const allFiles = useMemo(() => {
     const files = isControlled ? (controlledChanges?.files ?? []) : storeSlice.files
     // A file that somebody else reverted meanwhile stays here while the user edits it.
     const gone = [...edits.values()].map((edit) => edit.base).filter((base) => !files.some((file) => file.path === base.path))
     return isControlled || gone.length > 0 ? sortDiffs([...files, ...gone]) : storeSlice.files
   }, [isControlled, controlledChanges, storeSlice.files, edits])
+
+  /** With one file at a time: the file that was picked, else the one that was in view. */
+  const { oneFile } = prefs
+  const [picked, setPicked] = useState<string | null>(null)
+  const activePath = useActiveFileInView(viewKey)
+  const pickedIndex = allFiles.findIndex((file) => file.path === picked)
+  const oneIndex = Math.max(0, pickedIndex >= 0 ? pickedIndex : allFiles.findIndex((file) => file.path === activePath))
+  const effectiveFiles = useMemo(() => (oneFile ? allFiles.slice(oneIndex, oneIndex + 1) : allFiles), [oneFile, allFiles, oneIndex])
 
   const initialAutoCollapsed = useMemo(() => {
     const set = new Set<string>()
@@ -309,7 +332,7 @@ export function MultiFileDiffFeed({
 
   const showFile = useCallback(
     (path: string): boolean => {
-      const index = effectiveFiles.findIndex((file) => file.path === path)
+      const index = allFiles.findIndex((file) => file.path === path)
 
       if (index < 0) {
         return false
@@ -320,11 +343,15 @@ export function MultiFileDiffFeed({
       scrollSync.beginProgrammaticScroll(path)
       setActiveFileInView(viewKey, path, { immediate: true })
       onActiveFileChange?.(path)
+      setPicked(path)
 
-      virtualizer.scrollToIndex(index, { align: 'start' })
+      if (!oneFile) {
+        virtualizer.scrollToIndex(index, { align: 'start' })
+      }
+
       return true
     },
-    [effectiveFiles, viewKey, scrollSync, onActiveFileChange, virtualizer],
+    [allFiles, oneFile, viewKey, scrollSync, onActiveFileChange, virtualizer],
   )
 
   /** The list the file was picked from can be older or newer than the diffs. Read them once more, then say why it is not here. */
@@ -453,11 +480,37 @@ export function MultiFileDiffFeed({
     setStageErrorState({ viewKey, message: null })
 
     try {
-      await onStageAll?.(effectiveFiles.filter(canStageFile))
+      await onStageAll?.(allFiles.filter(canStageFile))
     } catch (error: unknown) {
       setStageErrorState({ viewKey, message: apiErrorMessage(error, 'Could not stage the files.') })
     }
   }
+
+  const stash = async () => {
+    setStageErrorState({ viewKey, message: (await onStash?.()) ?? null })
+  }
+
+  const handleOpenWith = useCallback(
+    (path: string, app: string) => {
+      setStageErrorState({ viewKey, message: null })
+      onOpenWith?.(path, app).catch((error: unknown) => {
+        setStageErrorState({ viewKey, message: apiErrorMessage(error, 'Could not open the file.') })
+      })
+    },
+    [onOpenWith, viewKey],
+  )
+
+  const toggleOneFile = useCallback(
+    (path: string | null) => {
+      setPicked(path)
+      setDiffOneFile(!oneFile)
+
+      if (oneFile && path) {
+        waitingPathRef.current = path
+      }
+    },
+    [oneFile],
+  )
 
   const handleUndo = useCallback((file: WorkspaceFileChangeDto) => onUndo?.([file]), [onUndo])
 
@@ -570,7 +623,7 @@ export function MultiFileDiffFeed({
     </div>
   )
 
-  if (effectiveFiles.length === 0) {
+  if (allFiles.length === 0) {
     return (
       <div data-testid="diff-feed-empty" className={`flex min-h-0 flex-1 flex-col bg-surface ${className ?? ''}`}>
         {missingNotice}
@@ -605,21 +658,56 @@ export function MultiFileDiffFeed({
           </Button>
         </span>
         <span className="text-meta text-foreground">
-          {fileCount} {fileCount === 1 ? 'file' : 'files'}
+          {allFiles.length} {allFiles.length === 1 ? 'file' : 'files'}
         </span>
         <ChangeCounts
-          additions={effectiveFiles.reduce((sum, file) => sum + file.additions, 0)}
-          deletions={effectiveFiles.reduce((sum, file) => sum + file.deletions, 0)}
+          additions={allFiles.reduce((sum, file) => sum + file.additions, 0)}
+          deletions={allFiles.reduce((sum, file) => sum + file.deletions, 0)}
         />
+        <button
+          type="button"
+          className={`${ACTION_CLASS} aria-pressed:bg-muted aria-pressed:text-foreground`}
+          aria-pressed={oneFile}
+          title={oneFile ? 'Show all files again' : 'Show one file at a time'}
+          onClick={() => toggleOneFile(effectiveFiles[0] && oneFile ? effectiveFiles[0].path : activePath)}
+        >
+          {oneFile ? <Files aria-hidden="true" className="size-3.5" /> : <FileText aria-hidden="true" className="size-3.5" />}
+          {oneFile ? 'All files' : 'One file'}
+        </button>
+        {oneFile && (
+          <span className="flex items-center gap-0.5 text-meta text-foreground">
+            <Button variant="icon" aria-label="Previous file" title="Previous file" disabled={oneIndex === 0} onClick={() => showFile(allFiles[oneIndex - 1]!.path)} className="size-6">
+              <ChevronLeft aria-hidden="true" className="size-3.5" />
+            </Button>
+            <span className="tabular-nums">
+              {oneIndex + 1} of {allFiles.length}
+            </span>
+            <Button variant="icon" aria-label="Next file" title="Next file" disabled={oneIndex >= allFiles.length - 1} onClick={() => showFile(allFiles[oneIndex + 1]!.path)} className="size-6">
+              <ChevronRight aria-hidden="true" className="size-3.5" />
+            </Button>
+          </span>
+        )}
         <span className="ml-auto flex items-center gap-1">
           {onStageAll && (
-            <button type="button" className={ACTION_CLASS} disabled={disabled || !effectiveFiles.some(canStageFile)} onClick={() => void stageAll()}>
+            <button type="button" className={ACTION_CLASS} disabled={disabled || !allFiles.some(canStageFile)} onClick={() => void stageAll()}>
               <Plus aria-hidden="true" className="size-3.5" />
               Stage all
             </button>
           )}
+          {onStash && (
+            <button
+              type="button"
+              className={ACTION_CLASS}
+              disabled={disabled || edits.size > 0}
+              title={edits.size > 0 ? 'Save or cancel your edits first.' : 'Put all changes aside, also new files. Apply them again under Stashes.'}
+              onClick={() => void stash()}
+            >
+              <Archive aria-hidden="true" className="size-3.5" />
+              Stash
+            </button>
+          )}
           {onUndo && (
-            <button type="button" className={ACTION_CLASS} disabled={!effectiveFiles.some(canUndoFile)} onClick={() => onUndo(effectiveFiles.filter(canUndoFile))}>
+            <button type="button" className={ACTION_CLASS} disabled={!allFiles.some(canUndoFile)} onClick={() => onUndo(allFiles.filter(canUndoFile))}>
               <Undo2 aria-hidden="true" className="size-3.5" />
               Undo all
             </button>
@@ -689,6 +777,8 @@ export function MultiFileDiffFeed({
                   onToggleCollapse={handleToggleCollapse}
                   onToggleStage={handleStageCard}
                   onUndo={onUndo ? handleUndo : undefined}
+                  onOpenWith={onOpenWith ? handleOpenWith : undefined}
+                  onShowOnly={oneFile || allFiles.length === 1 ? undefined : toggleOneFile}
                   onEdit={onSaveFile ? handleEdit : undefined}
                   onCancelEdit={handleCancelEdit}
                   onSave={handleSave}
@@ -724,6 +814,9 @@ interface DiffFileCardProps {
   onToggleCollapse: (path: string) => void
   onToggleStage: (file: WorkspaceFileChangeDto, nextStaged: boolean) => void
   onUndo?: (file: WorkspaceFileChangeDto) => void
+  onOpenWith?: (path: string, app: string) => void
+  /** Hides the other files. */
+  onShowOnly?: (path: string) => void
   onEdit?: (file: WorkspaceFileChangeDto, line?: number) => void
   onCancelEdit: (path: string) => void
   onSave: (path: string) => void
@@ -789,6 +882,8 @@ function DiffFileCard({
   onToggleCollapse,
   onToggleStage,
   onUndo,
+  onOpenWith,
+  onShowOnly,
   onEdit,
   onCancelEdit,
   onSave,
@@ -835,7 +930,7 @@ function DiffFileCard({
   const editing = fileEdit !== undefined
   const canEdit = onEdit !== undefined && canEditFile(file)
   const changedOnDisk = fileEdit !== undefined && !fileEdit.saving && file !== fileEdit.base && (file.newContent ?? '') !== fileEdit.onDisk
-  const toStage = file.unstaged || file.untracked
+  const toStage = file.unstaged || file.untracked || file.status === 'conflicted'
   const stageLabel = `${toStage ? 'Stage' : 'Unstage'} ${file.path}`
 
   const headerToneClass =
@@ -894,7 +989,7 @@ function DiffFileCard({
     <section
       aria-label={`Diff of ${file.path}`}
       onKeyDown={handleKeyDown}
-      className={`overflow-clip rounded-[8px] border bg-card shadow-card ${editing ? 'border-primary' : 'border-border'}`}
+      className={`@container overflow-clip rounded-[8px] border bg-card shadow-card ${editing ? 'border-primary' : 'border-border'}`}
     >
       <header className="sticky top-0 z-10 flex min-h-[38px] items-center gap-2 border-b border-border bg-card px-3 font-mono text-code">
         <button
@@ -914,7 +1009,7 @@ function DiffFileCard({
 
         <FileTypeIcon path={file.path} />
 
-        <span className={`min-w-0 flex-1 truncate ${headerToneClass}`} title={pathLabel}>
+        <span className={`min-w-24 flex-1 truncate ${headerToneClass}`} title={pathLabel}>
           {pathLabel === file.path ? <PathLabel path={file.path} /> : pathLabel}
         </span>
 
@@ -937,6 +1032,14 @@ function DiffFileCard({
         ) : (
           <ChangeCounts changes={diff ? changeStarts(diff).length : undefined} additions={file.additions} deletions={file.deletions} />
         )}
+
+        {onShowOnly && (
+          <button type="button" className={ACTION_CLASS} aria-label={`Show only ${file.path}`} title="Show only this file" onClick={() => onShowOnly(file.path)}>
+            <FileText aria-hidden="true" className="size-3.5" />
+            <span className={LABEL_CLASS}>Only this</span>
+          </button>
+        )}
+        {onOpenWith && file.kind !== 'nestedRepository' && file.status !== 'deleted' && <OpenWith path={file.path} onOpen={onOpenWith} />}
 
         {fileEdit ? (
           <>
@@ -972,7 +1075,7 @@ function DiffFileCard({
               onClick={() => onEdit(file)}
             >
               <Pencil aria-hidden="true" className="size-3.5" />
-              Edit
+              <span className={LABEL_CLASS}>Edit</span>
             </button>
           )
         )}
@@ -986,7 +1089,7 @@ function DiffFileCard({
             onClick={() => onToggleStage(file, toStage)}
           >
             {toStage ? <Plus aria-hidden="true" className="size-3.5" /> : <Minus aria-hidden="true" className="size-3.5" />}
-            {toStage ? 'Stage' : 'Unstage'}
+            <span className={LABEL_CLASS}>{toStage ? 'Stage' : 'Unstage'}</span>
           </button>
         )}
         {onUndo && !editing && (
@@ -999,7 +1102,7 @@ function DiffFileCard({
             onClick={() => onUndo(file)}
           >
             <Undo2 aria-hidden="true" className="size-3.5" />
-            Undo
+            <span className={LABEL_CLASS}>Undo</span>
           </button>
         )}
       </header>

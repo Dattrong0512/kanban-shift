@@ -16,7 +16,7 @@ public sealed class HeadlessProvidersTest
 {
     private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(45);
 
-    private sealed record Env(Ctx Ctx, GitTestRepo Repo, FakeAgent Gemini, string ProjectId, string[] Tickets) : IAsyncDisposable
+    private sealed record Env(Ctx Ctx, GitTestRepo Repo, FakeAgent Gemini, string ProjectId, string[] Tickets, ProviderTests.CapturingTerminal Terminal) : IAsyncDisposable
     {
         public async ValueTask DisposeAsync()
         {
@@ -29,8 +29,10 @@ public sealed class HeadlessProvidersTest
     private static async Task<Env> SetupAsync(int tickets = 2, SessionOptions? options = null, bool registerPaths = true)
     {
         var fake = await FakeAtlassianMcp.StartAsync();
+        var terminal = new ProviderTests.CapturingTerminal();
         var f = await HostFixture.StartAsync(s =>
         {
+            s.AddSingleton<KanbanShift.Infrastructure.Processes.ITerminalLauncher>(terminal);
             s.AddSingleton(new KanbanShift.Modules.IssueTracking.JiraOptions
             {
                 Endpoint = fake.Endpoint,
@@ -71,7 +73,7 @@ public sealed class HeadlessProvidersTest
             });
         }
 
-        return new Env(ctx, repo, gemini, projectId, ticketIds);
+        return new Env(ctx, repo, gemini, projectId, ticketIds, terminal);
     }
 
     private static Task<JsonElement> StartAsync(Env env, string provider, string text, string mode = "ask", int ticket = 0,
@@ -201,8 +203,11 @@ public sealed class HeadlessProvidersTest
         Assert.Equal(JsonValueKind.Null, acpReady.GetProperty("writeBlockedReason").ValueKind);
         Assert.True(acpReady.GetProperty("capabilities").GetProperty("approvalRequests").GetBoolean());
 
-        // D5: no in-app login endpoint exists for Gemini CLI.
-        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/providers/{Provider}/login", expected: HttpStatusCode.NotFound);
+        // D5: sign-in is the CLI's own, in a console, in KanbanShift's home for it.
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/providers/{Provider}/login");
+        var (_, executable, _, environment) = Assert.Single(env.Terminal.Opened);
+        Assert.Equal(env.Gemini.Exe, executable, ignoreCase: true);
+        Assert.StartsWith(env.Ctx.F.App.Services.GetRequiredService<AppPaths>().Providers, environment!["GEMINI_CLI_HOME"], StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

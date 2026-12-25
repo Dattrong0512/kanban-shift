@@ -1,46 +1,35 @@
 import { useEffect, useRef, useState } from 'react'
-import { Loader2, MessageSquareText } from 'lucide-react'
+import { Loader2 } from 'lucide-react'
 import { Card } from '../../shared/ui/Card'
 import { Markdown } from '../../shared/ui/Markdown'
 import type { Realtime } from '../../lib/realtime'
+import { AgentActivityLog } from '../agents/AgentActivityLog'
+import { buildActivity, type AgentActivity } from '../agents/agentActivity'
 import { getSession, type SessionEvent } from '../agents/sessionApi'
+import { providerLabel } from '../board/cardMeta'
 import { columnLabel, type StepRun, type Workflow } from './workflowApi'
 import { appendBoundedStructuredStream, extractVisibleStreamText, formatReadableStepStream } from './explainFormat'
 
-const MAX_STREAM_EVENTS = 500
+const MAX_STREAM_EVENTS = 4000
 const RING_BUFFER_TRUNCATION_THRESHOLD = 2000
 
 interface BufferedEvent {
   seq: number
   type: string
   data: Record<string, unknown>
+  at: number
 }
 
 interface StreamState {
   text: string
-  activeTool: string | null
+  activity: AgentActivity
 }
 
 function buildStreamFromEvents(baseMessage: string, events: Map<number, BufferedEvent>): StreamState {
   const ordered = Array.from(events.values()).sort((a, b) => a.seq - b.seq)
   let text = baseMessage
-  let activeTool: string | null = null
 
   for (const ev of ordered) {
-    if (ev.type === 'toolStarted') {
-      const name = typeof ev.data.name === 'string' && ev.data.name.trim().length > 0 ? ev.data.name.trim() : null
-      if (name) {
-        activeTool = name
-      }
-
-      continue
-    }
-
-    if (ev.type === 'toolCompleted') {
-      activeTool = null
-      continue
-    }
-
     const chunk = extractVisibleStreamText(ev.type, ev.data)
     if (!chunk) {
       continue
@@ -49,7 +38,8 @@ function buildStreamFromEvents(baseMessage: string, events: Map<number, Buffered
     text = ev.type === 'message' ? appendBoundedStructuredStream('', chunk) : appendBoundedStructuredStream(text, chunk)
   }
 
-  return { text, activeTool }
+  const model = ordered.findLast((ev) => ev.type === 'started')?.data.model
+  return { text, activity: { items: buildActivity(ordered), model: typeof model === 'string' ? model : null, lastAt: Date.now() } }
 }
 
 function pruneEvents(events: Map<number, BufferedEvent>): void {
@@ -92,26 +82,36 @@ export function LiveStepStream({ ticketId, workflow, realtime }: Props) {
       ticketId={ticketId}
       sessionId={sessionId}
       step={activeRun?.step ?? workflow.column}
+      startedAt={activeRun?.startedAt ?? null}
+      agent={providerLabel(stepProvider(workflow))}
       waitingDetail={workflow.waitingDetail ?? null}
       realtime={realtime}
     />
   )
 }
 
+/** Reviews run with the review agent. */
+const stepProvider = ({ column, codeProvider, reviewProvider }: Workflow) =>
+  column === 'planReview' || column === 'codeReview' ? (reviewProvider ?? codeProvider) : codeProvider
+
 function ActiveStepStreamCard({
   ticketId,
   sessionId,
   step,
+  startedAt,
+  agent,
   waitingDetail,
   realtime,
 }: {
   ticketId: string
   sessionId: string | null
   step: StepRun['step']
+  startedAt: number | null
+  agent: string | null
   waitingDetail: string | null
   realtime: Realtime | null
 }) {
-  const [streamState, setStreamState] = useState<StreamState>({ text: '', activeTool: null })
+  const [streamState, setStreamState] = useState<StreamState>({ text: '', activity: { items: [], model: null, lastAt: null } })
   const baseMessageRef = useRef<{ seqLast: number; text: string }>({ seqLast: 0, text: '' })
   const eventsRef = useRef<Map<number, BufferedEvent>>(new Map())
   const snapshotReqRef = useRef(0)
@@ -154,6 +154,7 @@ function ActiveStepStreamCard({
                 seq: ev.seq,
                 type: ev.type,
                 data: ev.data && typeof ev.data === 'object' ? ev.data : {},
+                at: ev.at,
               })
             }
           }
@@ -223,7 +224,7 @@ function ActiveStepStreamCard({
             }
 
             const data = ev.data && typeof ev.data === 'object' ? ev.data : {}
-            eventsRef.current.set(seq, { seq, type: evType, data })
+            eventsRef.current.set(seq, { seq, type: evType, data, at: typeof ev.at === 'number' ? ev.at : envelope.at })
             changed = true
           }
 
@@ -255,17 +256,14 @@ function ActiveStepStreamCard({
         <div className="flex flex-wrap items-center gap-2">
           <Loader2 aria-hidden="true" className="size-4 shrink-0 animate-spin text-running motion-reduce:animate-none" />
           <h3 className="text-ui font-semibold text-foreground">{columnLabel(step)} running</h3>
-          {streamState.activeTool && (
-            <span className="truncate font-mono text-code text-muted-foreground" title={streamState.activeTool}>
-              {streamState.activeTool}
-            </span>
-          )}
-          {waitingDetail && hasOutput && (
+          {waitingDetail && (
             <span className="ml-auto text-meta text-muted-foreground">{waitingDetail}</span>
           )}
         </div>
 
-        {hasOutput ? (
+        {sessionId && startedAt !== null && <AgentActivityLog activity={streamState.activity} startedAt={startedAt} agent={agent} />}
+
+        {hasOutput && (
           <div className="flex max-h-60 flex-col gap-2 overflow-y-auto text-ui text-foreground">
             {parsed.summary && <Markdown text={parsed.summary} className="text-ui" />}
             {parsed.questions.length > 0 && (
@@ -280,11 +278,6 @@ function ActiveStepStreamCard({
             )}
             {parsed.rawFallback && <Markdown text={parsed.rawFallback} className="text-ui" />}
           </div>
-        ) : (
-          <p className="flex items-center gap-1.5 text-ui text-muted-foreground">
-            <MessageSquareText aria-hidden="true" className="size-3.5 shrink-0" />
-            <span>{waitingDetail ?? 'Waiting for output…'}</span>
-          </p>
         )}
       </div>
     </Card>

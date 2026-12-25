@@ -85,10 +85,64 @@ public sealed class ClaudeSignInTests
         var modelProbe = agent.Log().Last(e => e["args"]!.AsArray().Any(a => a!.GetValue<string>() == "stream-json"));
         Assert.Contains("ANTHROPIC_BASE_URL", modelProbe["env"]!.AsArray().Select(e => e!.GetValue<string>()));
 
-        // The endpoint can accept the token again without a change on this computer.
+        // The test sends a real message. It is also how a token that the endpoint accepts again gets back into use.
         await registry.MarkAuthExpiredAsync(ProviderKind.ClaudeCode, "Invalid token", TestContext.Current.CancellationToken);
+        Assert.NotEqual("loggedIn", await RefreshedStateAsync(ctx));
+        var tested = await ctx.JsonAsync(HttpMethod.Post, "/api/providers/claudeCode/test");
+        Assert.True(tested.GetProperty("ok").GetBoolean(), tested.GetRawText());
         Assert.Equal("loggedIn", await RefreshedStateAsync(ctx));
     }
+
+    [Fact]
+    public async Task A_refused_settings_token_gives_way_to_the_account_sign_in()
+    {
+        using var profile = new TempDir();
+        WriteGateway(profile);
+        await using var ctx = await StartAsync(profile);
+        using var agent = FakeAgent.Create(ProviderKind.ClaudeCode, new
+        {
+            refuseToken = true,
+        });
+        await UseAgentAsync(ctx, agent);
+
+        // The CLI never ends the turn by itself. The second refusal does, and then the account answers.
+        var tested = await ctx.JsonAsync(HttpMethod.Post, "/api/providers/claudeCode/test");
+        Assert.True(tested.GetProperty("ok").GetBoolean(), tested.GetRawText());
+
+        var registry = ctx.F.App.Services.GetRequiredService<IProviderRegistry>();
+        Assert.Null((await registry.ResolveAsync(ProviderKind.ClaudeCode, null, TestContext.Current.CancellationToken)).SignInEnvironment);
+        Assert.Equal("claude.ai", (await registry.CheckAuthAsync(ProviderKind.ClaudeCode, TestContext.Current.CancellationToken)).Auth.Method);
+
+        // A new token in the settings is tried again.
+        File.WriteAllText(InClaudeFolder(profile, "settings.json"), """{ "env": { "ANTHROPIC_AUTH_TOKEN": "another-gateway-token-456" } }""");
+        Assert.NotNull((await registry.ResolveAsync(ProviderKind.ClaudeCode, null, TestContext.Current.CancellationToken)).SignInEnvironment);
+    }
+
+    [Fact]
+    public async Task A_refused_settings_token_without_an_account_asks_to_sign_in()
+    {
+        using var profile = new TempDir();
+        WriteGateway(profile);
+        await using var ctx = await StartAsync(profile);
+        using var agent = FakeAgent.Create(ProviderKind.ClaudeCode, new
+        {
+            refuseToken = true,
+            loggedIn = false,
+        });
+        await UseAgentAsync(ctx, agent);
+
+        var tested = await ctx.JsonAsync(HttpMethod.Post, "/api/providers/claudeCode/test");
+        Assert.False(tested.GetProperty("ok").GetBoolean());
+        Assert.True(tested.GetProperty("signInRefused").GetBoolean());
+        Assert.Contains("gateway.example.test", tested.GetProperty("detail").GetString(), StringComparison.Ordinal);
+        Assert.Equal("expired", await RefreshedStateAsync(ctx));
+    }
+
+    [Theory]
+    [InlineData("agent_error", 529L, 3L, "The provider is overloaded (529). Try 3 of 10 in 5 s.")]
+    [InlineData("rate_limited", 429L, 1L, "The provider limits requests (429). Try 1 of 10 in 5 s.")]
+    public void A_repeated_request_is_explained(string code, long status, long attempt, string expected) =>
+        Assert.Equal(expected, ClaudeCodeAgent.RetryNotice(code, status, attempt, 10, 4600));
 
     [Fact]
     public async Task An_api_key_profile_does_not_get_the_token_from_the_settings()

@@ -137,7 +137,7 @@ describe('ProvidersSettings', () => {
     const blockedCard = await screen.findByRole('article', { name: 'Gemini CLI' })
     expect(within(blockedCard).getByText('Blocked: Cannot enforce read-only tool permissions.')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Check additional CLIs' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
     expect(await screen.findByText('Ready: Ask (read-only)')).toBeInTheDocument()
     const geminiCard = screen.getByRole('article', { name: 'Gemini CLI' })
     expect(within(geminiCard).getByText(/Write & workflow steps — Blocked: The CLI cannot request host approval/)).toBeInTheDocument()
@@ -337,7 +337,7 @@ describe('ProvidersSettings', () => {
     const geminiCard = await screen.findByRole('article', { name: 'Gemini CLI' })
     expect(within(geminiCard).getByText('Ready: Ask, Write & workflow (ACP)')).toBeInTheDocument()
     expect(within(geminiCard).getByRole('form', { name: 'Gemini CLI executable' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Check additional CLIs' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Check again' })).toBeInTheDocument()
 
     // Profiles and per-project approval controls are hidden and approval modes are never fetched.
     expect(screen.queryByRole('heading', { name: 'Profiles' })).not.toBeInTheDocument()

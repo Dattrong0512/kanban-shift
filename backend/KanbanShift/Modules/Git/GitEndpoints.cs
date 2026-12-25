@@ -25,6 +25,8 @@ public sealed record SyncRequest(string? BaseBranch = null, string? Strategy = n
 
 public sealed record RevertRequest(string? Sha);
 
+public sealed record OpenFileRequest(string? App, string? Path);
+
 /// <summary>REST surface of the Git module: <c>/api/projects/{projectId}/git/...</c>.</summary>
 internal static class GitEndpoints
 {
@@ -41,6 +43,17 @@ internal static class GitEndpoints
         g.MapGet("/checkouts/{id}/{**operation}", (string projectId, string id, string? operation, string? mode, IProjectsFacade projects,
             CheckoutService service, CancellationToken ct) =>
             WithProjectAsync(projectId, projects, async p => Results.Ok(await service.ReadAsync(p, id, operation, ParseMode(mode), ct).ConfigureAwait(false)), ct));
+
+        api.MapGet("/open-with", async (IFileOpener opener, CancellationToken ct) => Results.Ok(await opener.AppsAsync(ct).ConfigureAwait(false)));
+
+        g.MapPost("/checkouts/{id}/open", (string projectId, string id, OpenFileRequest body, IProjectsFacade projects, CheckoutService service,
+            IFileOpener opener, CancellationToken ct) =>
+            WithProjectAsync(projectId, projects, async p =>
+            {
+                var (folder, file) = await service.LocateAsync(p, id, body.Path, ct).ConfigureAwait(false);
+                await opener.OpenAsync(body.App ?? "", folder, file, ct).ConfigureAwait(false);
+                return Results.NoContent();
+            }, ct));
 
         g.MapPost("/checkouts/{id}/{operation}", (string projectId, string id, string operation, CheckoutRequest body, IProjectsFacade projects,
             CheckoutService service, CancellationToken ct) =>
@@ -208,7 +221,7 @@ internal static class GitEndpoints
             "git_missing" => StatusCodes.Status503ServiceUnavailable,
             "git_timeout" => StatusCodes.Status504GatewayTimeout,
             "commit_failed" => StatusCodes.Status422UnprocessableEntity,
-            "unknown_ref" or "unknown_worktree" or "unknown_remote" => StatusCodes.Status404NotFound,
+            "unknown_ref" or "unknown_worktree" or "unknown_remote" or "missing_file" => StatusCodes.Status404NotFound,
             _ => StatusCodes.Status409Conflict,
         };
     }

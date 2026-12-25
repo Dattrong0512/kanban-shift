@@ -152,6 +152,9 @@ export const listStashes = (project: string, id: string) => api<StashEntry[]>(`$
 export const saveStash = (project: string, id: string, message: string) =>
   post<CheckoutState>(project, id, 'stash', { message })
 
+/** app: an id from `/api/open-with`. */
+export const openFile = (project: string, id: string, path: string, app: string) => post<void>(project, id, 'open', { path, app })
+
 export const applyStash = (project: string, id: string, stashSha: string) =>
   post<CheckoutState>(project, id, 'apply-stash', { stashSha })
 

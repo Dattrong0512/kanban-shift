@@ -13,7 +13,8 @@ public sealed record CliArgs(
     bool NoBrowser,
     string? Error,
     int? WaitPid = null,
-    string? ReplaceExePath = null)
+    string? ReplaceExePath = null,
+    bool Background = false)
 {
     private static readonly Dictionary<string, CliCommand> Words = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -36,6 +37,7 @@ public sealed record CliArgs(
     public static CliArgs Parse(IReadOnlyList<string> args, string currentDirectory)
     {
         var noBrowser = false;
+        var background = false;
         CliCommand? command = null;
         string? path = null;
         int? waitPid = null;
@@ -47,6 +49,12 @@ public sealed record CliArgs(
             if (string.Equals(a, "--no-browser", StringComparison.OrdinalIgnoreCase))
             {
                 noBrowser = true;
+                continue;
+            }
+
+            if (string.Equals(a, "--background", StringComparison.OrdinalIgnoreCase))
+            {
+                background = true;
                 continue;
             }
 
@@ -126,14 +134,14 @@ public sealed record CliArgs(
             path = Path.TrimEndingDirectorySeparator(full);
         }
 
-        return new CliArgs(command ?? CliCommand.Launch, path, noBrowser, null, waitPid, replaceExePath);
+        return new CliArgs(command ?? CliCommand.Launch, path, noBrowser, null, waitPid, replaceExePath, background);
     }
 
     public const string HelpText = """
         KanbanShift — shift tickets into code. Local-first agentic Kanban for Windows.
 
         Usage:
-          kanban-shift                 Start (or reuse) the local server and open the dashboard
+          kanban-shift                 Start (or reuse) the local server in the background and open the dashboard
           kanban-shift .               Open the dashboard and offer to add the Git repository in this folder
           kanban-shift <path>          Same, for another folder
           kanban-shift doctor          Check Windows, SQLite, Git, Claude Code, Codex and long paths
@@ -144,7 +152,10 @@ public sealed record CliArgs(
           kanban-shift --help          Show this help
 
         Options:
-          --no-browser                 Start without opening a browser tab
+          --no-browser                 Start in this terminal, show the events and open no browser tab
+          --background                 With --no-browser: start in the background
+
+        To stop: right-click the KanbanShift icon next to the clock, then Stop KanbanShift.
 
         Data folder: %LOCALAPPDATA%\KanbanShift (override with KANBANSHIFT_HOME).
         Docs: https://github.com/Dattrong0512/kanban-shift

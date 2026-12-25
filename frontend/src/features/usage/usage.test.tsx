@@ -160,6 +160,9 @@ function richUsage(overrides: Partial<UsageResponse> = {}): UsageResponse {
       requests: idx % 5 === 0 ? idx + 2 : 0,
       costUsd: idx % 5 === 0 ? Number(((idx + 1) * 0.25).toFixed(2)) : null,
     })),
+    failures: [
+      { provider: 'claudeCode', model: null, reason: 'auth_expired', count: 3, lastAtMs: GENERATED_AT - 60_000 },
+    ],
     modelHealth: [
       {
         provider: 'claudeCode',
@@ -434,7 +437,7 @@ describe('UsageView', () => {
     vi.restoreAllMocks()
   })
 
-  it('renders Overview KPI cards, heatmap, model health timeline, donuts, and project/ticket breakdown', async () => {
+  it('renders Overview KPI cards, heatmap, models, limits, failures and project/ticket breakdown', async () => {
     const fetchMock = createRoutedFetch(() => Response.json(richUsage()))
     vi.stubGlobal('fetch', fetchMock)
 
@@ -470,23 +473,26 @@ describe('UsageView', () => {
     fireEvent.click(within(heatmapRegion).getByRole('button', { name: 'Requests' }))
     expect(within(heatmapRegion).getByRole('grid', { name: 'Usage heatmap by requests' })).toBeInTheDocument()
 
-    // Model health timeline
-    const healthRegion = screen.getByRole('region', { name: 'Model health timeline' })
-    expect(within(healthRegion).getByText(/Requests over time/)).toBeInTheDocument()
+    // One row per model, with its share, cost and requests over time
     expect(within(overviewRegion).getByText(/API cost estimate/)).toBeInTheDocument()
-    expect(within(healthRegion).getByText('claude-sonnet-5-5')).toBeInTheDocument()
-    expect(within(healthRegion).getByText('gpt-6.2-sol')).toBeInTheDocument()
+    const models = screen.getByRole('region', { name: 'Models' })
+    const [, sonnet, codex] = within(models).getAllByRole('row')
+    expect(sonnet).toHaveTextContent('claude-sonnet-5-5')
+    expect(sonnet).toHaveTextContent('72.0%')
+    expect(sonnet).toHaveTextContent('$12.50')
+    expect(codex).toHaveTextContent('gpt-6.2-sol')
 
-    expect(healthRegion.querySelector('time')).toHaveAttribute('datetime', new Date(GENERATED_AT - 3 * 3_600_000).toISOString())
+    // What is left of every limit
+    const limits = screen.getByRole('region', { name: 'Limits left' })
+    expect(within(limits).getByRole('progressbar', { name: 'Claude Code Weekly limit: 27% left' })).toBeInTheDocument()
+    expect(within(limits).getByRole('progressbar', { name: 'Codex 5-hour limit: Reached' })).toBeInTheDocument()
+    expect(within(limits).getByText('Resets in 4d')).toBeInTheDocument()
 
-    // Token and Cost distribution donuts
-    const tokenDonutRegion = screen.getByRole('region', { name: 'Token distribution' })
-    expect(within(tokenDonutRegion).getByRole('img', { name: 'Token distribution by model' })).toBeInTheDocument()
-    expect(within(tokenDonutRegion).getByText('72.0%')).toBeInTheDocument()
-
-    const costDonutRegion = screen.getByRole('region', { name: 'Cost distribution' })
-    expect(within(costDonutRegion).getByRole('img', { name: 'Cost distribution by model' })).toBeInTheDocument()
-    expect(within(costDonutRegion).getByText('$12.50')).toBeInTheDocument()
+    // Why turns failed and what to do
+    const failures = screen.getByRole('region', { name: 'Failures' })
+    expect(within(failures).getByText('Sign-in expired')).toBeInTheDocument()
+    expect(within(failures).getByText('Open Settings → Providers and sign in to Claude Code again.')).toBeInTheDocument()
+    expect(within(failures).getByText(/before a model started/)).toBeInTheDocument()
 
     // Project usage & By ticket breakdown
     const breakdownRegion = screen.getByRole('region', { name: 'Project and ticket usage' })
@@ -541,6 +547,32 @@ describe('UsageView', () => {
     })
   })
 
+  it('stays on the open page when new data arrives and returns to the first page for a new filter', async () => {
+    const usage = richUsage()
+    let generatedAt = usage.generatedAt
+    const fetchMock = createRoutedFetch((url) => url.startsWith('/api/usage/turns')
+      ? Response.json([{ ...usage.recentRequests![0], id: 'older', model: 'older-model' }])
+      : Response.json({ ...usage, generatedAt: generatedAt++ }))
+    vi.stubGlobal('fetch', fetchMock)
+    const usageCalls = () => fetchMock.mock.calls.filter((call) => String(call[0]).startsWith('/api/usage?')).length
+
+    render(<UsageView />)
+    await screen.findByRole('region', { name: 'Usage overview' })
+    fireEvent.click(screen.getByRole('tab', { name: 'Requests' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Next' }))
+    expect(await screen.findByText(/older-model/)).toBeInTheDocument()
+
+    const before = usageCalls()
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh usage' }))
+    await waitFor(() => expect(usageCalls()).toBe(before + 1))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh usage' }).querySelector('.animate-spin')).toBeNull())
+    expect(screen.getByText(/^Page 2 of/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Provider: All providers' }))
+    fireEvent.click(screen.getByRole('option', { name: 'Claude Code' }))
+    expect(await screen.findByText(/^Page 1 of/)).toBeInTheDocument()
+  })
+
   it('updates GET /api/usage query params when changing period, provider, and project filters', async () => {
     const fetchMock = createRoutedFetch(() => Response.json(richUsage()))
     vi.stubGlobal('fetch', fetchMock)
@@ -568,7 +600,7 @@ describe('UsageView', () => {
     await pick('Project: All projects', 'docs-site', 'projectId=proj-2')
   })
 
-  it('shows the values of the point, cell, bar and slice under the pointer', async () => {
+  it('shows the values of the point, cell and bar under the pointer', async () => {
     vi.stubGlobal('fetch', createRoutedFetch(() => Response.json(richUsage())))
     render(<UsageView />)
     const overview = await screen.findByRole('region', { name: 'Usage overview' })
@@ -597,14 +629,6 @@ describe('UsageView', () => {
     fireEvent.pointerEnter(bar)
     expect(tip()).toMatch(/^Mixed \/ rate-limited: 11 requests10 ok · 1 error · 0 rate-limited/)
     fireEvent.pointerLeave(bar)
-
-    // A slice of the donut takes over the center. The first slice starts at the top and runs clockwise.
-    const donut = within(screen.getByRole('region', { name: 'Token distribution' })).getByTestId('donut')
-    box(donut, 148, 148)
-    fireEvent.pointerMove(donut, { clientX: 141, clientY: 74 })
-    expect(donut).toHaveTextContent('43.8Mclaude-sonnet-5-572.0%')
-    fireEvent.pointerMove(donut, { clientX: 74, clientY: 74 })
-    expect(donut).toHaveTextContent('60.8MTokens')
   })
 
   it('sends negated local - UTC tzOffsetMinutes to GET /api/usage for positive, negative, and zero offsets', async () => {
@@ -631,7 +655,7 @@ describe('UsageView', () => {
     }
   })
 
-  it('renders graceful empty states and No pricing data when usage and cost are absent', async () => {
+  it('renders graceful empty states when usage and cost are absent', async () => {
     const empty = legacyUsage({
       days: 30,
       summary: {
@@ -656,8 +680,9 @@ describe('UsageView', () => {
 
     render(<UsageView initialDays={30} />)
 
-    expect(await screen.findByText('No pricing data')).toBeInTheDocument()
-    expect(screen.getByText('No model activity recorded in the selected period.')).toBeInTheDocument()
+    expect(await screen.findByText('No model activity recorded in the selected period.')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Failures' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Limits left' })).not.toBeInTheDocument()
     expect(screen.getByText('No ticket usage recorded in the last 30 days.')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('tab', { name: 'Errors' }))

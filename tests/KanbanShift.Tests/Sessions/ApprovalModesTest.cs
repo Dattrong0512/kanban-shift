@@ -77,6 +77,7 @@ public sealed class ApprovalModesTest
         Assert.Contains("Read(~/.ssh/**)", disallowed);
 
         var settings = ClaudeCodeAgent.BuildSettings();
+        Assert.True(settings["showThinkingSummaries"]!.GetValue<bool>());
         var denyList = settings["permissions"]!["deny"]!.AsArray().Select(n => n!.GetValue<string>()).ToList();
         Assert.Equal(disallowed.Length, denyList.Count);
         Assert.Contains("Bash(git push *)", denyList);
@@ -99,7 +100,9 @@ public sealed class ApprovalModesTest
         Assert.Equal("none", args[args.IndexOf("--permission-prompts") + 1]);
         Assert.DoesNotContain("--allow-dangerously-skip-permissions", args);
         Assert.DoesNotContain("--dangerously-skip-permissions", args);
-        Assert.DoesNotContain("--settings", args);
+        // The only setting shows the thinking. It carries no permissions and no settings file.
+        Assert.Equal("""{"showThinkingSummaries":true}""", Assert.Single(args.Where((_, i) => i > 0 && args[i - 1] == "--settings")));
+        Assert.DoesNotContain(@"C:\tmp\settings.json", args);
     }
 
     [Theory]

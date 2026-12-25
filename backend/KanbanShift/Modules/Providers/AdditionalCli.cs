@@ -9,6 +9,7 @@ using KanbanShift.Infrastructure.Processes;
 using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Modules.Providers.Agents;
 using KanbanShift.Modules.Providers.Contracts;
+using KanbanShift.Modules.Providers.Gemini;
 using KanbanShift.Modules.Sessions.Contracts;
 using Microsoft.Extensions.Logging;
 
@@ -46,7 +47,7 @@ internal sealed record CliReadiness(
     string? ModelsUnavailableReason = null);
 
 /// <summary>
-/// Capability-based registry and launcher for Gemini CLI (M11 / D15).
+/// Registry and launcher for Gemini, through Antigravity CLI or Gemini CLI (M11 / D15).
 /// Probes the installed CLI version and flags: when <c>--acp</c> and <c>--policy</c> are present, enables full Ask,
 /// Write (three approval levels), and workflow support; older CLIs without <c>--acp</c> remain restricted to read-only Ask.
 /// </summary>
@@ -59,9 +60,9 @@ internal sealed partial class AdditionalCli(
     ProviderOptions? options = null,
     IAppSettings? appSettings = null) : IDisposable
 {
-    public const string UncheckedReason = "Run Check additional CLIs in Settings → Providers to verify flags.";
+    public const string UncheckedReason = "Choose Check again in Settings → Providers.";
     internal const string GeminiPathSettingKey = "providers.geminiCli.path_override";
-    private const string CacheSettingKey = "providers.geminiCli.probe_v1";
+    private const string CacheSettingKey = "providers.geminiCli.probe_v2";
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(45);
     private sealed record ProbeCache(long Size, long MtimeMs, long CheckedAt, CliReadiness Result);
 
@@ -92,6 +93,11 @@ internal sealed partial class AdditionalCli(
         if (!string.Equals(command, "gemini", StringComparison.OrdinalIgnoreCase))
         {
             throw new ArgumentOutOfRangeException(nameof(command), command, "Unsupported additional CLI.");
+        }
+
+        if (Antigravity.Is(executablePath))
+        {
+            return EvaluateAntigravity(version, help, executablePath, pathOverridden, models, modelsUnavailableReason);
         }
 
         var verified = GeminiCliAgent.VerifiedVersion;
@@ -151,6 +157,38 @@ internal sealed partial class AdditionalCli(
             pathOverridden,
             readyForWrite ? [ApprovalMode.Ask, ApprovalMode.AutoEdits, ApprovalMode.FullAccess] : [ApprovalMode.ReadOnly],
             adminPolicy,
+            models ?? [],
+            modelsUnavailableReason);
+    }
+
+    /// <summary>The probe asked for the help of <c>agy acp</c>. The flags are what keeps its data folder and rules apart from the user's.</summary>
+    private static CliReadiness EvaluateAntigravity(string? version, string help, string? executablePath, bool pathOverridden,
+        IReadOnlyList<ModelDto>? models, string? modelsUnavailableReason)
+    {
+        var parsed = VersionPattern().Match(version ?? string.Empty) is { Success: true } match ? match.Groups[1].Value : null;
+        var ready = parsed is not null && help.Contains("--gemini-dir", StringComparison.Ordinal)
+            && help.Contains("--include-default-customizations", StringComparison.Ordinal);
+        var blocked = ready
+            ? null
+            : parsed is null ? "Version check failed." : "This version has no ACP server with its own data folder. Run `agy update`.";
+        return new CliReadiness(
+            ProviderKind.GeminiCli,
+            Antigravity.Name,
+            true,
+            parsed,
+            Antigravity.VerifiedVersion,
+            parsed == Antigravity.VerifiedVersion,
+            ready,
+            ready,
+            ready,
+            ready ? ["ask", "write"] : [],
+            blocked,
+            blocked,
+            new CliCapabilitiesDto(ready, ready, "none", ready, ready, ready, ready, false),
+            executablePath,
+            pathOverridden,
+            ready ? [ApprovalMode.Ask, ApprovalMode.AutoEdits, ApprovalMode.FullAccess] : [ApprovalMode.ReadOnly],
+            false,
             models ?? [],
             modelsUnavailableReason);
     }
@@ -407,7 +445,7 @@ internal sealed partial class AdditionalCli(
 
     private CliReadiness DisplayState(CliReadiness result) =>
         _signInRequired && result.ReadyForAsk
-            ? result with { ReadyForAsk = false, BlockedReason = "Sign in to Gemini CLI again." }
+            ? result with { ReadyForAsk = false, BlockedReason = $"Sign in to {result.Name} again." }
             : result;
 
     public async Task<CliReadiness[]> ListAsync(CancellationToken ct = default)
@@ -677,11 +715,29 @@ internal sealed partial class AdditionalCli(
 
     public static string ProviderHome(ProviderKind kind, AppPaths paths) => Path.Combine(paths.Providers, CommandOf(kind));
 
+    /// <summary>The console command that signs in, or null when the CLI is missing.</summary>
+    internal async Task<(string Executable, string[] Arguments, IReadOnlyDictionary<string, string>? Environment)?> LoginAsync(AppPaths paths, CancellationToken ct)
+    {
+        await EnsurePersistedPathLoadedAsync(ct).ConfigureAwait(false);
+        if (ProviderLocator.Find(ProviderKind.GeminiCli, GetPathOverride(ProviderKind.GeminiCli), options) is not { } exe)
+        {
+            return null;
+        }
+
+        return Antigravity.Is(exe)
+            ? (exe, ["login"], null)
+            : (exe, [], new Dictionary<string, string>
+            {
+                ["GEMINI_CLI_HOME"] = ProviderHome(ProviderKind.GeminiCli, paths),
+            });
+    }
+
     public async Task<IAgentSession> StartAsync(AgentSessionSpec spec, AppPaths paths, CancellationToken ct)
     {
         var caps = CapabilitiesOf(spec.Profile.Kind);
         var privateDir = Path.Combine(paths.Runtime, "mcp");
-        var home = spec.Profile.ProviderHome ?? ProviderHome(spec.Profile.Kind, paths);
+        var home = spec.Profile.ProviderHome
+            ?? (Antigravity.Is(spec.Profile.ExecutablePath) ? Path.Combine(paths.Providers, "antigravity") : ProviderHome(spec.Profile.Kind, paths));
         var supportsAdminPolicy = _state.TryGetValue(spec.Profile.Kind, out var readiness) && readiness.SupportsAdminPolicy;
         return spec.Profile.Kind switch
         {
@@ -740,10 +796,16 @@ internal sealed partial class AdditionalCli(
                 return RetryTimedOutAsync(() => launcher.RunToEndAsync(spec, ProbeTimeout, ct));
             }
 
+            var antigravity = Antigravity.Is(exe);
             async Task<(IReadOnlyList<ModelDto> Models, string? Reason)> ModelsAsync()
             {
                 try
                 {
+                    if (antigravity)
+                    {
+                        return Antigravity.ParseModels(await RunAsync(["models"]).ConfigureAwait(false));
+                    }
+
                     return ParseGeminiModels(await RunAsync(["models", "list", "-o", "json"]).ConfigureAwait(false));
                 }
                 catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
@@ -754,7 +816,7 @@ internal sealed partial class AdditionalCli(
 
             static string Text(CommandOutput output) => output.ExitCode == 0 ? output.Stdout + "\n" + output.Stderr : string.Empty;
             var version = RunAsync(["--version"]);
-            var help = RunAsync(["--help"]);
+            var help = RunAsync(antigravity ? ["acp", "--help"] : ["--help"]);
             var models = ModelsAsync();
             await Task.WhenAll(version, help, models).ConfigureAwait(false);
             var (list, reason) = await models.ConfigureAwait(false);

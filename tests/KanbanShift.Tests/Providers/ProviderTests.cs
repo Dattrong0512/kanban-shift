@@ -45,7 +45,7 @@ public sealed class ProviderTests
         Assert.Equal(1, list.GetArrayLength());
         Assert.Equal("Gemini CLI", list[0].GetProperty("name").GetString());
         Assert.False(list[0].GetProperty("installed").GetBoolean());
-        await ctx.JsonAsync(HttpMethod.Post, "/api/providers/gemini/login", expected: HttpStatusCode.NotFound);
+        await ctx.JsonAsync(HttpMethod.Post, "/api/providers/unknown/login", expected: HttpStatusCode.NotFound);
     }
 
     internal sealed class CapturingTerminal : ITerminalLauncher
@@ -136,9 +136,27 @@ public sealed class ProviderTests
         Assert.True(refreshed.GetProperty("versionVerified").GetBoolean());
 
         var log = agent.Log();
-        Assert.Contains(log, e => e["args"]!.AsArray().Select(a => a!.GetValue<string>()).SequenceEqual(["auth", "status"]));
+        Assert.Contains(log, e => e["args"]!.AsArray().Select(a => a!.GetValue<string>()).SequenceEqual(["--setting-sources", "", "auth", "status"]));
         Assert.Contains(log, e => e["args"]!.AsArray().Any(a => a!.GetValue<string>() == "stream-json"));
         Assert.All(log, e => Assert.DoesNotContain(e["env"]!.AsArray(), n => n!.GetValue<string>().StartsWith("ANTHROPIC_", StringComparison.OrdinalIgnoreCase)));
+    }
+
+    [Fact]
+    public async Task A_revoked_codex_sign_in_shows_as_expired_and_keeps_the_rest_of_the_status()
+    {
+        var (ctx, _) = await SetupAsync();
+        await using var _ctx = ctx;
+        using var agent = FakeAgent.Create(ProviderKind.Codex, new
+        {
+            accountError = "Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again.",
+        });
+
+        var status = await SetPathAsync(ctx, "codex", agent.Exe);
+
+        Assert.Equal("expired", status.GetProperty("auth").GetProperty("state").GetString());
+        Assert.Contains("Sign in here again", status.GetProperty("auth").GetProperty("detail").GetString(), StringComparison.Ordinal);
+        Assert.Equal("ready", status.GetProperty("sandboxStatus").GetString());
+        Assert.NotEmpty(status.GetProperty("models").EnumerateArray());
     }
 
     [Fact]

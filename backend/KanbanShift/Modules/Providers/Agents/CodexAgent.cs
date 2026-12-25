@@ -198,6 +198,9 @@ internal sealed class CodexAgent : IAgentSession
             parameters["effort"] = effectiveEffort;
         }
 
+        // Without this Codex sends no thinking at all, so the user would see nothing until the first command or answer.
+        parameters["summary"] = "auto";
+
         return parameters;
     }
 
@@ -216,6 +219,10 @@ internal sealed class CodexAgent : IAgentSession
                 {
                     ["Authorization"] = "Bearer " + spec.McpToken,
                 },
+
+                // The host's own server offers only what the session may use. Without this a read-only thread refuses every tool that
+                // is not marked as read-only, because it may not ask anyone.
+                ["default_tools_approval_mode"] = "approve",
             };
         }
 

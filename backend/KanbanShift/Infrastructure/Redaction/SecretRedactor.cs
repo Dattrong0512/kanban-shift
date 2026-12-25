@@ -1,4 +1,6 @@
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
 namespace KanbanShift.Infrastructure.Redaction;
@@ -125,6 +127,31 @@ public sealed partial class SecretRedactor(TimeProvider? time = null)
         }
 
         return _snapshot;
+    }
+
+    /// <summary>A redacted copy. JSON that redaction broke comes back as text.</summary>
+    public JsonNode? RedactJson(JsonNode? node)
+    {
+        if (node is null)
+        {
+            return null;
+        }
+
+        var text = node.ToJsonString();
+        var redacted = Redact(text);
+        if (redacted == text)
+        {
+            return node.DeepClone();
+        }
+
+        try
+        {
+            return JsonNode.Parse(redacted);
+        }
+        catch (JsonException)
+        {
+            return JsonValue.Create(redacted);
+        }
     }
 
     public string Redact(string? text)

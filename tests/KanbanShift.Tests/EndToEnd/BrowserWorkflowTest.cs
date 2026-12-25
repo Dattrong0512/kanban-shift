@@ -324,7 +324,7 @@ public sealed class BrowserWorkflowTest
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{ticketId}/workflow/approveImplementation");
     }
 
-    private static async Task<JsonElement> WaitTicketAsync(SessionsTests.Env env, string ticketId, Func<JsonElement, bool> done)
+    internal static async Task<JsonElement> WaitTicketAsync(SessionsTests.Env env, string ticketId, Func<JsonElement, bool> done)
     {
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(90);
         JsonElement w = default;

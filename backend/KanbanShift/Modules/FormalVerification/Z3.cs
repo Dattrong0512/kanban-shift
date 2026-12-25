@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Net.Http;
 using System.Security.Cryptography;
 using KanbanShift.Infrastructure;
+using KanbanShift.Infrastructure.Hosting;
 using KanbanShift.Infrastructure.Processes;
 using KanbanShift.Modules.FormalVerification.Contracts;
 using Microsoft.Extensions.Logging;
@@ -30,7 +31,7 @@ internal sealed record SolverAnswer(string Result, IReadOnlyList<FormalValueDto>
 /// The Z3 solver (MIT). The official release is downloaded once, pinned by version and SHA-256, into KanbanShift's own folder.
 /// Every script runs in a Job Object (D9) with limits for time and memory.
 /// </summary>
-internal sealed class Z3(FormalVerificationOptions options, AppPaths paths, ProcessLauncher launcher, ILogger<Z3> log) : IDisposable
+internal sealed class Z3(FormalVerificationOptions options, AppPaths paths, ProcessLauncher launcher, ILogger<Z3> log) : ITool, IDisposable
 {
     public const string Version = "5.5.0";
     private const string Hash = "973A2821A7DF4E4F2DF78CA689F8380CAD98A7A119F4449F80AA141D6001EE5A";
@@ -46,14 +47,16 @@ internal sealed class Z3(FormalVerificationOptions options, AppPaths paths, Proc
         return File.Exists(path) ? path : null;
     }
 
-    public bool Installed => Find() is not null;
+    public string Name => "Z3 solver";
+
+    public bool IsInstalled => Find() is not null;
 
     public async Task InstallAsync(CancellationToken ct)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (Installed)
+            if (IsInstalled)
             {
                 return;
             }

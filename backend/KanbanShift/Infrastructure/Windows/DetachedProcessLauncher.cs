@@ -6,17 +6,39 @@ namespace KanbanShift.Infrastructure.Windows;
 
 /// <summary>
 /// Launches a detached Windows child process that breaks away from the current app Job Object (D2, D9).
-/// Used exclusively for self-update restart handoffs so the successor survives parent exit.
+/// Used for self-update restart handoffs and for programs that the user opens: both survive the exit of KanbanShift.
 /// </summary>
 public static class DetachedProcessLauncher
 {
+    private const int ErrorAccessDenied = 5;
+
     public static int StartDetached(string executablePath, IReadOnlyList<string> arguments, string? workingDirectory = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(executablePath);
         ArgumentNullException.ThrowIfNull(arguments);
+        return StartCommandLine(executablePath, BuildCommandLine(Path.GetFullPath(executablePath), arguments), workingDirectory, Kernel32.CREATE_BREAKAWAY_FROM_JOB);
+    }
 
+    /// <summary>Like <see cref="StartDetached"/>, but also starts when the job of this process does not let go of its children, such as in some editors.</summary>
+    internal static int StartInBackground(string executablePath, IReadOnlyList<string> arguments, string? workingDirectory)
+    {
+        try
+        {
+            return StartDetached(executablePath, arguments, workingDirectory);
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == ErrorAccessDenied)
+        {
+            return StartCommandLine(executablePath, BuildCommandLine(Path.GetFullPath(executablePath), arguments), workingDirectory, 0);
+        }
+    }
+
+    /// <summary>For Windows programs that read their arguments in their own way. The caller quotes them.</summary>
+    internal static int StartDetachedRaw(string executablePath, string arguments) =>
+        StartCommandLine(executablePath, QuoteArgument(Path.GetFullPath(executablePath)) + " " + arguments, null, Kernel32.CREATE_BREAKAWAY_FROM_JOB);
+
+    private static int StartCommandLine(string executablePath, string commandLine, string? workingDirectory, uint jobFlag)
+    {
         var fullExecutablePath = Path.GetFullPath(executablePath);
-        var commandLine = BuildCommandLine(fullExecutablePath, arguments);
         var currentDirectory = string.IsNullOrWhiteSpace(workingDirectory) ? null : workingDirectory;
 
         var startupInfo = new Kernel32.STARTUPINFOW
@@ -24,10 +46,7 @@ public static class DetachedProcessLauncher
             cb = Marshal.SizeOf<Kernel32.STARTUPINFOW>(),
         };
 
-        const uint creationFlags = Kernel32.CREATE_BREAKAWAY_FROM_JOB
-                                   | Kernel32.CREATE_NEW_PROCESS_GROUP
-                                   | Kernel32.DETACHED_PROCESS
-                                   | Kernel32.CREATE_NO_WINDOW;
+        var creationFlags = jobFlag | Kernel32.CREATE_NEW_PROCESS_GROUP | Kernel32.DETACHED_PROCESS | Kernel32.CREATE_NO_WINDOW;
 
         var commandLineBuffer = Marshal.StringToHGlobalUni(commandLine);
         try

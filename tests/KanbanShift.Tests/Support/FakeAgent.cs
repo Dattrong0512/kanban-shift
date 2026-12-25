@@ -55,6 +55,14 @@ public sealed class FakeAgent : IDisposable
         return agent;
     }
 
+    /// <summary>The same program under the name of Antigravity CLI, which it then acts as.</summary>
+    public string AsAntigravity()
+    {
+        var path = Path.Combine(Dir, "agy.exe");
+        File.Copy(Exe, path, overwrite: true);
+        return path;
+    }
+
     /// <summary>The same program as GitHub CLI. Returns its folder, for PATH.</summary>
     public string AsGitHubCli()
     {
@@ -65,6 +73,13 @@ public sealed class FakeAgent : IDisposable
     public void SetState(object state) => File.WriteAllText(Path.Combine(Dir, "fake-state.json"), JsonSerializer.Serialize(state));
 
     public void SetScenario(object scenario) => File.WriteAllText(Path.Combine(Dir, "fake-scenario.json"), JsonSerializer.Serialize(scenario));
+
+    /// <summary>What the fake reported about its protocol, such as each session/prompt.</summary>
+    public IReadOnlyList<JsonObject> Events()
+    {
+        var path = Path.Combine(Dir, "fake-events.jsonl");
+        return File.Exists(path) ? [.. File.ReadAllLines(path).Select(l => JsonNode.Parse(l)!.AsObject())] : [];
+    }
 
     /// <summary>Every invocation: args, environment variable NAMES, CODEX_HOME and cwd.</summary>
     public IReadOnlyList<JsonObject> Log()

@@ -23,7 +23,7 @@ namespace KanbanShift.Infrastructure.Hosting;
 
 public sealed record KanbanShiftHostOptions(AppPaths Paths, int Port, InstanceIdentity Identity, Action<string>? BrowserOpener = null,
     bool RunPipeServer = true, TimeProvider? Time = null, IReadOnlyList<IAppModule>? Modules = null, LaunchContext? Launch = null,
-    Action<IServiceCollection>? ConfigureServices = null, IFileProvider? SpaFiles = null, bool NoBrowser = false);
+    Action<IServiceCollection>? ConfigureServices = null, IFileProvider? SpaFiles = null, bool NoBrowser = false, bool InstallTools = false);
 
 /// <summary>Composition root shared by Program and integration tests.</summary>
 public static class KanbanShiftHost
@@ -103,6 +103,11 @@ public static class KanbanShiftHost
         s.AddSingleton<IEventHandler, RealtimeEventForwarder>();
         s.AddHostedService<OutboxDispatcher>();
         s.AddHostedService<SystemStatusPublisher>();
+        if (options.InstallTools)
+        {
+            s.AddHostedService<ToolSetup>();
+        }
+
         if (options.RunPipeServer)
         {
             s.AddHostedService<InstancePipeServer>();

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../../lib/api'
 import type { TicketWorkflow } from '../workflow/useTicketWorkflow'
 import { BrowserQaPanel } from './BrowserQaPanel'
-import type { BrowserQa, QaApplication, QaBug, QaRun } from './browserQaApi'
+import type { BrowserQa, QaApplication, QaBug, QaRun, QaSetup } from './browserQaApi'
 import { qaResult } from './QaRunReport'
 import { loadTicks } from './qaSelection'
 
@@ -15,15 +15,16 @@ vi.mock('../../lib/api', async (original) => ({
 const apiMock = vi.mocked(api)
 const openSettings = vi.fn()
 
-const setup = {
+const setup: QaSetup = {
   cliFound: true,
   cliVersion: '0.1.27',
   cliPackage: '@playwright/cli@0.1.27',
   nodeFound: true,
   browser: 'msedge',
   providers: [
-    { name: 'Claude Code', available: true },
-    { name: 'Codex', available: false, reason: 'Codex can run commands without asking.' },
+    { kind: 'claudeCode', name: 'Claude Code', available: true },
+    { kind: 'codex', name: 'Codex', available: true },
+    { kind: 'geminiCli', name: 'Gemini', available: false, reason: 'Not installed.' },
   ],
 }
 
@@ -136,6 +137,7 @@ describe('BrowserQaPanel', () => {
             { id: 'a2', accountIds: ['u3'], guest: false },
           ],
           instructions: 'Check export.',
+          provider: 'claudeCode',
         },
       }),
     )
@@ -179,10 +181,15 @@ describe('BrowserQaPanel', () => {
     expect(screen.getByText('The screenshot was deleted.')).toBeInTheDocument()
   })
 
-  it('explains why the other agents are not offered', async () => {
+  it('lets the user choose the agent, and names what an unavailable one needs', async () => {
     show({ setup, applications })
-    expect(await screen.findByText(/QA runs with Claude Code/)).toBeInTheDocument()
-    expect(screen.getByText('Codex can run commands without asking.')).toBeInTheDocument()
+    const agent = (await screen.findByLabelText('Agent')) as HTMLSelectElement
+    expect(agent.value).toBe('claudeCode')
+    expect(screen.getByRole('option', { name: 'Gemini · Not installed.' })).toBeDisabled()
+
+    fireEvent.change(agent, { target: { value: 'codex' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Run QA' }))
+    await waitFor(() => expect(apiMock).toHaveBeenCalledWith('/api/tickets/t1/qa/run', expect.objectContaining({ body: expect.objectContaining({ provider: 'codex' }) })))
   })
 
   it('says "No bugs found" only for a complete run on unchanged code', () => {

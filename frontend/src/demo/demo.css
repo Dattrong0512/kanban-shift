@@ -1,0 +1,12 @@
+/* The bar has its own row. The transform keeps the full-screen parts of the app above it. */
+body {
+  display: flex;
+  flex-direction: column;
+}
+
+body > #root {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+  transform: translateZ(0);
+}

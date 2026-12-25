@@ -1069,6 +1069,41 @@ public sealed class UsageTests
     }
 
     [Fact]
+    public async Task A_turn_that_failed_before_a_model_ran_is_a_failure_and_not_a_model()
+    {
+        await using var env = await CreateEnvAsync();
+        var ticketId = await env.InsertTicketAsync("t-fail-1", "SHOP-8020", "Expired sign-in");
+        await env.InsertSessionAsync(
+            "s-fail-1",
+            ticketId,
+            "claudeCode",
+            null,
+            "failed",
+            null,
+            null,
+            FixedNow.AddHours(-1));
+        await env.Db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+            "INSERT INTO session_events(session_id, seq, type, payload_json, at) VALUES ('s-fail-1', 1, 'turnCompleted', @payload, @at)",
+            new
+            {
+                payload = """{"status":"failed","outcomeStatus":"error","code":"auth_expired","errorCode":"auth_expired"}""",
+                at = FixedNow.AddHours(-1).ToUnixTimeMilliseconds(),
+            },
+            tx)));
+
+        var usage = await env.GetUsageAsync("?period=7d&tzOffsetMinutes=0");
+
+        Assert.Empty(usage.GetProperty("byModel").EnumerateArray());
+        Assert.Empty(usage.GetProperty("modelHealth").EnumerateArray());
+        Assert.Equal(1, usage.GetProperty("overview").GetProperty("errorCount").GetInt32());
+        var failure = Assert.Single(usage.GetProperty("failures").EnumerateArray());
+        Assert.Equal("auth_expired", failure.GetProperty("reason").GetString());
+        Assert.Equal(1, failure.GetProperty("count").GetInt32());
+        Assert.Equal(JsonValueKind.Null, failure.GetProperty("model").ValueKind);
+        Assert.Equal("Not started", Assert.Single(usage.GetProperty("recentErrors").EnumerateArray()).GetProperty("model").GetString());
+    }
+
+    [Fact]
     public async Task GetUsage_applies_local_minus_utc_tzOffsetMinutes_for_positive_and_negative_offsets()
     {
         await using var env = await CreateEnvAsync();

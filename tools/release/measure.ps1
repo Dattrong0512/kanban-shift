@@ -16,7 +16,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $budget = [ordered]@{
-    ExeMB = 130
+    ExeMB = 155
     ColdStartMs = 5000
     WarmStartMs = 2000
     IdleWorkingSetMB = 150

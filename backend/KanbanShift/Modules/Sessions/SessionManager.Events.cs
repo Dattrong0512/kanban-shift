@@ -124,6 +124,12 @@ internal sealed partial class SessionManager
                     quota,
                 }, persist: false, default).ConfigureAwait(false);
                 break;
+            case AgentEventKind.Notice:
+                await EmitAsync(live, "notice", new
+                {
+                    text = redactor.Redact(e.Text),
+                }, persist: false, default).ConfigureAwait(false);
+                break;
             case AgentEventKind.TurnCompleted:
                 await OnTurnCompletedAsync(live, e).ConfigureAwait(false);
                 break;

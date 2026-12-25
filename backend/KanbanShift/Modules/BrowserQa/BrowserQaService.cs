@@ -33,6 +33,7 @@ internal sealed class BrowserQaService(
     ITickets tickets,
     IWorkflow workflow,
     ISessions sessions,
+    IHelperAgents helpers,
     IFormalVerification formal,
     IWorkspaceLeases leases,
     IWorkspaces workspaces,
@@ -41,14 +42,6 @@ internal sealed class BrowserQaService(
     TimeProvider time,
     ILogger<BrowserQaService> log) : IHostedService, IEventHandler
 {
-    /// <summary>Only a provider whose own tools can be reduced to reading files may run QA: the host must be the one that uses the browser.</summary>
-    private static readonly IReadOnlyList<BrowserQaProviderDto> Providers =
-    [
-        new("Claude Code", true, null),
-        new("Codex", false, "Codex can run commands in its own sandbox without asking KanbanShift, so it cannot be limited to the browser tools."),
-        new("Gemini CLI", false, "KanbanShift has not confirmed that Gemini CLI can use the browser tools in its read-only mode."),
-    ];
-
     private static readonly TimeSpan StatusPoll = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan TurnGrace = TimeSpan.FromSeconds(30);
 
@@ -58,28 +51,30 @@ internal sealed class BrowserQaService(
 
     // ================================================================ setup
 
-    public BrowserQaSetupDto Setup()
+    public async Task<BrowserQaSetupDto> SetupAsync(CancellationToken ct = default)
     {
         var cli = locator.Find();
-        return new BrowserQaSetupDto(cli is not null, cli?.Version, PlaywrightLocator.Package, locator.Npm() is not null, locator.Browser(), Providers);
+        var agents = await helpers.ListAsync(ct).ConfigureAwait(false);
+        return new BrowserQaSetupDto(cli is not null, cli?.Version, PlaywrightLocator.Package, locator.Npm() is not null, locator.Browser(),
+            [.. agents.Select(a => new BrowserQaProviderDto(a.Kind, a.Name, a.Available, a.Reason))]);
     }
 
     /// <summary>Installs the Playwright CLI when it is missing.</summary>
     public async Task<BrowserQaSetupDto> InstallAsync(CancellationToken ct = default)
     {
         await installer.EnsureAsync(ct).ConfigureAwait(false);
-        return Setup();
+        return await SetupAsync(ct).ConfigureAwait(false);
     }
 
     public async Task<QaProjectDto> GetProjectAsync(string projectId, CancellationToken ct = default) =>
         await projects.GetAsync(projectId, ct).ConfigureAwait(false) is null
             ? throw new BrowserQaException("not_found", "Project not found.")
-            : new QaProjectDto(Setup(), await applications.ListAsync(projectId, ct).ConfigureAwait(false));
+            : new QaProjectDto(await SetupAsync(ct).ConfigureAwait(false), await applications.ListAsync(projectId, ct).ConfigureAwait(false));
 
     public async Task<BrowserQaDto> GetAsync(string ticketId, CancellationToken ct = default)
     {
         var ticket = await tickets.GetAsync(ticketId, ct).ConfigureAwait(false) ?? throw new BrowserQaException("not_found", "Ticket not found.");
-        return new BrowserQaDto(Setup(), await applications.ListAsync(ticket.ProjectId, ct).ConfigureAwait(false),
+        return new BrowserQaDto(await SetupAsync(ct).ConfigureAwait(false), await applications.ListAsync(ticket.ProjectId, ct).ConfigureAwait(false),
             await store.LatestAsync(ticketId, ct).ConfigureAwait(false));
     }
 
@@ -113,8 +108,9 @@ internal sealed class BrowserQaService(
             throw new BrowserQaException("ticket_busy", "Another agent session is active on this ticket. Wait for it, or stop it first.");
         }
 
+        var provider = await ChooseAgentAsync(request.Provider, state, ct).ConfigureAwait(false);
         var run = new ActiveQaRun(Ulid.NewUlid(time.GetUtcNow()), Ulid.NewUlid(time.GetUtcNow()), ticketId, ticket.ProjectId,
-            [.. ticket.AcceptanceCriteria.Where(a => a.State != "removed")], plan.Windows, instructions);
+            [.. ticket.AcceptanceCriteria.Where(a => a.State != "removed")], plan.Windows, instructions, provider);
         if (!runs.Add(run))
         {
             run.Dispose();
@@ -158,6 +154,26 @@ internal sealed class BrowserQaService(
         }
 
         return await GetAsync(ticketId, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>All agents work the same way here: read-only, and only the host's tools reach the browser.</summary>
+    private async Task<ProviderKind> ChooseAgentAsync(ProviderKind? wanted, WorkflowDto state, CancellationToken ct)
+    {
+        try
+        {
+            var chosen = await helpers.ChooseAsync([wanted, state.ReviewProvider, state.CodeProvider], ct).ConfigureAwait(false);
+            if (wanted is { } kind && chosen != kind)
+            {
+                var agent = (await helpers.ListAsync(ct).ConfigureAwait(false)).First(a => a.Kind == kind);
+                throw new BrowserQaException("agent_unavailable", $"{agent.Name} cannot run now. {agent.Reason}");
+            }
+
+            return chosen;
+        }
+        catch (AgentQuestionException ex)
+        {
+            throw new BrowserQaException("agent_unavailable", ex.Message);
+        }
     }
 
     private static BrowserQaException AlreadyRunning() => new("qa_running", "QA is already running for this ticket.");
@@ -275,7 +291,7 @@ internal sealed class BrowserQaService(
             await run.SwitchAsync(run.Windows[0], ct).ConfigureAwait(false);
             var cases = await formal.CounterexamplesAsync(run.TicketId, ct).ConfigureAwait(false);
             await store.SetPhaseAsync(run, "testing").ConfigureAwait(false);
-            await sessions.StartAsync(new StartSessionRequest(run.TicketId, ProviderKind.ClaudeCode, AgentMode.Review, QaBrief.Opening)
+            await sessions.StartAsync(new StartSessionRequest(run.TicketId, run.Provider, AgentMode.Review, QaBrief.Opening)
             {
                 SessionId = run.SessionId,
                 WorkspacePath = workspace,

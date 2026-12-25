@@ -18,7 +18,7 @@ internal static class FakeClaude
             return 0;
         }
 
-        if (args.Length >= 2 && args[0] == "auth" && args[1] == "status")
+        if (args is ["auth", "status"] or ["--setting-sources", "", "auth", "status"])
         {
             var loggedIn = FakeIo.Flag("loggedIn", true);
             Console.WriteLine(new JsonObject
@@ -305,6 +305,26 @@ internal static class FakeClaude
                 });
             }
 
+            // A gateway that refuses its token: the real CLI repeats the request and says so in api_retry events, then waits.
+            if (Environment.GetEnvironmentVariable("ANTHROPIC_AUTH_TOKEN") is { Length: > 0 } && FakeIo.Flag("refuseToken", false))
+            {
+                for (var attempt = 1; attempt <= 2; attempt++)
+                {
+                    FakeIo.Send(new JsonObject
+                    {
+                        ["type"] = "system",
+                        ["subtype"] = "api_retry",
+                        ["attempt"] = attempt,
+                        ["max_retries"] = 10,
+                        ["retry_delay_ms"] = 540.25,
+                        ["error_status"] = 401,
+                        ["error"] = "authentication_failed",
+                    });
+                }
+
+                await Task.Delay(Timeout.Infinite).ConfigureAwait(false);
+            }
+
             if (prompt.Contains("[auth-expired]", StringComparison.Ordinal))
             {
                 Result("success", true, "OAuth session expired and could not be refreshed", null);
@@ -445,6 +465,12 @@ internal static class FakeClaude
                 ToolRoundTrip("Read", new JsonObject { ["file_path"] = "README.md" }, "# readme");
             }
 
+            foreach (var tool in scenario?["tools"]?.AsArray() ?? [])
+            {
+                await Task.Delay(400).ConfigureAwait(false);
+                ToolRoundTrip(tool!["name"]!.GetValue<string>(), tool["input"]!.DeepClone().AsObject(), tool["result"]?.GetValue<string>() ?? "ok");
+            }
+
             FakeIo.WriteFiles(scenario);
             var slow = prompt.Contains("[slow]", StringComparison.Ordinal);
             var streamDelayMs = scenario?["streamDelayMs"] is JsonValue sdv && sdv.TryGetValue<int>(out var sd) ? sd : 0;
@@ -460,6 +486,23 @@ internal static class FakeClaude
             }
 
             Stream(new JsonObject { ["type"] = "message_start", ["message"] = start });
+            if (scenario?["thinking"]?.GetValue<string>() is { } thinking)
+            {
+                Stream(new JsonObject { ["type"] = "content_block_start", ["index"] = 0, ["content_block"] = new JsonObject { ["type"] = "thinking", ["thinking"] = "" } });
+                foreach (var chunk in FakeIo.Chunks(thinking, streamChunkSize))
+                {
+                    await Task.Delay(streamDelayMs).ConfigureAwait(false);
+                    Stream(new JsonObject
+                    {
+                        ["type"] = "content_block_delta",
+                        ["index"] = 0,
+                        ["delta"] = new JsonObject { ["type"] = "thinking_delta", ["thinking"] = chunk },
+                    });
+                }
+
+                Stream(new JsonObject { ["type"] = "content_block_stop", ["index"] = 0 });
+            }
+
             Stream(new JsonObject { ["type"] = "content_block_start", ["index"] = 0, ["content_block"] = new JsonObject { ["type"] = "text", ["text"] = "" } });
             var sent = new System.Text.StringBuilder();
             foreach (var chunk in FakeIo.Chunks(slow ? string.Concat(Enumerable.Repeat(reply + " ", 30)) : reply, streamChunkSize))

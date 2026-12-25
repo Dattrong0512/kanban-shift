@@ -77,6 +77,7 @@ public sealed class ModelEffortTests
             null, null, null, null, null, ApprovalMode.ReadOnly, "xhigh");
         var parameters = CodexAgent.BuildTurnStartParams(withEffort, "thread-1", "Check this", ApprovalMode.ReadOnly);
         Assert.Equal("xhigh", parameters["effort"]?.GetValue<string>());
+        Assert.Equal("auto", parameters["summary"]?.GetValue<string>());
 
         var invalidEffort = withEffort with { Effort = "BAD!" };
         var paramsInvalid = CodexAgent.BuildTurnStartParams(invalidEffort, "thread-1", "Check this", ApprovalMode.ReadOnly);

@@ -6,7 +6,7 @@ using KanbanShift.Modules.Sessions.Contracts;
 
 namespace KanbanShift.Modules.Sessions;
 
-internal sealed class AgentQuestions(IProviderRegistry providers, IAgentLauncher launcher, IAgentSlotCoordinator slots, SecretRedactor redactor, TimeProvider time)
+internal sealed class AgentQuestions(IProviderRegistry providers, IAgentLauncher launcher, IAgentSlotCoordinator slots, SecretRedactor redactor, AgentActivityFeed activity, TimeProvider time)
     : IAgentQuestions
 {
     public async Task<JsonNode> AskAsync(AgentQuestion question, CancellationToken ct = default)
@@ -41,12 +41,15 @@ internal sealed class AgentQuestions(IProviderRegistry providers, IAgentLauncher
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(question.Timeout);
+        using var feed = question.Activity is { } target ? activity.Open(target) : null;
+        feed?.Started(question.Provider, spec.Model);
         try
         {
             await using var agent = await launcher.StartAsync(spec, limit.Token).ConfigureAwait(false);
             await agent.SendAsync(question.Prompt, limit.Token).ConfigureAwait(false);
             await foreach (var e in agent.Events.ReadAllAsync(limit.Token).ConfigureAwait(false))
             {
+                feed?.Report(e);
                 switch (e.Kind)
                 {
                     case AgentEventKind.TurnCompleted when e.Status == "completed" && e.Structured is { } answer:

@@ -313,29 +313,7 @@ internal sealed partial class SessionManager
 
     private long Now() => time.GetUtcNow().ToUnixTimeMilliseconds();
 
-    private JsonNode? RedactJson(JsonNode? node)
-    {
-        if (node is null)
-        {
-            return null;
-        }
-
-        var text = node.ToJsonString();
-        var redacted = redactor.Redact(text);
-        if (redacted == text)
-        {
-            return node.DeepClone();
-        }
-
-        try
-        {
-            return JsonNode.Parse(redacted);
-        }
-        catch (JsonException)
-        {
-            return JsonValue.Create(redacted);
-        }
-    }
+    private JsonNode? RedactJson(JsonNode? node) => redactor.RedactJson(node);
 
     private static string Truncate(string text, int max) => text.Length <= max ? text : text[..max] + $"\n… ({text.Length - max} more characters)";
 

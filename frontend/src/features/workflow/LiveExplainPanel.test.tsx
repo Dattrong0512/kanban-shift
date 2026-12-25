@@ -147,7 +147,8 @@ describe('LiveStepStream', () => {
       ])
     })
 
-    expect(await screen.findByText('kanbanshift_get_ticket_context')).toBeInTheDocument()
+    const log = await screen.findByRole('log', { name: 'What the agent is doing' })
+    expect(log).toHaveTextContent('Uses get ticket context')
     expect(screen.getByText('Streaming from linked API')).toBeInTheDocument()
     expect(screen.queryByText(/Wrong/)).not.toBeInTheDocument()
     expect(screen.queryByText(/```json/)).not.toBeInTheDocument()
@@ -168,7 +169,7 @@ describe('LiveStepStream', () => {
     expect(screen.getByText('Streaming from linked API')).toBeInTheDocument()
     expect(screen.queryByText(/Stale snapshot/)).not.toBeInTheDocument()
 
-    // toolCompleted clears the active tool label and reconnect resyncs the snapshot.
+    // Reconnect resyncs the snapshot. Finished actions stay in the list.
     getSessionMock.mockResolvedValueOnce({
       session: { id: 'sess-1' },
       messages: [],
@@ -185,7 +186,7 @@ describe('LiveStepStream', () => {
 
     await waitFor(() => expect(getSessionMock).toHaveBeenCalledTimes(2))
     expect(await screen.findByText('Streaming from linked API and OIDC details')).toBeInTheDocument()
-    expect(screen.queryByText('kanbanshift_get_ticket_context')).not.toBeInTheDocument()
+    expect(log).toHaveTextContent('Uses get ticket context')
 
     unmount()
     expect(rt.unsubscribedTickets).toEqual(['t1'])

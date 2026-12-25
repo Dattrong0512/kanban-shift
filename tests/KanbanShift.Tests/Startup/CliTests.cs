@@ -11,6 +11,26 @@ public class CliTests
     private static readonly string Cwd = Path.GetTempPath();
 
     [Theory]
+    [InlineData(new string[0], true, false, true)]
+    [InlineData(new[] { "--no-browser" }, true, false, false)]
+    [InlineData(new[] { "--no-browser", "--background" }, true, false, true)]
+    [InlineData(new string[0], false, false, false)]
+    [InlineData(new string[0], true, true, false)]
+    [InlineData(new[] { "--wait-pid", "12" }, true, false, false)]
+    public void Only_a_start_from_a_terminal_moves_to_the_background(string[] args, bool hasConsole, bool isChild, bool expected)
+    {
+        Assert.Equal(expected, BackgroundStart.IsWanted(CliArgs.Parse(args, Cwd), hasConsole, isChild));
+    }
+
+    [Fact]
+    public void The_background_process_gets_the_same_options()
+    {
+        var cli = CliArgs.Parse(["--no-browser", "."], Cwd);
+
+        Assert.Equal(["--background", "--no-browser", cli.ProjectPath!], BackgroundStart.Arguments(cli));
+    }
+
+    [Theory]
     [InlineData(new string[0], CliCommand.Launch)]
     [InlineData(new[] { "--help" }, CliCommand.Help)]
     [InlineData(new[] { "-v" }, CliCommand.Version)]
