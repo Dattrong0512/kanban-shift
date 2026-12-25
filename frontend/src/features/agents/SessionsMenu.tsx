@@ -29,7 +29,6 @@ const SESSION_REFRESH_EVENTS = ['ProviderChanged', 'TerminalChanged', 'TerminalD
 const WORKFLOW_STEP_LABEL: Record<string, string> = {
   explain: 'Explain',
   plan: 'Plan',
-  planReview: 'Plan Review',
   implement: 'Implement',
   testing: 'Testing',
   codeReview: 'Code Review',
@@ -90,7 +89,6 @@ function sessionRoleText(item: ResumableSession): string {
 function buildResumeRequest(item: ResumableSession): StartTerminalRequest {
   const isReview =
     item.role.toLowerCase() === 'review' ||
-    item.workflowStep === 'planReview' ||
     item.workflowStep === 'codeReview'
 
   return {

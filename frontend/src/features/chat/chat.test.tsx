@@ -92,11 +92,10 @@ function makeWorkflow(over: Partial<Workflow> = {}): Workflow {
     detail: null,
     revision: 2,
     budget: {
-      planReviewUsed: 0,
       testingUsed: 0,
       codeReviewUsed: 0,
       implementationUsed: 0,
-      limits: { planReview: 3, testing: 3, codeReview: 3, implementation: 5 },
+      limits: { testing: 3, codeReview: 3, implementation: 5 },
     },
     workspacePath: 'C:/wt/PROJ-42',
     workspaceMode: 'worktree',
@@ -2366,7 +2365,7 @@ describe('StartTicketModal', () => {
     )
 
     const dialog = await screen.findByRole('dialog')
-    expect(dialog.className).toContain('max-w-lg')
+    expect(dialog.className).toContain('max-w-xl')
 
     // Pre-loaded project defaults appear in collapsed 1-line "Agent & options" disclosure!
     const agentDisclosure = await within(dialog).findByRole('button', { name: /Agent & options/ })
@@ -2476,7 +2475,7 @@ describe('StartTicketModal', () => {
     const dialog = await screen.findByRole('dialog')
     const agentDisclosure = within(dialog).getByRole('button', { name: /Agent & options/ })
     await waitFor(() => expect(agentDisclosure).toHaveAttribute('aria-expanded', 'true'))
-    expect(within(dialog).getByLabelText('Code agent')).toBeInTheDocument()
+    expect(within(dialog).getByLabelText('Code agent provider')).toBeInTheDocument()
   })
 
   it('names the ticket and says why its workspace must be set up again', async () => {
