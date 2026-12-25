@@ -31,6 +31,7 @@ public sealed class CodexReview2JiraGitTests
             hook,
             "#!/bin/sh\necho \"LEAKED_ANTHROPIC=$ANTHROPIC_API_KEY\"\necho \"LEAKED_CUSTOM=$KS_R232_SECRET\"\necho \"PROMPT=$GIT_TERMINAL_PROMPT\"\n",
             new UTF8Encoding(false));
+        TestOs.MakeExecutable(hook);
         repo.Write("change.txt", "hello\n");
 
         var prevAnthropic = Environment.GetEnvironmentVariable("ANTHROPIC_API_KEY");

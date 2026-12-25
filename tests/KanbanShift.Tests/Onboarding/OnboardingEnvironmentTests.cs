@@ -9,6 +9,11 @@ namespace KanbanShift.Tests;
 
 public sealed class OnboardingEnvironmentTests
 {
+    /// <summary>Only Windows has a limit on long paths.</summary>
+    internal static string[] ExpectedIds => OperatingSystem.IsWindows()
+        ? ["platform", "sqlite", "longpaths", "git", "claude", "codex", "gemini"]
+        : ["platform", "sqlite", "git", "claude", "codex", "gemini"];
+
     private const string ExpectedLongPathsFix =
         @"Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled -Value 1";
 
@@ -129,7 +134,7 @@ public sealed class OnboardingEnvironmentTests
     }
 
     [Fact]
-    public void Build_git_check_preserves_winget_fix_when_missing()
+    public void Build_git_check_tells_how_to_install_git_when_missing()
     {
         var ok = EnvironmentChecker.BuildGitCheck(new GitInstallation(true, "2.47.1.windows.1", @"C:\Program Files\Git\cmd\git.exe"));
         Assert.Equal("git", ok.Id);
@@ -145,7 +150,7 @@ public sealed class OnboardingEnvironmentTests
         Assert.Equal(CheckState.Missing, missing.State);
         Assert.Equal("Not installed", missing.Summary);
         Assert.Null(missing.Detail);
-        Assert.Equal("winget install Git.Git", missing.Fix);
+        Assert.Equal(OperatingSystem.IsWindows() ? "winget install Git.Git" : "xcode-select --install", missing.Fix);
     }
 
     [Theory]
@@ -183,7 +188,7 @@ public sealed class OnboardingEnvironmentTests
         var report = await checker.CheckAsync(TestContext.Current.CancellationToken);
 
         var ids = report.Checks.Select(c => c.Id).ToList();
-        Assert.Equal(["platform", "sqlite", "longpaths", "git", "claude", "codex", "gemini"], ids);
+        Assert.Equal(ExpectedIds, ids);
         Assert.Equal(ids.Count, ids.Distinct(StringComparer.Ordinal).Count());
 
         var providerKinds = new Dictionary<string, ProviderKind>(StringComparer.Ordinal)

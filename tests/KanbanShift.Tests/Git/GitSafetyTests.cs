@@ -283,8 +283,10 @@ public class GitSafetyTests
         var started = Path.Combine(repo.Root, "started");
         var go = Path.Combine(repo.Root, "go");
         static string Shell(string path) => path.Replace('\\', '/');
-        File.WriteAllText(Path.Combine(repo.Path, ".git", "hooks", "pre-commit"),
+        var hook = Path.Combine(repo.Path, ".git", "hooks", "pre-commit");
+        File.WriteAllText(hook,
             $"#!/bin/sh\ntouch '{Shell(started)}'\nwhile [ ! -e '{Shell(go)}' ]; do sleep 0.05; done\n");
+        TestOs.MakeExecutable(hook);
         return (started, go);
     }
 

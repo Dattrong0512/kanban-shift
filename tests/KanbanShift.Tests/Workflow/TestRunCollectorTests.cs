@@ -97,9 +97,9 @@ public sealed class TestRunCollectorTests : IAsyncLifetime
                     error = new { message = "Expected: 1\nReceived: 2", location = new { file = Path.Combine(_workspace.Path, "a.spec.ts"), line = 9 } },
                     attachments = new object[]
                     {
-                        new { name = "screenshot", contentType = "image/png", path = "EVIDENCE\\output\\a\\shot.png" },
-                        new { name = "trace", contentType = "application/zip", path = "EVIDENCE\\output\\a\\trace.zip" },
-                        new { name = "page", contentType = "image/png", path = "EVIDENCE\\output\\a\\page.html" },
+                        new { name = "screenshot", contentType = "image/png", path = Path.Combine("EVIDENCE", "output", "a", "shot.png") },
+                        new { name = "trace", contentType = "application/zip", path = Path.Combine("EVIDENCE", "output", "a", "trace.zip") },
+                        new { name = "page", contentType = "image/png", path = Path.Combine("EVIDENCE", "output", "a", "page.html") },
                         new { name = "before", contentType = "image/png", body = Convert.ToBase64String([1, 2, 3]) },
                     },
                 },
@@ -146,7 +146,7 @@ public sealed class TestRunCollectorTests : IAsyncLifetime
                     attachments = new object[]
                     {
                         new { name = "screenshot", path = secret },
-                        new { name = "screenshot", path = "EVIDENCE\\..\\..\\..\\..\\..\\secret.png" },
+                        new { name = "screenshot", path = Path.Combine("EVIDENCE", "..", "..", "..", "..", "..", "secret.png") },
                         new { name = "log", path = Path.Combine(_workspace.Path, "config.txt") },
                         new { name = "screenshot", path = "\\\\server\\share\\x.png" },
                         new { name = "screenshot", path = Path.Combine(_workspace.Path, "shot.png") },

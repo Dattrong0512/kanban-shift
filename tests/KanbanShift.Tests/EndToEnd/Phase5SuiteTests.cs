@@ -229,6 +229,7 @@ public sealed class Phase5SuiteTests
         // Failing pre-commit hook blocks CommitStagedAsync.
         var hook = Path.Combine(repo.Path, ".git", "hooks", "pre-commit");
         await File.WriteAllTextAsync(hook, "#!/bin/sh\necho 'hook blocked' >&2\nexit 1\n", new UTF8Encoding(false));
+        TestOs.MakeExecutable(hook);
         using var stageSecond = await SendAsync(f, cookie, csrf, HttpMethod.Post, $"/api/projects/{id}/git/stage", new
         {
             paths = new[] { "src/app.txt" },

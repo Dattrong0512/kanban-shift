@@ -6,9 +6,18 @@ namespace KanbanShift.Tests;
 /// <summary>What differs between Windows and macOS for the tests.</summary>
 internal static class TestOs
 {
+    /// <summary>For <c>SkipUnless</c>: the test covers something only this system has.</summary>
+    public static bool IsWindows => OperatingSystem.IsWindows();
+
+    public static bool IsMac => OperatingSystem.IsMacOS();
+
     public static string Exe(string name) => OperatingSystem.IsWindows() ? name + ".exe" : name;
 
     public static string Shell => OperatingSystem.IsWindows() ? Path.Combine(Environment.SystemDirectory, "cmd.exe") : "/bin/sh";
+
+    /// <summary>The same full path on this system: <c>C:\Repo\a</c> is <c>/Repo/a</c> on macOS.</summary>
+    public static string Rooted(string windowsPath) =>
+        IsWindows || !windowsPath.StartsWith("C:", StringComparison.OrdinalIgnoreCase) ? windowsPath : windowsPath[2..].Replace('\\', '/');
 
     /// <summary>Arguments of <see cref="Shell"/> for one command.</summary>
     public static string[] ShellArguments(string command) => OperatingSystem.IsWindows() ? ["/c", command] : ["-c", command];
@@ -46,12 +55,16 @@ internal static class TestOs
     {
         var path = Path.Combine(folder, name + (OperatingSystem.IsWindows() ? ".cmd" : ".sh"));
         File.WriteAllText(path, OperatingSystem.IsWindows() ? windows : "#!/bin/sh\n" + mac);
+        MakeExecutable(path);
+        return path;
+    }
+
+    public static void MakeExecutable(string path)
+    {
         if (!OperatingSystem.IsWindows())
         {
             File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
-
-        return path;
     }
 
     /// <summary>The temporary folder of macOS is behind a link, and Git reports paths without links.</summary>

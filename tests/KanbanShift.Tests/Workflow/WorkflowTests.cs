@@ -475,6 +475,7 @@ public sealed class WorkflowTests
         // A failing pre-commit hook: nothing committed, its output reaches the user.
         var hook = Path.Combine(env.Repo.Path, ".git", "hooks", "pre-commit");
         File.WriteAllText(hook, "#!/bin/sh\necho 'lint says no' >&2\nexit 1\n");
+        TestOs.MakeExecutable(hook);
         var refused = await env.Ctx.JsonAsync(HttpMethod.Post, url + "/commit", new
         {
             message = "PROJ-1: Sign in",
