@@ -4,7 +4,7 @@ import { apiErrorMessage } from '../../lib/api'
 import { Button, Card, CardHeader, CardTitle, Field, FIELD_INPUT_CLASS } from '../../shared/ui'
 import { FormFeedback } from '../../shared/ui/FormFeedback'
 import { saveQaApplication, testQaApplication, type QaApplication, type QaConnection, type QaSuggestion } from './browserQaApi'
-import { secretStore } from '@/lib/platform'
+import { secretStore } from '../../lib/platform'
 
 interface AccountRow {
   row: number

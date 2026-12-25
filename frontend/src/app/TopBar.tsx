@@ -7,7 +7,7 @@ import { UpdateButton } from '../features/system/UpdateButton'
 import type { ConnectionStatus } from '../lib/realtime'
 import type { Theme } from '../lib/theme'
 import type { Project } from '../lib/types'
-import { shortcut } from '@/lib/platform'
+import { shortcut } from '../lib/platform'
 
 const NEXT_THEME: Record<Theme, { next: Theme; label: string; icon: LucideIcon }> = {
   light: { next: 'dark', label: 'Switch to dark theme', icon: Sun },

@@ -9,7 +9,7 @@ import {
   type AppUpdateState,
   type AppUpdateStatus,
 } from './updateApi'
-import { programName } from '@/lib/platform'
+import { programName } from '../../lib/platform'
 
 export type AppUpdateSource = 'topbar' | 'navbar'
 export type AppUpdateFeedbackKind = 'upToDate' | 'manual' | 'error'

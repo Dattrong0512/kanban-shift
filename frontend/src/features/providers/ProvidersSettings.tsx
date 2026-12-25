@@ -25,7 +25,7 @@ import {
 } from './providerApi'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
 import { useTabReturnRefresh } from '../../lib/useTabReturnRefresh'
-import { isMac, secretStore } from '@/lib/platform'
+import { isMac, secretStore } from '../../lib/platform'
 
 const input = 'h-8 rounded-card border border-border bg-background px-2'
 const primaryButton =

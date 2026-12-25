@@ -35,7 +35,7 @@ import { effortLabel, filterVisibleModels, formatModelOptionLabel } from '../pro
 import { TerminalElapsedClock } from './TerminalElapsedClock'
 import { isAgentCurrentlyWorking } from './terminalTabStatus'
 import { isProviderSignedInNow, useDockProviderChangedTick } from './useDockProviders'
-import { shortcut } from '@/lib/platform'
+import { shortcut } from '../../lib/platform'
 
 const PROVIDER_CHANGED_EVENTS = ['ProviderChanged'] as const
 const NARROW_STRIP_BREAKPOINT_PX = 1100

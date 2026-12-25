@@ -26,7 +26,7 @@ import type { Realtime } from '../../lib/realtime'
 import { useTabReturnRefresh } from '../../lib/useTabReturnRefresh'
 import { JiraPermissions } from './JiraPermissions'
 import { useJiraConnection } from './useJiraConnection'
-import { secretStore } from '@/lib/platform'
+import { secretStore } from '../../lib/platform'
 
 export interface JiraConnectPanelProps {
   realtime?: Realtime | null

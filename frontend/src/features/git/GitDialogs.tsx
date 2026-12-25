@@ -8,7 +8,7 @@ import { useModalFocus } from '../../shared/ui/useModalFocus'
 import type { GitCheckout, SyncPreview } from './checkoutApi'
 import { undoChanges, useCheckoutEntry, type UndoRequest } from './checkoutStore'
 import { gitBranches, gitListCommits, type CommitInfo, type PublishPreview, type RemoteBranchInfo } from './gitApi'
-import { recycleBin } from '@/lib/platform'
+import { recycleBin } from '../../lib/platform'
 
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
 

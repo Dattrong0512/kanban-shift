@@ -1,6 +1,6 @@
 import { CheckCircle2, KeyRound } from 'lucide-react'
 import { formatVersion } from '../features/system/useAppUpdate'
-import { programName } from '@/lib/platform'
+import { programName } from '../lib/platform'
 
 export interface SignInRequiredProps {
   updatedToVersion?: string | null

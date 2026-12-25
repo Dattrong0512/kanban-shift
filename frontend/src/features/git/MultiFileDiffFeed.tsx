@@ -78,7 +78,7 @@ import {
 } from './fileEdits'
 import { FileTypeIcon } from './fileTypeIcon'
 import type { WorkspaceChangesDto, WorkspaceFileChangeDto } from './gitApi'
-import { shortcut } from '@/lib/platform'
+import { shortcut } from '../../lib/platform'
 import { OpenWith } from './OpenWith'
 import { useScrollSync } from './useScrollSync'
 

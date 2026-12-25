@@ -38,6 +38,7 @@ internal static class DesktopShortcut
         }
     }
 
+    [UnsupportedOSPlatform("windows")]
     private static string? EnsureOnMac(string executable)
     {
         var applications = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Applications");

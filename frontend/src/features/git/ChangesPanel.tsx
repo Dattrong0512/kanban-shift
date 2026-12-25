@@ -53,7 +53,7 @@ import { GitFileList } from './GitFileList'
 import { MergeBranchDialog } from './MergeBranchDialog'
 import { useGitStatus, type GitStatusState } from './useGitStatus'
 import { useOpenFileDiff } from './useOpenFileDiff'
-import { shortcut } from '@/lib/platform'
+import { shortcut } from '../../lib/platform'
 
 interface Props {
   projectId: string

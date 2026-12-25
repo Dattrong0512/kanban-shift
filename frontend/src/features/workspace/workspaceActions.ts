@@ -1,4 +1,4 @@
-import { shortcut } from '@/lib/platform'
+import { shortcut } from '../../lib/platform'
 export interface WorkspaceShortcutMeta {
   id: 'toggleLeftSidebar' | 'toggleMainPane' | 'toggleRightSidebar'
   label: string
