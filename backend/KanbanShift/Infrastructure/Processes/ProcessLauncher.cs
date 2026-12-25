@@ -187,7 +187,8 @@ public sealed class ProcessLauncher(ProcessRegistry registry, SecretRedactor red
         }
 
         var job = new JobObject();
-        if (job.Mark is { } mark)
+        // A caller that follows the process with a job of its own sets the mark of that job.
+        if (job.Mark is { } mark && !psi.Environment.ContainsKey(ProcessTree.MarkVariable))
         {
             psi.Environment[ProcessTree.MarkVariable] = mark;
         }

@@ -117,20 +117,23 @@ public sealed class PlaywrightEvidenceTest
         Directory.CreateDirectory(forward);
         File.WriteAllText(Path.Combine(forward, "package.json"), """{"name": "@playwright/test", "version": "0.0.0", "main": "index.js"}""");
         File.WriteAllText(Path.Combine(forward, "index.js"), "module.exports = require('playwright/test')\n");
-        Directory.CreateDirectory(Path.Combine(modules, ".bin"));
-        File.WriteAllText(Path.Combine(modules, ".bin", "playwright.cmd"), "@node \"%~dp0..\\playwright\\cli.js\" %*\r\n");
+        var script = TestOs.WriteScript(Directory.CreateDirectory(Path.Combine(modules, ".bin")).FullName, "playwright",
+            "@node \"%~dp0..\\playwright\\cli.js\" %*\r\n", "exec node \"$(dirname \"$0\")/../playwright/cli.js\" \"$@\"\n");
+        if (!OperatingSystem.IsWindows())
+        {
+            File.Move(script, Path.ChangeExtension(script, null));
+        }
     }
 
     /// <summary>The same call as the Testing step.</summary>
     private static async Task<(int Exit, string Output)> RunAsync(string directory, string line)
     {
-        using var process = Process.Start(new ProcessStartInfo("cmd.exe", $"/d /s /c \"{line}\"")
-        {
-            WorkingDirectory = directory,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-        })!;
+        var start = OperatingSystem.IsWindows() ? new ProcessStartInfo("cmd.exe", $"/d /s /c \"{line}\"") : new ProcessStartInfo(TestOs.Shell, TestOs.ShellArguments(line));
+        start.WorkingDirectory = directory;
+        start.RedirectStandardOutput = true;
+        start.RedirectStandardError = true;
+        start.UseShellExecute = false;
+        using var process = Process.Start(start)!;
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
         await process.WaitForExitAsync();

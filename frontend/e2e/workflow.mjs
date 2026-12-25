@@ -326,7 +326,7 @@ try {
   await gitCard.getByRole('listbox', { name: 'Checkout' }).waitFor({ state: 'detached' })
   await gitCard.getByRole('button', { name: 'Undo changes in login.txt' }).click()
   const undo = page.getByRole('alertdialog', { name: 'Undo the changes in this file?' })
-  await undo.getByText('1 new file will move to the Recycle Bin.').waitFor()
+  await undo.getByText(/^1 new file will move to the (Recycle Bin|Trash)\.$/).waitFor()
   await undo.getByRole('button', { name: 'Cancel' }).press('Enter')
 
   // Stage login.txt from its diff, fill commit message, and commit via Git changes without pushing.
@@ -355,12 +355,12 @@ try {
   await changes.getByText('Changed in the project repository.', { exact: true }).dblclick()
   await changes.getByRole('button', { name: 'Save README.md' }).waitFor()
   // The column is narrow, so End would stop where the line wraps.
-  await page.keyboard.press('Control+End')
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End')
   await page.keyboard.press('Enter')
   await page.keyboard.type('Edited in the diff.')
   await changes.getByText('Unsaved', { exact: true }).waitFor()
   const fileSaved = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/save-file'))
-  await page.keyboard.press('Control+s')
+  await page.keyboard.press('ControlOrMeta+s')
   assert.equal((await fileSaved).status(), 200)
   await changes.getByRole('button', { name: 'Edit README.md' }).waitFor()
   await changes
