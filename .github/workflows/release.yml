@@ -100,7 +100,7 @@ jobs:
   # Both Mac programs come from one runner. The linker signs them ad hoc; they are not notarized (docs/release/INSTALL.md).
   macos:
     needs: [secret-scan, ci-gate]
-    runs-on: macos-latest
+    runs-on: macos-26
     env:
       CI: "true"
       DOTNET_NOLOGO: "true"

@@ -130,7 +130,7 @@ public sealed partial class BrowserQaTests
     {
         await using var s = await SetupAsync(configure: false);
         var second = FreePort();
-        await AddAsync(s, Body(s, command: $"echo tenant %TENANT_ID% key %API_KEY% & {s.Command}", loginPath: "/login",
+        await AddAsync(s, Body(s, command: TestOs.Command($"echo tenant %TENANT_ID% key %API_KEY% & {s.Command}"), loginPath: "/login",
             accounts: [(null, "Default User", "default-pass-1"), (null, "Premium User", Password)],
             parameters: [(null, "TENANT_ID", "tenant-01", false), (null, "API_URL", "http://localhost:5000", false), (null, "API_KEY", ApiKey, true)]));
         await AddAsync(s, Body(s, "Admin Portal", $"http://127.0.0.1:{second}/", $"\"{s.Playwright.Exe}\" --serve {second}", accounts: [(null, "Administrator", null)]));
@@ -282,7 +282,7 @@ public sealed partial class BrowserQaTests
             Assert.Contains("already answers", (await s.Env.Ctx.JsonAsync(HttpMethod.Post, path + "/test")).GetProperty("message").GetString(), StringComparison.Ordinal);
         }
 
-        await s.Env.Ctx.JsonAsync(HttpMethod.Put, path, Body(s, command: "echo key %API_KEY% & exit 3",
+        await s.Env.Ctx.JsonAsync(HttpMethod.Put, path, Body(s, command: TestOs.Command("echo key %API_KEY% & exit 3"),
             parameters: [(Id(app.GetProperty("parameters")[0]), "API_KEY", null, true)]));
         var fails = await s.Env.Ctx.JsonAsync(HttpMethod.Post, path + "/test");
         Assert.False(fails.GetProperty("ok").GetBoolean());
@@ -309,7 +309,7 @@ public sealed partial class BrowserQaTests
             "SELECT project_id, name, working_directory, start_command, url, time_limit_minutes, approved_at FROM qa_applications"));
     }
 
-    /// <summary>npm.cmd here is a small script, so the test needs no network.</summary>
+    /// <summary>npm here is a small script, so the test needs no network.</summary>
     [Fact]
     public async Task The_playwright_cli_is_installed_once_into_the_apps_own_folder()
     {
@@ -317,7 +317,8 @@ public sealed partial class BrowserQaTests
         using var temp = new TempDir();
         var bin = Directory.CreateDirectory(Path.Combine(temp.Path, "bin")).FullName;
         var log = Path.Combine(temp.Path, "npm.log");
-        await File.WriteAllTextAsync(Path.Combine(bin, "node.exe"), "");
+        await File.WriteAllTextAsync(Path.Combine(bin, TestOs.Exe("node")), "");
+        TestOs.MakeExecutable(Path.Combine(bin, TestOs.Exe("node")));
         var options = new BrowserQaOptions
         {
             PathVariableOverride = bin,
@@ -327,17 +328,27 @@ public sealed partial class BrowserQaTests
             NullLogger<PlaywrightInstaller>.Instance);
         Assert.Equal("node_missing", (await Assert.ThrowsAsync<BrowserQaException>(() => installer.EnsureAsync(CancellationToken.None))).Code);
 
-        await File.WriteAllTextAsync(Path.Combine(bin, "npm.cmd"), "@echo registry is down 1>&2\r\n@exit /b 1\r\n");
+        WriteNpm("@echo registry is down 1>&2\r\n@exit /b 1\r\n", "echo registry is down 1>&2\nexit 1\n");
         var failed = await Assert.ThrowsAsync<BrowserQaException>(() => installer.EnsureAsync(CancellationToken.None));
         Assert.Contains("registry is down", failed.Message, StringComparison.Ordinal);
         Assert.Empty(Directory.EnumerateFileSystemEntries(Path.GetDirectoryName(locator.InstallFolder)!));
 
-        await File.WriteAllTextAsync(Path.Combine(bin, "npm.cmd"),
-            $"@echo %*>> \"{log}\"\r\n@mkdir node_modules\\@playwright\\cli\r\n@echo {{\"version\":\"0.1.27\"}}> node_modules\\@playwright\\cli\\package.json\r\n@echo x> node_modules\\@playwright\\cli\\playwright-cli.js\r\n");
+        WriteNpm(
+            $"@echo %*>> \"{log}\"\r\n@mkdir node_modules\\@playwright\\cli\r\n@echo {{\"version\":\"0.1.27\"}}> node_modules\\@playwright\\cli\\package.json\r\n@echo x> node_modules\\@playwright\\cli\\playwright-cli.js\r\n",
+            $"echo \"$@\" >> \"{log}\"\n/bin/mkdir -p node_modules/@playwright/cli\necho '{{\"version\":\"0.1.27\"}}' > node_modules/@playwright/cli/package.json\necho x > node_modules/@playwright/cli/playwright-cli.js\n");
         var both = await Task.WhenAll(installer.EnsureAsync(CancellationToken.None), installer.EnsureAsync(CancellationToken.None));
 
-        Assert.All(both, c => Assert.Equal((Path.Combine(bin, "node.exe"), "0.1.27"), (c.FileName, c.Version)));
+        Assert.All(both, c => Assert.Equal((Path.Combine(bin, TestOs.Exe("node")), "0.1.27"), (c.FileName, c.Version)));
         Assert.StartsWith(locator.InstallFolder, both[0].Prefix[0], StringComparison.Ordinal);
         Assert.Equal("install @playwright/cli@0.1.27 --save-exact --ignore-scripts --no-audit --no-fund", Assert.Single(await File.ReadAllLinesAsync(log)).Trim());
+
+        void WriteNpm(string windows, string mac)
+        {
+            var script = TestOs.WriteScript(bin, "npm", windows, mac);
+            if (!OperatingSystem.IsWindows())
+            {
+                File.Move(script, Path.Combine(bin, "npm"), overwrite: true);
+            }
+        }
     }
 }

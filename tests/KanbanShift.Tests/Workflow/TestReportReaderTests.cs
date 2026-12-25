@@ -11,7 +11,7 @@ public sealed class TestReportReaderTests
     internal static string Fixture(string name)
     {
         var text = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "TestReports", name));
-        return TestOs.IsWindows ? text : Regex.Replace(text, @"C:(\\[\w.-]+)+", m => m.Value[2..].Replace(@"\\", "/", StringComparison.Ordinal));
+        return TestOs.IsWindows ? text : Regex.Replace(text, @"C:(\\\\[\w.-]+)+", m => m.Value[2..].Replace(@"\\", "/", StringComparison.Ordinal));
     }
 
     private static MemoryStream Stream(string text) => new(Encoding.UTF8.GetBytes(text));

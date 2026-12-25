@@ -225,7 +225,7 @@ public sealed class CodexReview2SessionSecurityTests
         env.Codex.SetState(new
         {
             loggedIn = true,
-            hangMethod = "windowsSandbox/readiness",
+            hangMethod = OperatingSystem.IsWindows() ? "windowsSandbox/readiness" : "initialize",
         });
 
         var launcher = env.Ctx.F.App.Services.GetRequiredService<ProcessLauncher>();

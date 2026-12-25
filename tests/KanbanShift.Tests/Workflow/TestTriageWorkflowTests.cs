@@ -150,7 +150,7 @@ public sealed class TestTriageWorkflowTests
     [Fact]
     public async Task An_outdated_test_waits_and_the_approved_update_is_not_asked_about_twice()
     {
-        var (env, collector) = await SetupAsync($"findstr 200 {TestFile.Replace('/', '\\')}");
+        var (env, collector) = await SetupAsync(OperatingSystem.IsWindows() ? $"findstr 200 {TestFile.Replace('/', '\\')}" : $"grep 200 {TestFile}");
         await using var _ = env;
         collector.Runs.Add([Case("a")]);
         Answers(env, Triage(("T1", "testOutdated")), Implement("allows you to update", new() { [TestFile] = Weakened }), Implement("Current step: Implement."));

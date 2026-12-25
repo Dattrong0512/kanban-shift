@@ -131,7 +131,7 @@ public sealed class EvidenceTests
         Assert.Empty(deleted.GetProperty("failures").EnumerateArray());
         Assert.False(Directory.Exists(Path.Combine(Root(env), env.Tickets[0], "run01")));
         Assert.True(File.Exists(Path.Combine(Root(env), env.Tickets[0], "run02", "shot.png")));
-        Assert.Equal([("run01-0\\trace.zip", true), ("run01-shot.png", true), ("run02-shot.png", false)], await RowsAsync(env));
+        Assert.Equal([("run01-" + Path.Combine("0", "trace.zip"), true), ("run01-shot.png", true), ("run02-shot.png", false)], await RowsAsync(env));
         var workflow = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{env.Tickets[0]}/workflow");
         Assert.Equal(["passed", "failed"], workflow.GetProperty("tests").EnumerateArray().Select(t => t.GetProperty("status").GetString()));
     }
@@ -172,7 +172,7 @@ public sealed class EvidenceTests
         Assert.Contains(list.GetProperty("entries").EnumerateArray(), e => e.GetProperty("key").GetString() == "linked-ticket" && e.GetProperty("links").GetInt32() == 1);
 
         JsonElement deleted;
-        await using (new FileStream(Path.Combine(run, "video.webm"), FileMode.Open, FileAccess.Read, FileShare.Read))
+        using (TestOs.Hold(Path.Combine(run, "video.webm")))
         {
             deleted = await DeleteAsync(env, [$"{env.Tickets[0]}/run01", "linked-ticket"], 2, 120);
         }

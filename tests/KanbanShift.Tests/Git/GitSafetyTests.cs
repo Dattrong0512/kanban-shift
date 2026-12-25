@@ -750,7 +750,7 @@ public class GitSafetyTests
         repo.Write("held/open.txt", "in use");
         var full = Path.Combine(repo.Path, "held", "open.txt");
 
-        using (Hold(full))
+        using (TestOs.Hold(full))
         {
             var error = await Assert.ThrowsAsync<GitOperationException>(() => Service().DiscardAsync(repo.Path, ["held/open.txt"]));
             Assert.Equal("recycle_failed", error.Code);
@@ -758,38 +758,6 @@ public class GitSafetyTests
         }
 
         Assert.Equal("in use", File.ReadAllText(full));
-    }
-
-    /// <summary>An open file cannot be moved on Windows, and a file in a folder that is read-only cannot on macOS.</summary>
-    private static IDisposable Hold(string file)
-    {
-        if (OperatingSystem.IsWindows())
-        {
-            return File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read);
-        }
-
-        return new ReadOnlyFolder(Path.GetDirectoryName(file)!);
-    }
-
-    private sealed class ReadOnlyFolder : IDisposable
-    {
-        private readonly string _folder;
-
-        public ReadOnlyFolder(string folder)
-        {
-            _folder = folder;
-            Set(UnixFileMode.UserRead | UnixFileMode.UserExecute);
-        }
-
-        public void Dispose() => Set(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-
-        private void Set(UnixFileMode mode)
-        {
-            if (!OperatingSystem.IsWindows())
-            {
-                File.SetUnixFileMode(_folder, mode);
-            }
-        }
     }
 
     [Fact(Skip = "Windows only", SkipUnless = nameof(TestOs.IsWindows), SkipType = typeof(TestOs))]

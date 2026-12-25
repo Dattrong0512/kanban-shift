@@ -1983,7 +1983,7 @@ public sealed partial class TerminalsTests
             {
                 data = OperatingSystem.IsWindows()
                     ? "$p = Start-Process -NoNewWindow -FilePath cmd.exe -ArgumentList '/c','ping -n 60 127.0.0.1 >nul' -PassThru; Write-Output ('SHELL_CHILD_' + 'PID:' + $p.Id)\r"
-                    : "sleep 60 & echo 'SHELL_CHILD_''PID:'\"$!\"\r",
+                    : "sleep 60 & echo 'SHELL_CHILD_''PID:'$!\r",
             }, HttpStatusCode.NoContent);
             int childPid = 0;
             await WaitConditionAsync(async () =>

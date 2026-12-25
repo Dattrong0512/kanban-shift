@@ -17,8 +17,40 @@ internal static partial class TestOs
     public static string Shell => OperatingSystem.IsWindows() ? Path.Combine(Environment.SystemDirectory, "cmd.exe") : "/bin/sh";
 
     /// <summary>The same full path on this system: <c>C:\Repo\a</c> is <c>/Repo/a</c> on macOS.</summary>
-    public static string Rooted(string windowsPath) =>
-        IsWindows || !windowsPath.StartsWith("C:", StringComparison.OrdinalIgnoreCase) ? windowsPath : windowsPath[2..].Replace('\\', '/');
+    public static string Rooted(string windowsPath)
+    {
+        if (IsWindows)
+        {
+            return windowsPath;
+        }
+
+        var path = windowsPath.StartsWith("C:", StringComparison.OrdinalIgnoreCase) ? windowsPath[2..] : windowsPath;
+        return path.Replace('\\', '/');
+    }
+
+    /// <summary>Until it is disposed, nothing can delete or move the file: it is open on Windows, and locked as in Finder on macOS.</summary>
+    public static IDisposable Hold(string file) =>
+        IsWindows ? new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read) : new FinderLock(file);
+
+    private sealed class FinderLock : IDisposable
+    {
+        private readonly string _file;
+
+        public FinderLock(string file)
+        {
+            _file = file;
+            Set("uchg");
+        }
+
+        public void Dispose() => Set("nouchg");
+
+        private void Set(string flag)
+        {
+            using var process = Process.Start("/usr/bin/chflags", [flag, _file]);
+            process.WaitForExit();
+            Assert.Equal(0, process.ExitCode);
+        }
+    }
 
     /// <summary>The same command for the shell of this system, for the few forms of cmd.exe that the tests use.</summary>
     public static string Command(string windows)
@@ -31,7 +63,8 @@ internal static partial class TestOs
         var command = IfElse().Replace(windows, m => $"if [ -e {m.Groups[1].Value.Replace('\\', '/')} ]; then {m.Groups[2].Value}; else {m.Groups[3].Value}; fi");
         command = IfMissing().Replace(command, m => $"if [ ! -e {m.Groups[1].Value.Replace('\\', '/')} ]; then {m.Groups[2].Value}; fi");
         command = Wait().Replace(command, "sleep $1");
-        return command.Replace("exit /b", "exit", StringComparison.Ordinal).Replace(" & ", "; ", StringComparison.Ordinal);
+        command = command.Replace("exit /b", "exit", StringComparison.Ordinal).Replace(" & ", "; ", StringComparison.Ordinal);
+        return Variable().Replace(command, "$$$1");
     }
 
     [GeneratedRegex(@"if exist (\S+) \((.*?)\) else \((.*?)\)")]
@@ -39,6 +72,9 @@ internal static partial class TestOs
 
     [GeneratedRegex(@"if not exist (\S+) ([^&]*[^& ])")]
     private static partial Regex IfMissing();
+
+    [GeneratedRegex(@"%(\w+)%")]
+    private static partial Regex Variable();
 
     [GeneratedRegex(@"ping -n (\d+) 127\.0\.0\.1 >nul")]
     private static partial Regex Wait();

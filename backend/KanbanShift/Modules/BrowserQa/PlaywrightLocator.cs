@@ -41,6 +41,12 @@ internal sealed class PlaywrightLocator(BrowserQaOptions options, AppPaths paths
 
         // npm on macOS links the command to the script itself.
         found = File.ResolveLinkTarget(found, returnFinalTarget: true)?.FullName ?? found;
+        if (!OperatingSystem.IsWindows() && !found.EndsWith(".js", StringComparison.OrdinalIgnoreCase))
+        {
+            // A program or script of another installer. Without cmd.exe nothing reads its arguments a second time.
+            return new PlaywrightCommand(found, [], null);
+        }
+
         var script = found.EndsWith(".js", StringComparison.OrdinalIgnoreCase) ? found : Path.Combine(Path.GetDirectoryName(found)!, Script);
         var node = Node();
         return node is null || !File.Exists(script) ? null : new PlaywrightCommand(node, [script], VersionBeside(script));
