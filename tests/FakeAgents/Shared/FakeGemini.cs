@@ -78,14 +78,14 @@ internal static class FakeGemini
             Console.WriteLine("""
                 [
                   {
-                    "id": "gemini-2.5-pro",
-                    "displayName": "Gemini 2.5 Pro",
+                    "id": "gemini-4-neon",
+                    "displayName": "Gemini 4 Neon",
                     "description": "Best for complex coding and reasoning",
                     "isDefault": true
                   },
                   {
-                    "id": "gemini-2.5-flash",
-                    "displayName": "Gemini 2.5 Flash",
+                    "id": "gemini-3.8-flash",
+                    "displayName": "Gemini 3.8 Flash",
                     "description": "Fast everyday assistant"
                   }
                 ]
@@ -110,7 +110,7 @@ internal static class FakeGemini
         long nextServerId = 0;
 
         var mode = ToAcpMode(FakeIo.ArgValue(args, "--approval-mode"));
-        var model = FakeIo.ArgValue(args, "--model") ?? "gemini-2.5-pro";
+        var model = FakeIo.ArgValue(args, "--model") ?? "gemini-4-neon";
         var policyPath = FakeIo.ArgValue(args, "--policy");
         var policyText = policyPath is not null && File.Exists(policyPath) ? File.ReadAllText(policyPath) : string.Empty;
         var systemPath = Environment.GetEnvironmentVariable("GEMINI_SYSTEM_MD");
@@ -897,7 +897,7 @@ internal static class FakeGemini
         }
 
         var sessionId = FakeIo.ArgValue(args, "--resume") ?? "gem_" + Guid.NewGuid().ToString("N")[..12];
-        var model = FakeIo.ArgValue(args, "--model") ?? "gemini-2.5-pro";
+        var model = FakeIo.ArgValue(args, "--model") ?? "gemini-4-neon";
         var systemPath = Environment.GetEnvironmentVariable("GEMINI_SYSTEM_MD");
         var systemPrompt = systemPath is not null && File.Exists(systemPath) ? File.ReadAllText(systemPath) : string.Empty;
         var scenario = FakeIo.Scenario(systemPrompt + "\n" + prompt);

@@ -6,6 +6,7 @@ import { LongLivedSignIn } from './LongLivedSignIn'
 import { ProviderTest } from './ProviderTest'
 import { ConcurrencyLimitsCard } from './ConcurrencyLimitsCard'
 import { filterVisibleModels, formatModelOptionLabel } from './ModelEffortPicker'
+import { ModelNotice } from './ModelNotice'
 import { AlertTriangle, Bot, CheckCircle2, CircleHelp, KeyRound, Loader2, LogIn, Plus, RefreshCw, Star, Trash2, XCircle, type LucideIcon } from 'lucide-react'
 import { apiErrorMessage } from '../../lib/api'
 import {
@@ -265,6 +266,8 @@ function ProviderCard({
             )}
           </dl>
         )}
+
+        {!isChecking && <ModelNotice text={p.modelNotice} />}
 
         {p.installed && p.auth.state !== 'loggedIn' && (
           <div className="flex flex-wrap items-center gap-2">
@@ -652,10 +655,9 @@ function AdditionalCliCard({
 
       {entry.installed && (
         <p className="text-meta text-muted-foreground">
-          Thinking budget/level is managed in Gemini CLI settings via{' '}
+          Thinking level is managed in Gemini CLI settings via{' '}
           <code className="rounded-md bg-muted px-1 font-mono text-code">modelConfigs.customOverrides</code> (
-          <code className="rounded-md bg-muted px-1 font-mono text-code">thinkingBudget</code> for 2.5,{' '}
-          <code className="rounded-md bg-muted px-1 font-mono text-code">thinkingLevel</code> for 3.x).
+          <code className="rounded-md bg-muted px-1 font-mono text-code">thinkingLevel</code>).
         </p>
       )}
 

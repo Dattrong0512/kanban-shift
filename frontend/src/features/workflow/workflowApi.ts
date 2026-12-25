@@ -253,7 +253,7 @@ export interface TestResult {
   commands: TestCommandResult[]
   /** Missing on servers before 0.13. */
   runNumber?: number
-  /** At most 200 tests of the latest finished run, failed first, with long text cut. The Test tab loads the rest. */
+  /** At most 200 tests of the latest finished run, failed first, with long text cut. The Verification tab loads the rest. */
   cases?: TestCase[]
   evidence?: TestEvidence[]
   cause?: TestCause | null

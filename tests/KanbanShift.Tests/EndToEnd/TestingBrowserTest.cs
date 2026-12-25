@@ -11,7 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace KanbanShift.Tests;
 
 /// <summary>
-/// The Test tab and the Browser QA settings in a real browser. The tools are fake, unless KANBANSHIFT_Z3 and KANBANSHIFT_PLAYWRIGHT_CLI name the real
+/// The Verification tab and the Browser QA settings in a real browser. The tools are fake, unless KANBANSHIFT_Z3 and KANBANSHIFT_PLAYWRIGHT_CLI name the real
 /// ones. KANBANSHIFT_SCREENSHOTS saves pictures.
 /// </summary>
 public sealed class TestingBrowserTest

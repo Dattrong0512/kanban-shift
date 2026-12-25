@@ -435,7 +435,7 @@ public sealed class UsageTests
             "s-claude-today",
             t1,
             "claudeCode",
-            "claude-sonnet-5-5",
+            "claude-sonnet-5-6",
             "completed",
             "cli-claude-today",
             """{"usage":{"input_tokens":100,"cache_read_input_tokens":500,"cache_creation_input_tokens":400,"output_tokens":200},"costUsd":1.25}""",
@@ -461,7 +461,7 @@ public sealed class UsageTests
             "s-claude-3d",
             t1,
             "claudeCode",
-            "claude-sonnet-5-5",
+            "claude-sonnet-5-6",
             "completed",
             "cli-claude-3d",
             """{"usage":{"input_tokens":1000,"output_tokens":500},"costUsd":2.50}""",
@@ -472,14 +472,14 @@ public sealed class UsageTests
             "s-claude-10d",
             t1,
             "claudeCode",
-            "claude-opus-5-5",
+            "claude-opus-5-6",
             "completed",
             "cli-claude-10d",
             """{"usage":{"input_tokens":1500,"output_tokens":500},"costUsd":9.99}""",
             FixedNow.AddDays(-10));
 
         // Live sessions: 1 running + 1 queued + 1 awaitingApproval; terminals: 2 running + 1 waiting
-        await env.InsertSessionAsync("s-live-run", t1, "claudeCode", "claude-sonnet-5-5", "running", null, null, FixedNow);
+        await env.InsertSessionAsync("s-live-run", t1, "claudeCode", "claude-sonnet-5-6", "running", null, null, FixedNow);
         await env.InsertSessionAsync("s-live-q", t2, "codex", "gpt-6.2-sol", "queued", null, null, FixedNow);
         await env.InsertSessionAsync("s-live-apr", t2, "codex", "gpt-6.2-sol", "awaitingApproval", null, null, FixedNow);
         env.Terminals.Running = 2;
@@ -520,7 +520,7 @@ public sealed class UsageTests
         Assert.Equal(4, daily.Count);
 
         var todayClaude = daily.Single(d => d.GetProperty("day").GetString() == "2026-12-18" && d.GetProperty("provider").GetString() == "claudeCode");
-        Assert.Equal("claude-sonnet-5-5", todayClaude.GetProperty("model").GetString());
+        Assert.Equal("claude-sonnet-5-6", todayClaude.GetProperty("model").GetString());
         Assert.Equal(2000, todayClaude.GetProperty("inputTokens").GetInt64());
         Assert.Equal(700, todayClaude.GetProperty("outputTokens").GetInt64());
         Assert.Equal(2700, todayClaude.GetProperty("totalTokens").GetInt64());
@@ -535,7 +535,7 @@ public sealed class UsageTests
         var byTicket = res.GetProperty("byTicket").EnumerateArray().ToList();
         Assert.Equal(3, byTicket.Count);
         Assert.Equal("SHOP-1054", byTicket[0].GetProperty("ticketKey").GetString());
-        Assert.Equal("claude-sonnet-5-5", byTicket[0].GetProperty("model").GetString());
+        Assert.Equal("claude-sonnet-5-6", byTicket[0].GetProperty("model").GetString());
         Assert.Equal(3, byTicket[0].GetProperty("turns").GetInt32());
         Assert.Equal(3000, byTicket[0].GetProperty("inputTokens").GetInt64());
         Assert.Equal(1200, byTicket[0].GetProperty("outputTokens").GetInt64());
@@ -569,10 +569,10 @@ public sealed class UsageTests
         // Claude writes 3 assistant lines for the SAME message.id (thinking/text/tool_use blocks) -> must count ONCE!
         var claudeLines = new[]
         {
-            """{"type":"assistant","timestamp":"2026-12-18T10:00:00Z","sessionId":"11111111-1111-1111-1111-111111111111","message":{"id":"msg_dup_1","model":"claude-opus-5-5","usage":{"input_tokens":10,"cache_creation_input_tokens":1000,"cache_read_input_tokens":2000,"output_tokens":300}}}""",
-            """{"type":"assistant","timestamp":"2026-12-18T10:00:01Z","sessionId":"11111111-1111-1111-1111-111111111111","message":{"id":"msg_dup_1","model":"claude-opus-5-5","usage":{"input_tokens":10,"cache_creation_input_tokens":1000,"cache_read_input_tokens":2000,"output_tokens":300}}}""",
-            """{"type":"assistant","timestamp":"2026-12-18T10:00:02Z","sessionId":"11111111-1111-1111-1111-111111111111","message":{"id":"msg_dup_1","model":"claude-opus-5-5","usage":{"input_tokens":10,"cache_creation_input_tokens":1000,"cache_read_input_tokens":2000,"output_tokens":300}}}""",
-            """{"type":"assistant","timestamp":"2026-12-18T10:05:00Z","sessionId":"11111111-1111-1111-1111-111111111111","message":{"id":"msg_2","model":"claude-opus-5-5","usage":{"input_tokens":50,"cache_creation_input_tokens":0,"cache_read_input_tokens":950,"output_tokens":200}}}""",
+            """{"type":"assistant","timestamp":"2026-12-18T10:00:00Z","sessionId":"11111111-1111-1111-1111-111111111111","message":{"id":"msg_dup_1","model":"claude-opus-5-6","usage":{"input_tokens":10,"cache_creation_input_tokens":1000,"cache_read_input_tokens":2000,"output_tokens":300}}}""",
+            """{"type":"assistant","timestamp":"2026-12-18T10:00:01Z","sessionId":"11111111-1111-1111-1111-111111111111","message":{"id":"msg_dup_1","model":"claude-opus-5-6","usage":{"input_tokens":10,"cache_creation_input_tokens":1000,"cache_read_input_tokens":2000,"output_tokens":300}}}""",
+            """{"type":"assistant","timestamp":"2026-12-18T10:00:02Z","sessionId":"11111111-1111-1111-1111-111111111111","message":{"id":"msg_dup_1","model":"claude-opus-5-6","usage":{"input_tokens":10,"cache_creation_input_tokens":1000,"cache_read_input_tokens":2000,"output_tokens":300}}}""",
+            """{"type":"assistant","timestamp":"2026-12-18T10:05:00Z","sessionId":"11111111-1111-1111-1111-111111111111","message":{"id":"msg_2","model":"claude-opus-5-6","usage":{"input_tokens":50,"cache_creation_input_tokens":0,"cache_read_input_tokens":950,"output_tokens":200}}}""",
             """{"type":"cost-state","sessionId":"11111111-1111-1111-1111-111111111111","totalCostUSD":3.45}""",
         };
         await File.WriteAllLinesAsync(claudeLogPath, claudeLines);
@@ -594,7 +594,7 @@ public sealed class UsageTests
         await File.WriteAllLinesAsync(codexLogPath, codexLines);
 
         env.Terminals.Descriptors.Add(new UsageTerminalDescriptor(
-            "term-1", env.ProjectId, t1, "SHOP-3001", ProviderKind.ClaudeCode, "claude-opus-5-5",
+            "term-1", env.ProjectId, t1, "SHOP-3001", ProviderKind.ClaudeCode, "claude-opus-5-6",
             claudeSessionId, null, env.WorkspaceDir.Path, null, "exited",
             FixedNow.AddHours(-2).ToUnixTimeMilliseconds(), FixedNow.AddHours(-2).ToUnixTimeMilliseconds(), FixedNow.AddHours(-1).ToUnixTimeMilliseconds()));
         env.Terminals.Descriptors.Add(new UsageTerminalDescriptor(
@@ -642,7 +642,7 @@ public sealed class UsageTests
             "s-claude-struct",
             t1,
             "claudeCode",
-            "claude-sonnet-5-5",
+            "claude-sonnet-5-6",
             "completed",
             claudeCliId,
             """{"usage":{"input_tokens":1000,"output_tokens":200},"costUsd":0.50}""",
@@ -667,8 +667,8 @@ public sealed class UsageTests
         Directory.CreateDirectory(claudeSlugDir);
         await File.WriteAllLinesAsync(Path.Combine(claudeSlugDir, claudeCliId + ".jsonl"),
         [
-            $$$$"""{"type":"assistant","timestamp":"2026-12-18T09:00:00Z","sessionId":"{{{{claudeCliId}}}}","message":{"id":"m1","model":"claude-sonnet-5-5","usage":{"input_tokens":1000,"output_tokens":200}}}""",
-            $$$$"""{"type":"assistant","timestamp":"2026-12-18T11:00:00Z","sessionId":"{{{{claudeCliId}}}}","message":{"id":"m2","model":"claude-sonnet-5-5","usage":{"input_tokens":2000,"output_tokens":300}}}""",
+            $$$$"""{"type":"assistant","timestamp":"2026-12-18T09:00:00Z","sessionId":"{{{{claudeCliId}}}}","message":{"id":"m1","model":"claude-sonnet-5-6","usage":{"input_tokens":1000,"output_tokens":200}}}""",
+            $$$$"""{"type":"assistant","timestamp":"2026-12-18T11:00:00Z","sessionId":"{{{{claudeCliId}}}}","message":{"id":"m2","model":"claude-sonnet-5-6","usage":{"input_tokens":2000,"output_tokens":300}}}""",
             $$"""{"type":"cost-state","sessionId":"{{claudeCliId}}","totalCostUSD":1.20}""",
         ]);
 
@@ -683,7 +683,7 @@ public sealed class UsageTests
         ]);
 
         env.Terminals.Descriptors.Add(new UsageTerminalDescriptor(
-            "term-res-1", env.ProjectId, t1, "SHOP-4001", ProviderKind.ClaudeCode, "claude-sonnet-5-5",
+            "term-res-1", env.ProjectId, t1, "SHOP-4001", ProviderKind.ClaudeCode, "claude-sonnet-5-6",
             claudeCliId, "s-claude-struct", env.WorkspaceDir.Path, null, "exited",
             FixedNow.AddHours(-1).ToUnixTimeMilliseconds(), FixedNow.AddHours(-1).ToUnixTimeMilliseconds(), FixedNow.AddMinutes(-30).ToUnixTimeMilliseconds()));
         env.Terminals.Descriptors.Add(new UsageTerminalDescriptor(
@@ -732,7 +732,7 @@ public sealed class UsageTests
             var logPath = Path.Combine(claudeSlugDir, sessionId + ".jsonl");
             await File.WriteAllLinesAsync(logPath,
             [
-                $$$$"""{"type":"assistant","timestamp":"2026-12-18T08:00:00Z","sessionId":"{{{{sessionId}}}}","message":{"id":"m_hist_1","model":"claude-sonnet-5-5","usage":{"input_tokens":800,"output_tokens":200}}}""",
+                $$$$"""{"type":"assistant","timestamp":"2026-12-18T08:00:00Z","sessionId":"{{{{sessionId}}}}","message":{"id":"m_hist_1","model":"claude-sonnet-5-6","usage":{"input_tokens":800,"output_tokens":200}}}""",
                 $$"""{"type":"cost-state","sessionId":"{{sessionId}}","totalCostUSD":0.42}""",
             ]);
             File.SetLastWriteTimeUtc(logPath, FixedNow.UtcDateTime);

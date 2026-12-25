@@ -3,6 +3,7 @@ import { Check, Clock } from 'lucide-react'
 import { formatShortModel } from '../agents/agentApi'
 import { terminalProviderLabel } from '../agents/terminalApi'
 import { effortLabel, filterVisibleModels } from '../providers/ModelEffortPicker'
+import { ModelNotice } from '../providers/ModelNotice'
 import { isProviderReady, type ProviderKind, type ProviderModel, type ProviderStatus } from '../providers/providerApi'
 import type { AgentChoice } from '../workflow/workflowApi'
 import { formatPendingAgentLabel, ProviderIcon, resolveShortModelLabel } from './providerDisplay'
@@ -413,6 +414,7 @@ export function ModelEffortPopover({
                 </p>
               )}
             </div>
+            <ModelNotice text={draftProviderStatus?.modelNotice} />
           </div>
 
           {/* Reasoning selector — only efforts supported by the chosen model */}

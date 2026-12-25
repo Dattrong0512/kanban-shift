@@ -78,7 +78,7 @@ export function effectiveModel(models: readonly ProviderModel[], choice: ModelCh
 }
 
 const GEMINI_THINKING_TOOLTIP =
-  'Thinking for Gemini CLI is configured in Gemini CLI settings via modelConfigs.customOverrides (thinkingBudget for 2.5, thinkingLevel for 3.x).'
+  'Thinking for Gemini CLI is configured in Gemini CLI settings via modelConfigs.customOverrides (thinkingLevel).'
 
 /**
  * Model and reasoning-effort pickers filled from what the CLI itself reports.

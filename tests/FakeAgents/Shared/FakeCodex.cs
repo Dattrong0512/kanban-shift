@@ -98,7 +98,7 @@ internal static class FakeCodex
                             ? customArray
                             : new JsonArray(
                                 new JsonObject { ["id"] = "gpt-6.2-sol", ["displayName"] = "GPT-6.2 Sol", ["isDefault"] = true },
-                                new JsonObject { ["id"] = "gpt-6.2-mini", ["displayName"] = "GPT-6.2 Mini", ["isDefault"] = false });
+                                new JsonObject { ["id"] = "gpt-6-luna", ["displayName"] = "GPT-6 Luna", ["isDefault"] = false });
                         Reply(id, new JsonObject
                         {
                             ["data"] = data,

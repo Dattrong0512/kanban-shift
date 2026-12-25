@@ -135,7 +135,10 @@ internal static class Antigravity
                 },
             };
 
-    /// <summary><c>agy models</c> prints one model per line: id, tab, name. The effort is the end of the id.</summary>
+    /// <summary>
+    /// <c>agy models</c> prints one model per line: id, tab, name. The effort is the end of the id. Its Claude models are left out:
+    /// they are a generation behind, and Claude Code offers the newest ones.
+    /// </summary>
     public static (IReadOnlyList<ModelDto> Models, string? UnavailableReason) ParseModels(CommandOutput output)
     {
         if (output.TimedOut || output.ExitCode != 0)
@@ -147,7 +150,7 @@ internal static class Antigravity
         foreach (var line in output.Stdout.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
         {
             var parts = line.Split('\t', 2, StringSplitOptions.TrimEntries);
-            if (parts.Length != 2 || parts[0].Length == 0)
+            if (parts.Length != 2 || parts[0].Length == 0 || parts[0].StartsWith("claude-", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
@@ -172,11 +175,11 @@ internal static class Antigravity
             return ([], "The CLI returned no models.");
         }
 
-        return ([.. families.Select((f, i) =>
+        return (ProviderModelCatalog.Finish([.. families.Select((f, i) =>
         {
             string[] efforts = [.. EffortNames.Where(f.Efforts.Contains)];
             return new ModelDto(f.Id, f.Name, i == 0, efforts, efforts.Contains("high") ? "high" : efforts.LastOrDefault());
-        })], null);
+        })]), null);
     }
 
     private static (string Id, string? Effort) SplitEffort(string id)

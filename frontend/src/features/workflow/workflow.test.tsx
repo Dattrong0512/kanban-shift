@@ -217,8 +217,8 @@ describe('Board', () => {
                 supportedApprovalModes: ['ask', 'autoEdits', 'fullAccess'],
                 models: [
                   {
-                    id: 'gemini-2.5-pro',
-                    displayName: 'Gemini 2.5 Pro',
+                    id: 'gemini-4-neon',
+                    displayName: 'Gemini 4 Neon',
                     description: 'Best for complex tasks',
                     isDefault: true,
                     efforts: [],

@@ -70,6 +70,8 @@ export interface ProviderStatus {
   detectedAt: number | null
   /** D5: subscription quota as last reported by the CLI (null until a session reported it). */
   quota?: ProviderQuota | null
+  /** Which CLI update brings the newest models; null when the installed CLI has them. */
+  modelNotice?: string | null
   supportedApprovalModes?: ApprovalMode[]
 }
 

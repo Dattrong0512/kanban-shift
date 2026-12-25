@@ -173,7 +173,7 @@ public sealed class DemoRecordingTest
         var now = DateTimeOffset.UtcNow;
         (string Provider, string Model, double Cost)[] models =
         [
-            ("claudeCode", "claude-sonnet-5-5", 0.09), ("claudeCode", "claude-opus-5-5", 0.31), ("codex", "gpt-6.2-sol", 0.07), ("geminiCli", "gemini-3.5-pro", 0.05),
+            ("claudeCode", "claude-sonnet-5-6", 0.09), ("claudeCode", "claude-opus-5-6", 0.31), ("codex", "gpt-6.2-sol", 0.07), ("geminiCli", "gemini-4-carbon", 0.05),
         ];
         string[] steps = ["explain", "plan", "implement", "testing", "codeReview"];
         var keys = tickets.Keys.ToArray();

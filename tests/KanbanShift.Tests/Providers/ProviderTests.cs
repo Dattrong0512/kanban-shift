@@ -123,7 +123,7 @@ public sealed class ProviderTests
         var models = status.GetProperty("models").EnumerateArray().Select(m => m.GetProperty("id").GetString()).ToList();
         Assert.Equal(["sonnet", "opus"], models);
         var displayNames = status.GetProperty("models").EnumerateArray().Select(m => m.GetProperty("displayName").GetString()).ToList();
-        Assert.Equal(["Claude Sonnet 5.5 (claude-sonnet-5-5)", "Claude Opus 5.5 (claude-opus-5-5)"], displayNames);
+        Assert.Equal(["Claude Sonnet 5.6 (claude-sonnet-5-6)", "Claude Opus 5.6 (claude-opus-5-6)"], displayNames);
 
         agent.SetState(new
         {
@@ -645,7 +645,7 @@ public sealed class ProviderTests
         // Offline aliases follow the installed CLI. Do not guess a version or reasoning level.
         Assert.Empty(ProviderModelCatalog.ParseClaudeModels(null));
         var fallback = ProviderModelCatalog.ClaudeAliases();
-        Assert.Equal(["opus", "sonnet", "haiku"], fallback.Select(m => m.Id));
+        Assert.Equal(["fable", "opus", "sonnet", "haiku"], fallback.Select(m => m.Id));
         Assert.All(fallback, m => Assert.Empty(m.Efforts ?? []));
         Assert.All(fallback, m => Assert.Contains("latest", m.DisplayName, StringComparison.Ordinal));
 
@@ -715,7 +715,7 @@ public sealed class ProviderTests
         Assert.True(updated.GetProperty("pathOverridden").GetBoolean());
         var models = updated.GetProperty("models").EnumerateArray().ToList();
         Assert.Equal(2, models.Count);
-        Assert.Equal("gemini-2.5-pro", models[0].GetProperty("id").GetString());
+        Assert.Equal("gemini-4-neon", models[0].GetProperty("id").GetString());
         Assert.Equal("Best for complex coding and reasoning", models[0].GetProperty("description").GetString());
         Assert.Equal(JsonValueKind.Null, updated.GetProperty("modelsUnavailableReason").ValueKind);
 

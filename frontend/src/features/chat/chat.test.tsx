@@ -33,15 +33,15 @@ function makeProvider(over: Partial<ProviderStatus> = {}): ProviderStatus {
     },
     models: [
       {
-        id: 'claude-opus-5-5',
-        displayName: 'Opus 5.5',
+        id: 'claude-opus-5-6',
+        displayName: 'Opus 5.6',
         isDefault: true,
         efforts: ['low', 'medium', 'high'],
         defaultEffort: 'medium',
       },
       {
-        id: 'claude-sonnet-5-5',
-        displayName: 'Sonnet 5.5',
+        id: 'claude-sonnet-5-6',
+        displayName: 'Sonnet 5.6',
         isDefault: false,
         efforts: ['low', 'medium', 'high'],
         defaultEffort: 'medium',
@@ -63,7 +63,7 @@ function makeSession(over: Partial<Session> = {}): Session {
     ticketId: 't1',
     provider: 'claudeCode',
     profileId: null,
-    model: 'claude-opus-5-5',
+    model: 'claude-opus-5-6',
     effort: 'medium',
     mode: 'write',
     approvalMode: 'autoEdits',
@@ -101,7 +101,7 @@ function makeWorkflow(over: Partial<Workflow> = {}): Workflow {
     workspaceMode: 'worktree',
     branch: 'PROJ-42-audit',
     codeProvider: 'claudeCode',
-    codeModel: 'claude-opus-5-5',
+    codeModel: 'claude-opus-5-6',
     codeEffort: 'medium',
     reviewProvider: null,
     steps: [],
@@ -375,8 +375,8 @@ describe('ModelEffortPopover & PermissionModePopover', () => {
       displayName: 'Gemini CLI',
       models: [
         {
-          id: 'gemini-2.5-pro',
-          displayName: 'Gemini 2.5 Pro',
+          id: 'gemini-4-neon',
+          displayName: 'Gemini 4 Neon',
           isDefault: true,
           efforts: [],
         },
@@ -387,14 +387,14 @@ describe('ModelEffortPopover & PermissionModePopover', () => {
       <ModelEffortPopover
         provider="claudeCode"
         providers={[makeProvider(), codexProvider, geminiProvider]}
-        model="claude-opus-5-5"
+        model="claude-opus-5-6"
         effort="medium"
         onChange={onChange}
       />,
     )
 
-    const trigger = screen.getByRole('button', { name: 'Model Opus 5.5, effort Medium' })
-    expect(trigger).toHaveTextContent('Opus 5.5')
+    const trigger = screen.getByRole('button', { name: 'Model Opus 5.6, effort Medium' })
+    expect(trigger).toHaveTextContent('Opus 5.6')
     expect(trigger).toHaveTextContent('Medium')
 
     fireEvent.click(trigger)
@@ -402,13 +402,13 @@ describe('ModelEffortPopover & PermissionModePopover', () => {
     expect(dialog.className).toContain('left-0')
     expect(dialog.className).not.toContain('right-0')
 
-    // Pick Sonnet 5.5 + High and Apply.
-    fireEvent.click(within(dialog).getByRole('radio', { name: /Sonnet 5\.5/ }))
+    // Pick Sonnet 5.6 + High and Apply.
+    fireEvent.click(within(dialog).getByRole('radio', { name: /Sonnet 5\.6/ }))
     fireEvent.click(within(dialog).getByRole('radio', { name: 'High' }))
     fireEvent.click(within(dialog).getByRole('button', { name: 'Apply' }))
     expect(onChange).toHaveBeenCalledWith({
       provider: 'claudeCode',
-      model: 'claude-sonnet-5-5',
+      model: 'claude-sonnet-5-6',
       effort: 'high',
     })
 
@@ -436,7 +436,7 @@ describe('ModelEffortPopover & PermissionModePopover', () => {
       <ModelEffortPopover
         provider="claudeCode"
         providers={[makeProvider(), codexProvider]}
-        model="claude-opus-5-5"
+        model="claude-opus-5-6"
         effort="medium"
         pendingNext={{ provider: 'codex', model: 'gpt-5.4', effort: 'high' }}
         onChange={onChange}
@@ -445,7 +445,7 @@ describe('ModelEffortPopover & PermissionModePopover', () => {
     expect(screen.getByTestId('pending-lead-badge')).toHaveTextContent('Next: Codex · GPT-5.4 · High')
   })
 
-  it('strips redundant parenthesized slug and leading Claude prefix so model renders cleanly as Opus 5.5', () => {
+  it('strips redundant parenthesized slug and leading Claude prefix so model renders cleanly as Opus 5.6', () => {
     render(
       <ModelEffortPopover
         provider="claudeCode"
@@ -453,8 +453,8 @@ describe('ModelEffortPopover & PermissionModePopover', () => {
           makeProvider({
             models: [
               {
-                id: 'claude-opus-5-5',
-                displayName: 'Claude Opus 5.5 (claude-opus-5-5)',
+                id: 'claude-opus-5-6',
+                displayName: 'Claude Opus 5.6 (claude-opus-5-6)',
                 isDefault: true,
                 efforts: ['low', 'medium', 'high'],
                 defaultEffort: 'medium',
@@ -462,15 +462,15 @@ describe('ModelEffortPopover & PermissionModePopover', () => {
             ],
           }),
         ]}
-        model="Claude Opus 5.5 (claude-opus-5-5)"
+        model="Claude Opus 5.6 (claude-opus-5-6)"
         effort="medium"
         onChange={vi.fn()}
       />,
     )
 
-    const trigger = screen.getByRole('button', { name: 'Model Opus 5.5, effort Medium' })
-    expect(trigger).toHaveTextContent('Opus 5.5')
-    expect(trigger).not.toHaveTextContent('claude-opus-5-5')
+    const trigger = screen.getByRole('button', { name: 'Model Opus 5.6, effort Medium' })
+    expect(trigger).toHaveTextContent('Opus 5.6')
+    expect(trigger).not.toHaveTextContent('claude-opus-5-6')
   })
 
   it('opens Claude-style Permission mode popover with Manual vs Auto and optional Full access', () => {
@@ -523,7 +523,7 @@ describe('ChatComposer', () => {
         sessionId="sess-1"
         provider="claudeCode"
         providers={[makeProvider()]}
-        model="claude-opus-5-5"
+        model="claude-opus-5-6"
         effort="medium"
         approvalMode="autoEdits"
         intent="changeCode"
@@ -602,7 +602,7 @@ describe('ChatComposer', () => {
         sessionId="sess-1"
         provider="claudeCode"
         providers={[makeProvider()]}
-        model="claude-opus-5-5"
+        model="claude-opus-5-6"
         effort="medium"
         approvalMode="autoEdits"
         intent="changeCode"
@@ -646,7 +646,7 @@ describe('ChatComposer', () => {
         sessionId="sess-1"
         provider="geminiCli"
         providers={[acpGemini]}
-        model="gemini-2.5-pro"
+        model="gemini-4-neon"
         effort={null}
         approvalMode="autoEdits"
         intent="changeCode"
@@ -677,7 +677,7 @@ describe('ChatComposer', () => {
         sessionId="sess-1"
         provider="geminiCli"
         providers={[legacyGemini]}
-        model="gemini-2.5-pro"
+        model="gemini-4-neon"
         effort={null}
         approvalMode="readOnly"
         intent="changeCode"
@@ -775,11 +775,11 @@ describe('TicketChatPane integration', () => {
         }
 
         if (method === 'PATCH' && url.endsWith('/sessions/sess-live/settings')) {
-          return Promise.resolve(Response.json({ ...activeSession, model: 'claude-opus-5-5', effort: 'high' }))
+          return Promise.resolve(Response.json({ ...activeSession, model: 'claude-opus-5-6', effort: 'high' }))
         }
 
         if (method === 'PUT' && url.endsWith('/tickets/t1/workflow/models')) {
-          return Promise.resolve(Response.json(makeWorkflow({ codeModel: 'claude-opus-5-5', codeEffort: 'high' })))
+          return Promise.resolve(Response.json(makeWorkflow({ codeModel: 'claude-opus-5-6', codeEffort: 'high' })))
         }
 
         if (method === 'PUT' && url.endsWith('/tickets/t1/approval-mode')) {
@@ -808,7 +808,7 @@ describe('TicketChatPane integration', () => {
     )
 
     // Mid-session effort switch calls PATCH /api/sessions/sess-live/settings when workflow.lead is not set.
-    fireEvent.click(screen.getByRole('button', { name: 'Model Opus 5.5, effort Medium' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Model Opus 5.6, effort Medium' }))
     const modelDialog = screen.getByRole('dialog', { name: 'Model and reasoning' })
     fireEvent.click(within(modelDialog).getByRole('radio', { name: 'High' }))
     fireEvent.click(within(modelDialog).getByRole('button', { name: 'Apply' }))
@@ -817,7 +817,7 @@ describe('TicketChatPane integration', () => {
       expect(calls).toContainEqual({
         method: 'PATCH',
         url: '/api/sessions/sess-live/settings',
-        body: { model: 'claude-opus-5-5', effort: 'high' },
+        body: { model: 'claude-opus-5-6', effort: 'high' },
       }),
     )
 
@@ -1143,9 +1143,9 @@ describe('TicketChatPane integration', () => {
   }
 
   async function pickSonnet() {
-    fireEvent.click(await screen.findByRole('button', { name: 'Model Opus 5.5, effort Medium' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Model Opus 5.6, effort Medium' }))
     const dialog = screen.getByRole('dialog', { name: 'Model and reasoning' })
-    fireEvent.click(within(dialog).getByRole('radio', { name: /Sonnet 5\.5/ }))
+    fireEvent.click(within(dialog).getByRole('radio', { name: /Sonnet 5\.6/ }))
     fireEvent.click(within(dialog).getByRole('button', { name: 'Apply' }))
   }
 
@@ -1155,7 +1155,7 @@ describe('TicketChatPane integration', () => {
       column: 'implement',
       substate: 'idle',
       lead: {
-        selected: { provider: 'claudeCode', model: 'claude-opus-5-5', effort: 'medium' },
+        selected: { provider: 'claudeCode', model: 'claude-opus-5-6', effort: 'medium' },
         switches: [],
       },
     })
@@ -1165,15 +1165,15 @@ describe('TicketChatPane integration', () => {
           ticketId: 't-save',
           column: 'implement',
           substate: 'idle',
-          codeModel: 'claude-sonnet-5-5',
+          codeModel: 'claude-sonnet-5-6',
           codeEffort: 'medium',
           lead: {
-            selected: { provider: 'claudeCode', model: 'claude-sonnet-5-5', effort: 'medium' },
+            selected: { provider: 'claudeCode', model: 'claude-sonnet-5-6', effort: 'medium' },
             switches: [
               {
                 id: 'sw-1',
-                from: { provider: 'claudeCode', model: 'claude-opus-5-5', effort: 'medium' },
-                to: { provider: 'claudeCode', model: 'claude-sonnet-5-5', effort: 'medium' },
+                from: { provider: 'claudeCode', model: 'claude-opus-5-6', effort: 'medium' },
+                to: { provider: 'claudeCode', model: 'claude-sonnet-5-6', effort: 'medium' },
                 status: 'pending',
                 detail: null,
                 createdAt: 2000,
@@ -1190,14 +1190,14 @@ describe('TicketChatPane integration', () => {
 
     await waitFor(() => expect(saves.map((save) => save.url)).toContain('/api/tickets/t-save/workflow/lead'))
     expect(saves[0]?.keepalive).toBe(true)
-    expect(saves[0]?.body).toEqual({ provider: 'claudeCode', model: 'claude-sonnet-5-5', effort: 'medium' })
+    expect(saves[0]?.body).toEqual({ provider: 'claudeCode', model: 'claude-sonnet-5-6', effort: 'medium' })
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
 
     // While running with a pending change, shows both current model and Next: <model>.
-    expect(screen.getByRole('button', { name: 'Model Opus 5.5, effort Medium' })).toBeInTheDocument()
-    expect(screen.getByTestId('pending-lead-badge')).toHaveTextContent('Next: Sonnet 5.5 · Medium')
+    expect(screen.getByRole('button', { name: 'Model Opus 5.6, effort Medium' })).toBeInTheDocument()
+    expect(screen.getByTestId('pending-lead-badge')).toHaveTextContent('Next: Sonnet 5.6 · Medium')
     // Lead change also shows in the stream.
-    expect(screen.getByText('Lead changed to Claude Code · Sonnet 5.5 · Medium')).toBeInTheDocument()
+    expect(screen.getByText('Lead changed to Claude Code · Sonnet 5.6 · Medium')).toBeInTheDocument()
   })
 
   it('shows backend validation message when PUT /workflow/lead fails and shows failed LeadSwitch detail once', async () => {
@@ -1206,11 +1206,11 @@ describe('TicketChatPane integration', () => {
       column: 'implement',
       substate: 'idle',
       lead: {
-        selected: { provider: 'claudeCode', model: 'claude-opus-5-5', effort: 'medium' },
+        selected: { provider: 'claudeCode', model: 'claude-opus-5-6', effort: 'medium' },
         switches: [
           {
             id: 'sw-fail-once',
-            from: { provider: 'claudeCode', model: 'claude-opus-5-5', effort: 'medium' },
+            from: { provider: 'claudeCode', model: 'claude-opus-5-6', effort: 'medium' },
             to: { provider: 'codex', model: 'gpt-5.4', effort: 'high' },
             status: 'failed',
             detail: 'Codex sandbox is not ready.',
@@ -1518,7 +1518,7 @@ describe('TicketChatPane integration', () => {
         sessionId={null}
         provider="claudeCode"
         providers={[makeProvider()]}
-        model="claude-opus-5-5"
+        model="claude-opus-5-6"
         effort="medium"
         approvalMode="autoEdits"
         intent="changeCode"
@@ -1711,7 +1711,7 @@ describe('TicketChatPane integration', () => {
     expect(textarea.value).toContain('Rotate refresh tokens on every use.')
 
     // Switch provider to Codex directly without a confirmation dialog -> prior history is NEVER wiped!
-    fireEvent.click(screen.getByRole('button', { name: 'Model Opus 5.5, effort Medium' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Model Opus 5.6, effort Medium' }))
     const switchPopover = screen.getByRole('dialog', { name: 'Model and reasoning' })
     fireEvent.click(within(switchPopover).getByRole('radio', { name: 'Codex' }))
     fireEvent.click(within(switchPopover).getByRole('button', { name: 'Apply' }))
@@ -2037,7 +2037,7 @@ describe('TicketChatPane integration', () => {
           const body = JSON.parse(String(init?.body ?? '{}')) as { provider: string; model?: string | null; text: string }
           startBodies.push(body)
           return Promise.resolve(
-            new Response(JSON.stringify({ code: 'model_unavailable', error: 'Opus 5.5 is temporarily unavailable' }), {
+            new Response(JSON.stringify({ code: 'model_unavailable', error: 'Opus 5.6 is temporarily unavailable' }), {
               status: 503,
               headers: { 'Content-Type': 'application/json' },
             }),
@@ -2069,10 +2069,10 @@ describe('TicketChatPane integration', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
 
     // Reports the failure directly and NEVER retries on another model.
-    expect(await screen.findByRole('alert')).toHaveTextContent('Opus 5.5 is temporarily unavailable')
-    expect(startBodies).toEqual([expect.objectContaining({ provider: 'claudeCode', model: 'claude-opus-5-5', text: 'Refactor the cart' })])
+    expect(await screen.findByRole('alert')).toHaveTextContent('Opus 5.6 is temporarily unavailable')
+    expect(startBodies).toEqual([expect.objectContaining({ provider: 'claudeCode', model: 'claude-opus-5-6', text: 'Refactor the cart' })])
     expect(textarea).toHaveValue('Refactor the cart')
-    expect(screen.getByRole('button', { name: 'Model Opus 5.5, effort Medium' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Model Opus 5.6, effort Medium' })).toBeInTheDocument()
   })
 
   it('explains a failed answer and lets the user decide who gets the message next, without sending it twice in the chat', async () => {

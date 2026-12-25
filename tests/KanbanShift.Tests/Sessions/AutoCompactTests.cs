@@ -145,7 +145,7 @@ public sealed class AutoCompactTests
             @event = new
             {
                 type = "message_start",
-                message = new { id, model = "claude-opus-5-5", usage = new { input_tokens = 10, cache_creation_input_tokens = 990, cache_read_input_tokens = cached, output_tokens = output } },
+                message = new { id, model = "claude-opus-5-6", usage = new { input_tokens = 10, cache_creation_input_tokens = 990, cache_read_input_tokens = cached, output_tokens = output } },
             },
         };
         WorkflowTests.Script(env.Claude, new
@@ -153,7 +153,7 @@ public sealed class AutoCompactTests
             match = "Measure",
             events = new object[]
             {
-                new { type = "system", subtype = "init", session_id = "cli-size", model = "claude-opus-5-5", apiKeySource = "none" },
+                new { type = "system", subtype = "init", session_id = "cli-size", model = "claude-opus-5-6", apiKeySource = "none" },
                 Request("m1", 90_000, 1),
                 Request("m2", 120_000, 1),
                 new { type = "stream_event", @event = new { type = "message_delta", usage = new { output_tokens = 500 } } },
@@ -168,7 +168,7 @@ public sealed class AutoCompactTests
                     modelUsage = new Dictionary<string, object>
                     {
                         ["claude-haiku-5-5"] = new { contextWindow = 200_000 },
-                        ["claude-opus-5-5"] = new { contextWindow = 1_000_000 },
+                        ["claude-opus-5-6"] = new { contextWindow = 1_000_000 },
                     },
                 },
             },
@@ -296,7 +296,7 @@ public sealed class AutoCompactTests
     }
 
     [Theory]
-    [InlineData("claude-opus-5-5", 1_000_000)]
+    [InlineData("claude-opus-5-6", 1_000_000)]
     [InlineData("claude-opus-4-7", 1_000_000)]
     [InlineData("claude-opus-4-6", 200_000)]
     [InlineData("claude-sonnet-5", 1_000_000)]
@@ -309,6 +309,6 @@ public sealed class AutoCompactTests
     [InlineData("my-gateway-model", null)]
     public void Claude_window_before_the_first_report_follows_the_documented_defaults(string model, int? expected)
     {
-        Assert.Equal((long?)expected, UsageService.DefaultClaudeContextWindow(model));
+        Assert.Equal((long?)expected, ClaudeContextWindow.Default(model));
     }
 }

@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text.RegularExpressions;
 using Dapper;
 using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Modules.Projects.Contracts;
@@ -1475,43 +1474,11 @@ internal sealed partial class UsageService(
 
         return provider switch
         {
-            ProviderKind.ClaudeCode => DefaultClaudeContextWindow(normalized),
+            ProviderKind.ClaudeCode => ClaudeContextWindow.Default(normalized),
             ProviderKind.GeminiCli => 1_000_000,
             _ => null,
         };
     }
-
-    /// <summary>
-    /// Used until the CLI reports the window itself. Fable, Opus 4.7, Sonnet 5, Haiku 5.5 and later run with 1M by default, and so do the
-    /// aliases without a version (https://code.claude.com/docs/en/model-config#extended-context).
-    /// </summary>
-    internal static long? DefaultClaudeContextWindow(string model)
-    {
-        var match = ClaudeModelPattern().Match(model);
-        if (!match.Success)
-        {
-            return null;
-        }
-
-        if (!match.Groups["major"].Success)
-        {
-            return 1_000_000;
-        }
-
-        var major = int.Parse(match.Groups["major"].Value, CultureInfo.InvariantCulture);
-        var minor = match.Groups["minor"].Success ? int.Parse(match.Groups["minor"].Value, CultureInfo.InvariantCulture) : 0;
-        var native = match.Groups["family"].Value switch
-        {
-            "opus" => (4, 7),
-            "sonnet" => (5, 0),
-            "haiku" => (5, 5),
-            _ => (0, 0),
-        };
-        return (major, minor).CompareTo(native) >= 0 ? 1_000_000 : 200_000;
-    }
-
-    [GeneratedRegex(@"^(?:claude-)?(?<family>opus|sonnet|haiku|fable|mythos)(?:-(?<major>\d{1,2})(?:-(?<minor>\d{1,2})(?!\d))?(?:-\d{8})?)?$")]
-    private static partial Regex ClaudeModelPattern();
 
     private static (HeatmapAccum[] Buckets, long BucketMs, long AlignedStartMs) CreateHeatmapBuckets(
         int days,

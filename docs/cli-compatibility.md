@@ -47,8 +47,9 @@ Blocked D15 commands across all three include `git push`, `git commit`, `git mer
 ## Model discovery and probe cache
 
 - **Codex reasoning efforts:** read per model from `app-server` `model/list` (`minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`, `persistent`), passed via `-c model_reasoning_effort=...`.
-- **Gemini models & thinking:** probed via `gemini models list -o json` (works signed out; custom executable paths persisted in `app_settings`). Gemini CLI has no `--effort` flag — thinking config belongs in its `modelConfigs.customOverrides` settings, so pickers show disabled `"Set by Gemini CLI"`.
-- **Cache invalidation:** `providers` stores `cli_file_size`, `cli_mtime_ms`, `probe_schema_version` (`2`), and `detected_at`. Changing binary size/mtime, schema version, or the 24-hour TTL triggers a coalesced background re-probe.
+- **Gemini models & thinking:** probed via `gemini models list -o json` (works signed out; custom executable paths persisted in `app_settings`). Gemini CLI has no `--effort` flag — thinking config belongs in its `modelConfigs.customOverrides` settings, so pickers show disabled `"Set by Gemini CLI"`. `agy models` lists models with their effort in the id; its Claude models are left out, because Claude Code has the newest ones.
+- **Cache invalidation:** `providers` stores `cli_file_size`, `cli_mtime_ms`, `probe_schema_version` (`4`), and `detected_at`. Changing binary size/mtime, schema version, or the 4-hour TTL triggers a coalesced background re-probe.
+- **Current models only:** a model is `older` when its list has a newer generation of the same family, or when `ModelReleases` names it as replaced by its provider. Pickers and the Lead never offer it, and an older CLI default moves to the newest model of its family. Claude Code before `2.1.354` does not know Opus 5.6 and Sonnet 5.6, so KanbanShift asks for `claude update`.
 
 ## Opt-in live and browser checks
 

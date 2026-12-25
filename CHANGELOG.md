@@ -5,6 +5,8 @@
 - **Agent teams.** Implementation and Code Review each work with one agent or with a Lead and up to ten workers. Workers write in parallel in their own worktrees, and KanbanShift merges the parts. Reviewers work without seeing each other's conclusions. One agent stays the default.
 - **No Plan Review step.** The agent that writes the code also explains and plans the ticket, KanbanShift checks the plan, and you approve it. Tickets that were in Plan Review are in Plan and still wait for you.
 - **Change the model in the chat.** Pick provider, model and effort under the chat input at any time. It counts from the next turn, and the conversation, plan and decisions stay.
+- **Newest models only.** The pickers offer the current Claude, GPT and Gemini models that your CLI reports, never a replaced one. When Claude Code is too old for Opus 5.6 and Sonnet 5.6, KanbanShift says which update you need.
+- **Fixed:** the context meter of agents and terminals counts 1M tokens for current Claude models.
 - **Slash commands.** Type `/` for the commands of the chosen CLI, your project and your skills.
 - **Agents panel.** Every agent of a ticket with its task, status, log, context, tokens and estimated cost.
 - **Done needs a formal verification.** Z3 checks the rules of the ticket after the code review. A counterexample waits for you, and you can say why the check does not apply.

@@ -42,7 +42,7 @@ public static class EffortLevels
 /// <summary>
 /// A model the CLI offers, with the reasoning effort levels it accepts (empty = no effort choice), default level, and optional description.
 /// <see cref="ResolvedId"/> is the full id behind an alias such as <c>opus</c>. <see cref="Older"/> means the same list has a newer
-/// generation of this family: pickers show it only where it is already in use.
+/// generation of this family, or the provider replaced the model: pickers do not offer it.
 /// </summary>
 public sealed record ModelDto(
     string Id,
@@ -73,7 +73,11 @@ public sealed record ProviderStatusDto(
     string? SandboxStatus,
     long? DetectedAt,
     ProviderQuotaDto? Quota = null,
-    IReadOnlyList<ApprovalMode>? SupportedApprovalModes = null);
+    IReadOnlyList<ApprovalMode>? SupportedApprovalModes = null)
+{
+    /// <summary>What to do when the installed CLI is too old for the newest models. Null when it has them.</summary>
+    public string? ModelNotice { get; init; }
+}
 
 /// <summary>One usage window of a subscription (e.g. 5h, 7d); <see cref="ResetsAt"/> in Unix ms.</summary>
 public sealed record QuotaWindowDto(string Name, double UsedPercent, long? ResetsAt, bool Limited);

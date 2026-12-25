@@ -89,8 +89,8 @@ public sealed class ModelEffortTests
 
         // Runtime overrides from PATCH /api/sessions/{id}/settings apply to turn/start params.
         var overridden = CodexAgent.BuildTurnStartParams(withEffort, "thread-1", "Check this", ApprovalMode.ReadOnly,
-            modelOverride: "gpt-6.2-mini", effortOverride: "low", hasModelOverride: true, hasEffortOverride: true);
-        Assert.Equal("gpt-6.2-mini", overridden["model"]?.GetValue<string>());
+            modelOverride: "gpt-6-luna", effortOverride: "low", hasModelOverride: true, hasEffortOverride: true);
+        Assert.Equal("gpt-6-luna", overridden["model"]?.GetValue<string>());
         Assert.Equal("low", overridden["effort"]?.GetValue<string>());
 
         var cleared = CodexAgent.BuildTurnStartParams(withEffort, "thread-1", "Check this", ApprovalMode.ReadOnly,
@@ -202,7 +202,7 @@ public sealed class ModelEffortTests
             reviewProvider = "codex",
             codeModel = "opus",
             codeEffort = "high",
-            reviewModel = "gpt-6.2-mini",
+            reviewModel = "gpt-6-luna",
             reviewEffort = "medium",
         });
         await WorkflowTests.MoveToPlanAfterExplainAsync(env);
@@ -224,7 +224,7 @@ public sealed class ModelEffortTests
         Assert.NotEmpty(codexSessions);
         Assert.All(codexSessions, s =>
         {
-            Assert.Equal("gpt-6.2-mini", s.GetProperty("model").GetString());
+            Assert.Equal("gpt-6-luna", s.GetProperty("model").GetString());
             Assert.Equal("medium", s.GetProperty("effort").GetString());
         });
     }

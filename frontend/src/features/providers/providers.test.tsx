@@ -158,6 +158,17 @@ describe('ProvidersSettings', () => {
     expect(within(codexCard).queryByRole('button', { name: 'Sign in' })).not.toBeInTheDocument()
   })
 
+  it('says which update brings the newest models', async () => {
+    const modelNotice = 'Opus 5.6 needs Claude Code 2.1.354 or newer. Run `claude update`, then refresh.'
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(json([{ ...claude, modelNotice }, codex]))))
+    render(<ProvidersSettings />)
+
+    const claudeCard = await screen.findByRole('region', { name: 'Claude Code' })
+    expect(within(claudeCard).getByText(/Opus 5\.6 needs Claude Code 2\.1\.354 or newer/)).toBeInTheDocument()
+    expect(within(claudeCard).getByText('claude update')).toBeInTheDocument()
+    expect(within(screen.getByRole('region', { name: 'Codex' })).queryByText(/or newer/)).not.toBeInTheDocument()
+  })
+
   it('opens the login console and refreshes the status', async () => {
     const calls: string[] = []
     vi.stubGlobal(

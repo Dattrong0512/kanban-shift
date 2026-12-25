@@ -244,8 +244,8 @@ internal static class FakeClaude
                 ? new JsonObject
                 {
                     ["models"] = new JsonArray(
-                        new JsonObject { ["value"] = "sonnet", ["displayName"] = "Sonnet", ["resolvedModel"] = "claude-sonnet-5-5" },
-                        new JsonObject { ["value"] = "opus", ["displayName"] = "Opus", ["resolvedModel"] = "claude-opus-5-5" }),
+                        new JsonObject { ["value"] = "sonnet", ["displayName"] = "Sonnet", ["resolvedModel"] = "claude-sonnet-5-6" },
+                        new JsonObject { ["value"] = "opus", ["displayName"] = "Opus", ["resolvedModel"] = "claude-opus-5-6" }),
                     ["claude_code_version"] = FakeIo.Setting("version") ?? "2.1.346",
                 }
                 : [];

@@ -15,7 +15,7 @@ function makeTerminal(over: Partial<TerminalDescriptor> = {}): TerminalDescripto
     ticketKey: 'SHOP-1051',
     provider: 'claudeCode',
     profileId: null,
-    model: 'claude-opus-5-5',
+    model: 'claude-opus-5-6',
     effort: 'high',
     role: 'code',
     isReadOnly: false,
@@ -59,15 +59,15 @@ function makeProviderStatus(over: Partial<ProviderStatus> = {}): ProviderStatus 
     },
     models: [
       {
-        id: 'claude-opus-5-5',
-        displayName: 'Opus 5.5',
+        id: 'claude-opus-5-6',
+        displayName: 'Opus 5.6',
         isDefault: true,
         efforts: ['low', 'medium', 'high', 'max'],
         defaultEffort: 'high',
       },
       {
-        id: 'claude-sonnet-5-5',
-        displayName: 'Sonnet 5.5',
+        id: 'claude-sonnet-5-6',
+        displayName: 'Sonnet 5.6',
         isDefault: false,
         efforts: ['low', 'medium', 'high'],
         defaultEffort: 'medium',
@@ -99,7 +99,7 @@ function makeSummary(over: Partial<AgentSummary> = {}): AgentSummary {
     projectId: 'p1',
     status: 'running',
     provider: 'claudeCode',
-    model: 'claude-opus-5-5',
+    model: 'claude-opus-5-6',
     effort: 'high',
     lastLine: 'Running tests…',
     contextPercent: 53,
@@ -157,7 +157,7 @@ describe('TerminalInfoStrip', () => {
     )
 
     expect(screen.getByText('Claude Code')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Model: Opus 5.5' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Model: Opus 5.6' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Reasoning effort: High' })).toBeInTheDocument()
     expect(screen.getByText('Accept edits')).toBeInTheDocument()
     expect(screen.getByTestId('terminal-context-meter')).toHaveTextContent('Context53%')
@@ -217,8 +217,8 @@ describe('TerminalInfoStrip', () => {
     )
 
     // Working agent -> picking a new model opens confirmation dialog.
-    fireEvent.click(screen.getByRole('button', { name: 'Model: Opus 5.5' }))
-    fireEvent.click(screen.getByRole('menuitemradio', { name: /Sonnet 5\.5/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Model: Opus 5.6' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /Sonnet 5\.6/ }))
 
     const confirmDialog = screen.getByRole('alertdialog')
     expect(confirmDialog).toHaveTextContent('The agent is currently working')
@@ -227,7 +227,7 @@ describe('TerminalInfoStrip', () => {
     fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Switch and resume' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
     expect(onSwitchModelEffort).toHaveBeenCalledWith(expect.objectContaining({ terminalId: 'term-1' }), {
-      model: 'claude-sonnet-5-5',
+      model: 'claude-sonnet-5-6',
       effort: 'high',
     })
 
@@ -247,7 +247,7 @@ describe('TerminalInfoStrip', () => {
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'Low' }))
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
     expect(onSwitchModelEffort).toHaveBeenCalledWith(expect.objectContaining({ terminalId: 'term-1' }), {
-      model: 'claude-opus-5-5',
+      model: 'claude-opus-5-6',
       effort: 'low',
     })
   })
@@ -407,7 +407,7 @@ describe('TerminalInfoStrip', () => {
         Response.json({
           turns: 4,
           steps: 12,
-          actualModel: 'claude-opus-5-5',
+          actualModel: 'claude-opus-5-6',
           provider: 'claudeCode',
           inputTokens: 1200,
           outputTokens: 450,
@@ -478,7 +478,7 @@ describe('TerminalInfoStrip', () => {
     expect(within(dialog).queryByLabelText('Auto-compact at')).not.toBeInTheDocument()
     fireEvent.click(within(dialog).getByRole('button', { name: 'More statistics' }))
     expect(await within(dialog).findByText('4 / 12')).toBeInTheDocument()
-    expect(within(dialog).getByText('claude-opus-5-5')).toBeInTheDocument()
+    expect(within(dialog).getByText('claude-opus-5-6')).toBeInTheDocument()
     expect(within(dialog).getAllByText('16k').length).toBeGreaterThanOrEqual(1)
     expect(within(dialog).getAllByText('$0.14').length).toBeGreaterThanOrEqual(1)
     expect(within(dialog).getByText('87.5%')).toBeInTheDocument()

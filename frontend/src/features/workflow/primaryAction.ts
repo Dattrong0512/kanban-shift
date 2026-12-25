@@ -70,7 +70,7 @@ export function resolvePrimaryAction({ column, substate, workflow, delivery, sta
       return ACTIONS.continue
     }
 
-    // Failed or changed tests need a decision in the Test tab first; running the same code again changes nothing.
+    // Failed or changed tests need a decision in the Verification tab first; running the same code again changes nothing.
     if (can('runTests') && !isTestDecision(workflow)) {
       return ACTIONS.runTests
     }

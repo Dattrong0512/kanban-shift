@@ -122,7 +122,7 @@ internal sealed partial class WorkflowEngine
 
     /// <summary>
     /// The user already said that an outdated test may change, so the resulting edit is not asked about again. Only plain edits of the
-    /// allowed files count; everything else must be part of the last approved set, unchanged. The Test tab still shows the final diff.
+    /// allowed files count; everything else must be part of the last approved set, unchanged. The Verification tab still shows the final diff.
     /// </summary>
     private async Task<bool> AcceptAllowedUpdateAsync(SqliteConnection c, SqliteTransaction tx, Row row, TestProtection protection)
     {

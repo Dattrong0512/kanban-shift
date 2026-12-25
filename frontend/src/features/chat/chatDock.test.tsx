@@ -115,13 +115,13 @@ describe('ChatDock', () => {
     expect(props.onRunAction).toHaveBeenCalledWith('retry')
   })
 
-  it('sends the user to the Test tab for a decision about failed or changed tests', () => {
+  it('sends the user to the Verification tab for a decision about failed or changed tests', () => {
     const { onOpenTab } = renderDock({
       workflow: workflow({ column: 'testing', substate: 'awaitingUser', reason: 'testProtection', allowedActions: ['approveTestChanges', 'fixTests', 'runTests'] }),
     })
     expect(screen.getByText('Existing tests changed')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Run tests' })).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Open Test' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Open Verification' }))
     expect(onOpenTab).toHaveBeenCalledWith('test')
   })
 
@@ -130,7 +130,7 @@ describe('ChatDock', () => {
       workflow: workflow({ column: 'testing', substate: 'blocked', reason: 'testEnvironment', detail: 'Run `npx playwright install`.', allowedActions: ['retry', 'fixTests'] }),
     })
     expect(screen.getByText('npx playwright install')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Open Test' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Open Verification' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(onRunAction).toHaveBeenCalledWith('retry')
   })
@@ -221,7 +221,7 @@ describe('withWorkflowMilestones', () => {
             {
               id: 'sw-failed',
               from: { provider: 'codex', model: 'gpt-5.4', effort: 'high' },
-              to: { provider: 'geminiCli', model: 'gemini-2.5-pro', effort: null },
+              to: { provider: 'geminiCli', model: 'gemini-4-neon', effort: null },
               status: 'failed',
               detail: 'Quota exceeded',
               createdAt: 400,
@@ -229,7 +229,7 @@ describe('withWorkflowMilestones', () => {
             },
             {
               id: 'sw-applied',
-              from: { provider: 'claudeCode', model: 'claude-opus-5-5', effort: 'medium' },
+              from: { provider: 'claudeCode', model: 'claude-opus-5-6', effort: 'medium' },
               to: { provider: 'codex', model: 'gpt-5.4', effort: 'high' },
               status: 'applied',
               detail: null,
@@ -238,8 +238,8 @@ describe('withWorkflowMilestones', () => {
             },
             {
               id: 'sw-replaced',
-              from: { provider: 'claudeCode', model: 'claude-opus-5-5', effort: 'medium' },
-              to: { provider: 'claudeCode', model: 'claude-sonnet-5-5', effort: 'low' },
+              from: { provider: 'claudeCode', model: 'claude-opus-5-6', effort: 'medium' },
+              to: { provider: 'claudeCode', model: 'claude-sonnet-5-6', effort: 'low' },
               status: 'replaced',
               detail: null,
               createdAt: 150,

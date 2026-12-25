@@ -250,7 +250,11 @@ export function StartTicketForm({
       } else {
         const updated = await refreshProvider(kind)
         const updateList = (prev: ProviderOption[]) =>
-          prev.map((p) => (p.kind === updated.kind ? { ...p, models: Array.isArray(updated.models) ? updated.models : [] } : p))
+          prev.map((p) =>
+            p.kind === updated.kind
+              ? { ...p, models: Array.isArray(updated.models) ? updated.models : [], modelNotice: updated.modelNotice ?? null }
+              : p,
+          )
         setProviders(updateList)
         setReviewProviders(updateList)
       }

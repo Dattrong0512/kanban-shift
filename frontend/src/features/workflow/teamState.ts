@@ -13,6 +13,7 @@ export interface ProviderOption {
   displayName: string
   models: ProviderModel[]
   modelsUnavailableReason?: string | null
+  modelNotice?: string | null
   needsSignIn?: boolean
 }
 
@@ -217,6 +218,7 @@ export async function loadTeamProviders(): Promise<{
       displayName: p.displayName,
       needsSignIn: !isProviderReady(p),
       models: Array.isArray(p.models) ? p.models : [],
+      modelNotice: p.modelNotice ?? null,
     }))
 
   const writeAdditional: ProviderOption[] = (Array.isArray(additional) ? additional : [])

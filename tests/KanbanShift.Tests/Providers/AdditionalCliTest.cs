@@ -59,7 +59,7 @@ public sealed class AdditionalCliTest
             @"C:\ks\wt\p1\PROJ-1",
             mode,
             new ResolvedProfile(ProviderKind.GeminiCli, @"C:\bin\tool.exe", "sub", ProfileAuthMode.Subscription, null, null, null),
-            "gemini-2.5-pro",
+            "gemini-4-neon",
             "Ticket brief",
             null,
             token is null ? null : new Uri("http://127.0.0.1:7420/mcp/agent"),
@@ -70,8 +70,8 @@ public sealed class AdditionalCliTest
     public void Gemini_stream_parser_maps_init_deltas_tools_usage_and_errors()
     {
         var parser = new GeminiCliAgent.StreamParser();
-        var init = parser.Feed(JsonNode.Parse("""{"type":"init","session_id":"gem_abc","model":"gemini-2.5-pro"}""")!.AsObject());
-        Assert.Equal(("gem_abc", "gemini-2.5-pro"), (Assert.Single(init).CliSessionId, Assert.Single(init).Model));
+        var init = parser.Feed(JsonNode.Parse("""{"type":"init","session_id":"gem_abc","model":"gemini-4-neon"}""")!.AsObject());
+        Assert.Equal(("gem_abc", "gemini-4-neon"), (Assert.Single(init).CliSessionId, Assert.Single(init).Model));
 
         var d1 = parser.Feed(JsonNode.Parse("""{"type":"message","role":"assistant","content":"Hel","delta":true}""")!.AsObject());
         var d2 = parser.Feed(JsonNode.Parse("""{"type":"message","role":"assistant","content":"lo","delta":true}""")!.AsObject());
@@ -285,27 +285,27 @@ public sealed class AdditionalCliTest
         var (models, reason) = AdditionalCli.ParseGeminiModelsJson("""
             [
               {
-                "id": "models/gemini-2.5-pro",
-                "displayName": "Gemini 2.5 Pro",
+                "id": "models/gemini-4-neon",
+                "displayName": "Gemini 4 Neon",
                 "description": "Complex reasoning and coding",
                 "isDefault": true
               },
               {
-                "id": "gemini-2.5-flash",
-                "displayName": "Gemini 2.5 Flash",
+                "id": "gemini-3.8-flash",
+                "displayName": "Gemini 3.8 Flash",
                 "description": "Fast responses"
               }
             ]
             """);
         Assert.Null(reason);
         Assert.Equal(2, models.Count);
-        Assert.Equal("gemini-2.5-pro", models[0].Id);
-        Assert.Equal("Gemini 2.5 Pro", models[0].DisplayName);
+        Assert.Equal("gemini-4-neon", models[0].Id);
+        Assert.Equal("Gemini 4 Neon", models[0].DisplayName);
         Assert.Equal("Complex reasoning and coding", models[0].Description);
         Assert.True(models[0].IsDefault);
         Assert.Empty(models[0].Efforts ?? []);
 
-        Assert.Equal("gemini-2.5-flash", models[1].Id);
+        Assert.Equal("gemini-3.8-flash", models[1].Id);
         Assert.False(models[1].IsDefault);
 
         var (wrappedModels, wrappedReason) = AdditionalCli.ParseGeminiModelsJson("""

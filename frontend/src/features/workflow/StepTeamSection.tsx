@@ -1,5 +1,6 @@
 import { Loader2, Lock, RefreshCw } from 'lucide-react'
 import { filterVisibleModels, formatModelOptionLabel } from '../providers/ModelEffortPicker'
+import { ModelNotice } from '../providers/ModelNotice'
 import type { ProviderKind } from '../providers/providerApi'
 import { ReasoningSegmented } from './ReasoningControl'
 import { SegmentedToggle } from './SegmentedToggle'
@@ -182,6 +183,8 @@ export function StepTeamSection({
             disabled={disabled}
             onChange={primary.onEffortChange}
           />
+
+          <ModelNotice text={providerEntry?.modelNotice} />
         </div>
       )}
 

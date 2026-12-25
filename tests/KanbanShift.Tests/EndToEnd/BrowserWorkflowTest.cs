@@ -257,7 +257,7 @@ public sealed class BrowserWorkflowTest
         var errors = await RunNodeAsync("e2e/readme.mjs", new
         {
             origin = env.Ctx.F.Origin,
-            tokens = Enumerable.Range(0, 3).Select(_ => env.Ctx.F.IssueToken()).ToArray(),
+            tokens = Enumerable.Range(0, 4).Select(_ => env.Ctx.F.IssueToken()).ToArray(),
             output,
         });
         Assert.True(errors is null, errors);

@@ -36,7 +36,7 @@ internal sealed partial class ProviderService(
     ILogger<ProviderService> log) : IProviderRegistry, IDisposable
 {
     public const string ApiKeyKind = "provider-key";
-    internal const int CurrentProbeSchemaVersion = 3;
+    internal const int CurrentProbeSchemaVersion = 4;
     internal static readonly TimeSpan CacheMaxAge = TimeSpan.FromHours(4);
 
     /// <summary>A sign-in can end on the provider's side without any local change, so an old check is repeated when the user returns.</summary>
@@ -1706,7 +1706,10 @@ internal sealed partial class ProviderService(
             row?.Sandbox_Status,
             row?.Detected_At,
             row?.Quota_Json is null ? null : JsonSerializer.Deserialize<ProviderQuotaDto>(row.Quota_Json, Json),
-            AgentCapabilities.WriteApprovalModes);
+            AgentCapabilities.WriteApprovalModes)
+        {
+            ModelNotice = ModelReleases.UpdateNotice(kind, row?.Version, models),
+        };
     }
 
     private static AuthState StateOf(string? value) => value switch

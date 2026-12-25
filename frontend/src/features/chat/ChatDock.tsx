@@ -65,7 +65,7 @@ const warning = <AlertTriangle aria-hidden="true" className="size-4 text-warning
 const TAB_LABEL: Record<DockTab, string> = {
   plan: 'Plan',
   changes: 'Changes',
-  test: 'Test',
+  test: 'Verification',
   ticket: 'Ticket',
 }
 
@@ -230,7 +230,7 @@ function WorkflowRow({
       >
         {isTestDecision(workflow) && (
           <Button variant="secondary" onClick={() => onOpenTab('test')}>
-            Open Test
+            Open Verification
           </Button>
         )}
         {can('retry') ? (
