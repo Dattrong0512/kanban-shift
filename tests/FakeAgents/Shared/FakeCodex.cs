@@ -83,6 +83,9 @@ internal static class FakeCodex
                 case "initialize":
                     Reply(id, new JsonObject { ["userAgent"] = "fake-codex/0.175.0", ["codexHome"] = Environment.GetEnvironmentVariable("CODEX_HOME") });
                     break;
+                case "account/read" when FakeIo.Setting("accountError") is { } accountError:
+                    FakeIo.Send(new JsonObject { ["id"] = id, ["error"] = new JsonObject { ["code"] = -32603, ["message"] = accountError } });
+                    break;
                 case "account/read":
                     Reply(id, FakeIo.Flag("loggedIn", true)
                         ? new JsonObject { ["account"] = new JsonObject { ["type"] = "chatgpt", ["email"] = "dev@example.com", ["planType"] = "plus" } }

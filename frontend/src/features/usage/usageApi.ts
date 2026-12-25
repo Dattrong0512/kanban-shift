@@ -206,6 +206,16 @@ export interface UsageResponse {
   recentErrors?: UsageTurnRow[] | null
   quotaSnapshots?: QuotaSnapshot[] | null
   breakdown?: UsageBreakdown | null
+  failures?: UsageFailure[] | null
+}
+
+/** Failed turns with the same agent, model and reason. Without a model, they failed before one ran. */
+export interface UsageFailure {
+  provider: ProviderKind
+  model?: string | null
+  reason: string
+  count: number
+  lastAtMs: number
 }
 
 export interface SessionTurnPoint {

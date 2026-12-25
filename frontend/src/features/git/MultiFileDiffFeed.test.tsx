@@ -11,6 +11,7 @@ import {
   type MultiFileDiffFeedHandle,
 } from './MultiFileDiffFeed'
 import { resetDiffStore, resetDiffViewPrefs } from './diffStore'
+import { resetOpenApps } from './OpenWith'
 import type { WorkspaceChangesDto, WorkspaceFileChangeDto } from './gitApi'
 
 function makeFile(
@@ -97,6 +98,41 @@ describe('MultiFileDiffFeed', () => {
     const empty = screen.getByTestId('diff-feed-empty')
     expect(empty).toHaveClass('bg-surface')
     expect(screen.getByText('No changes yet')).toBeInTheDocument()
+  })
+
+  it('shows one file at a time, and stages and stashes all of them', async () => {
+    const onStageAll = vi.fn()
+    const onStash = vi.fn(async () => 'The workspace is busy.')
+    render(
+      <MultiFileDiffFeed viewKey="t-one" changes={makeChanges([makeFile('a.ts'), makeFile('b.ts'), makeFile('c.ts')])} onStageAll={onStageAll} onStash={onStash} />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Show only b.ts' }))
+    expect(screen.getByRole('region', { name: 'Diff of b.ts' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Diff of a.ts' })).toBeNull()
+    expect(screen.getByText('2 of 3')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Next file' }))
+    expect(screen.getByRole('region', { name: 'Diff of c.ts' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Next file' })).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Stage all' }))
+    await waitFor(() => expect(onStageAll).toHaveBeenCalledTimes(1))
+    expect(onStageAll.mock.calls[0]![0]).toHaveLength(3)
+    fireEvent.click(screen.getByRole('button', { name: 'Stash' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('The workspace is busy.')
+
+    fireEvent.click(screen.getByRole('button', { name: 'All files' }))
+    expect(screen.getByRole('region', { name: 'Diff of a.ts' })).toBeInTheDocument()
+  })
+
+  it('opens a file in an application of this computer', async () => {
+    resetOpenApps()
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json([{ id: 'vscode', name: 'Visual Studio Code' }, { id: 'choose', name: 'Choose an application…' }])))
+    const onOpenWith = vi.fn(async () => undefined)
+    render(<MultiFileDiffFeed viewKey="t-open" changes={makeChanges([makeFile('a.ts'), makeFile('gone.ts', { status: 'deleted' })])} onOpenWith={onOpenWith} />)
+    expect(screen.queryByRole('combobox', { name: 'Open gone.ts with' })).toBeNull()
+    await screen.findByRole('option', { name: 'Visual Studio Code' })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Open a.ts with' }), { target: { value: 'vscode' } })
+    expect(onOpenWith).toHaveBeenCalledWith('a.ts', 'vscode')
   })
 
   it('stacks changed files in folder-first order with sticky headers, Split/Unified views, syntax spans, and word-level diffs', async () => {

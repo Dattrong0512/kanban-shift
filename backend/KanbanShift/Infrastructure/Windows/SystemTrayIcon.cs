@@ -611,7 +611,7 @@ internal sealed partial class SystemTrayIcon : IDisposable
                 _ = Native.AppendMenuW(menu, Native.MF_STRING, CmdOpen, "Open KanbanShift");
                 _ = Native.SetMenuDefaultItem(menu, CmdOpen, 0);
                 _ = Native.AppendMenuW(menu, Native.MF_SEPARATOR, 0, null);
-                _ = Native.AppendMenuW(menu, Native.MF_STRING, CmdExit, "Exit");
+                _ = Native.AppendMenuW(menu, Native.MF_STRING, CmdExit, "Stop KanbanShift");
 
                 _ = Native.GetCursorPos(out var pt);
                 _ = Native.SetForegroundWindow(hwnd);

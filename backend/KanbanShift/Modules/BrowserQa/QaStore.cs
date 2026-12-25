@@ -4,6 +4,7 @@ using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Modules.BrowserQa.Contracts;
+using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Workflow.Contracts;
 using Microsoft.Data.Sqlite;
 
@@ -18,7 +19,7 @@ internal sealed partial class QaStore(SqliteDatabase db, OutboxSignal outbox, IE
 
     private sealed record RunRow(string Id, string Ticket_Id, string Project_Id, string Status, string Phase, string? Code, string? Detail, string? Summary,
         string Criteria_Json, long Revision, long Actions, long Workspace_Changed, long Started_At, long? Ended_At,
-        string Scope_Json, string? Instructions);
+        string Scope_Json, string? Instructions, string Provider, string? Session_Id);
 
     private sealed record BugRow(string Id, long Number, string Title, string Severity, string? Criterion, string Steps_Json, string Expected,
         string Actual, string? Evidence_Id, string? Place);
@@ -28,7 +29,7 @@ internal sealed partial class QaStore(SqliteDatabase db, OutboxSignal outbox, IE
     private const string RunColumns =
         """
         SELECT id, ticket_id, project_id, status, phase, code, detail, summary, criteria_json, revision, actions, workspace_changed, started_at, ended_at,
-            scope_json, instructions
+            scope_json, instructions, provider, session_id
         FROM qa_runs
         """;
 
@@ -61,7 +62,8 @@ internal sealed partial class QaStore(SqliteDatabase db, OutboxSignal outbox, IE
                 JsonSerializer.Deserialize<List<string>>(b.Steps_Json, Json) ?? [], b.Expected, b.Actual, b.Evidence_Id, b.Place))],
             [.. files.Select(f => new BrowserQaFileDto(f.Id, f.Kind, f.Name, f.Label, f.Size_Bytes, f.Deleted_At is not null))],
             (int)run.Actions, run.Workspace_Changed != 0, (int)run.Revision, run.Started_At, run.Ended_At,
-            JsonSerializer.Deserialize<List<QaScopeDto>>(run.Scope_Json, Json) ?? [], run.Instructions);
+            JsonSerializer.Deserialize<List<QaScopeDto>>(run.Scope_Json, Json) ?? [], run.Instructions,
+            ProviderWireNames.TryParse(run.Provider, out var provider) ? provider : ProviderKind.ClaudeCode, run.Session_Id);
     }
 
     /// <summary>False when the ticket already has a run in progress.</summary>
@@ -73,8 +75,8 @@ internal sealed partial class QaStore(SqliteDatabase db, OutboxSignal outbox, IE
             {
                 await c.ExecuteAsync(new CommandDefinition(
                     """
-                    INSERT INTO qa_runs(id, ticket_id, project_id, session_id, status, phase, revision, url, started_at, scope_json, instructions)
-                    VALUES (@RunId, @TicketId, @ProjectId, @SessionId, 'running', 'startingApp', @revision, @url, @now, @scope, @Instructions)
+                    INSERT INTO qa_runs(id, ticket_id, project_id, session_id, status, phase, revision, url, started_at, scope_json, instructions, provider)
+                    VALUES (@RunId, @TicketId, @ProjectId, @SessionId, 'running', 'startingApp', @revision, @url, @now, @scope, @Instructions, @provider)
                     """, new
                     {
                         run.RunId,
@@ -85,6 +87,7 @@ internal sealed partial class QaStore(SqliteDatabase db, OutboxSignal outbox, IE
                         url = run.Windows[0].Url.AbsoluteUri,
                         now = Now(),
                         run.Instructions,
+                        provider = ProviderWireNames.ToWireName(run.Provider),
                         scope = JsonSerializer.Serialize(run.Windows.Select(w => new QaScopeDto(w.App.Name, w.Account?.Name)), Json),
                     }, tx, cancellationToken: ct)).ConfigureAwait(false);
                 await AppendChangedAsync(c, tx, run, "running", "startingApp").ConfigureAwait(false);

@@ -26,7 +26,16 @@ public sealed record UsageResponseDto(
     IReadOnlyList<UsageTurnSummaryDto>? RecentRequests = null,
     IReadOnlyList<UsageTurnSummaryDto>? RecentErrors = null,
     IReadOnlyList<QuotaSnapshotDto>? QuotaSnapshots = null,
-    UsageBreakdownDto? Breakdown = null);
+    UsageBreakdownDto? Breakdown = null,
+    IReadOnlyList<UsageFailureDto>? Failures = null);
+
+/// <summary>Failed turns with the same agent, model and reason. A missing model means that the turn failed before a model ran.</summary>
+public sealed record UsageFailureDto(
+    ProviderKind Provider,
+    string? Model,
+    string Reason,
+    int Count,
+    long LastAtMs);
 
 /// <summary>Headline metrics for the four legacy Usage summary tiles.</summary>
 public sealed record UsageSummaryDto(

@@ -12,10 +12,10 @@
 
 **Secrets.** Passwords and secret parameters are kept in Windows Credential Manager. The agent never sees one: it asks the host to type the password into a field, and the CLI prints the name instead of the value. Outputs and logs are redacted.
 
-**Setup.** KanbanShift installs the pinned Playwright CLI into its own `tools` folder when the settings tab opens for the first time or with the first run. An agent with read-only tools can find the applications of a repository. It only proposes them. The user reviews, approves and saves.
+**Setup.** KanbanShift installs the pinned Playwright CLI into its own `tools` folder after the first start, or when a run needs it (D31). An agent with read-only tools can find the applications of a repository. It only proposes them. The user reviews, approves and saves.
 
 **Solver cases.** Counterexamples of formal verification (D37) are given to the agent as cases to try in the app.
 
-**Provider.** Claude Code only. Codex can run commands in its sandbox without asking, and the read-only mode of Gemini CLI is not confirmed with these tools.
+**Provider.** Every agent. It uses the agent of the ticket's review, then the one that writes the code, unless the user picks one. All run read-only, and only the host's tools reach the browser.
 
 **Result.** Without a final report from the agent the run is incomplete. It is never shown as "No bugs found".

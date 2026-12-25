@@ -117,6 +117,17 @@ export function isProviderReady(provider: ProviderStatus): boolean {
 
 export const refreshProvider = (kind: ProviderKind) => api<ProviderStatus>(`/api/providers/${kind}/refresh`, { method: 'POST' })
 
+export interface ProviderTestResult {
+  ok: boolean
+  model: string | null
+  durationMs: number
+  detail: string
+  signInRefused: boolean
+}
+
+/** Sends one short message with the provider's own CLI. */
+export const testProvider = (kind: ProviderKind) => api<ProviderTestResult>(`/api/providers/${kind}/test`, { method: 'POST' })
+
 export const setProviderPath = (kind: ProviderKind, path: string) =>
   api<ProviderStatus>(`/api/providers/${kind}/path`, { method: 'PUT', body: { path } })
 

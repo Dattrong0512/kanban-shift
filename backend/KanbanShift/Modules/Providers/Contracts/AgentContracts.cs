@@ -118,6 +118,9 @@ public enum AgentEventKind
 
     /// <summary>Subscription quota update (<see cref="AgentEvent.Quota"/>).</summary>
     Quota,
+
+    /// <summary>What the CLI is busy with when it shows no text, such as repeating a failed request.</summary>
+    Notice,
     TurnCompleted,
     Error,
     /// <summary>The provider process ended (no more events).</summary>

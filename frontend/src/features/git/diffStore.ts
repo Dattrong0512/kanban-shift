@@ -16,6 +16,8 @@ export type DiffDisplayMode = 'split' | 'unified'
 export interface DiffViewPrefs {
   mode: DiffDisplayMode
   wrapText: boolean
+  /** Shows one file at a time instead of all of them. */
+  oneFile: boolean
 }
 
 export const DIFF_VIEW_PREFS_STORAGE_KEY = 'kanbanshift.diffViewPrefs.v1'
@@ -33,6 +35,7 @@ function createDefaultPrefs(): DiffViewPrefs {
   return {
     mode: defaultDiffDisplayMode(),
     wrapText: true,
+    oneFile: false,
   }
 }
 
@@ -59,6 +62,7 @@ function loadPersistedPrefs(): DiffViewPrefs {
     return {
       mode: parsed.mode === 'split' || parsed.mode === 'unified' ? parsed.mode : defaults.mode,
       wrapText: typeof parsed.wrapText === 'boolean' ? parsed.wrapText : defaults.wrapText,
+      oneFile: parsed.oneFile === true,
     }
   } catch {
     return defaults
@@ -94,6 +98,18 @@ export function setDiffViewMode(mode: DiffDisplayMode): void {
     }
 
     const next: DiffViewPrefs = { ...prev, mode }
+    persistPrefs(next)
+    return next
+  })
+}
+
+export function setDiffOneFile(oneFile: boolean): void {
+  diffPrefsStore.setState((prev) => {
+    if (prev.oneFile === oneFile) {
+      return prev
+    }
+
+    const next: DiffViewPrefs = { ...prev, oneFile }
     persistPrefs(next)
     return next
   })

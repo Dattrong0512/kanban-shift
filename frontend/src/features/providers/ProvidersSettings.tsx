@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { InlineCodeText } from '../../shared/ui/InlineCodeText'
 import { QuotaMeter } from './QuotaMeter'
+import { ProviderSignIn } from './ProviderSignIn'
+import { ProviderTest } from './ProviderTest'
 import { ConcurrencyLimitsCard } from './ConcurrencyLimitsCard'
 import { filterVisibleModels, formatModelOptionLabel } from './ModelEffortPicker'
 import { AlertTriangle, Bot, CheckCircle2, CircleHelp, KeyRound, Loader2, LogIn, Plus, RefreshCw, Star, Trash2, XCircle, type LucideIcon } from 'lucide-react'
@@ -273,6 +275,8 @@ function ProviderCard({
           </div>
         )}
 
+        {p.installed && <ProviderTest kind={p.kind} name={p.displayName} disabled={busy !== null} onTested={onReload} />}
+
         <form onSubmit={savePath} aria-label={`${p.displayName} executable`} className="flex flex-wrap items-end gap-2">
           <label className={`flex min-w-0 ${compact ? 'basis-44' : 'basis-56'} flex-1 flex-col gap-1 text-meta text-muted-foreground`}>
             Executable override (leave empty to auto-detect)
@@ -459,7 +463,7 @@ function AdditionalProviders({ compact }: { compact: boolean }) {
         }
       })
       .catch(() => {
-        // Optional probe cache: user can trigger Check additional CLIs explicitly.
+        // Optional probe cache: the user can choose Check again.
       })
       .finally(() => {
         setLoaded(true)
@@ -496,22 +500,22 @@ function AdditionalProviders({ compact }: { compact: boolean }) {
       className={`flex min-w-0 flex-col gap-3 rounded-card border border-border ${compact ? 'bg-card p-3' : 'bg-surface p-4'}`}
     >
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-ui font-semibold">Gemini CLI</h2>
+        <h2 className="text-ui font-semibold">Gemini</h2>
         <button type="button" className={secondaryButton + ' ml-auto'} disabled={checking} onClick={() => void check()}>
           {checking ? (
             <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
           ) : (
             <RefreshCw aria-hidden="true" className="size-4" />
           )}
-          {checking ? 'Checking…' : 'Check additional CLIs'}
+          {checking ? 'Checking…' : 'Check again'}
         </button>
       </div>
       <p className="text-meta text-muted-foreground">
-        Capability-based adapters run in isolated KanbanShift homes. When ACP is detected, Ask, Write, workflow steps, and all three approval levels are enabled; older CLIs stay restricted to read-only Ask.
+        KanbanShift uses Antigravity CLI (agy) with the Google sign-in of this computer. Without it, it uses Gemini CLI, which needs a sign-in of its own.
       </p>
       {failed && (
         <p role="alert" className="text-danger">
-          Could not check additional CLIs.
+          Could not check Gemini.
         </p>
       )}
       {!loaded && !failed && checks.length === 0 && (
@@ -610,6 +614,9 @@ function AdditionalCliCard({
           <span>Blocked: {entry.blockedReason ?? 'Verification required.'}</span>
         </p>
       )}
+
+      {entry.readyForAsk && <ProviderTest kind={entry.kind} name={entry.name} disabled={saving} />}
+      {entry.installed && !entry.readyForAsk && entry.blockedReason?.startsWith('Sign in') && <ProviderSignIn kind={entry.kind} />}
 
       {entry.readyForAsk && !readyForWrite && (
         <p className="flex items-center gap-1.5 text-meta text-warning">

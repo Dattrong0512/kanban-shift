@@ -359,7 +359,6 @@ internal sealed partial class ProviderService(
 
     public async Task<ProviderStatusDto> RefreshAsync(ProviderKind kind, CancellationToken ct = default)
     {
-
         // An explicit refresh may clear a runtime 'expired' state, but not while the CLI still has the same sign-in that expired.
         await StartOrJoinProbeAsync(kind, force: true, isBackgroundStartup: false, ct, allowClearExpired: true).ConfigureAwait(false);
         return await GetAsync(kind, ct).ConfigureAwait(false);
@@ -651,7 +650,14 @@ internal sealed partial class ProviderService(
 
     private async Task<AuthProbeResult> ProbeClaudeAuthAsync(string exe, string cwd, CancellationToken ct)
     {
-        var status = await RunAsync(exe, ["auth", "status"], cwd, null, ct).ConfigureAwait(false);
+        // The status command only repeats that the settings hold a token. Whether the endpoint accepts it is known after a real request.
+        if (claudeSettings.Read() is { } signIn)
+        {
+            return new AuthProbeResult(AuthState.LoggedIn, SettingsMethod, null, null, $"Uses the token in your Claude Code settings ({signIn.Endpoint}).");
+        }
+
+        // Without the user's settings: a token there would hide that the account itself is signed out.
+        var status = await RunAsync(exe, ["--setting-sources", "", "auth", "status"], cwd, null, ct).ConfigureAwait(false);
         AuthState auth;
         string? method = null;
         string? plan = null;
@@ -672,16 +678,19 @@ internal sealed partial class ProviderService(
             detail = status.TimedOut ? "claude auth status timed out." : "Could not read claude auth status.";
         }
 
+        if (auth == AuthState.LoggedOut && claudeSettings.RejectedEndpoint is { } endpoint)
+        {
+            return new AuthProbeResult(AuthState.Expired, SettingsMethod, null, null,
+                $"{endpoint} refused the token in your Claude Code settings, and no Claude account is signed in. Sign in, or put a new token in the settings.");
+        }
+
         if (auth != AuthState.LoggedIn || method is null or "claude.ai")
         {
             return new AuthProbeResult(auth, method, plan, account, detail);
         }
 
-        // The status command also counts what the user's settings add. Sessions get only a token from there, so report what they really use.
-        return claudeSettings.Read() is { } signIn
-            ? new AuthProbeResult(AuthState.LoggedIn, SettingsMethod, null, null, $"Uses the token in your Claude Code settings ({signIn.Endpoint}).")
-            : new AuthProbeResult(AuthState.LoggedOut, method, null, null,
-                "Claude Code signs in with a setting that KanbanShift does not use. Sign in with your Claude account, or add an API key profile.");
+        return new AuthProbeResult(AuthState.LoggedOut, method, null, null,
+            "Claude Code signs in with a setting that KanbanShift does not use. Sign in with your Claude account, or add an API key profile.");
     }
 
     private async Task<IReadOnlyList<ModelDto>?> ClaudeModelsAsync(string exe, string cwd, CancellationToken ct)
@@ -767,7 +776,7 @@ internal sealed partial class ProviderService(
         {
             await using var rpc = await CodexRpc.StartAsync(launcher, exe, home, cwd, null, null, ct).ConfigureAwait(false);
             await rpc.InitializeAsync(ct).ConfigureAwait(false);
-            var account = await rpc.RequestAsync("account/read", new JsonObject(), ProbeTimeout, ct).ConfigureAwait(false);
+            var auth = await ReadCodexAccountAsync(rpc, ct).ConfigureAwait(false);
             var list = await ReadCodexModelsAsync(rpc, ct).ConfigureAwait(false);
             string? sandbox = null;
             try
@@ -780,7 +789,6 @@ internal sealed partial class ProviderService(
                 sandbox = "unknown";
             }
 
-            var auth = ParseCodexAccount(account);
             var quota = auth.Auth == AuthState.LoggedIn ? await ReadCodexQuotaAsync(rpc, ct).ConfigureAwait(false) : null;
             return new Detection(exe, ver, auth, list, sandbox, quota);
         }
@@ -800,14 +808,28 @@ internal sealed partial class ProviderService(
         {
             await using var rpc = await CodexRpc.StartAsync(launcher, exe, home, cwd, null, null, ct).ConfigureAwait(false);
             await rpc.InitializeAsync(ct).ConfigureAwait(false);
-            var account = await rpc.RequestAsync("account/read", new JsonObject(), ProbeTimeout, ct).ConfigureAwait(false);
-            return ParseCodexAccount(account);
+            var auth = await ReadCodexAccountAsync(rpc, ct).ConfigureAwait(false);
+            return auth;
         }
         catch (Exception ex) when (ex is CodexRpcException or TimeoutException or IOException or InvalidOperationException
                                        or System.ComponentModel.Win32Exception)
         {
             log.LogWarning("Codex auth check failed: {Message}", redactor.Redact(ex.Message));
             return AuthProbeResult.Unknown("codex app-server did not answer: " + redactor.Redact(ex.Message));
+        }
+    }
+
+    /// <summary>Codex answers with an error when OpenAI no longer accepts the saved sign-in. Everything else about the CLI still works.</summary>
+    private static async Task<AuthProbeResult> ReadCodexAccountAsync(CodexRpc rpc, CancellationToken ct)
+    {
+        try
+        {
+            return ParseCodexAccount(await rpc.RequestAsync("account/read", new JsonObject(), ProbeTimeout, ct).ConfigureAwait(false));
+        }
+        catch (CodexRpcException ex) when (ex.Message.Contains("sign in again", StringComparison.OrdinalIgnoreCase))
+        {
+            return new AuthProbeResult(AuthState.Expired, null, null, null,
+                "OpenAI no longer accepts the Codex sign-in of KanbanShift. Sign in here again. Your own Codex keeps its sign-in.");
         }
     }
 
@@ -1152,6 +1174,13 @@ internal sealed partial class ProviderService(
             return;
         }
 
+        if (kind == ProviderKind.ClaudeCode && claudeSettings.Reject())
+        {
+            // A refused token says nothing about the account sign-in: ask for that one, so the step can go on with it.
+            log.LogInformation("The endpoint in the Claude Code settings refused its token. Using the account sign-in.");
+            TriggerBackgroundReprobe(kind, allowClearExpired: true);
+        }
+
         var kindDb = ProviderCatalog.Db(kind);
         var redacted = redactor.Redact(detail);
         var now = time.GetUtcNow();
@@ -1283,6 +1312,20 @@ internal sealed partial class ProviderService(
     /// <summary>D5: opens a console running the provider's official login command; KanbanShift never sees the credentials.</summary>
     public async Task OpenLoginAsync(ProviderKind kind, CancellationToken ct = default)
     {
+        if (kind == ProviderKind.GeminiCli)
+        {
+            var login = await additional.LoginAsync(paths, ct).ConfigureAwait(false)
+                ?? throw new ProviderException("not_installed", "Neither Antigravity CLI nor Gemini CLI is installed.");
+            var closed = terminal.Open("Gemini login", login.Executable, login.Arguments, login.Environment, _shutdown.Token);
+            RunInBackground(kind, async () =>
+            {
+                await closed.ConfigureAwait(false);
+                await additional.SetSignInRequiredAsync(false).ConfigureAwait(false);
+                await additional.CheckAsync(_shutdown.Token).ConfigureAwait(false);
+            });
+            return;
+        }
+
         var status = await GetAsync(kind, ct).ConfigureAwait(false);
         if (!status.Installed || status.ExecutablePath is null)
         {

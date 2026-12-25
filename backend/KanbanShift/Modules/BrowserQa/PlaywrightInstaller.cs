@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using KanbanShift.Infrastructure.Hosting;
 using KanbanShift.Infrastructure.Processes;
 using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Modules.BrowserQa.Contracts;
@@ -7,12 +8,18 @@ using Microsoft.Extensions.Logging;
 namespace KanbanShift.Modules.BrowserQa;
 
 /// <summary>
-/// Installs the pinned Playwright CLI into KanbanShift's own folder the first time it is needed. The user's global npm packages do not change,
+/// Installs the pinned Playwright CLI into KanbanShift's own folder, after the first start or when it is needed. The user's global npm packages do not change,
 /// no install script runs, and no browser is downloaded: the CLI uses the installed Edge or Chrome.
 /// </summary>
 internal sealed class PlaywrightInstaller(PlaywrightLocator locator, BrowserQaOptions options, ProcessLauncher launcher, SecretRedactor redactor,
-    ILogger<PlaywrightInstaller> log) : IDisposable
+    ILogger<PlaywrightInstaller> log) : ITool, IDisposable
 {
+    public string Name => "Playwright CLI";
+
+    public bool IsInstalled => locator.Find() is not null;
+
+    public Task InstallAsync(CancellationToken ct) => EnsureAsync(ct);
+
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     public async Task<PlaywrightCommand> EnsureAsync(CancellationToken ct)

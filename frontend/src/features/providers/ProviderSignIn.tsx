@@ -30,6 +30,12 @@ export function ProviderSignIn({ kind, label, onSignedIn }: Props) {
   }
 
   useTabReturnRefresh(() => {
+    if (kind === 'geminiCli') {
+      // Its console closing starts a new check, and the provider list hears about it.
+      setWaiting(false)
+      return
+    }
+
     void refreshProvider(kind).then((status) => {
       if (status.auth.state === 'loggedIn') {
         setWaiting(false)
@@ -37,10 +43,6 @@ export function ProviderSignIn({ kind, label, onSignedIn }: Props) {
       }
     }).catch(() => setError(true))
   }, waiting)
-
-  if (kind === 'geminiCli') {
-    return <p>Sign in through Gemini CLI, then retry.</p>
-  }
 
   return (
     <div className="flex flex-wrap items-center gap-2 text-ui text-muted-foreground">

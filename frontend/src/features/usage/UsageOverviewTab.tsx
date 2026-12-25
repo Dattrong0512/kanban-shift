@@ -1,34 +1,27 @@
 import { useMemo, useRef, useState } from 'react'
-import {
-  AlertTriangle,
-  ArrowLeftRight,
-  CheckCircle2,
-  FolderKanban,
-  Layers,
-  MinusCircle,
-  Receipt,
-  XCircle,
-} from 'lucide-react'
+import { ArrowLeftRight, CheckCircle2, FolderKanban, Layers, Receipt, XCircle } from 'lucide-react'
 import { Card } from '../../shared/ui/Card'
 import {
   formatAgentLabel,
-  formatBucketRange,
   formatCompactTokens,
   formatPercent,
-  formatProviderName,
   formatShortDateTime,
   formatUsd,
-  type ModelHealthBucket,
   type ModelHealthRow,
   type ModelUsageRow,
   type ProjectUsageRow,
+  type ProviderQuotaSummary,
   type TicketUsageRow,
   type UsageBreakdown,
+  type UsageFailure,
   type UsageHeatmapBucket,
   type UsageOverview,
 } from './usageApi'
 import { UsageStepsCard } from './UsageStepsCard'
-import { ChartTip, DistributionDonut, MiniSparkline, ProgressTrack, type DonutSlice } from './UsageCharts'
+import { ChartTip, MiniSparkline, ProgressTrack } from './UsageCharts'
+import { UsageFailuresCard } from './UsageFailuresCard'
+import { UsageLimitsCard } from './UsageLimitsCard'
+import { UsageModelsCard } from './UsageModelsCard'
 
 type MetricMode = 'tokens' | 'requests' | 'cost'
 
@@ -47,6 +40,10 @@ export interface UsageOverviewTabProps {
   byProject: readonly ProjectUsageRow[]
   byTicket: readonly TicketUsageRow[]
   breakdown?: UsageBreakdown | null
+  quotas?: readonly ProviderQuotaSummary[]
+  failures?: readonly UsageFailure[]
+  onShowErrors?: () => void
+  onShowQuota?: () => void
   onOpenTicket?: (ticketId: string) => void
   onSelectProject?: (projectId: string) => void
 }
@@ -97,147 +94,6 @@ function intensityClass(value: number, max: number): string {
   return 'bg-primary'
 }
 
-function healthBucketTone(bucket: ModelHealthBucket): { className: string; status: string } {
-  const total = bucket.okCount + bucket.errorCount + bucket.rateLimitCount
-
-  if (total <= 0) {
-    return { className: 'text-muted-foreground', status: 'Idle' }
-  }
-
-  if (bucket.errorCount === 0 && bucket.rateLimitCount === 0) {
-    return { className: 'text-success', status: 'Healthy' }
-  }
-
-  if (bucket.okCount === 0 && bucket.rateLimitCount === 0 && bucket.errorCount > 0) {
-    return { className: 'text-danger', status: 'Error' }
-  }
-
-  return { className: 'text-warning', status: 'Mixed / rate-limited' }
-}
-
-const MAX_HEALTH_BUCKETS = 40
-
-function downsampleHealthBuckets(buckets: readonly ModelHealthBucket[]): ModelHealthBucket[] {
-  if (buckets.length <= MAX_HEALTH_BUCKETS) {
-    return [...buckets]
-  }
-
-  const result: ModelHealthBucket[] = []
-  const step = buckets.length / MAX_HEALTH_BUCKETS
-
-  for (let i = 0; i < MAX_HEALTH_BUCKETS; i += 1) {
-    const start = Math.floor(i * step)
-    const end = Math.max(start + 1, Math.floor((i + 1) * step))
-    const first = buckets[start]
-
-    if (!first) {
-      continue
-    }
-
-    let okCount = 0
-    let errorCount = 0
-    let rateLimitCount = 0
-
-    for (let j = start; j < end && j < buckets.length; j += 1) {
-      const item = buckets[j]
-
-      if (!item) {
-        continue
-      }
-
-      okCount += item.okCount
-      errorCount += item.errorCount
-      rateLimitCount += item.rateLimitCount
-    }
-
-    result.push({
-      bucketStartMs: first.bucketStartMs,
-      okCount,
-      errorCount,
-      rateLimitCount,
-    })
-  }
-
-  return result
-}
-
-/** Requests per interval for one model. Each bar is its own target and shows its counts. */
-function HealthBars({ model, buckets }: { model: string; buckets: readonly ModelHealthBucket[] }) {
-  const [active, setActive] = useState<number | null>(null)
-  const peak = Math.max(1, ...buckets.map((bucket) => bucket.okCount + bucket.errorCount + bucket.rateLimitCount))
-  const shown = active === null ? null : (buckets[active] ?? null)
-  const step = (buckets[1]?.bucketStartMs ?? 0) - (buckets[0]?.bucketStartMs ?? 0)
-
-  return (
-    <div className="relative min-w-0 flex-1">
-      <div role="list" aria-label={`${model} health buckets`} className="flex items-center overflow-hidden">
-        {buckets.map((bucket, idx) => {
-          const requests = bucket.okCount + bucket.errorCount + bucket.rateLimitCount
-          const height = requests ? Math.max(4, Math.round(40 * requests / peak)) : 1
-          const { className, status } = healthBucketTone(bucket)
-
-          return (
-            <span
-              key={`${bucket.bucketStartMs}:${idx}`}
-              role="listitem"
-              aria-label={`${model} ${formatShortDateTime(bucket.bucketStartMs)}: ${status} (${bucket.okCount} ok, ${bucket.errorCount} error, ${bucket.rateLimitCount} rate-limited)`}
-              onPointerEnter={() => setActive(idx)}
-              onPointerLeave={() => setActive(null)}
-              className={`min-w-0 flex-1 rounded-[2px] px-[1.5px] ${active === idx ? 'bg-muted' : ''}`}
-            >
-              <svg aria-hidden="true" viewBox="0 0 10 40" preserveAspectRatio="none" className="h-10 w-full">
-                <rect x="0" y={40 - height} width="10" height={height} rx="1" fill="currentColor" className={className} />
-              </svg>
-            </span>
-          )
-        })}
-      </div>
-      {shown && active !== null && (
-        <ChartTip xPercent={((active + 0.5) / buckets.length) * 100}>
-          <span className="font-semibold text-foreground">
-            {healthBucketTone(shown).status}: {(shown.okCount + shown.errorCount + shown.rateLimitCount).toLocaleString()} requests
-          </span>
-          <span className="tabular-nums">{shown.okCount} ok · {shown.errorCount} error · {shown.rateLimitCount} rate-limited</span>
-          <span className="tabular-nums">
-            {step > 0 ? formatBucketRange(shown.bucketStartMs, shown.bucketStartMs + step) : formatShortDateTime(shown.bucketStartMs)}
-          </span>
-        </ChartTip>
-      )}
-    </div>
-  )
-}
-
-function HealthDates({ buckets }: { buckets: readonly ModelHealthBucket[] }) {
-  const first = buckets[0]
-  const last = buckets.at(-1)
-  if (!first || !last) {
-    return null
-  }
-  const hourly = last.bucketStartMs - first.bucketStartMs < 86_400_000
-  const format = new Intl.DateTimeFormat(undefined, {
-    month: 'short', day: 'numeric', ...(hourly ? { hour: '2-digit', minute: '2-digit' } as const : {}),
-  })
-  const count = Math.min(buckets.length, hourly ? 3 : 5)
-  return (
-    <div className="flex items-center gap-3 text-meta text-muted-foreground">
-      <span className="w-[150px] shrink-0 sm:w-[190px]">Date</span>
-      <div className="flex min-w-0 flex-1 justify-between gap-1 tabular-nums">
-        {Array.from({ length: count }, (_, index) => {
-          const bucket = buckets[Math.round(index * (buckets.length - 1) / Math.max(1, count - 1))]!
-          const edge = index === 0 || index === count - 1
-          return (
-            <time key={bucket.bucketStartMs} dateTime={new Date(bucket.bucketStartMs).toISOString()}
-              className={edge ? 'min-w-0' : 'hidden xl:block'} title={formatShortDateTime(bucket.bucketStartMs)}>
-              {format.format(bucket.bucketStartMs)}
-            </time>
-          )
-        })}
-      </div>
-      <span className="w-[46px] shrink-0" />
-    </div>
-  )
-}
-
 function MetricToggle({
   value,
   onChange,
@@ -279,6 +135,10 @@ export function UsageOverviewTab({
   byProject,
   byTicket,
   breakdown = null,
+  quotas = [],
+  failures = [],
+  onShowErrors,
+  onShowQuota,
   onOpenTicket,
   onSelectProject,
 }: UsageOverviewTabProps) {
@@ -326,61 +186,6 @@ export function UsageOverviewTab({
         label: heatmap[idx]?.label ?? '',
       }))
   }, [heatmap, isDenseMatrix])
-
-  const overallSuccessRate = useMemo(() => {
-    let ok = 0
-    let total = 0
-
-    for (const row of modelHealth) {
-      for (const bucket of row.buckets) {
-        ok += bucket.okCount
-        total += bucket.okCount + bucket.errorCount + bucket.rateLimitCount
-      }
-    }
-
-    if (total > 0) {
-      return (ok / total) * 100
-    }
-
-    if (overview.requestCount > 0) {
-      return (overview.successCount / overview.requestCount) * 100
-    }
-
-    return null
-  }, [modelHealth, overview])
-
-  const tokenDonutSlices = useMemo<DonutSlice[]>(() => {
-    return [...byModel]
-      .filter((row) => row.totalTokens > 0)
-      .sort((a, b) => b.totalTokens - a.totalTokens)
-      .map((row) => ({
-        id: `${row.provider}:${row.model}`,
-        label: row.model || formatProviderName(row.provider),
-        value: row.totalTokens,
-        formattedValue: formatCompactTokens(row.totalTokens),
-        sharePercent: row.sharePercent,
-      }))
-  }, [byModel])
-
-  const costDonutSlices = useMemo<DonutSlice[]>(() => {
-    const priced = byModel.filter((row) => row.costUsd !== null && row.costUsd > 0)
-    const totalCost = priced.reduce((sum, row) => sum + (row.costUsd ?? 0), 0)
-
-    return priced
-      .sort((a, b) => (b.costUsd ?? 0) - (a.costUsd ?? 0))
-      .map((row) => {
-        const value = row.costUsd ?? 0
-        const share = row.costSharePercent !== null ? row.costSharePercent : totalCost > 0 ? (value / totalCost) * 100 : 0
-
-        return {
-          id: `${row.provider}:${row.model}`,
-          label: row.model || formatProviderName(row.provider),
-          value,
-          formattedValue: formatUsd(value),
-          sharePercent: share,
-        }
-      })
-  }, [byModel])
 
   const sortedProjects = useMemo(() => {
     return [...byProject].sort((a, b) => {
@@ -449,6 +254,8 @@ export function UsageOverviewTab({
 
   return (
     <div className="flex flex-col gap-4">
+      <UsageLimitsCard quotas={quotas} nowMs={overview.periodEndMs} onShowQuota={onShowQuota} />
+
       {/* 3 top KPI cards with subtle bottom sparklines */}
       <section aria-label="Usage overview" className="grid grid-cols-1 gap-3.5 md:grid-cols-3">
         <Card className="flex flex-col justify-between gap-3 p-4">
@@ -622,95 +429,9 @@ export function UsageOverviewTab({
         )}
       </Card>
 
-      {/* Model health timeline */}
-      <Card as="section" aria-label="Model health timeline" className="flex flex-col gap-3 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="m-0 text-ui font-semibold text-foreground">Model health timeline</h2>
-          <span className="inline-flex items-center gap-1.5 font-mono text-code font-medium tabular-nums text-muted-foreground">
-            {overallSuccessRate !== null && overallSuccessRate < 95 ? (
-              <AlertTriangle aria-hidden="true" className="size-3.5 text-warning" />
-            ) : (
-              <CheckCircle2 aria-hidden="true" className="size-3.5 text-success" />
-            )}
-            <span>{overallSuccessRate !== null ? `${Math.round(overallSuccessRate)}% Success` : 'No requests'}</span>
-          </span>
-        </div>
+      <UsageModelsCard byModel={byModel} modelHealth={modelHealth} />
 
-        {modelHealth.length === 0 ? (
-          <p className="m-0 text-ui text-muted-foreground">
-            No model activity recorded in the selected period.
-          </p>
-        ) : (
-          <>
-            <p className="text-meta text-muted-foreground">Requests over time · Each row scales to its busiest interval.</p>
-            <div className="flex flex-col gap-2.5">
-              <HealthDates buckets={downsampleHealthBuckets(modelHealth[0]?.buckets ?? [])} />
-              {modelHealth.map((row) => {
-                const rowKey = `${row.provider}:${row.model}`
-
-                return (
-                  <div key={rowKey} className="flex items-center gap-3">
-                    <span
-                      title={`${formatProviderName(row.provider)} · ${row.model}`}
-                      className="w-[150px] shrink-0 truncate font-mono text-code text-foreground sm:w-[190px]"
-                    >
-                      {row.model}
-                    </span>
-                    <HealthBars model={row.model} buckets={downsampleHealthBuckets(row.buckets)} />
-                    <span className="w-[46px] shrink-0 text-right font-mono text-code font-medium tabular-nums text-foreground">
-                      {row.successRate !== null ? `${Math.round(row.successRate)}%` : '—'}
-                    </span>
-                  </div>
-                )
-              })}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-4 border-t border-border pt-2.5 text-meta text-muted-foreground">
-              <span className="inline-flex items-center gap-1.5">
-                <CheckCircle2 aria-hidden="true" className="size-3.5 text-success" />
-                <span>Healthy</span>
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <AlertTriangle aria-hidden="true" className="size-3.5 text-warning" />
-                <span>Mixed / rate-limited</span>
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <XCircle aria-hidden="true" className="size-3.5 text-danger" />
-                <span>Error</span>
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <MinusCircle aria-hidden="true" className="size-3.5 text-muted-foreground" />
-                <span>Idle</span>
-              </span>
-            </div>
-          </>
-        )}
-      </Card>
-
-      {/* Token & Cost distribution donuts */}
-      <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
-        <Card as="section" aria-label="Token distribution" className="flex flex-col gap-4 p-4">
-          <h2 className="m-0 text-ui font-semibold text-foreground">Token distribution</h2>
-          <DistributionDonut
-            slices={tokenDonutSlices}
-            centerPrimary={overview.totalTokens > 0 ? formatCompactTokens(overview.totalTokens) : '0'}
-            centerSecondary="Tokens"
-            ariaLabel="Token distribution by model"
-            emptyText="No token data in this period"
-          />
-        </Card>
-
-        <Card as="section" aria-label="Cost distribution" className="flex flex-col gap-4 p-4">
-          <h2 className="m-0 text-ui font-semibold text-foreground">Cost distribution</h2>
-          <DistributionDonut
-            slices={costDonutSlices}
-            centerPrimary={formatUsd(overview.totalCostUsd)}
-            centerSecondary="Cost (USD)"
-            ariaLabel="Cost distribution by model"
-            emptyText="No pricing data"
-          />
-        </Card>
-      </div>
+      <UsageFailuresCard failures={failures} onShowErrors={onShowErrors} />
 
       {breakdown && breakdown.steps.length > 0 && <UsageStepsCard breakdown={breakdown} onOpenTicket={onOpenTicket} />}
 

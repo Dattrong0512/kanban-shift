@@ -109,9 +109,12 @@ export function UsageView({ realtime = null, onOpenTicket, initialDays }: UsageV
     const rawOffset = -new Date().getTimezoneOffset()
     return rawOffset === 0 ? 0 : rawOffset
   }, [])
-  const requestKey = `${period}:${days}:${provider}:${projectId}:${reloadNonce}`
+  const filterKey = `${period}:${days}:${provider}:${projectId}:`
+  const requestKey = `${filterKey}${reloadNonce}`
   const loading = result.key !== requestKey
   const data = result.data
+  // A live refresh keeps the open page. New filters start at the first page again.
+  const showsFilter = result.key?.startsWith(filterKey) === true
   const error = result.error
 
   const refresh = useCallback(() => {
@@ -412,6 +415,10 @@ export function UsageView({ realtime = null, onOpenTicket, initialDays }: UsageV
                   byProject={byProject}
                   byTicket={data.byTicket}
                   breakdown={data.breakdown}
+                  quotas={data.quotas}
+                  failures={data.failures ?? []}
+                  onShowErrors={() => setActiveTab('errors')}
+                  onShowQuota={() => setActiveTab('quota')}
                   onOpenTicket={onOpenTicket}
                   onSelectProject={(id) => setProjectId(id)}
                 />
@@ -421,9 +428,9 @@ export function UsageView({ realtime = null, onOpenTicket, initialDays }: UsageV
             {activeTab === 'requests' && (
               <div role="tabpanel" id="usage-panel-requests" aria-labelledby="usage-tab-requests">
                 <UsageTurnsTable
-                  key={requestKey + data.generatedAt}
+                  key={filterKey}
                   mode="requests"
-                  paging={!loading && data.overview ? { start: data.overview.periodStartMs, end: data.overview.periodEndMs,
+                  paging={showsFilter && data.overview ? { start: data.overview.periodStartMs, end: data.overview.periodEndMs,
                     total: data.overview.requestCount, provider, projectId } : undefined}
                   rows={recentRequests}
                   ticketKeysById={ticketKeysById}
@@ -435,9 +442,9 @@ export function UsageView({ realtime = null, onOpenTicket, initialDays }: UsageV
             {activeTab === 'errors' && (
               <div role="tabpanel" id="usage-panel-errors" aria-labelledby="usage-tab-errors">
                 <UsageTurnsTable
-                  key={requestKey + data.generatedAt}
+                  key={filterKey}
                   mode="errors"
-                  paging={!loading && data.overview ? { start: data.overview.periodStartMs, end: data.overview.periodEndMs,
+                  paging={showsFilter && data.overview ? { start: data.overview.periodStartMs, end: data.overview.periodEndMs,
                     total: data.overview.errorCount, provider, projectId } : undefined}
                   rows={recentErrors}
                   ticketKeysById={ticketKeysById}

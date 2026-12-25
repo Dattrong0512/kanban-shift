@@ -18,15 +18,16 @@
 - **Verified before Done.** Your approved tests and a code review must pass on the exact current code. Changes to existing tests need your approval.
 - **Evidence you can check.** Every test with its result, screenshot, video and trace, and a report you can export.
 - **Isolated local worktrees.** Use a ticket branch in a separate worktree or work in the existing checkout.
-- **Your agent, your machine.** Runs Claude Code, Codex, or Gemini CLI on your machine and imports Jira tickets read-only.
+- **Your agent, your machine.** Runs Claude Code, Codex, Antigravity CLI or Gemini CLI with the sign-in of your computer, for code, reviews and Browser QA. Jira tickets are read-only.
+- **See what the agent thinks.** Its thinking, commands and file changes appear live in the ticket.
 
 "Verified" means that these checks passed on this exact code. It does not prove that the code is correct: tests can miss a case, and the review is done by an AI agent. Read the diff before you merge.
 
 ## Try it in the browser
 
-[**Open the interactive demo**](https://dattrong0512.github.io/kanban-shift/demo.html): drag cards, open a ticket, change the permission level, undo a file and read the usage chart. It is [one HTML file](docs/demo.html) with sample data. Nothing to install.
+[**Open the interactive demo**](https://dattrong0512.github.io/kanban-shift/demo.html): it is the real app with a recording of sample data. Open SHOP-21, press **Start ticket** and follow it from Backlog to the commit. Nothing to install.
 
-[![KanbanShift demo: a ticket with its chat, a side-by-side diff with code colors, and the tree of changed files](docs/media/demo-preview.png)](https://dattrong0512.github.io/kanban-shift/demo.html)
+[![KanbanShift demo: a finished ticket with its steps, a side-by-side diff with code colors, and the Git panel](docs/media/demo-preview.png)](https://dattrong0512.github.io/kanban-shift/demo.html)
 
 ## Quick start
 
@@ -38,7 +39,9 @@ npx kanban-shift
 
 Or download the [portable ZIP](https://github.com/Dattrong0512/kanban-shift/releases) and follow the [install guide](docs/release/INSTALL.md). Run `kanban-shift .` inside a repo to open it directly, or `kanban-shift doctor` to check prerequisites.
 
-Data lives under `%LOCALAPPDATA%\KanbanShift` (override with `KANBANSHIFT_HOME`). The first interactive launch adds a **KanbanShift** desktop shortcut for default settings.
+KanbanShift runs in the background, without a terminal window. **To stop it, right-click its icon next to the clock and choose Stop KanbanShift.** Double-click the icon to open the dashboard again.
+
+Data lives under `%LOCALAPPDATA%\KanbanShift` (override with `KANBANSHIFT_HOME`). The first start adds a **KanbanShift** desktop shortcut and installs the Playwright CLI and Z3 into that folder when they are missing.
 
 ## How it works
 
@@ -57,7 +60,7 @@ Both diagrams below are interactive. Click one to open it.
 
 ### System architecture
 
-[![Hand-drawn KanbanShift architecture: Jira import, agent run, and interactive terminal go from the browser through the local app to Atlassian, the agent CLIs, and the Git workspace, with SQLite events pushed back to the browser](docs/media/architecture-preview.png)](https://dattrong0512.github.io/kanban-shift/guide.html#architecture)
+[![Hand-drawn KanbanShift architecture: Jira import, agent run, Browser QA and interactive terminal go from the browser through the local app to Atlassian, the agent CLIs, Playwright, Z3, the Git workspace and GitHub, with SQLite events pushed back to the browser](docs/media/architecture-preview.png)](https://dattrong0512.github.io/kanban-shift/guide.html#architecture)
 
 ## Reference
 

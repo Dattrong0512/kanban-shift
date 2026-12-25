@@ -1,6 +1,8 @@
 # Installing KanbanShift
 
-KanbanShift ships as one portable `kanban-shift.exe` for **Windows 10/11 x64** (no .NET, Node.js, or database server required). It listens on `127.0.0.1` and opens in your browser. On first interactive launch with the default data folder, it creates a **KanbanShift** shortcut on your desktop. The first start prints the main folder, the program and the desktop icon. Later it prints only its address, ticket events and errors.
+KanbanShift ships as one portable `kanban-shift.exe` for **Windows 10/11 x64** (no .NET, Node.js, or database server required). It listens on `127.0.0.1` and opens in your browser. On first interactive launch with the default data folder, it creates a **KanbanShift** shortcut on your desktop. The first start prints the main folder, the program and the desktop icon.
+
+It runs in the background, without a terminal window. **To stop it, right-click its icon next to the clock and choose Stop KanbanShift.** Windows may keep the icon behind the **^** arrow.
 
 ## 1. Requirements
 
@@ -40,9 +42,9 @@ dotnet publish backend/KanbanShift/KanbanShift.csproj -c Release -o .artifacts/p
 
 | Command | What it does |
 |---|---|
-| `kanban-shift` | Start (or open a new tab if running) |
+| `kanban-shift` | Start in the background (or open a new tab if running) |
 | `kanban-shift .` / `<path>` | Start and offer to add that Git repository |
-| `kanban-shift --no-browser` | Start without opening a browser |
+| `kanban-shift --no-browser` | Start in this terminal, show ticket events and errors, open no browser |
 | `kanban-shift doctor` | Check prerequisites and print fix hints |
 | `kanban-shift status` | Show URL, PID, memory, and data folder |
 | `kanban-shift stop` | Stop the server and all child/agent processes |
@@ -57,6 +59,7 @@ dotnet publish backend/KanbanShift/KanbanShift.csproj -c Release -o .artifacts/p
 | Logs (redacted, 14 days kept) | `%LOCALAPPDATA%\KanbanShift\logs\` |
 | `sqlite-vec` (`vec0.dll`, SHA-256 verified) | `%LOCALAPPDATA%\KanbanShift\extensions\sqlite-vec-0.1.9\` |
 | Bundled `e_sqlite3.dll` (unpacked on first start) | `%TEMP%\.net\kanban-shift\` |
+| Playwright CLI and Z3 (installed at the first start when missing) | `%LOCALAPPDATA%\KanbanShift\tools\` |
 | Cached `npx` binary | `%LOCALAPPDATA%\KanbanShift\bin\<version>\` |
 | Jira and API credentials | Windows Credential Manager (`KanbanShift/...`) |
 

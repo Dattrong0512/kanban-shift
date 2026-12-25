@@ -24,8 +24,30 @@ internal static class FakeGemini
           --model <model>                      Model name
         """;
 
+    private const string AgyHelp =
+        """
+        Usage: agy.exe acp [flags]
+          --gemini-dir                         Path where Gemini files are stored
+          --include-default-customizations     Include default customizations
+        """;
+
+    /// <summary>A copy of this program named agy.exe acts as Antigravity CLI.</summary>
+    private static readonly bool IsAgy = Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "agy";
+
     public static async Task<int> RunAsync(string[] args)
     {
+        if (IsAgy && args is ["acp", "--help"])
+        {
+            Console.WriteLine(AgyHelp);
+            return 0;
+        }
+
+        if (IsAgy && args is ["models"])
+        {
+            Console.WriteLine("gemini-test-high\tGemini Test (High)\ngemini-test-low\tGemini Test (Low)\ngemini-plain\tGemini Plain");
+            return 0;
+        }
+
         if (args.Contains("--version"))
         {
             Console.WriteLine(FakeIo.Setting("version") ?? "0.74.0");
@@ -71,7 +93,7 @@ internal static class FakeGemini
             return 0;
         }
 
-        if (args.Contains("--acp"))
+        if (args.Contains(IsAgy ? "acp" : "--acp"))
         {
             return await RunAcpAsync(args).ConfigureAwait(false);
         }
@@ -144,6 +166,11 @@ internal static class FakeGemini
                     }
 
                     sessionId = "gem_" + Guid.NewGuid().ToString("N")[..12];
+                    if (IsAgy)
+                    {
+                        systemPrompt = parameters?["_meta"]?["antigravity"]?["systemPrompt"]?["append"]?.GetValue<string>() ?? "";
+                    }
+
                     FakeIo.LogEvent("session/new", new JsonObject
                     {
                         ["sessionId"] = sessionId,
@@ -199,6 +226,14 @@ internal static class FakeGemini
                             ["currentModelId"] = model,
                         },
                     });
+                    break;
+
+                case "session/set_config_option" when IsAgy:
+                    FakeIo.LogEvent("session/set_config_option", new JsonObject
+                    {
+                        [parameters!["configId"]!.GetValue<string>()] = parameters["value"]!.GetValue<string>(),
+                    });
+                    SendResult(id, new JsonObject());
                     break;
 
                 case "session/set_mode":
@@ -314,6 +349,10 @@ internal static class FakeGemini
         CancellationToken ct)
     {
         var scenario = FakeIo.Scenario(systemPrompt + "\n" + prompt);
+        FakeIo.LogEvent("session/prompt", new JsonObject
+        {
+            ["text"] = prompt,
+        });
 
         if (prompt.Contains("[auth-expired]", StringComparison.Ordinal))
         {
@@ -428,6 +467,16 @@ internal static class FakeGemini
                     ["kind"] = "execute",
                     ["content"] = new JsonArray(TextContent(allowed ? "ran " + command : "Tool canceled by user.")),
                 });
+                if (IsAgy && !allowed)
+                {
+                    // The real CLI ends the turn without a word after a refusal by the host.
+                    SendResult(requestId, new JsonObject
+                    {
+                        ["stopReason"] = "end_turn",
+                    });
+                    return;
+                }
+
                 reply = (allowed ? "allowed " : "denied ") + command;
             }
         }
@@ -655,8 +704,8 @@ internal static class FakeGemini
             {
                 ["sessionId"] = sessionId,
                 ["options"] = new JsonArray(
-                    new JsonObject { ["optionId"] = "proceed_once", ["name"] = "Allow once", ["kind"] = "allow_once" },
-                    new JsonObject { ["optionId"] = "cancel", ["name"] = "Deny", ["kind"] = "reject_once" }),
+                    new JsonObject { ["optionId"] = IsAgy ? "allow" : "proceed_once", ["name"] = "Allow once", ["kind"] = "allow_once" },
+                    new JsonObject { ["optionId"] = IsAgy ? "deny" : "cancel", ["name"] = "Deny", ["kind"] = "reject_once" }),
                 ["toolCall"] = toolCall,
             },
         });
@@ -671,7 +720,12 @@ internal static class FakeGemini
                 return "cancelled";
             }
 
-            return outcome?["optionId"]?.GetValue<string>() ?? "cancel";
+            return outcome?["optionId"]?.GetValue<string>() switch
+            {
+                "allow" when IsAgy => "proceed_once",
+                { } option => option,
+                null => "cancel",
+            };
         }
         catch (OperationCanceledException)
         {

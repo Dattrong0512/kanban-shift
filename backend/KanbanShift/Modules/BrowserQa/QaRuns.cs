@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using KanbanShift.Infrastructure.Credentials;
 using KanbanShift.Modules.BrowserQa.Contracts;
 using KanbanShift.Modules.Projects.Contracts;
+using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Tickets.Contracts;
 
 namespace KanbanShift.Modules.BrowserQa;
@@ -34,8 +35,10 @@ internal sealed class QaWindow(string id, QaApplicationDto app, Uri url, QaAccou
 
 /// <summary>A run in progress. The host creates it before its agent session, so a tool call always finds it.</summary>
 internal sealed class ActiveQaRun(string runId, string sessionId, string ticketId, string projectId, IReadOnlyList<AcDto> criteria,
-    IReadOnlyList<QaWindow> windows, string? instructions = null) : IDisposable
+    IReadOnlyList<QaWindow> windows, string? instructions = null, ProviderKind provider = ProviderKind.ClaudeCode) : IDisposable
 {
+    public ProviderKind Provider { get; } = provider;
+
     public string RunId { get; } = runId;
 
     public string SessionId { get; } = sessionId;

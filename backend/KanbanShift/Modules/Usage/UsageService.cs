@@ -34,6 +34,7 @@ internal sealed partial class UsageService(
     private const int SparklineBuckets = 24;
     private const int HealthTimelineBuckets = 28;
     private const int RecentTurnLimit = 50;
+    private const string NotStarted = "Not started";
     private const int SessionSparklineTurns = 14;
 
     private sealed record TicketLookup(string Id, string ProjectId, string IssueKey, string Title);
@@ -185,7 +186,7 @@ internal sealed partial class UsageService(
         var key = row.Ticket_Id is { } id && ticketsById.TryGetValue(id, out var ticket) ? ticket.IssueKey : row.Ticket_Key;
         var model = StructuredUsageParser.NormalizeModel(row.Model);
         return model.Length == 0 || key != row.Ticket_Key
-            ? row with { Model = model.Length == 0 ? "Model unavailable" : model, Ticket_Key = key }
+            ? row with { Model = model.Length == 0 ? NameWithoutModel(row) : model, Ticket_Key = key }
             : row;
     }
 
@@ -577,6 +578,7 @@ internal sealed partial class UsageService(
         var modelHealthMap = new Dictionary<(ProviderKind Provider, string Model), ModelHealthAccum>();
         var byModelMap = new Dictionary<(ProviderKind Provider, string Model), ModelUsageAccum>();
         var byProjectMap = new Dictionary<string, ProjectUsageAccum>(StringComparer.Ordinal);
+        var failures = new Dictionary<(ProviderKind Provider, string Model, string Reason), (int Count, long LastAt)>();
 
         foreach (var row in rows)
         {
@@ -716,6 +718,44 @@ internal sealed partial class UsageService(
                 }
             }
 
+            // ByProject breakdown.
+            var projId = string.IsNullOrWhiteSpace(row.Project_Id) ? "unassigned" : row.Project_Id;
+            if (!byProjectMap.TryGetValue(projId, out var pAccum))
+            {
+                var pName = projectNames.TryGetValue(projId, out var foundName)
+                    ? foundName
+                    : (projId == "unassigned" ? "Unassigned" : projId);
+                pAccum = new ProjectUsageAccum(projId, pName);
+                byProjectMap[projId] = pAccum;
+            }
+
+            pAccum.Requests++;
+            pAccum.Tokens += totalTokens;
+            if (rowPriced)
+            {
+                pAccum.CostUsd = (pAccum.CostUsd ?? 0m) + effectiveCost;
+            }
+
+            var ticketRef = row.Ticket_Id ?? row.Ticket_Key;
+            if (!string.IsNullOrWhiteSpace(ticketRef))
+            {
+                pAccum.Tickets.Add(ticketRef);
+            }
+
+            if (!isOk)
+            {
+                var reason = string.IsNullOrWhiteSpace(row.Error_Code) ? row.Status : row.Error_Code;
+                var failureKey = (provider, row.Model, reason);
+                var seen = failures.GetValueOrDefault(failureKey);
+                failures[failureKey] = (seen.Count + 1, Math.Max(seen.LastAt, row.Started_At));
+            }
+
+            // A turn that failed before a model ran says nothing about a model.
+            if (row.Model == NotStarted)
+            {
+                continue;
+            }
+
             // Model health timeline.
             var modelKey = (provider, row.Model);
             if (!modelHealthMap.TryGetValue(modelKey, out var healthAccum))
@@ -764,30 +804,6 @@ internal sealed partial class UsageService(
             if (rowPriced)
             {
                 mAccum.CostUsd = (mAccum.CostUsd ?? 0m) + effectiveCost;
-            }
-
-            // ByProject breakdown.
-            var projId = string.IsNullOrWhiteSpace(row.Project_Id) ? "unassigned" : row.Project_Id;
-            if (!byProjectMap.TryGetValue(projId, out var pAccum))
-            {
-                var pName = projectNames.TryGetValue(projId, out var foundName)
-                    ? foundName
-                    : (projId == "unassigned" ? "Unassigned" : projId);
-                pAccum = new ProjectUsageAccum(projId, pName);
-                byProjectMap[projId] = pAccum;
-            }
-
-            pAccum.Requests++;
-            pAccum.Tokens += totalTokens;
-            if (rowPriced)
-            {
-                pAccum.CostUsd = (pAccum.CostUsd ?? 0m) + effectiveCost;
-            }
-
-            var ticketRef = row.Ticket_Id ?? row.Ticket_Key;
-            if (!string.IsNullOrWhiteSpace(ticketRef))
-            {
-                pAccum.Tickets.Add(ticketRef);
             }
         }
 
@@ -957,7 +973,25 @@ internal sealed partial class UsageService(
             recentRequests,
             recentErrors,
             quotaSnapshots,
-            breakdown.Result(ticketsById));
+            breakdown.Result(ticketsById),
+            Failures:
+            [
+                .. failures
+                    .OrderByDescending(f => f.Value.Count)
+                    .ThenByDescending(f => f.Value.LastAt)
+                    .Select(f => new UsageFailureDto(
+                        f.Key.Provider,
+                        f.Key.Model == NotStarted ? null : f.Key.Model,
+                        f.Key.Reason,
+                        f.Value.Count,
+                        f.Value.LastAt)),
+            ]);
+    }
+
+    /// <summary>A turn without a model either died before one ran, or its provider did not name it.</summary>
+    private static string NameWithoutModel(UsageTurnRow row)
+    {
+        return row.TotalTokens == 0 && !string.Equals(row.Status, "ok", StringComparison.Ordinal) ? NotStarted : "Unknown model";
     }
 
     private static UsageTurnSummaryDto ToTurnSummary(UsageTurnRow row)

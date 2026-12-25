@@ -530,7 +530,7 @@ export function Onboarding({
         <Card as="section" aria-labelledby="onboarding-title" padding="none" className="w-full max-w-[640px] bg-surface p-6 sm:my-auto sm:p-8">
           <div className="flex flex-col gap-6">
             <header className="flex items-start gap-3.5">
-              <img src="/favicon.svg" alt="" className="mt-0.5 size-10 shrink-0" />
+              <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" className="mt-0.5 size-10 shrink-0" />
               <div className="flex min-w-0 flex-1 flex-col gap-1">
                 <p className="text-ui font-medium text-muted-foreground">Step 2 of 2 · Optional</p>
                 <h1
@@ -660,7 +660,7 @@ export function Onboarding({
       <Card as="section" aria-labelledby="onboarding-title" padding="none" className="w-full max-w-[640px] bg-surface p-6 sm:my-auto sm:p-8">
         <div className="flex flex-col gap-6">
           <header className="flex items-start gap-3.5">
-            <img src="/favicon.svg" alt="" className="mt-0.5 size-10 shrink-0" />
+            <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" className="mt-0.5 size-10 shrink-0" />
             <div className="flex min-w-0 flex-1 flex-col gap-1">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-ui font-medium text-muted-foreground">Step 1 of 2 · Add a project</p>

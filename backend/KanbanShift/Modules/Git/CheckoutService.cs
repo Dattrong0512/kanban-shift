@@ -38,6 +38,14 @@ internal sealed partial class CheckoutService(GitService git, WorktreeService wo
         (await ListAsync(p, ct).ConfigureAwait(false)).FirstOrDefault(t => t.Id == id && !t.Missing)
         ?? throw new GitOperationException("unknown_worktree", "This checkout changed or disappeared. Refresh the list.");
 
+    /// <summary>The checkout's folder and the full path of a file in it.</summary>
+    internal async Task<(string Folder, string File)> LocateAsync(ProjectDto p, string id, string? path, CancellationToken ct)
+    {
+        var folder = (await FindAsync(p, id, ct).ConfigureAwait(false)).Path;
+        var file = Path.GetFullPath(Path.Combine(folder, GitRefs.NormalizeRelativePath(folder, path)));
+        return File.Exists(file) ? (folder, file) : throw new GitOperationException("missing_file", "This file is not on disk any more.");
+    }
+
     private async Task<CheckoutState> StateAsync(ProjectDto p, GitCheckout t, CancellationToken ct)
     {
         var status = await git.GetStatusAsync(t.Path, ct).ConfigureAwait(false);

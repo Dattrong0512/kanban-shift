@@ -6,15 +6,19 @@
     <RootNamespace>KanbanShift</RootNamespace>
     <Version>0.12.0</Version>
     <ApplicationIcon>Assets\kanbanshift.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 
-    <!-- D2 / D31: Windows x64, self-contained single-file, no compression, no R2R, no trimming -->
+    <!-- D2 / D31: Windows x64, self-contained single-file, no compression, no trimming -->
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
-    <PublishReadyToRun>false</PublishReadyToRun>
+    <!-- Fast start: endpoints and code are compiled at build time. The composite image would add 68 MB. -->
+    <EnableRequestDelegateGenerator>true</EnableRequestDelegateGenerator>
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <PublishReadyToRunComposite>false</PublishReadyToRunComposite>
     <PublishTrimmed>false</PublishTrimmed>
     <InvariantGlobalization>false</InvariantGlobalization>
     <DebugType>embedded</DebugType>
@@ -77,8 +81,10 @@
   <Target Name="BuildWeb" BeforeTargets="BeforeBuild" Condition="'$(_IsPublishing)' == 'true' And '$(SkipWeb)' != 'true'">
     <Exec Command="npm ci --no-audit --no-fund" WorkingDirectory="$(FrontendDir)" />
     <Exec Command="npm run build" WorkingDirectory="$(FrontendDir)" />
+    <!-- File names change with their content: drop those of the last build. -->
     <ItemGroup>
-      <EmbeddedResource Include="wwwroot\**" Exclude="@(EmbeddedResource)" />
+      <EmbeddedResource Remove="wwwroot\**" />
+      <EmbeddedResource Include="wwwroot\**" />
     </ItemGroup>
   </Target>
 

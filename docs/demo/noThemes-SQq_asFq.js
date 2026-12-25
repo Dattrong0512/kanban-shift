@@ -1,0 +1,1 @@
+var e={getTheme:()=>void 0};export{e as themes};

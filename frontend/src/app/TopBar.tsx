@@ -101,7 +101,7 @@ export const TopBar = memo(function TopBar({
         title="Back to the board"
         className="flex shrink-0 cursor-pointer items-center gap-3 rounded-pill focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
       >
-        <img src="/favicon.svg" alt="" className="size-5 shrink-0" />
+        <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" className="size-5 shrink-0" />
         <span className="font-serif text-title font-medium text-foreground">KanbanShift</span>
       </button>
       <span className="text-muted-foreground" aria-hidden="true">

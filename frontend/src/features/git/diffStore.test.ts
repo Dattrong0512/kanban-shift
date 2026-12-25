@@ -72,6 +72,7 @@ describe('diffStore & ticket-scoped GitChanged incremental refresh', () => {
     expect(getDiffViewPrefs()).toEqual({
       mode: 'split',
       wrapText: true,
+      oneFile: false,
     })
 
     setDiffViewMode('unified')
@@ -80,10 +81,12 @@ describe('diffStore & ticket-scoped GitChanged incremental refresh', () => {
     expect(getDiffViewPrefs()).toEqual({
       mode: 'unified',
       wrapText: false,
+      oneFile: false,
     })
     expect(JSON.parse(window.localStorage.getItem(DIFF_VIEW_PREFS_STORAGE_KEY) ?? '{}')).toEqual({
       mode: 'unified',
       wrapText: false,
+      oneFile: false,
     })
   })
 

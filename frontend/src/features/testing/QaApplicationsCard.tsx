@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CheckCircle2, Loader2, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react'
 import { apiErrorMessage } from '../../lib/api'
+import { useRealtime } from '../../lib/realtime'
 import { Button, Card, CardHeader, CardTitle, Chip } from '../../shared/ui'
 import { FormFeedback } from '../../shared/ui/FormFeedback'
 import { useModalFocus } from '../../shared/ui/useModalFocus'
+import { AgentActivityLog } from '../agents/AgentActivityLog'
+import { useAgentActivity } from '../agents/agentActivity'
 import {
   deleteQaApplication,
   detectQaApplications,
@@ -25,7 +28,8 @@ export function QaApplicationsCard({ projectId }: { projectId: string }) {
   const [project, setProject] = useState<QaProject | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [installing, setInstalling] = useState(false)
-  const [detecting, setDetecting] = useState(false)
+  const [detecting, setDetecting] = useState<number | null>(null)
+  const activity = useAgentActivity({ realtime: useRealtime(), id: detecting === null ? null : `detect-${projectId}`, kind: 'activity', projectId })
   const [found, setFound] = useState<QaSuggestion[] | null>(null)
   const [open, setOpen] = useState<Open | null>(null)
   const [deleting, setDeleting] = useState<QaApplication | null>(null)
@@ -70,7 +74,7 @@ export function QaApplicationsCard({ projectId }: { projectId: string }) {
   const detect = async () => {
     const controller = new AbortController()
     detection.current = controller
-    setDetecting(true)
+    setDetecting(Date.now())
     setError(null)
     setFound(null)
 
@@ -81,7 +85,7 @@ export function QaApplicationsCard({ projectId }: { projectId: string }) {
         setError(apiErrorMessage(e, 'Could not look for applications.'))
       }
     } finally {
-      setDetecting(false)
+      setDetecting(null)
     }
   }
 
@@ -107,15 +111,15 @@ export function QaApplicationsCard({ projectId }: { projectId: string }) {
             <Button
               variant="secondary"
               onClick={() => {
-                if (detecting) {
+                if (detecting !== null) {
                   detection.current?.abort()
                 } else {
                   void detect()
                 }
               }}
             >
-              {detecting ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <Sparkles aria-hidden="true" className="size-4" />}
-              {detecting ? 'Stop looking' : 'Detect with AI'}
+              {detecting !== null ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <Sparkles aria-hidden="true" className="size-4" />}
+              {detecting !== null ? 'Stop looking' : 'Detect with AI'}
             </Button>
             <Button variant="primary" onClick={() => show(null)}>
               <Plus aria-hidden="true" className="size-4" />
@@ -146,10 +150,11 @@ export function QaApplicationsCard({ projectId }: { projectId: string }) {
             {!setup.browser && <span>It also needs Microsoft Edge or Google Chrome.</span>}
           </div>
           <FormFeedback error={error} />
-          {detecting && (
-            <p role="status" className="text-ui text-muted-foreground">
-              Claude Code reads the repository and looks for applications. This can take a few minutes.
-            </p>
+          {detecting !== null && (
+            <div className="flex flex-col gap-2">
+              <p className="text-ui text-muted-foreground">An agent reads the repository and looks for applications. This can take a few minutes.</p>
+              <AgentActivityLog activity={activity} startedAt={detecting} />
+            </div>
           )}
 
           {found && fresh.length === 0 && <p className="text-ui text-foreground">No other web application was found.</p>}

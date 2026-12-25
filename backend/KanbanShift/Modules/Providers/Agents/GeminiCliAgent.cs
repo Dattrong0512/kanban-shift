@@ -46,7 +46,11 @@ internal sealed partial class GeminiCliAgent : IAgentSession
 
     // ACP persistent state (when _rpc is non-null).
     private readonly GeminiAcpRpc? _rpc;
-    private readonly ConcurrentDictionary<string, JsonNode> _pendingApprovals = new(StringComparer.Ordinal);
+    private const int MaxContinuesAfterRefusal = 8;
+
+    private readonly ConcurrentDictionary<string, PendingRequest> _pendingApprovals = new(StringComparer.Ordinal);
+    private readonly bool _antigravity;
+    private volatile string? _refusedReason;
     private readonly StringBuilder _acpTurnText = new();
     private readonly Lock _acpTextLock = new();
     private Task? _activeAcpTurn;
@@ -88,8 +92,11 @@ internal sealed partial class GeminiCliAgent : IAgentSession
         _redactor = redactor;
         _log = log;
         _model = spec.Model;
+        _antigravity = Antigravity.Is(spec.Profile.ExecutablePath);
         CliSessionId = cliSessionId;
     }
+
+    private sealed record PendingRequest(JsonNode RpcId, string AllowOption, string DenyOption);
 
     public AgentCapabilities Capabilities => _capabilities;
 
@@ -168,6 +175,14 @@ internal sealed partial class GeminiCliAgent : IAgentSession
             throw new AgentStartException("not_installed", "Gemini CLI executable was not found.");
         }
 
+        var antigravity = Antigravity.Is(spec.Profile.ExecutablePath);
+        if (antigravity && Antigravity.RepositoryCode(spec.WorkspacePath) is { } found)
+        {
+            throw new AgentStartException("provider_blocked",
+                $"This repository has Antigravity hooks or plugins ({Path.GetRelativePath(spec.WorkspacePath, found)}). The CLI would run them without asking, "
+                + "so KanbanShift does not start it here. Choose another agent.");
+        }
+
         Directory.CreateDirectory(geminiHome);
         if (spec.McpToken is not null)
         {
@@ -192,9 +207,19 @@ internal sealed partial class GeminiCliAgent : IAgentSession
                     spec.ResumeCliSessionId, redactor, log);
             }
 
-            policyPath = PrivateFile.Write(privateDirectory, "gemini-policy-" + spec.SessionId, GeminiPolicy.BuildToml(spec.Mode, spec.DisabledBuiltInRules), ".toml");
-            var args = BuildAcpArguments(spec, policyPath, capabilities.StrictMcp, supportsAdminPolicy);
-            var env = BuildEnvironment(geminiHome, settingsPath, systemPromptPath);
+            List<string> args;
+            Dictionary<string, string> env;
+            if (antigravity)
+            {
+                args = Antigravity.BuildArguments(Antigravity.PrepareHome(geminiHome, Antigravity.BuildSettings(spec.Mode)));
+                env = [];
+            }
+            else
+            {
+                policyPath = PrivateFile.Write(privateDirectory, "gemini-policy-" + spec.SessionId, GeminiPolicy.BuildToml(spec.Mode, spec.DisabledBuiltInRules), ".toml");
+                args = BuildAcpArguments(spec, policyPath, capabilities.StrictMcp, supportsAdminPolicy);
+                env = BuildEnvironment(geminiHome, settingsPath, systemPromptPath);
+            }
 
             rpc = await GeminiAcpRpc.StartAsync(
                 launcher,
@@ -214,6 +239,7 @@ internal sealed partial class GeminiCliAgent : IAgentSession
             await rpc.InitializeAsync(HandshakeTimeout, ct).ConfigureAwait(false);
 
             var mcpServers = BuildAcpMcpServers(spec);
+            var meta = antigravity ? Antigravity.SessionMeta(effectiveSystemPrompt) : null;
             string sessionId;
             string? model = spec.Model;
             if (!string.IsNullOrWhiteSpace(spec.ResumeCliSessionId))
@@ -223,6 +249,7 @@ internal sealed partial class GeminiCliAgent : IAgentSession
                     ["sessionId"] = spec.ResumeCliSessionId,
                     ["cwd"] = spec.WorkspacePath,
                     ["mcpServers"] = mcpServers,
+                    ["_meta"] = meta,
                 }, HandshakeTimeout, ct).ConfigureAwait(false) as JsonObject;
                 sessionId = Str(loadResult?["sessionId"]) ?? spec.ResumeCliSessionId;
                 model = Str(loadResult?["models"]?["currentModelId"]) ?? model;
@@ -233,6 +260,7 @@ internal sealed partial class GeminiCliAgent : IAgentSession
                 {
                     ["cwd"] = spec.WorkspacePath,
                     ["mcpServers"] = mcpServers,
+                    ["_meta"] = meta,
                 }, HandshakeTimeout, ct).ConfigureAwait(false) as JsonObject;
                 sessionId = Str(newResult?["sessionId"])
                             ?? throw new AgentStartException("start_failed", "Gemini CLI ACP did not return a sessionId.");
@@ -240,6 +268,11 @@ internal sealed partial class GeminiCliAgent : IAgentSession
             }
 
             agent.CliSessionId = sessionId;
+            if (antigravity)
+            {
+                model = await agent.ChooseModelAsync(spec.Model, spec.Effort, ct).ConfigureAwait(false) ?? model;
+            }
+
             agent.Emit(new AgentEvent(AgentEventKind.Started)
             {
                 CliSessionId = sessionId,
@@ -278,6 +311,38 @@ internal sealed partial class GeminiCliAgent : IAgentSession
             throw new AgentStartException("start_failed", "Gemini CLI ACP could not start: " + redactor.Redact(ex.Message));
         }
     }
+
+    /// <summary>Antigravity takes the mode, the model and the effort as options of the session, not as flags.</summary>
+    private async Task<string?> ChooseModelAsync(string? model, string? effort, CancellationToken ct)
+    {
+        await SetOptionAsync("mode", Antigravity.AskMode, ct).ConfigureAwait(false);
+        if (!string.IsNullOrWhiteSpace(model))
+        {
+            await SetOptionAsync("model", model, ct).ConfigureAwait(false);
+        }
+
+        if (EffortLevels.IsValid(effort))
+        {
+            try
+            {
+                await SetOptionAsync("thought_level", effort!, ct).ConfigureAwait(false);
+            }
+            catch (GeminiAcpRpcException ex)
+            {
+                _log.LogInformation("The model does not take effort {Effort}: {Message}", effort, _redactor.Redact(ex.Detail));
+            }
+        }
+
+        return model;
+    }
+
+    private Task<JsonNode?> SetOptionAsync(string option, string value, CancellationToken ct) =>
+        _rpc!.RequestAsync("session/set_config_option", new JsonObject
+        {
+            ["sessionId"] = CliSessionId,
+            ["configId"] = option,
+            ["value"] = value,
+        }, ControlTimeout, ct);
 
     internal static Dictionary<string, string> BuildEnvironment(string geminiHome, string settingsPath, string? systemPromptPath)
     {
@@ -551,14 +616,21 @@ internal sealed partial class GeminiCliAgent : IAgentSession
             throw new NotSupportedException(AgentCapabilities.NoHostApproval);
         }
 
-        if (!_pendingApprovals.TryRemove(requestId, out var rpcId))
+        if (!_pendingApprovals.TryRemove(requestId, out var pending))
         {
             throw new InvalidOperationException($"Unknown Gemini approval request: {requestId}");
         }
 
         // Always use proceed_once / cancel so Gemini CLI never persists bypass rules outside KanbanShift's PermissionPolicy.
-        var optionId = decision == ApprovalDecision.Deny ? "cancel" : "proceed_once";
-        await _rpc.RespondAsync(rpcId, new JsonObject
+        var denied = decision == ApprovalDecision.Deny;
+        var optionId = denied ? pending.DenyOption : pending.AllowOption;
+        if (denied && _antigravity)
+        {
+            // The CLI ends the turn after a refusal by the host. The model is told and goes on (RunAcpPromptAsync).
+            _refusedReason = string.IsNullOrWhiteSpace(reason) ? "The user refused this action." : reason;
+        }
+
+        await _rpc.RespondAsync(pending.RpcId, new JsonObject
         {
             ["outcome"] = new JsonObject
             {
@@ -590,6 +662,12 @@ internal sealed partial class GeminiCliAgent : IAgentSession
             throw new AgentStartException("process_exited", "Gemini CLI session is not initialized.");
         }
 
+        if (_antigravity)
+        {
+            // The CLI asks for every action at every level. The host answers by the new level.
+            return;
+        }
+
         try
         {
             await _rpc.RequestAsync("session/set_mode", new JsonObject
@@ -610,6 +688,24 @@ internal sealed partial class GeminiCliAgent : IAgentSession
 
     public async Task<bool> UpdateSettingsAsync(string? model, bool updateModel, string? effort, bool updateEffort, CancellationToken ct = default)
     {
+        if (_antigravity && _rpc is not null && !string.IsNullOrWhiteSpace(CliSessionId))
+        {
+            if (updateModel && string.IsNullOrWhiteSpace(model))
+            {
+                return false;
+            }
+
+            try
+            {
+                Volatile.Write(ref _model, await ChooseModelAsync(updateModel ? model!.Trim() : null, updateEffort ? effort : null, ct).ConfigureAwait(false) ?? _model);
+                return true;
+            }
+            catch (Exception ex) when (ex is GeminiAcpRpcException or TimeoutException)
+            {
+                return false;
+            }
+        }
+
         if (!updateModel)
         {
             // Gemini CLI does not take a reasoning-effort CLI flag.
@@ -704,15 +800,13 @@ internal sealed partial class GeminiCliAgent : IAgentSession
     {
         try
         {
-            var result = await rpc.RequestAsync("session/prompt", new JsonObject
+            _refusedReason = null;
+            var result = await PromptAsync(rpc, sessionId, text).ConfigureAwait(false);
+            for (var i = 0; i < MaxContinuesAfterRefusal && !_turnInterrupted && _refusedReason is { } refused; i++)
             {
-                ["sessionId"] = sessionId,
-                ["prompt"] = new JsonArray(new JsonObject
-                {
-                    ["type"] = "text",
-                    ["text"] = text,
-                }),
-            }, Timeout.InfiniteTimeSpan, CancellationToken.None).ConfigureAwait(false) as JsonObject;
+                _refusedReason = null;
+                result = await PromptAsync(rpc, sessionId, $"That action was refused: {refused} Go on without it.").ConfigureAwait(false);
+            }
 
             Volatile.Write(ref _acpTurnActive, 0);
             var finalText = FlushAcpMessage();
@@ -798,6 +892,17 @@ internal sealed partial class GeminiCliAgent : IAgentSession
         }
     }
 
+    private static async Task<JsonObject?> PromptAsync(GeminiAcpRpc rpc, string sessionId, string text) =>
+        await rpc.RequestAsync("session/prompt", new JsonObject
+        {
+            ["sessionId"] = sessionId,
+            ["prompt"] = new JsonArray(new JsonObject
+            {
+                ["type"] = "text",
+                ["text"] = text,
+            }),
+        }, Timeout.InfiniteTimeSpan, CancellationToken.None).ConfigureAwait(false) as JsonObject;
+
     private void HandleAcpIncoming(JsonObject msg)
     {
         var method = Str(msg["method"]);
@@ -872,23 +977,21 @@ internal sealed partial class GeminiCliAgent : IAgentSession
                         ToolName = toolName,
                         Input = input,
                     });
+                    if (IsFinished(update))
+                    {
+                        // Antigravity reports a quick read once, already completed.
+                        EmitToolCompleted(update);
+                    }
+
                     break;
                 }
             case "tool_call_update":
                 {
-                    var status = Str(update["status"]);
-                    if (!string.Equals(status, "completed", StringComparison.OrdinalIgnoreCase)
-                        && !string.Equals(status, "failed", StringComparison.OrdinalIgnoreCase))
+                    if (IsFinished(update))
                     {
-                        return;
+                        EmitToolCompleted(update);
                     }
 
-                    Emit(new AgentEvent(AgentEventKind.ToolCompleted)
-                    {
-                        CallId = Str(update["toolCallId"]),
-                        Text = ExtractToolUpdateText(update["content"] as JsonArray),
-                        IsError = string.Equals(status, "failed", StringComparison.OrdinalIgnoreCase),
-                    });
                     break;
                 }
             case "usage_update":
@@ -914,12 +1017,30 @@ internal sealed partial class GeminiCliAgent : IAgentSession
         }
     }
 
+    private static bool IsFinished(JsonObject update) =>
+        Str(update["status"]) is { } status
+        && (status.Equals("completed", StringComparison.OrdinalIgnoreCase) || status.Equals("failed", StringComparison.OrdinalIgnoreCase));
+
+    private void EmitToolCompleted(JsonObject update) =>
+        Emit(new AgentEvent(AgentEventKind.ToolCompleted)
+        {
+            CallId = Str(update["toolCallId"]),
+            Text = ExtractToolUpdateText(update["content"] as JsonArray) ?? Str(update["rawOutput"]),
+            IsError = string.Equals(Str(update["status"]), "failed", StringComparison.OrdinalIgnoreCase),
+        });
+
+    private static string OptionId(JsonArray? options, string kind, string fallback) =>
+        options?.OfType<JsonObject>().Where(o => Str(o["kind"]) == kind).Select(o => Str(o["optionId"])).FirstOrDefault(id => id is not null) ?? fallback;
+
     private void HandleAcpPermissionRequest(JsonNode rpcId, JsonObject? parameters)
     {
         var toolCall = parameters?["toolCall"] as JsonObject;
         var (toolName, input, description) = MapAcpToolCall(toolCall);
         var requestId = "gemini-" + Ulid.NewUlid();
-        _pendingApprovals[requestId] = rpcId.DeepClone();
+        var options = parameters?["options"] as JsonArray;
+        _pendingApprovals[requestId] = _antigravity
+            ? new PendingRequest(rpcId.DeepClone(), OptionId(options, "allow_once", "allow"), OptionId(options, "reject_once", "deny"))
+            : new PendingRequest(rpcId.DeepClone(), "proceed_once", "cancel");
         Emit(new AgentEvent(AgentEventKind.ApprovalRequested)
         {
             RequestId = requestId,
@@ -951,6 +1072,12 @@ internal sealed partial class GeminiCliAgent : IAgentSession
                 ["tool"] = tool,
                 ["title"] = title,
             }, string.IsNullOrWhiteSpace(title) ? mcpName : title);
+        }
+
+        if (Str(toolCall?["name"]) == "call_mcp_tool" && toolCall?["rawInput"] is JsonObject call)
+        {
+            var mcpName = $"mcp__{Str(call["ServerName"]) ?? "mcp"}__{Str(call["ToolName"]) ?? "tool"}";
+            return (mcpName, call["Arguments"]?.DeepClone() ?? new JsonObject(), mcpName);
         }
 
         if (string.Equals(kind, "execute", StringComparison.OrdinalIgnoreCase))
@@ -1039,6 +1166,11 @@ internal sealed partial class GeminiCliAgent : IAgentSession
             return cmd;
         }
 
+        if (Str(toolCall?["rawInput"]?["CommandLine"]) is { Length: > 0 } line)
+        {
+            return line;
+        }
+
         // In Gemini CLI 0.74.0, ShellToolInvocation.getDisplayTitle() returns this.params.command verbatim.
         return title;
     }
@@ -1050,6 +1182,7 @@ internal sealed partial class GeminiCliAgent : IAgentSession
 
         void Add(string? value)
         {
+            value = value is null ? null : Antigravity.NormalizePath(value);
             if (!string.IsNullOrWhiteSpace(value) && seen.Add(value))
             {
                 paths.Add(value);
@@ -1144,14 +1277,14 @@ internal sealed partial class GeminiCliAgent : IAgentSession
 
         foreach (var requestId in _pendingApprovals.Keys.ToArray())
         {
-            if (!_pendingApprovals.TryRemove(requestId, out var rpcId))
+            if (!_pendingApprovals.TryRemove(requestId, out var pending))
             {
                 continue;
             }
 
             try
             {
-                await _rpc.RespondAsync(rpcId, new JsonObject
+                await _rpc.RespondAsync(pending.RpcId, new JsonObject
                 {
                     ["outcome"] = new JsonObject
                     {

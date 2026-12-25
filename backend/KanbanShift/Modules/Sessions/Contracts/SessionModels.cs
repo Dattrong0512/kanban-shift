@@ -257,6 +257,9 @@ public static class SessionEventTypes
     /// <summary>Envelope type of every streamed session event (ticket group, not persisted in the event store).</summary>
     public const string Event = "SessionEvent";
 
+    /// <summary>The same, for an agent outside a session (<see cref="AgentActivityTarget"/>).</summary>
+    public const string Activity = "AgentActivity";
+
     /// <summary>Status changes (project + ticket groups, persisted) for board badges and lists.</summary>
     public const string Changed = "SessionChanged";
 

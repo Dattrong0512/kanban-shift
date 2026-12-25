@@ -1,80 +1,77 @@
-// The public demo page (docs/demo.html): every part it promises works, and it never asks the network for anything.
+// The public demo (docs/demo.html): one ticket runs from Backlog to a commit, and the page asks no other server for anything.
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import http from 'node:http'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
 
+const root = fileURLToPath(new URL('../../docs/', import.meta.url))
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.wasm': 'application/wasm', '.woff2': 'font/woff2' }
+const server = http.createServer(async (request, response) => {
+  try {
+    const file = path.join(root, decodeURIComponent(new URL(request.url, 'http://localhost').pathname))
+    const body = await readFile(file)
+    response.writeHead(200, { 'Content-Type': types[path.extname(file)] ?? 'application/octet-stream' }).end(body)
+  } catch {
+    response.writeHead(404).end()
+  }
+})
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+const origin = `http://127.0.0.1:${server.address().port}`
+const shots = process.env.KANBANSHIFT_DEMO_SHOTS
+
 const browser = await chromium.launch()
+const page = await browser.newPage({ viewport: { width: 1500, height: 900 }, colorScheme: 'light' })
+const shot = (name) => shots ? page.screenshot({ path: path.join(shots, `${name}.png`) }) : undefined
 try {
-  const page = await browser.newPage({ viewport: { width: 1500, height: 900 }, colorScheme: 'light' })
-  page.setDefaultTimeout(10000)
+  page.setDefaultTimeout(30000)
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
   page.on('request', (request) => {
-    if (!/^(file|data):/.test(request.url())) {
+    if (!request.url().startsWith(origin) && !/^(data|blob):/.test(request.url())) {
       errors.push(`request ${request.url()}`)
     }
   })
-  await page.goto(new URL('../../docs/demo.html', import.meta.url).href)
+  page.on('response', (response) => {
+    if (response.status() >= 400) {
+      errors.push(`${response.status()} ${response.url()}`)
+    }
+  })
 
-  // Board: a card moves by drag and by its menu, and Done has its rule.
-  await page.locator('article', { hasText: 'SHOP-18' }).dragTo(page.getByRole('region', { name: 'Explain' }))
-  await page.getByRole('region', { name: 'Explain' }).getByText('Running').waitFor()
-  await page.getByRole('button', { name: 'Move SHOP-21' }).click()
-  await page.getByRole('option', { name: 'Done' }).click()
-  await page.getByText('Done needs passing tests').waitFor()
+  await page.goto(origin + '/demo.html')
+  await page.getByRole('region', { name: 'Backlog' }).waitFor()
+  await shot('board')
+  await page.getByRole('button', { name: /^SHOP-21 / }).first().dblclick()
+  const workspace = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Back to board' }) })
+  await workspace.getByRole('button', { name: 'Start ticket', exact: true }).click()
+  await page.getByRole('form', { name: 'Start ticket' }).getByRole('button', { name: 'Start Explain', exact: true }).click()
+  await workspace.getByText(/how long a session lasts/).first().waitFor()
+  await shot('thinking')
+  await workspace.getByRole('region', { name: 'Explain ready' }).getByRole('button', { name: 'Open Plan' }).click()
+  await workspace.getByRole('region', { name: 'Move to Plan' }).getByRole('button', { name: 'Move to Plan' }).click()
+  await workspace.getByRole('region', { name: 'Plan ready' }).getByRole('button', { name: 'Open Plan' }).click()
+  await workspace.getByRole('group', { name: 'Plan decision' }).getByRole('button', { name: 'Approve' }).click()
+  await shot('implement')
+  await workspace.getByRole('region', { name: 'Code Review: Passed' }).waitFor({ timeout: 60000 })
+  await workspace.getByRole('heading', { name: 'Remember me on the sign-in form' }).locator('xpath=following-sibling::span').filter({ hasText: /^Done$/ }).waitFor()
+  await workspace.getByRole('tab', { name: 'Changes' }).click()
+  await workspace.getByRole('region', { name: /^Diff of/ }).getByText('remember').first().waitFor()
+  await shot('changes')
+  await workspace.getByPlaceholder(/^Commit message/).fill('SHOP-21: Remember me on the sign-in form')
+  await workspace.getByRole('button', { name: 'Commit All' }).click()
+  await workspace.getByText('Changes (0)').waitFor()
+  await workspace.getByRole('button', { name: 'Back to board' }).click()
+  await page.locator('[data-column="done"] [data-card]').filter({ hasText: 'SHOP-21' }).waitFor()
 
-  // Ticket: Full access answers the open question, and a message goes into the running step.
-  await page.getByRole('button', { name: 'Lock the account after failed sign-ins' }).click()
-  await page.getByRole('button', { name: /^Permission mode/ }).click()
-  await page.getByRole('option', { name: /Full access/ }).click()
-  await page.getByRole('button', { name: 'Use Full access' }).click()
-  await page.getByText('Allowed by Full access').waitFor()
-  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Also log the IP address')
-  await page.keyboard.press('Enter')
-  await page.getByText('To Implement').waitFor()
-  assert.equal(await page.getByRole('textbox', { name: 'Message', exact: true }).inputValue(), '')
-
-  // Context: the bar answers the pointer, and a reached size compacts on the next message.
-  await page.getByRole('button', { name: 'Context', exact: true }).click()
-  await page.getByRole('img', { name: /of the context used/ }).hover({ position: { x: 40, y: 4 } })
-  await page.getByText(/Cached input · /).waitFor()
-  await page.getByRole('button', { name: 'Auto-compact at' }).click()
-  await page.getByRole('option', { name: /^✓?100K/ }).click()
-  await page.keyboard.press('Escape')
-  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Next')
-  await page.keyboard.press('Enter')
-  await page.getByText('Context reached 100K').waitFor()
-
-  // Changes: jump, switch the layout, undo, stage and commit.
-  await page.getByRole('button', { name: 'Next change' }).click()
-  await page.getByRole('button', { name: 'Side by side' }).click()
-  await page.getByRole('button', { name: 'Unified' }).click()
-  await page.getByRole('button', { name: 'Undo changes in src/Services/Auth/LoginResult.cs' }).click()
-  await page.getByRole('dialog').getByRole('button', { name: 'Undo changes' }).click()
-  await page.getByText('2 files', { exact: true }).waitFor()
-  await page.getByRole('button', { name: '+ Stage all' }).click()
-  await page.getByRole('button', { name: 'Commit staged' }).click()
-  await page.getByText('Committed 2 files').waitFor()
-  await page.getByRole('tab', { name: 'Terminal' }).click()
-  await page.getByRole('textbox', { name: 'Terminal input' }).fill('git status')
-  await page.keyboard.press('Enter')
-  await page.getByText('nothing to commit').waitFor()
-
-  // Usage: every bar has its values.
-  await page.getByRole('button', { name: 'Dark theme' }).click()
   await page.getByRole('button', { name: 'Usage', exact: true }).click()
-  await page.getByRole('region', { name: 'Tokens over time' }).getByRole('button').nth(12).hover()
-  await page.getByRole('button', { name: /^Usage period/ }).click()
-  await page.getByRole('option', { name: /30 days/ }).click()
-  assert.equal(await page.locator('#try .done').count(), 7)
-  await page.getByRole('button', { name: 'Reset' }).click()
-  await page.getByRole('button', { name: 'Lock the account after failed sign-ins' }).click()
-
-  // A phone scrolls the board, not the page.
-  await page.setViewportSize({ width: 390, height: 800 })
-  await page.getByRole('button', { name: '← Board' }).click()
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)
-
+  await page.getByRole('region', { name: 'Usage overview' }).waitFor()
+  await shot('usage')
   assert.deepEqual(errors, [])
+} catch (error) {
+  await shot('failed')
+  throw error
 } finally {
   await browser.close()
+  server.close()
 }

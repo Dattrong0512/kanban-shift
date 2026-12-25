@@ -15,7 +15,7 @@ own data folder, instance name and native-extraction folder, so it never touches
 
 | Measure | Budget | What it means |
 |---|---|---|
-| Exe size | ≤ 130 MB | Single-file, uncompressed, not ReadyToRun (D31). PoC baseline without business logic: ~107 MB |
+| Exe size | ≤ 155 MB | Single-file, uncompressed, ReadyToRun (D31) |
 | Cold start | ≤ 5 s | First start: native SQLite unpacked to a fresh folder, empty database, all migrations applied |
 | Warm start | ≤ 2 s | Median of later starts, until the server is listening on `127.0.0.1` |
 | Idle working set | ≤ 150 MB | After 15 s idle with no agent running (M1 acceptance) |
@@ -24,6 +24,17 @@ own data folder, instance name and native-extraction folder, so it never touches
 
 Cold start has a wide margin because on a clean machine Defender scans the exe and the unpacked DLL on first start; the
 optional clean-machine smoke test ([smoke-test.md](smoke-test.md)) records that number separately.
+
+## Start time (2026-12-25)
+
+Same machine as below. Without ReadyToRun and compile-time endpoints a warm start had grown to 3.3 s, over its budget.
+
+| Build | Warm start | Exe |
+|---|---|---|
+| Before | 3.3 s | 126 MB |
+| Endpoints compiled at build time | 2.0 s | 126 MB |
+| And ReadyToRun (current) | 1.5 s | 148 MB |
+| And a composite image | 0.9 s | 194 MB |
 
 ## Baseline (0.1.0-rc.1, updated 2026-12-16)
 

@@ -68,9 +68,29 @@ internal static class ProviderLocator
         {
             ProviderKind.ClaudeCode => FindClaude(options),
             ProviderKind.Codex => FindCodex(options),
-            ProviderKind.GeminiCli => CommandProbe.Find("gemini", options?.PathVariableOverride),
+            ProviderKind.GeminiCli => FindGemini(options),
             _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unsupported provider."),
         };
+    }
+
+    /// <summary>Antigravity CLI first: it already has the Google sign-in of this computer. Gemini CLI needs one of its own.</summary>
+    private static string? FindGemini(ProviderOptions? options)
+    {
+        if (CommandProbe.Find("agy", options?.PathVariableOverride) is { } onPath)
+        {
+            return onPath;
+        }
+
+        if (options?.PathVariableOverride is null)
+        {
+            var local = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "agy", "bin", "agy.exe");
+            if (File.Exists(local))
+            {
+                return local;
+            }
+        }
+
+        return CommandProbe.Find("gemini", options?.PathVariableOverride);
     }
 
     private static string? FindClaude(ProviderOptions? options)

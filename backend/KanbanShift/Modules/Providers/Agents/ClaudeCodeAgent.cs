@@ -283,8 +283,12 @@ internal sealed class ClaudeCodeAgent : IAgentSession
             {
                 ["deny"] = deny,
             },
+            ["showThinkingSummaries"] = true,
         };
     }
+
+    /// <summary>Without this Claude Code sends no readable thinking. As a setting, not a flag, so that older versions ignore it.</summary>
+    internal const string ThinkingSettings = """{"showThinkingSummaries":true}""";
 
     internal static string CliPermissionMode(ApprovalMode mode) => mode switch
     {
@@ -364,6 +368,7 @@ internal sealed class ClaudeCodeAgent : IAgentSession
         else
         {
             args.AddRange(["--tools", string.Join(',', ReadOnlyTools), "--permission-mode", "dontAsk", "--permission-prompts", "none"]);
+            args.AddRange(["--settings", ThinkingSettings]);
             if (spec.AllowedMcpTools.Count > 0)
             {
                 args.AddRange(["--allowedTools", string.Join(',', spec.AllowedMcpTools.Select(t => "mcp__kanbanshift__" + t))]);
@@ -656,6 +661,9 @@ internal sealed class ClaudeCodeAgent : IAgentSession
                 _contextUsage = null;
                 _contextMessageId = null;
                 break;
+            case "system" when Str(msg["subtype"]) == "api_retry":
+                HandleRetry(msg);
+                break;
             case "stream_event":
                 CaptureStreamUsage(msg);
                 HandleStream(msg["event"] as JsonObject);
@@ -691,12 +699,76 @@ internal sealed class ClaudeCodeAgent : IAgentSession
                 }
 
                 break;
+            case "result" when _turnResultSeen:
+                // The turn already ended with a refused sign-in.
+                break;
             case "result":
                 HandleResult(msg);
                 break;
             default:
                 break;
         }
+    }
+
+    /// <summary>
+    /// The CLI repeats a failed request up to ten times, for minutes, and says nothing else meanwhile. Show that, and end the turn when
+    /// the sign-in is refused twice: after one repeat the CLI had its chance to refresh it, so more repeats do not help.
+    /// </summary>
+    private void HandleRetry(JsonObject msg)
+    {
+        var attempt = Number(msg["attempt"]) ?? 1;
+        var code = ProviderSignals.ClassifyClaude(null, Str(msg["error"]), null, (int?)Number(msg["error_status"]));
+        if (code == ProviderSignals.AuthExpired && attempt >= 2)
+        {
+            if (_turnResultSeen)
+            {
+                return;
+            }
+
+            _turnResultSeen = true;
+            Emit(new AgentEvent(AgentEventKind.TurnCompleted)
+            {
+                Status = "failed",
+                Code = code,
+                Text = "The provider refused this sign-in (401).",
+                IsError = true,
+            });
+            return;
+        }
+
+        Emit(new AgentEvent(AgentEventKind.Notice)
+        {
+            Text = RetryNotice(code, Number(msg["error_status"]), attempt, Number(msg["max_retries"]), Number(msg["retry_delay_ms"])),
+        });
+    }
+
+    internal static string RetryNotice(string code, long? status, long attempt, long? max, long? delayMs)
+    {
+        var reason = code switch
+        {
+            ProviderSignals.AuthExpired => "The provider refused the sign-in",
+            ProviderSignals.RateLimited => "The provider limits requests",
+            _ => status == 529 ? "The provider is overloaded" : "The provider did not answer",
+        };
+        var details = status is { } s ? $" ({s})" : "";
+        var count = max is { } m ? $"{attempt} of {m}" : $"{attempt}";
+        var wait = delayMs is { } d ? $" in {Math.Max(1, (d + 500) / 1000)} s" : "";
+        return $"{reason}{details}. Try {count}{wait}.";
+    }
+
+    private static long? Number(JsonNode? node)
+    {
+        if (node is not JsonValue value)
+        {
+            return null;
+        }
+
+        if (value.TryGetValue<long>(out var whole))
+        {
+            return whole;
+        }
+
+        return value.TryGetValue<double>(out var fraction) ? (long)fraction : null;
     }
 
     /// <summary>D4 second layer: the credential source the CLI picked must match the profile, otherwise the session stops.</summary>

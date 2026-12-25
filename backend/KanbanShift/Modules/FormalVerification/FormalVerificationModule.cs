@@ -18,6 +18,7 @@ public sealed class FormalVerificationModule : IAppModule
     {
         services.TryAddSingleton<FormalVerificationOptions>();
         services.AddSingleton<Z3>();
+        services.AddSingleton<ITool>(sp => sp.GetRequiredService<Z3>());
         services.AddSingleton<FormalStore>();
         services.AddSingleton<FormalVerificationService>();
         services.AddSingleton<IFormalVerification>(sp => sp.GetRequiredService<FormalVerificationService>());

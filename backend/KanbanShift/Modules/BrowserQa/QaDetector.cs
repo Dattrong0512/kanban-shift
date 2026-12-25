@@ -12,7 +12,7 @@ namespace KanbanShift.Modules.BrowserQa;
 /// Lets a read-only agent find the web applications of a repository. It has no shell and no MCP server. The host checks every answer with the
 /// rules of the settings form, and nothing is saved or started before the user confirms it.
 /// </summary>
-internal sealed class QaDetector(IProjectsFacade projects, IAgentQuestions agent, QaApplications applications, SecretRedactor redactor, BrowserQaOptions options)
+internal sealed class QaDetector(IProjectsFacade projects, IAgentQuestions agent, IHelperAgents helpers, QaApplications applications, SecretRedactor redactor, BrowserQaOptions options)
 {
     private const int MaxSuggestions = 10;
     private const string Opening = "Find the web applications of this repository now.";
@@ -51,12 +51,15 @@ internal sealed class QaDetector(IProjectsFacade projects, IAgentQuestions agent
         var project = await projects.GetAsync(projectId, ct).ConfigureAwait(false) ?? throw new BrowserQaException("not_found", "Project not found.");
         try
         {
-            return Check(await agent.AskAsync(new AgentQuestion(ProviderKind.ClaudeCode, project.RepoPath, Brief, Opening, Schema, options.DetectTimeout), ct)
-                .ConfigureAwait(false), project.RepoPath);
+            var provider = await helpers.ChooseAsync([], ct).ConfigureAwait(false);
+            return Check(await agent.AskAsync(new AgentQuestion(provider, project.RepoPath, Brief, Opening, Schema, options.DetectTimeout)
+            {
+                Activity = new AgentActivityTarget("detect-" + projectId, projectId),
+            }, ct).ConfigureAwait(false), project.RepoPath);
         }
         catch (AgentQuestionException ex)
         {
-            throw new BrowserQaException(ex.Code == "agents_busy" ? ex.Code : "detect_failed", ex.Message);
+            throw new BrowserQaException(ex.Code is "agents_busy" or "no_agent" ? ex.Code : "detect_failed", ex.Message);
         }
     }
 

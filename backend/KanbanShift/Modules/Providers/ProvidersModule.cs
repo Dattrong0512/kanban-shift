@@ -90,6 +90,7 @@ public sealed class ProvidersModule : IAppModule
         services.AddSingleton<IProviderRegistry>(sp => sp.GetRequiredService<ProviderService>());
         services.AddSingleton<IProviderQuotaReader>(sp => sp.GetRequiredService<ProviderService>());
         services.AddSingleton<IAgentLauncher, Agents.AgentLauncher>();
+        services.AddSingleton<ProviderTester>();
         services.AddHostedService<ProviderStartupDetector>();
         services.AddHostedService<SignInWatcher>();
     }
@@ -109,10 +110,11 @@ public sealed class ProvidersModule : IAppModule
             await probes.ListAsync(ct).ConfigureAwait(false);
             return Results.NoContent();
         });
+        g.MapPost("/{kind}/test", (string kind, ProviderTester t, CancellationToken ct) => WithAnyKind(kind, k => t.TestAsync(k, ct)));
         g.MapPost("/{kind}/quota/refresh", (string kind, ProviderService s, CancellationToken ct) => WithAnyKind(kind, k => s.RefreshQuotaAsync(k, ct)));
         g.MapPut("/{kind}/path", (string kind, ProviderPathRequest body, ProviderService s, CancellationToken ct) =>
             WithKind(kind, k => s.SetPathAsync(k, body.Path, ct)));
-        g.MapPost("/{kind}/login", (string kind, ProviderService s, CancellationToken ct) => WithKind(kind, async k =>
+        g.MapPost("/{kind}/login", (string kind, ProviderService s, CancellationToken ct) => WithAnyKind(kind, async k =>
         {
             await s.OpenLoginAsync(k, ct).ConfigureAwait(false);
             return new

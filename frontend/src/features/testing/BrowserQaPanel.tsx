@@ -3,6 +3,10 @@ import { AlertTriangle, Bug, Play, Settings2, Square } from 'lucide-react'
 import { apiErrorMessage } from '../../lib/api'
 import { useRealtimeEvents, type EventEnvelope, type Realtime } from '../../lib/realtime'
 import { Button, Card, CardHeader, CardTitle, Chip, Field, FIELD_INPUT_CLASS } from '../../shared/ui'
+import { AgentActivityLog } from '../agents/AgentActivityLog'
+import { useAgentActivity } from '../agents/agentActivity'
+import { providerLabel } from '../board/cardMeta'
+import type { ProviderKind } from '../providers/providerApi'
 import { workflowAction } from '../workflow/workflowApi'
 import { bugReport, cancelQa, getQa, runQa, type BrowserQa, type QaBug, type QaRun } from './browserQaApi'
 import type { TestPanelProps } from './panelProps'
@@ -29,6 +33,7 @@ export function BrowserQaPanel({ projectId, ticketId, ticket, realtime, solverCa
   const [busy, setBusy] = useState(false)
   const [chosen, setChosen] = useState<QaTicks | null>(null)
   const [instructions, setInstructions] = useState('')
+  const [agent, setAgent] = useState<ProviderKind | null>(null)
   const [sent, setSent] = useState<ReadonlySet<string>>(new Set())
   const [sendFailed, setSendFailed] = useState(false)
   const requestRef = useRef(0)
@@ -90,6 +95,9 @@ export function BrowserQaPanel({ projectId, ticketId, ticket, realtime, solverCa
     }
   }
 
+  const live = qa?.run?.status === 'running' ? qa.run : null
+  const activity = useAgentActivity({ realtime, id: live?.sessionId ?? null, kind: 'session', projectId, ticketId })
+
   if (!ticket.workflow || (!qa && !error)) {
     return null
   }
@@ -102,9 +110,12 @@ export function BrowserQaPanel({ projectId, ticketId, ticket, realtime, solverCa
   const running = run?.status === 'running'
   const hasWorkspace = !!ticket.workflow.workspacePath
   const canInstall = !!qa && (qa.setup.cliFound || qa.setup.nodeFound)
-  const ready = canInstall && !!qa.setup.browser && hasWorkspace && combinations > 0
+  const agents = qa?.setup.providers ?? []
+  const { reviewProvider, codeProvider } = ticket.workflow
+  const provider =
+    [agent, reviewProvider, codeProvider, ...agents.map((a) => a.kind)].find((kind) => agents.some((a) => a.kind === kind && a.available)) ?? undefined
+  const ready = canInstall && !!qa.setup.browser && hasWorkspace && combinations > 0 && !!provider
   const result = run ? qaResult(run) : null
-  const unavailable = qa?.setup.providers.filter((p) => !p.available) ?? []
 
   return (
     <Card as="section" id="test-lane-browser" aria-label="Browser QA" padding="none">
@@ -169,7 +180,7 @@ export function BrowserQaPanel({ projectId, ticketId, ticket, realtime, solverCa
             className="flex flex-col gap-4"
             onSubmit={(e) => {
               e.preventDefault()
-              void act(() => runQa(ticketId, { applications: selection, instructions }), 'Could not start QA.')
+              void act(() => runQa(ticketId, { applications: selection, instructions, provider }), 'Could not start QA.')
             }}
           >
             <QaTargetPicker
@@ -181,6 +192,21 @@ export function BrowserQaPanel({ projectId, ticketId, ticket, realtime, solverCa
                 saveTicks(projectId, next)
               }}
             />
+            <Field label="Agent">
+              <select
+                value={provider ?? ''}
+                disabled={busy}
+                onChange={(e) => setAgent(e.target.value as ProviderKind)}
+                className={`${FIELD_INPUT_CLASS} w-full max-w-72`}
+              >
+                {!provider && <option value="">No agent is ready</option>}
+                {agents.map((a) => (
+                  <option key={a.kind} value={a.kind} disabled={!a.available}>
+                    {a.available ? a.name : `${a.name} · ${a.reason}`}
+                  </option>
+                ))}
+              </select>
+            </Field>
             <Field label="Additional instructions (optional)">
               <textarea
                 rows={3}
@@ -217,6 +243,7 @@ export function BrowserQaPanel({ projectId, ticketId, ticket, realtime, solverCa
             {run.actions} browser {run.actions === 1 ? 'action' : 'actions'} so far. The workspace is locked until QA ends.
           </p>
         )}
+        {live && live.phase === 'testing' && <AgentActivityLog activity={activity} startedAt={live.startedAt} agent={providerLabel(live.provider)} />}
         {run && (
           <QaRunReport
             run={run}
@@ -229,16 +256,6 @@ export function BrowserQaPanel({ projectId, ticketId, ticket, realtime, solverCa
           <p role="alert" className="text-ui text-danger">
             {ticket.error}
           </p>
-        )}
-        {unavailable.length > 0 && (
-          <details className="text-meta text-muted-foreground">
-            <summary className="cursor-pointer">QA runs with {qa?.setup.providers.find((p) => p.available)?.name}. Why not another agent?</summary>
-            <ul className="mt-1.5 flex flex-col gap-1">
-              {unavailable.map((p) => (
-                <li key={p.name}>{p.reason}</li>
-              ))}
-            </ul>
-          </details>
         )}
       </div>
     </Card>

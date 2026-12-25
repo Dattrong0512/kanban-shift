@@ -65,7 +65,9 @@ public sealed class SessionsModule : IAppModule
         services.AddSingleton<ISessions>(sp => sp.GetRequiredService<SessionManager>());
         services.AddSingleton<ISessionUsageQuery>(sp => sp.GetRequiredService<SessionManager>());
         services.AddHostedService(sp => sp.GetRequiredService<SessionManager>());
+        services.AddSingleton<AgentActivityFeed>();
         services.AddSingleton<IAgentQuestions, AgentQuestions>();
+        services.AddSingleton<IHelperAgents, HelperAgents>();
         services.AddSingleton<AgentSummaryService>();
         services.AddSingleton<IAgentSummaries>(sp => sp.GetRequiredService<AgentSummaryService>());
         services.AddHostedService(sp => sp.GetRequiredService<AgentSummaryService>());
@@ -108,6 +110,8 @@ public sealed class SessionsModule : IAppModule
             Results.Ok(new TicketApprovalModeDto(await store.FindForTicketAsync(ticketId, ct).ConfigureAwait(false))));
         ticketApproval.MapPut("", (string ticketId, UpdateTicketApprovalModeRequest body, SessionManager sessions, CancellationToken ct) =>
             Run(() => sessions.SetTicketApprovalModeAsync(ticketId, body.Provider, body.ApprovalMode, body.ConfirmFullAccess, ct)));
+
+        api.MapGet("/agent-activity/{id}", (string id, AgentActivityFeed activity) => Results.Ok(activity.Events(id)));
 
         var session = api.MapGroup("/sessions/{sessionId}");
         session.MapGet("", async (string sessionId, SessionManager sessions, CancellationToken ct) =>

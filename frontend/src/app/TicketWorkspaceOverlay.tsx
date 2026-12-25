@@ -37,12 +37,14 @@ import {
   useWorkspaceChanges,
   useWorkspaceDiffStats,
 } from '../features/git/diffStore'
+import { openFile } from '../features/git/checkoutApi'
 import type { MultiFileDiffFeedHandle } from '../features/git/MultiFileDiffFeed'
 import {
   changeStage,
   explainMissingDiff,
   saveEditedFile,
   setCheckoutDiffMode,
+  stashChanges,
   useCheckoutView,
   useSyncCheckouts,
   type UndoRequest,
@@ -724,6 +726,8 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
             onStageAll={checkoutView.checkout && checkoutView.mode === 'current'
               ? (files) => changeStage(projectId, checkoutView.checkout!, files.flatMap(pathsOf), true)
               : undefined}
+            onStash={checkoutView.checkout && checkoutView.mode === 'current' ? () => stashChanges(projectId, checkoutView.checkout!) : undefined}
+            onOpenWith={checkoutView.checkout ? (path, app) => openFile(projectId, checkoutView.checkout!.id, path, app) : undefined}
             onUndo={checkoutView.checkout && checkoutView.mode === 'current' ? handleUndo : undefined}
             onSaveFile={checkoutView.checkout && checkoutView.mode === 'current'
               ? (path, expected, content) => saveEditedFile(projectId, checkoutView.checkout!, path, expected, content)

@@ -1,4 +1,5 @@
 import { api } from '../../lib/api'
+import type { ProviderKind } from '../providers/providerApi'
 
 export type QaStatus = 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted'
 export type QaSeverity = 'critical' | 'high' | 'medium' | 'low'
@@ -51,6 +52,10 @@ export interface QaRun {
   endedAt?: number | null
   scope?: QaScope[]
   instructions?: string | null
+  /** The agent that tested. */
+  provider?: ProviderKind
+  /** Its session, to follow it live. */
+  sessionId?: string
 }
 
 /** What a run covered. No account means a guest. */
@@ -123,7 +128,7 @@ export interface QaSetup {
   cliPackage: string
   nodeFound: boolean
   browser?: string | null
-  providers: { name: string; available: boolean; reason?: string | null }[]
+  providers: { kind: ProviderKind; name: string; available: boolean; reason?: string | null }[]
 }
 
 export interface QaProject {
@@ -143,7 +148,7 @@ export interface QaSelection {
 
 export const getQa = (ticketId: string, signal?: AbortSignal) => api<BrowserQa>(`/api/tickets/${ticketId}/qa`, { signal })
 
-export const runQa = (ticketId: string, body: { applications: QaSelection[]; instructions: string }) =>
+export const runQa = (ticketId: string, body: { applications: QaSelection[]; instructions: string; provider?: ProviderKind }) =>
   api<BrowserQa>(`/api/tickets/${ticketId}/qa/run`, { method: 'POST', body })
 
 export const cancelQa = (ticketId: string) => api<BrowserQa>(`/api/tickets/${ticketId}/qa/cancel`, { method: 'POST' })

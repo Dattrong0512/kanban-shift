@@ -3,6 +3,7 @@ using System.Text.Json;
 using KanbanShift.Infrastructure;
 using KanbanShift.Modules.Providers;
 using KanbanShift.Modules.Providers.Contracts;
+using KanbanShift.Modules.Providers.Gemini;
 using Microsoft.Extensions.DependencyInjection;
 using static KanbanShift.Tests.IssueTrackingTests;
 
@@ -92,11 +93,11 @@ public sealed class LiveProviderTest(ITestOutputHelper output)
         Assert.Equal(ProfileAuthMode.Subscription, profile.AuthMode);
         if (kind == ProviderKind.GeminiCli)
         {
-            var home = AdditionalCli.ProviderHome(kind, AppPaths.Default());
+            var home = Antigravity.Is(profile.ExecutablePath) ? Path.GetTempPath() : AdditionalCli.ProviderHome(kind, AppPaths.Default());
             Assert.True(Directory.Exists(home), $"Sign in to the KanbanShift {kind} home first ({home}).");
             profile = profile with
             {
-                ProviderHome = home,
+                ProviderHome = Antigravity.Is(profile.ExecutablePath) ? null : home,
             };
         }
 
@@ -349,6 +350,7 @@ public sealed class LiveProviderTest(ITestOutputHelper output)
     [Theory]
     [InlineData("claudeCode")]
     [InlineData("codex")]
+    [InlineData("geminiCli")]
     public async Task Live_workflow_runs_tiny_ticket_from_backlog_to_done(string provider)
     {
         if (!IsEnabled(provider))
@@ -356,7 +358,7 @@ public sealed class LiveProviderTest(ITestOutputHelper output)
             Assert.Skip($"Opt in with KANBANSHIFT_LIVE={provider} or all outside CI.");
         }
 
-        Assert.True(ProviderCatalog.TryParse(provider, out var kind));
+        Assert.True(ProviderWireNames.TryParse(provider, out var kind));
         string? codexHome = kind == ProviderKind.Codex ? RequireCodexHome() : null;
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(6));
         using var repo = await GitTestRepo.CreateAsync(withRemote: true);
@@ -405,12 +407,22 @@ public sealed class LiveProviderTest(ITestOutputHelper output)
             required = true,
         });
 
-        var refreshed = await ctx.JsonAsync(HttpMethod.Post, $"/api/providers/{provider}/refresh");
-        Assert.True(refreshed.GetProperty("installed").GetBoolean(), $"Provider {provider} is not installed.");
-        if (kind == ProviderKind.Codex)
+        if (kind == ProviderKind.GeminiCli)
         {
-            Assert.Equal("ready", refreshed.GetProperty("sandboxStatus").GetString());
+            var gemini = (await f.App.Services.GetRequiredService<AdditionalCli>().CheckAsync(timeout.Token)).Single();
+            Assert.True(gemini.Capabilities.ApprovalRequests, $"{gemini.Name} cannot write: {gemini.WriteBlockedReason}");
         }
+        else
+        {
+            var refreshed = await ctx.JsonAsync(HttpMethod.Post, $"/api/providers/{provider}/refresh");
+            Assert.True(refreshed.GetProperty("installed").GetBoolean(), $"Provider {provider} is not installed.");
+            if (kind == ProviderKind.Codex)
+            {
+                Assert.Equal("ready", refreshed.GetProperty("sandboxStatus").GetString());
+            }
+        }
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
 
         // Configure Auto-approve edits so Implement can create hello.txt without manual prompts while still denying optional shell commands.
         await ctx.JsonAsync(HttpMethod.Put, $"/api/projects/{projectId}/approval-modes/{provider}", new
@@ -439,7 +451,7 @@ public sealed class LiveProviderTest(ITestOutputHelper output)
             var state = $"{column}/{substate}";
             if (state != lastState)
             {
-                output.WriteLine($"[{provider}] state -> {state}");
+                output.WriteLine($"[{provider}] {watch.Elapsed.TotalSeconds:0} s: {state}");
                 lastState = state;
             }
 
@@ -599,7 +611,7 @@ public sealed class LiveProviderTest(ITestOutputHelper output)
 
             Assert.True(readiness.Capabilities.ApprovalRequests, $"Gemini CLI ACP write support is blocked: {readiness.WriteBlockedReason}");
             var geminiHome = AdditionalCli.ProviderHome(ProviderKind.GeminiCli, AppPaths.Default());
-            if (!Directory.Exists(geminiHome))
+            if (!Antigravity.Is(readiness.ExecutablePath) && !Directory.Exists(geminiHome))
             {
                 Assert.Skip($"Sign in to the KanbanShift Gemini home first ({geminiHome}).");
             }

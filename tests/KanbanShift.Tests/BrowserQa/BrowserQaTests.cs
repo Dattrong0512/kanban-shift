@@ -430,10 +430,23 @@ public sealed partial class BrowserQaTests
         Assert.Equal("ticket_busy", Code(await RunAsync(s, HttpStatusCode.Conflict)));
 
         var setup = (await s.Env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{s.Ticket}/qa")).GetProperty("setup");
-        Assert.Equal(["Claude Code"], setup.GetProperty("providers").EnumerateArray().Where(p => p.GetProperty("available").GetBoolean()).Select(p => p.GetProperty("name").GetString()));
+        Assert.Equal(["Claude Code", "Codex"], setup.GetProperty("providers").EnumerateArray().Where(p => p.GetProperty("available").GetBoolean()).Select(p => p.GetProperty("name").GetString()));
         Assert.All(setup.GetProperty("providers").EnumerateArray().Where(p => !p.GetProperty("available").GetBoolean()),
             p => Assert.NotEmpty(p.GetProperty("reason").GetString()!));
         Assert.Empty(Commands(s));
+    }
+
+    [Fact]
+    public async Task An_agent_that_is_not_ready_cannot_be_chosen()
+    {
+        await using var s = await SetupAsync();
+        var app = Assert.Single(await ApplicationsAsync(s));
+        var refused = await s.Env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{s.Ticket}/qa/run", new
+        {
+            applications = new[] { new { id = app.GetProperty("id").GetString(), guest = true } },
+            provider = "geminiCli",
+        }, HttpStatusCode.Conflict);
+        Assert.Equal("agent_unavailable", Code(refused));
     }
 
     [Fact]

@@ -1,25 +1,27 @@
 import { registerCustomTheme } from '@pierre/diffs'
 
-/** Code colors, as in Visual Studio. The library needs plain values, not CSS variables. `contrast.test.ts` checks them on every diff background. */
+/** Code colors, close to Visual Studio. Functions and components have a color of their own and are bold, so they stand out. The library needs plain values, not CSS variables. `contrast.test.ts` checks them on every diff background. */
 export const CODE_COLORS = {
   light: {
     background: '#FFFFFF',
     text: '#0F0F0E',
     keyword: '#0000E0',
-    type: '#12556A',
-    method: '#5F430F',
+    type: '#00596B',
+    method: '#6A1FB0',
+    component: '#9C0060',
     string: '#9A1010',
     comment: '#085A10',
     number: '#075A43',
     name: '#0A4A85',
-    tag: '#9A1010',
+    tag: '#7A3300',
   },
   dark: {
     background: '#1E1E1E',
     text: '#F5F5F4',
     keyword: '#85C6F7',
     type: '#4EC9B0',
-    method: '#DCDCAA',
+    method: '#FFD866',
+    component: '#FF9BD2',
     string: '#E8B196',
     comment: '#8FC37F',
     number: '#B5CEA8',
@@ -48,9 +50,9 @@ const SCOPES: Readonly<Record<CodeColor, string[]>> = {
     'keyword.operator.expression',
     'keyword.operator.logical.python',
   ],
+  component: ['support.class.component', 'entity.name.type.class', 'entity.name.class', 'entity.name.type.struct', 'entity.name.type.interface', 'entity.name.type.record'],
   type: [
     'entity.name.type',
-    'entity.name.class',
     'entity.name.namespace',
     'entity.other.inherited-class',
     'entity.other.attribute-name.class.css',
@@ -58,7 +60,7 @@ const SCOPES: Readonly<Record<CodeColor, string[]>> = {
     'support.type',
     'support.class',
   ],
-  method: ['entity.name.function', 'support.function', 'meta.function-call.generic'],
+  method: ['entity.name.function', 'support.function', 'meta.function-call.generic', 'meta.definition.method entity.name.function'],
   name: [
     'variable.parameter',
     'variable.other',
@@ -73,6 +75,8 @@ const SCOPES: Readonly<Record<CodeColor, string[]>> = {
   text: ['keyword.operator', 'punctuation', 'meta.brace', 'storage.type.function.arrow'],
 }
 
+const BOLD: ReadonlySet<CodeColor> = new Set(['method', 'component'])
+
 /** Both are always applied; `color-scheme` picks one, so switching the theme needs no new coloring. */
 export const DIFF_THEMES = { light: 'kanbanshift-light', dark: 'kanbanshift-dark' } as const
 
@@ -85,7 +89,10 @@ for (const type of ['light', 'dark'] as const) {
       fg: colors.text,
       bg: colors.background,
       colors: { 'editor.foreground': colors.text, 'editor.background': colors.background },
-      settings: (Object.keys(SCOPES) as CodeColor[]).map((color) => ({ scope: SCOPES[color], settings: { foreground: colors[color] } })),
+      settings: (Object.keys(SCOPES) as CodeColor[]).map((color) => ({
+        scope: SCOPES[color],
+        settings: { foreground: colors[color], ...(BOLD.has(color) ? { fontStyle: 'bold' } : {}) },
+      })),
     }),
   )
 }

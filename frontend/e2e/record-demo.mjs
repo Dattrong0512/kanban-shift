@@ -1,0 +1,182 @@
+// Records the public demo, driven by the opt-in Record_demo test. It walks through the real app and keeps every answer and live event.
+// The demo page plays them again (src/demo/player.ts). Sample data only: folders of this computer are replaced by neutral ones.
+import { chromium } from 'playwright'
+import { readFileSync, writeFileSync } from 'node:fs'
+
+const { origin, token, folders } = JSON.parse(readFileSync(0, 'utf8'))
+const TICKET = 'SHOP-21'
+const entries = []
+const bodies = []
+const known = new Map()
+const waiting = []
+const refused = []
+
+const replacements = Object.entries(folders).flatMap(([from, to]) => {
+  const variants = [[from, to], [from.replaceAll('\\', '/'), to.replaceAll('\\', '/')], [from.replaceAll('\\', '\\\\'), to.replaceAll('\\', '\\\\')]]
+  return variants
+}).sort((a, b) => b[0].length - a[0].length)
+
+function keep(text) {
+  let clean = text
+  for (const [from, to] of replacements) {
+    clean = clean.replaceAll(new RegExp(from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), () => to)
+  }
+
+  if (!known.has(clean)) {
+    known.set(clean, bodies.length)
+    bodies.push(clean)
+  }
+
+  return known.get(clean)
+}
+
+const browser = await chromium.launch()
+try {
+  const context = await browser.newContext({ colorScheme: 'light', viewport: { width: 1600, height: 960 } })
+  await context.request.post(origin + '/api/auth/exchange', { headers: { Origin: origin }, data: { token } })
+  const page = await context.newPage()
+  page.setDefaultTimeout(20000)
+
+  page.on('response', (response) => {
+    const url = new URL(response.url())
+    if (!url.pathname.startsWith('/api/') || response.request().isNavigationRequest()) {
+      return
+    }
+
+    const method = response.request().method()
+    const path = url.pathname + url.search
+    const entry = { at: Date.now(), kind: method === 'GET' ? 'get' : 'send', url: path, status: response.status(), body: -1 }
+    if (method !== 'GET') {
+      entry.method = method
+    }
+
+    if (method !== 'GET' && response.status() >= 400) {
+      refused.push(response.text().then((text) => `${method} ${path}: ${response.status()} ${text}`))
+    }
+
+    // An answer with an error stays an error in the demo.
+    if (method === 'GET' || response.status() < 400) {
+      entries.push(entry)
+      waiting.push(response.text().then((text) => {
+        entry.body = text ? keep(text) : -1
+      }, () => undefined))
+    }
+  })
+  page.on('websocket', (socket) => socket.on('framereceived', ({ payload }) => {
+    for (const text of String(payload).split('\u001e')) {
+      const message = text ? JSON.parse(text) : null
+      if (message?.type === 1) {
+        entries.push({ at: Date.now(), kind: 'live', target: message.target, body: keep(JSON.stringify(message.arguments[0])) })
+      }
+    }
+  }))
+
+  const pause = (ms = 700) => page.waitForTimeout(ms)
+  const open = async (key) => {
+    await page.getByRole('button', { name: new RegExp(`^${key} `) }).first().dblclick()
+    const workspace = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Back to board' }) })
+    await workspace.waitFor()
+    await pause()
+    return workspace
+  }
+
+  const eachTab = async (area) => {
+    const tabs = area.getByRole('tab')
+    for (let i = 0; i < await tabs.count(); i++) {
+      const tab = tabs.nth(i)
+      if (await tab.isVisible() && await tab.isEnabled() && !/terminal/i.test(await tab.innerText())) {
+        await tab.click()
+        await pause()
+      }
+    }
+  }
+
+  await page.goto(origin)
+  await page.getByRole('region', { name: 'Backlog' }).waitFor()
+  await pause(1500)
+
+  // Every ticket with its tabs. A single click shows the preview.
+  for (const key of ['SHOP-4', 'SHOP-12', 'SHOP-15', 'SHOP-18', 'SHOP-23', TICKET]) {
+    await page.getByRole('button', { name: new RegExp(`^${key} `) }).first().click()
+    await pause()
+    const workspace = await open(key)
+    await eachTab(workspace)
+    await workspace.getByRole('button', { name: 'Back to board' }).click()
+    await pause(300)
+  }
+
+  // The other pages of the project.
+  for (const name of ['Jira', 'Memory', 'Board']) {
+    await page.getByRole('navigation').getByRole('button', { name: new RegExp(`^${name}`) }).first().click()
+    await pause()
+  }
+  await page.getByRole('tab', { name: 'Changes' }).or(page.getByRole('button', { name: 'Changes', exact: true })).first().click()
+  await pause(1200)
+
+  // Usage with every period, then the settings.
+  await page.getByRole('button', { name: 'Usage', exact: true }).click()
+  await page.getByRole('region', { name: 'Usage overview' }).waitFor()
+  for (const period of ['Last 24 hours', 'Last 7 days', 'Last 14 days', 'Last 30 days', 'Current weekly quota']) {
+    await page.getByRole('button', { name: /^Usage period/ }).click()
+    await page.getByRole('option', { name: period }).click()
+    await pause()
+  }
+  await eachTab(page.getByRole('tablist', { name: 'Usage sections' }))
+  await page.getByRole('tab', { name: 'Overview' }).click()
+  await page.getByRole('button', { name: /^Settings/ }).first().click()
+  await pause()
+  const sections = page.getByRole('navigation', { name: /settings/i }).getByRole('button')
+  for (let i = 0; i < await sections.count(); i++) {
+    await sections.nth(i).click()
+    await pause()
+  }
+
+  await page.goto(origin)
+  await page.getByRole('region', { name: 'Backlog' }).waitFor()
+  await pause(1500)
+  await Promise.all(waiting)
+  entries.push({ at: Date.now(), kind: 'start' })
+
+  // The story that a visitor plays: one ticket from Backlog to a commit.
+  const workspace = await open(TICKET)
+  await workspace.getByRole('button', { name: 'Start ticket', exact: true }).click()
+  await page.getByRole('form', { name: 'Start ticket' }).getByRole('button', { name: 'Start Explain', exact: true }).click()
+  await workspace.getByRole('region', { name: 'Explain ready' }).getByRole('button', { name: 'Open Plan' }).click({ timeout: 60000 })
+  await workspace.getByRole('region', { name: 'Move to Plan' }).getByRole('button', { name: 'Move to Plan' }).click()
+  await workspace.getByRole('region', { name: 'Plan ready' }).getByRole('button', { name: 'Open Plan' }).click({ timeout: 60000 })
+  await pause(1500)
+  await workspace.getByRole('group', { name: 'Plan decision' }).getByRole('button', { name: 'Approve' }).click()
+  await workspace.getByRole('region', { name: 'Code Review: Passed' }).waitFor({ timeout: 60000 })
+  await workspace.getByRole('heading', { name: 'Remember me on the sign-in form' }).locator('xpath=following-sibling::span').filter({ hasText: /^Done$/ }).waitFor({ timeout: 120000 })
+  await pause(2000)
+  await eachTab(workspace)
+  await workspace.getByRole('tab', { name: 'Changes' }).click()
+  await workspace.getByPlaceholder(/^Commit message/).fill('SHOP-21: Remember me on the sign-in form')
+  await workspace.getByRole('button', { name: 'Commit All' }).click()
+  await pause(2500)
+  await workspace.getByRole('button', { name: 'Back to board' }).click()
+  await page.locator('[data-column="done"] [data-card]').filter({ hasText: TICKET }).waitFor()
+  await pause(1500)
+
+  await Promise.all(waiting)
+  if (refused.length > 0) {
+    throw new Error((await Promise.all(refused)).join('\n'))
+  }
+
+  const text = JSON.stringify({ at: Date.now(), bodies, entries })
+  for (const word of ['\\Users\\', '/Users/', process.env.USERNAME ?? '', process.env.COMPUTERNAME ?? '']) {
+    const left = word ? text.replaceAll(/Users[\\/]+you/g, '').toLowerCase().indexOf(word.toLowerCase()) : -1
+    if (left >= 0) {
+      throw new Error(`The recording still has "${word}" of this computer: …${text.slice(Math.max(0, left - 60), left + 60)}…`)
+    }
+  }
+
+  writeFileSync(new URL('../src/demo/recording.json', import.meta.url), text)
+  console.log(`${entries.length} entries, ${bodies.length} bodies, ${Math.round(text.length / 1024)} KB`)
+} catch (e) {
+  const page = browser.contexts()[0]?.pages()[0]
+  await page?.screenshot({ path: process.env.KANBANSHIFT_DEMO_FAILURE ?? 'record-demo-failed.png' })
+  throw e
+} finally {
+  await browser.close()
+}

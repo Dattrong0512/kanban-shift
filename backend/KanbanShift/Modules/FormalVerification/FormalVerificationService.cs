@@ -43,6 +43,7 @@ internal sealed class FormalVerificationService(
     FormalStore store,
     Z3 solver,
     IAgentQuestions agent,
+    IHelperAgents helpers,
     ITickets tickets,
     IWorkflow workflow,
     IWorkspaces workspaces,
@@ -62,7 +63,7 @@ internal sealed class FormalVerificationService(
         var ticket = await tickets.GetAsync(ticketId, ct).ConfigureAwait(false) ?? throw NotFound("Ticket");
         var run = await store.LatestAsync(ticketId, ct).ConfigureAwait(false);
         var stale = run is { Status: not "running" } && await IsStaleAsync(ticketId, run, ct).ConfigureAwait(false);
-        return new FormalVerificationDto(solver.Installed, Z3.Version, await store.AutomaticAsync(ticket.ProjectId, ct).ConfigureAwait(false),
+        return new FormalVerificationDto(solver.IsInstalled, Z3.Version, await store.AutomaticAsync(ticket.ProjectId, ct).ConfigureAwait(false),
             run is null ? null : new FormalRunDto(run.Id, run.Status, run.Phase, run.Detail, run.Summary, run.Checks, run.Revision, stale, run.StartedAt, run.EndedAt));
     }
 
@@ -187,7 +188,7 @@ internal sealed class FormalVerificationService(
         IReadOnlyList<FormalCheckDto> checks = [];
         try
         {
-            if (!solver.Installed)
+            if (!solver.IsInstalled)
             {
                 await store.SetPhaseAsync(run, "installing").ConfigureAwait(false);
                 await solver.InstallAsync(ct).ConfigureAwait(false);
@@ -197,9 +198,11 @@ internal sealed class FormalVerificationService(
             var rounds = 0;
             var firstCases = new Dictionary<string, string>(StringComparer.Ordinal);
             var brief = redactor.Redact(FormalBrief.Build(ticket, await PatchAsync(run, state, workspace, ct).ConfigureAwait(false), options.MaxChecks));
-            await agent.AskAsync(new AgentQuestion(state.ReviewProvider == ProviderKind.Codex ? ProviderKind.Codex : ProviderKind.ClaudeCode, workspace, brief,
+            var provider = await helpers.ChooseAsync([state.ReviewProvider, state.CodeProvider], ct).ConfigureAwait(false);
+            await agent.AskAsync(new AgentQuestion(provider, workspace, brief,
                 FormalBrief.Opening(ticket.IssueKey), FormalBrief.Schema, options.AgentTimeout)
             {
+                Activity = new AgentActivityTarget(run.Id, run.ProjectId, run.TicketId),
                 FollowUp = async (answer, token) =>
                 {
                     rounds++;

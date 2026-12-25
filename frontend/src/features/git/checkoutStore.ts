@@ -3,7 +3,7 @@ import { ApiError, apiErrorMessage } from '../../lib/api'
 import { useRealtimeEvents, type EventEnvelope, type Realtime } from '../../lib/realtime'
 import { createStore, preserveArrayItems, preserveItem, useStore, type Store } from '../../lib/store'
 import { useTabReturnRefresh } from '../../lib/useTabReturnRefresh'
-import { discardPaths, getCheckout, listCheckouts, saveFile, stagePaths, unstagePaths, type CheckoutState, type GitCheckout } from './checkoutApi'
+import { discardPaths, getCheckout, listCheckouts, saveFile, saveStash, stagePaths, unstagePaths, type CheckoutState, type GitCheckout } from './checkoutApi'
 import { diffViewKey, hasActiveTicketDiffStore, refreshTicketChangesForPaths } from './diffStore'
 import type { DiffMode } from './gitApi'
 import { setGitStatusValue } from './useGitStatus'
@@ -269,6 +269,22 @@ export async function runInCheckout<T>(
   } finally {
     patchEntry(entry, { working: null })
   }
+}
+
+/** Puts every change of the checkout aside, also new files. Returns the reason when it failed. */
+export async function stashChanges(projectId: string, checkout: GitCheckout): Promise<string | null> {
+  const state = await runInCheckout(projectId, checkout.id, 'stash', 'Could not stash the changes.', () =>
+    saveStash(projectId, checkout.id, getCommitDraft(projectId, checkout.id)),
+  )
+
+  if (!state) {
+    return entryOf(projectId, checkout.id).store.getState().failure?.message ?? 'Another Git action is running.'
+  }
+
+  applyCheckoutState(projectId, state)
+  refreshCheckoutDiffs(projectId, checkout)
+  reportInCheckout(projectId, checkout.id, { notice: 'Stashed changes.' })
+  return null
 }
 
 export function reportInCheckout(

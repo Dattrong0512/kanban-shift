@@ -27,6 +27,8 @@ catch (IOException)
     // No console attached (e.g. started without a terminal).
 }
 
+var isBackgroundChild = BackgroundStart.TakeChildMark();
+var hasConsole = Kernel32.GetConsoleWindow() != 0;
 var cli = CliArgs.Parse(args, Environment.CurrentDirectory);
 var identity = new InstanceIdentity();
 
@@ -68,16 +70,28 @@ if (cli.ReplaceExePath is { } replaceTarget)
     }
 }
 
-using var instance = AcquireSingleInstance(identity, retryForRestart: cli.WaitPid is not null);
+var instance = AcquireSingleInstance(identity, retryForRestart: cli.WaitPid is not null);
 if (!instance.IsPrimary)
 {
     // Already running: ask it to open a new tab (and suggest the folder, if one was given), then exit (D12).
     var ok = await InstancePipeClient.SendOpenBrowserAsync(identity, TimeSpan.FromSeconds(5), cli.ProjectPath);
-    Console.WriteLine(ok ? "KanbanShift is already running — opened a new browser tab. (Right-click the tray icon -> Exit or run 'kanban-shift stop' to stop it.)" : "KanbanShift is already running but did not respond.");
+    Console.WriteLine(ok ? "KanbanShift is already running — opened a new browser tab. (To stop it: right-click its icon next to the clock, then Stop KanbanShift.)" : "KanbanShift is already running but did not respond.");
     return ok ? CliCommands.ExitOk : CliCommands.ExitProblem;
 }
 
 var paths = AppPaths.Default();
+if (BackgroundStart.IsWanted(cli, hasConsole, isBackgroundChild))
+{
+    instance.Dispose();
+    if (await BackgroundStart.RunAsync(cli, identity, paths) is { } exitCode)
+    {
+        return exitCode;
+    }
+
+    instance = AcquireSingleInstance(identity, retryForRestart: true);
+}
+
+using var held = instance;
 
 // D9: put ourselves in an app-level job first, so every child/grandchild dies with us.
 // Allow explicit CREATE_BREAKAWAY_FROM_JOB ONLY for the self-updater restart handoff;
@@ -100,7 +114,8 @@ try
     var launch = new LaunchContext();
     launch.SuggestProject(cli.ProjectPath);
 
-    app = KanbanShiftHost.Build(new KanbanShiftHostOptions(paths, port, identity, Modules: AppModules.All(), Launch: launch, NoBrowser: cli.NoBrowser), args);
+    app = KanbanShiftHost.Build(new KanbanShiftHostOptions(paths, port, identity, Modules: AppModules.All(), Launch: launch, NoBrowser: cli.NoBrowser,
+        InstallTools: string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("KANBANSHIFT_HOME"))), args);
     await KanbanShiftHost.InitializeAsync(app);
     await app.StartAsync();
 }
@@ -114,6 +129,11 @@ catch (Exception ex)
     if (details is not null)
     {
         Console.Error.WriteLine($"Details: {details}");
+    }
+
+    if (!hasConsole && !cli.NoBrowser && Environment.UserInteractive)
+    {
+        ErrorDialog.Show($"{report.Message}\n\n{report.Hint}\n\nDetails: {details ?? paths.Logs}");
     }
 
     if (app is not null)
@@ -138,7 +158,7 @@ var browserLauncher = app.Services.GetRequiredService<BrowserLauncher>();
 var trayLogger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("KanbanShift.Tray");
 // The npm launcher test and tools/release/*.ps1 wait for "listening on".
 Console.WriteLine($"KanbanShift {AppInfo.Version} listening on {endpoint.Origin}  (stop: Ctrl+C)");
-using var tray = !cli.NoBrowser
+using var tray = !cli.NoBrowser || cli.Background
     ? SystemTrayIcon.TryStart(
         AppInfo.Version,
         endpoint.Origin,
@@ -155,16 +175,10 @@ else
     Console.WriteLine("Browser not opened (--no-browser). Run kanban-shift again to open a tab.");
 }
 
-// Only after an install or a new version: where everything is.
-var shortcut = cli.NoBrowser ? null : DesktopShortcut.EnsureForCurrentUser();
-if (firstStart || shortcut is not null)
+// The terminal that started a background process writes this itself.
+if (!isBackgroundChild)
 {
-    Console.WriteLine($"  Main folder:  {paths.Root}");
-    Console.WriteLine($"  Program:      {Environment.ProcessPath}");
-    if (shortcut is not null)
-    {
-        Console.WriteLine($"  Desktop icon: {shortcut}");
-    }
+    StartSummary.Write(paths, firstStart, cli.NoBrowser ? null : DesktopShortcut.EnsureForCurrentUser());
 }
 
 await app.WaitForShutdownAsync();

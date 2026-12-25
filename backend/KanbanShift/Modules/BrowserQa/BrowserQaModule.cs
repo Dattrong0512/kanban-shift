@@ -22,6 +22,7 @@ public sealed class BrowserQaModule : IAppModule
         services.TryAddSingleton<BrowserQaOptions>();
         services.AddSingleton<PlaywrightLocator>();
         services.AddSingleton<PlaywrightInstaller>();
+        services.AddSingleton<ITool>(sp => sp.GetRequiredService<PlaywrightInstaller>());
         services.AddSingleton<QaApplications>();
         services.AddSingleton<QaDetector>();
         services.AddSingleton<QaConnectionTest>();

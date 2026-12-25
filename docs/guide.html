@@ -413,7 +413,7 @@
               <div class="wf-scroll" tabindex="0" role="region" aria-label="Scrollable ticket workflow diagram">
                 <svg class="wf-svg" id="wf-svg" viewBox="0 0 620 896" role="group" aria-labelledby="wf-title" aria-describedby="wf-desc">
                   <title id="wf-title">Ticket workflow activity diagram</title>
-                  <desc id="wf-desc">From top to bottom: Backlog, Explain, Plan, Plan Review, then a plan approval decision that loops back to Plan. Implement, Testing, and a checks decision that loops back to Implement. Code Review and an approval decision that loops back to Implement. Done, then you commit, merge, or push. A manual edit after Done sends the ticket back to Testing.</desc>
+                  <desc id="wf-desc">From top to bottom: Backlog, Explain, Plan, Plan Review, then a plan approval decision that loops back to Plan. Implement, Testing, and a checks decision that loops back to Implement. Code Review and an approval decision that loops back to Implement. Done, then you commit, merge, push or open a pull request. A manual edit after Done sends the ticket back to Testing. Changed tests and merge conflicts wait for you.</desc>
                   <defs>
                     <marker id="wf-m-muted" markerWidth="8" markerHeight="8" refX="6.5" refY="4" orient="auto"><path d="M 1 1 L 7 4 L 1 7" fill="none" stroke="var(--line-strong)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
                     <marker id="wf-m-accent" markerWidth="8" markerHeight="8" refX="6.5" refY="4" orient="auto"><path d="M 1 1 L 7 4 L 1 7" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
@@ -438,7 +438,7 @@
                   <path class="wf-edge reject" id="e-d-plan-plan" d="M 398 354 H 440 Q 448 354 448 346 V 229 Q 448 221 440 221 H 419" marker-end="url(#wf-m-warn)"/>
                   <path class="wf-edge reject" id="e-d-tests-implement" d="M 398 550 H 440 Q 448 550 448 542 V 433 Q 448 425 440 425 H 419" marker-end="url(#wf-m-warn)"/>
                   <path class="wf-edge reject" id="e-d-review-implement" d="M 398 676 H 472 Q 480 676 480 668 V 417 Q 480 409 472 409 H 419" marker-end="url(#wf-m-warn)"/>
-                  <path class="wf-edge wait" id="e-done-testing" d="M 202 739 H 60 Q 52 739 52 731 V 495 Q 52 487 60 487 H 201" marker-end="url(#wf-m-wait)"/>
+                  <path class="wf-edge wait" id="e-done-testing" d="M 202 739 H 60 Q 52 739 52 731 V 484 Q 52 476 60 476 H 201" marker-end="url(#wf-m-wait)"/>
 
                   <!-- Loop and decision labels -->
                   <text class="wf-branch" x="404" y="348">no</text>
@@ -468,6 +468,15 @@
                   <path class="wf-note-line" d="M 190 613 H 201"/>
                   <rect class="wf-pill wait" x="82.5" y="603" width="108" height="20" rx="10"/>
                   <text class="wf-pill-text wait" x="136.2" y="616.6" text-anchor="middle">Question: waits</text>
+
+                  <path class="wf-note-line" d="M 190 500 H 201"/>
+                  <rect class="wf-pill wait" x="64.2" y="490" width="126" height="20" rx="10"/>
+                  <text class="wf-pill-text wait" x="127.1" y="503.6" text-anchor="middle">Changed test: waits</text>
+                  <path class="wf-note-line" d="M 190 809 H 201"/>
+                  <rect class="wf-pill wait" x="58.2" y="799" width="132" height="20" rx="10"/>
+                  <text class="wf-pill-text wait" x="124.1" y="812.6" text-anchor="middle">Merge conflict: waits</text>
+                  <text class="wf-branch" x="432" y="735">Skipped a check?</text>
+                  <text class="wf-branch" x="432" y="750">Shows Not verified.</text>
 
                   <!-- Nodes -->
                   <circle class="wf-start" id="wf-start" cx="310" cy="25" r="9"/>
@@ -500,7 +509,7 @@
                   <g class="wf-stage" role="button" tabindex="0" aria-pressed="false" aria-label="Testing" data-stage="testing" data-kind="gate">
                     <rect x="202" y="464" width="216" height="46" rx="12"/>
                     <text x="310" y="484" text-anchor="middle">Testing</text>
-                    <text class="sub" x="310" y="500" text-anchor="middle">Gate · run the approved checks</text>
+                    <text class="sub" x="310" y="500" text-anchor="middle">Gate · checks, Browser QA, Z3 proofs</text>
                   </g>
                   <g class="wf-decision" id="d-tests"><path d="M 222 550 L 236 534 H 384 L 398 550 L 384 566 H 236 Z"/><text x="310" y="554.5" text-anchor="middle">Checks pass?</text></g>
                   <g class="wf-stage" role="button" tabindex="0" aria-pressed="false" aria-label="Code Review" data-stage="code-review" data-kind="gate">
@@ -514,7 +523,7 @@
                     <text x="310" y="736" text-anchor="middle">Done</text>
                     <text class="sub" x="310" y="752" text-anchor="middle">Verified for this exact diff</text>
                   </g>
-                  <g class="wf-human" id="wf-delivery"><rect x="202" y="786" width="216" height="46" rx="12"/><text x="310" y="806" text-anchor="middle">You commit, merge or push</text><text class="sub" x="310" y="822" text-anchor="middle">From Changes · never automatic</text></g>
+                  <g class="wf-human" id="wf-delivery"><rect x="202" y="786" width="216" height="46" rx="12"/><text x="310" y="806" text-anchor="middle">You deliver with Git</text><text class="sub" x="310" y="822" text-anchor="middle">Commit, merge, push or open a PR</text></g>
                   <circle class="wf-end-ring" cx="310" cy="868" r="11"/>
                   <circle class="wf-start" cx="310" cy="868" r="6"/>
                   <circle class="hop-dot" id="wf-dot" r="6" cx="0" cy="0" hidden/>
@@ -607,6 +616,7 @@
               <button type="button" class="route-pill" data-route="jira" aria-pressed="false">1. Jira import</button>
               <button type="button" class="route-pill" data-route="agent" aria-pressed="false">2. Agent execution</button>
               <button type="button" class="route-pill" data-route="terminal" aria-pressed="false">3. Terminal I/O</button>
+              <button type="button" class="route-pill" data-route="qa" aria-pressed="false">4. Browser QA</button>
             </div>
             <div class="mini-controls" role="group" aria-label="Architecture playback">
               <button type="button" class="mini-btn" id="arch-toggle" aria-pressed="false">Pause</button>
@@ -618,36 +628,37 @@
             <div>
               <p class="route-caption wf-caption" id="route-caption">Click anything to read its details.</p>
               <div class="wf-scroll" tabindex="0" role="region" aria-label="Scrollable architecture sketch">
-                <svg class="arch-svg" id="arch-svg" viewBox="0 0 1600 1064" role="group" aria-labelledby="architecture-title" aria-describedby="architecture-desc">
+                <svg class="arch-svg" id="arch-svg" viewBox="0 0 1960 1064" role="group" aria-labelledby="architecture-title" aria-describedby="architecture-desc">
                   <title id="architecture-title">KanbanShift architecture sketch</title>
-                  <desc id="architecture-desc">Three flows run from top to bottom: Jira import, agent run, and interactive terminal. Each starts in the browser, enters the local host, and reaches a feature module inside kanban-shift.exe. The modules save to SQLite, and the outbox dispatcher sends events back to every browser screen through SignalR. Outside the app, Tickets and Issue Tracking read Jira through Atlassian MCP with a token from Credential Manager. Workflow and Sessions prepare the Git workspace, run checks in it, and launch the agent CLIs, which read ticket context back from the app. The CLIs work in the Git workspace and ask their model providers.</desc>
+                  <desc id="architecture-desc">Four flows run from top to bottom: Jira import, agent run, Browser QA, and interactive terminal. Each starts in the browser, enters the local host, and reaches a feature module inside kanban-shift.exe. The modules save to SQLite, and the outbox dispatcher sends events back to every browser screen through SignalR. Outside the app, Tickets and Issue Tracking read Jira through Atlassian MCP with a token from Credential Manager. Workflow and Sessions prepare the Git workspace, run checks in it, and launch the agent CLIs, which read ticket context back from the app. The CLIs work in the Git workspace and ask their model providers.</desc>
                   <defs>
                     <marker id="sk-ink" markerUnits="userSpaceOnUse" markerWidth="26" markerHeight="28" refX="20" refY="14" orient="auto-start-reverse"><path d="M 5 4 L 20 14 L 5 24" fill="none" stroke="var(--ink)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></marker>
                     <marker id="sk-purple" markerUnits="userSpaceOnUse" markerWidth="26" markerHeight="28" refX="20" refY="14" orient="auto-start-reverse"><path d="M 5 4 L 20 14 L 5 24" fill="none" stroke="var(--sk-purple)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></marker>
                     <marker id="sk-active" markerUnits="userSpaceOnUse" markerWidth="26" markerHeight="28" refX="20" refY="14" orient="auto-start-reverse"><path d="M 5 4 L 20 14 L 5 24" fill="none" stroke="var(--accent)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></marker>
                   </defs>
-                  <rect class="sk-paper" width="1600" height="1064" rx="18"/>
-                  <text class="sk-text title" x="800" y="50" text-anchor="middle">KanbanShift – Architecture</text>
-                  <path class="sk-underline" d="M 455 68 Q 800 60 1145 67"/>
-                  <rect class="sk-bound" x="466" y="88" width="1080" height="194" rx="20"/>
-                  <text class="sk-text small" x="1540" y="76" text-anchor="end">browser (React)</text>
-                  <rect class="sk-bound" x="42" y="312" width="1524" height="432" rx="24"/>
+                  <rect class="sk-paper" width="1960" height="1064" rx="18"/>
+                  <text class="sk-text title" x="980" y="50" text-anchor="middle">KanbanShift – Architecture</text>
+                  <path class="sk-underline" d="M 635 68 Q 980 60 1325 67"/>
+                  <rect class="sk-bound" x="466" y="88" width="1444" height="194" rx="20"/>
+                  <text class="sk-text small" x="1902" y="76" text-anchor="end">browser (React)</text>
+                  <rect class="sk-bound" x="42" y="312" width="1886" height="432" rx="24"/>
                   <text class="sk-text small" x="236" y="346" text-anchor="start">kanban-shift.exe · 127.0.0.1</text>
                   <rect class="sk-pill" x="495" y="102" width="280" height="42" rx="14"/>
                   <text class="sk-text" x="635" y="134" text-anchor="middle">Jira Import</text>
                   <rect class="sk-pill" x="852" y="102" width="280" height="42" rx="14"/>
                   <text class="sk-text" x="992" y="134" text-anchor="middle">Agent Run</text>
-                  <rect class="sk-pill" x="1193" y="102" width="340" height="42" rx="14"/>
-                  <text class="sk-text" x="1363" y="134" text-anchor="middle">Interactive Terminal</text>
+                  <rect class="sk-pill" x="1555" y="102" width="340" height="42" rx="14"/>
+                  <text class="sk-text" x="1725" y="134" text-anchor="middle">Interactive Terminal</text>
                   <path class="sk-edge" id="arch-ui-api-0" d="M 635 266 V 370" marker-end="url(#sk-ink)"/>
                   <path class="sk-edge" id="arch-api-mod-0" d="M 635 448 V 570" marker-end="url(#sk-ink)"/>
                   <path class="sk-edge" id="arch-ui-api-1" d="M 992 266 V 370" marker-end="url(#sk-ink)"/>
                   <path class="sk-edge" id="arch-api-mod-1" d="M 992 448 V 570" marker-end="url(#sk-ink)"/>
-                  <path class="sk-edge both" id="arch-ui-api-2" d="M 1363 268 V 370" marker-start="url(#sk-ink)" marker-end="url(#sk-ink)"/>
-                  <path class="sk-edge both" id="arch-api-mod-2" d="M 1363 450 V 570" marker-start="url(#sk-ink)" marker-end="url(#sk-ink)"/>
+                  <path class="sk-edge both" id="arch-ui-api-2" d="M 1725 268 V 370" marker-start="url(#sk-ink)" marker-end="url(#sk-ink)"/>
+                  <path class="sk-edge both" id="arch-api-mod-2" d="M 1725 450 V 570" marker-start="url(#sk-ink)" marker-end="url(#sk-ink)"/>
                   <path class="sk-edge purple" id="arch-persist-0" d="M 720 660 V 676 Q 720 690 706 690 H 348" marker-end="url(#sk-purple)"/>
                   <path class="sk-edge purple" id="arch-persist-1" d="M 928 660 V 676 Q 928 690 914 690 H 348" marker-end="url(#sk-purple)"/>
-                  <path class="sk-edge purple" id="arch-persist-2" d="M 1270 660 V 676 Q 1270 690 1256 690 H 348" marker-end="url(#sk-purple)"/>
+                  <path class="sk-edge purple" id="arch-persist-2" d="M 1632 660 V 676 Q 1632 690 1618 690 H 348" marker-end="url(#sk-purple)"/>
+                  <path class="sk-edge purple" id="arch-persist-3" d="M 1236 660 V 676 Q 1236 690 1222 690 H 348" marker-end="url(#sk-purple)"/>
                   <path class="sk-edge purple" id="arch-outbox" d="M 215 570 V 546" marker-end="url(#sk-purple)"/>
                   <path class="sk-edge purple" id="arch-dispatch" d="M 215 466 V 442" marker-end="url(#sk-purple)"/>
                   <path class="sk-edge purple" id="arch-push" d="M 215 364 V 234 Q 215 212 237 212 H 460" marker-end="url(#sk-purple)"/>
@@ -656,10 +667,48 @@
                   <path class="sk-edge" id="arch-launch" d="M 1082 660 V 804" marker-end="url(#sk-ink)"/>
                   <path class="sk-edge dash" id="arch-mcp" d="M 1006 808 V 664" marker-end="url(#sk-ink)"/>
                   <path class="sk-edge" id="arch-host-git" d="M 862 660 V 966" marker-end="url(#sk-ink)"/>
-                  <path class="sk-edge both" id="arch-mod-out-2" d="M 1363 664 V 804" marker-start="url(#sk-ink)" marker-end="url(#sk-ink)"/>
-                  <path class="sk-edge" d="M 1022 932 H 1300"/>
+                  <path class="sk-edge both" id="arch-mod-out-2" d="M 1725 664 V 804" marker-start="url(#sk-ink)" marker-end="url(#sk-ink)"/>
+                  <path class="sk-edge" d="M 1022 932 H 1530"/>
                   <path class="sk-edge" id="arch-cli-git" d="M 1022 908 V 932 H 975 V 966" marker-end="url(#sk-ink)"/>
-                  <path class="sk-edge" id="arch-cli-model" d="M 1363 908 V 932 H 1300 V 961" marker-end="url(#sk-ink)"/>
+                  <path class="sk-edge" id="arch-cli-model" d="M 1725 908 V 932 H 1530 V 961" marker-end="url(#sk-ink)"/>
+                  <rect class="sk-pill" x="1215" y="102" width="280" height="42" rx="14"/>
+                  <text class="sk-text" x="1355" y="134" text-anchor="middle">Browser QA</text>
+                  <path class="sk-edge" id="arch-ui-api-3" d="M 1355 266 V 370" marker-end="url(#sk-ink)"/>
+                  <path class="sk-edge" id="arch-api-mod-3" d="M 1355 448 V 570" marker-end="url(#sk-ink)"/>
+                  <path class="sk-edge both" id="arch-mod-out-3" d="M 1310 664 V 804" marker-start="url(#sk-ink)" marker-end="url(#sk-ink)"/>
+                  <path class="sk-edge both" id="arch-z3" d="M 1462 664 V 804" marker-start="url(#sk-ink)" marker-end="url(#sk-ink)"/>
+                  <path class="sk-edge both" id="arch-git-hub" d="M 772 1004 H 644" marker-start="url(#sk-ink)" marker-end="url(#sk-ink)"/>
+                  <g class="arch-node" id="arch-ui-3" role="button" tabindex="0" aria-pressed="false" aria-label="Test Tab" data-component="react">
+                    <rect class="sk-box paper" x="1215" y="160" width="280" height="102" rx="10"/>
+                    <path class="sk-line" d="M 1215 188 H 1495"/>
+                    <circle class="sk-line thin" cx="1233" cy="174" r="4.5"/>
+                    <circle class="sk-line thin" cx="1250" cy="174" r="4.5"/>
+                    <circle class="sk-line thin" cx="1267" cy="174" r="4.5"/>
+                    <text class="sk-text" x="1355" y="235" text-anchor="middle">Test Tab</text>
+                  </g>
+                  <g class="arch-node" id="arch-api-3" role="button" tabindex="0" aria-pressed="false" aria-label="QA API" data-component="host">
+                    <rect class="sk-box orange" x="1205" y="374" width="300" height="70" rx="16"/>
+                    <text class="sk-text" x="1355" y="419" text-anchor="middle">QA API</text>
+                  </g>
+                  <g class="arch-node" id="arch-mod-3" role="button" tabindex="0" aria-pressed="false" aria-label="Browser QA + Z3 Checks" data-component="qa">
+                    <rect class="sk-box green" x="1203" y="574" width="304" height="82" rx="16"/>
+                    <text class="sk-text" x="1355" y="607" text-anchor="middle">Browser QA +</text>
+                    <text class="sk-text" x="1355" y="641" text-anchor="middle">Z3 Checks</text>
+                  </g>
+                  <g class="arch-node" id="arch-playwright" role="button" tabindex="0" aria-pressed="false" aria-label="Playwright on your app" data-component="qa">
+                    <rect class="sk-box blue" x="1214" y="812" width="192" height="82" rx="12"/>
+                    <text class="sk-text" x="1310" y="845" text-anchor="middle">Playwright</text>
+                    <text class="sk-text" x="1310" y="879" text-anchor="middle">on your app</text>
+                  </g>
+                  <g class="arch-node" id="arch-z3-box" role="button" tabindex="0" aria-pressed="false" aria-label="Z3" data-component="qa">
+                    <rect class="sk-box blue" x="1422" y="812" width="80" height="82" rx="12"/>
+                    <text class="sk-text" x="1462" y="862" text-anchor="middle">Z3</text>
+                  </g>
+                  <g class="arch-node" id="arch-github" role="button" tabindex="0" aria-pressed="false" aria-label="GitHub" data-component="workspace">
+                    <path class="sk-box blue" d="M 411 1053 C 357 1053 354 999 404 997 C 408 963 465 953 488 975 C 519 943 590 959 588 999 C 639 999 639 1053 588 1053 Z"/>
+                    <text class="sk-text" x="498" y="1022" text-anchor="middle">GitHub</text>
+                  </g>
+                  <text class="sk-text small" x="708" y="1040" text-anchor="middle">push, PR</text>
                   <g class="arch-node" id="arch-ui-0" role="button" tabindex="0" aria-pressed="false" aria-label="Board + Import" data-component="react">
                     <rect class="sk-box paper" x="495" y="160" width="280" height="102" rx="10"/>
                     <path class="sk-line" d="M 495 188 H 775"/>
@@ -677,12 +726,12 @@
                     <text class="sk-text" x="992" y="235" text-anchor="middle">Ticket Panel</text>
                   </g>
                   <g class="arch-node" id="arch-ui-2" role="button" tabindex="0" aria-pressed="false" aria-label="xterm.js" data-component="react">
-                    <rect class="sk-box paper" x="1223" y="160" width="280" height="102" rx="10"/>
-                    <path class="sk-line" d="M 1223 188 H 1503"/>
-                    <circle class="sk-line thin" cx="1241" cy="174" r="4.5"/>
-                    <circle class="sk-line thin" cx="1258" cy="174" r="4.5"/>
-                    <circle class="sk-line thin" cx="1275" cy="174" r="4.5"/>
-                    <text class="sk-text" x="1363" y="235" text-anchor="middle">xterm.js</text>
+                    <rect class="sk-box paper" x="1585" y="160" width="280" height="102" rx="10"/>
+                    <path class="sk-line" d="M 1585 188 H 1865"/>
+                    <circle class="sk-line thin" cx="1603" cy="174" r="4.5"/>
+                    <circle class="sk-line thin" cx="1620" cy="174" r="4.5"/>
+                    <circle class="sk-line thin" cx="1637" cy="174" r="4.5"/>
+                    <text class="sk-text" x="1725" y="235" text-anchor="middle">xterm.js</text>
                   </g>
                   <g class="arch-node" id="arch-api-0" role="button" tabindex="0" aria-pressed="false" aria-label="Tickets API" data-component="host">
                     <rect class="sk-box orange" x="490" y="374" width="290" height="70" rx="16"/>
@@ -693,8 +742,8 @@
                     <text class="sk-text" x="992" y="419" text-anchor="middle">Workflow API</text>
                   </g>
                   <g class="arch-node" id="arch-api-2" role="button" tabindex="0" aria-pressed="false" aria-label="SignalR Hub" data-component="host">
-                    <rect class="sk-box orange" x="1208" y="374" width="310" height="70" rx="16"/>
-                    <text class="sk-text" x="1363" y="419" text-anchor="middle">SignalR Hub</text>
+                    <rect class="sk-box orange" x="1570" y="374" width="310" height="70" rx="16"/>
+                    <text class="sk-text" x="1725" y="419" text-anchor="middle">SignalR Hub</text>
                   </g>
                   <g class="arch-node" id="arch-mod-0" role="button" tabindex="0" aria-pressed="false" aria-label="Tickets + Issue Tracking" data-component="tickets">
                     <rect class="sk-box green" x="490" y="574" width="290" height="82" rx="16"/>
@@ -707,9 +756,9 @@
                     <text class="sk-text" x="992" y="641" text-anchor="middle">Sessions</text>
                   </g>
                   <g class="arch-node" id="arch-mod-2" role="button" tabindex="0" aria-pressed="false" aria-label="Terminals (ConPTY)" data-component="terminals">
-                    <rect class="sk-box green" x="1208" y="574" width="310" height="82" rx="16"/>
-                    <text class="sk-text" x="1363" y="607" text-anchor="middle">Terminals</text>
-                    <text class="sk-text" x="1363" y="641" text-anchor="middle">(ConPTY)</text>
+                    <rect class="sk-box green" x="1570" y="574" width="310" height="82" rx="16"/>
+                    <text class="sk-text" x="1725" y="607" text-anchor="middle">Terminals</text>
+                    <text class="sk-text" x="1725" y="641" text-anchor="middle">(ConPTY)</text>
                   </g>
                   <g class="arch-node" id="arch-atlassian" role="button" tabindex="0" aria-pressed="false" aria-label="Atlassian MCP" data-component="atlassian">
                     <path class="sk-box blue" d="M 541 901 C 491 901 489 847 535 845 C 539 811 591 801 613 823 C 641 791 707 807 705 847 C 753 847 753 901 705 901 Z"/>
@@ -723,21 +772,21 @@
                     <text class="sk-text" x="1022" y="845" text-anchor="middle">Agent</text>
                     <text class="sk-text" x="1022" y="879" text-anchor="middle">CLIs</text>
                   </g>
-                  <g class="arch-node" id="arch-pty" role="button" tabindex="0" aria-pressed="false" aria-label="Claude / Codex CLI or shell" data-component="agents">
-                    <rect class="sk-box blue" x="1242" y="822" width="270" height="82" rx="12"/>
-                    <rect class="sk-box blue" x="1235" y="817" width="270" height="82" rx="12"/>
-                    <rect class="sk-box blue" x="1228" y="812" width="270" height="82" rx="12"/>
-                    <text class="sk-text" x="1363" y="845" text-anchor="middle">Claude / Codex</text>
-                    <text class="sk-text" x="1363" y="879" text-anchor="middle">CLI or shell</text>
+                  <g class="arch-node" id="arch-pty" role="button" tabindex="0" aria-pressed="false" aria-label="Agent CLI or shell" data-component="agents">
+                    <rect class="sk-box blue" x="1604" y="822" width="270" height="82" rx="12"/>
+                    <rect class="sk-box blue" x="1597" y="817" width="270" height="82" rx="12"/>
+                    <rect class="sk-box blue" x="1590" y="812" width="270" height="82" rx="12"/>
+                    <text class="sk-text" x="1725" y="845" text-anchor="middle">Agent CLI</text>
+                    <text class="sk-text" x="1725" y="879" text-anchor="middle">or shell</text>
                   </g>
                   <g class="arch-node" id="arch-git" role="button" tabindex="0" aria-pressed="false" aria-label="Git Workspace" data-component="workspace">
                     <rect class="sk-box blue" x="780" y="970" width="280" height="68" rx="12"/>
                     <text class="sk-text" x="920" y="1014" text-anchor="middle">Git Workspace</text>
                   </g>
                   <g class="arch-node" id="arch-model" role="button" tabindex="0" aria-pressed="false" aria-label="Model Providers" data-component="providers">
-                    <path class="sk-box blue" d="M 1213 1053 C 1159 1053 1156 999 1206 997 C 1210 963 1267 953 1290 975 C 1321 943 1392 959 1390 999 C 1441 999 1441 1053 1390 1053 Z"/>
-                    <text class="sk-text" x="1300" y="1000" text-anchor="middle">Model</text>
-                    <text class="sk-text" x="1300" y="1034" text-anchor="middle">Providers</text>
+                    <path class="sk-box blue" d="M 1443 1053 C 1389 1053 1386 999 1436 997 C 1440 963 1497 953 1520 975 C 1551 943 1622 959 1620 999 C 1671 999 1671 1053 1620 1053 Z"/>
+                    <text class="sk-text" x="1530" y="1000" text-anchor="middle">Model</text>
+                    <text class="sk-text" x="1530" y="1034" text-anchor="middle">Providers</text>
                   </g>
                   <g class="arch-node" id="arch-push-box" role="button" tabindex="0" aria-pressed="false" aria-label="SignalR push" data-component="host">
                     <rect class="sk-box paper" x="107" y="368" width="230" height="70" rx="16"/>
@@ -767,7 +816,7 @@
                   <text class="sk-text small" x="640" y="786" text-anchor="start">read-only</text>
                   <text class="sk-text small" x="992" y="786" text-anchor="end">context</text>
                   <text class="sk-text small" x="1096" y="786" text-anchor="start">launch</text>
-                  <text class="sk-text small" x="1381" y="786" text-anchor="start">keys / output</text>
+                  <text class="sk-text small" x="1743" y="786" text-anchor="start">keys / output</text>
                   <text class="sk-text small" x="848" y="940" text-anchor="end">worktree + tests</text>
                   <circle class="hop-dot" id="hop-dot" r="12" cx="0" cy="0" hidden/>
                 </svg>
@@ -792,7 +841,7 @@
             <a href="https://github.com/Dattrong0512/kanban-shift/blob/main/backend/KanbanShift/Infrastructure/Hosting/KanbanShiftHost.cs">Host composition</a>
           </div>
           <div data-detail="modules">
-            <p>All 13 modules live inside one .NET project: <code>Workflow</code>, <code>Tickets</code>, <code>Projects</code>, <code>Onboarding</code>, <code>Providers</code>, <code>Sessions</code>, <code>Terminals</code>, <code>Git</code>, <code>Automation</code>, <code>Memory</code>, <code>Usage</code>, <code>IssueTracking</code>, and <code>McpProxy</code>. They talk through small contracts and events enforced by architecture tests.</p>
+            <p>All 15 modules live inside one .NET project: <code>Workflow</code>, <code>Tickets</code>, <code>Projects</code>, <code>Onboarding</code>, <code>Providers</code>, <code>Sessions</code>, <code>Terminals</code>, <code>Git</code>, <code>Automation</code>, <code>Memory</code>, <code>Usage</code>, <code>IssueTracking</code>, <code>BrowserQa</code>, <code>FormalVerification</code>, and <code>McpProxy</code>. They talk through small contracts and events enforced by architecture tests.</p>
             <a href="https://github.com/Dattrong0512/kanban-shift/blob/main/backend/KanbanShift/AppModules.cs">Module registration</a>
           </div>
           <div data-detail="tickets">
@@ -802,6 +851,10 @@
           <div data-detail="agents">
             <p>Claude Code, Codex, and Gemini CLI run workflow steps over structured stdio / <code>--acp</code> with D15 guardrails. Interactive Claude Code and Codex tabs run over Windows ConPTY with the CLI's own prompts, paste, focus, and resize intact. Windows Job Objects manage child process lifetime.</p>
             <a href="https://github.com/Dattrong0512/kanban-shift/blob/main/docs/cli-compatibility.md">CLI compatibility</a>
+          </div>
+          <div data-detail="qa">
+            <p><code>BrowserQa</code> lets any signed-in agent test your running app through Playwright, in a clean browser that stays on the address of that app. Passwords stay in Windows Credential Manager and never enter a prompt. <code>FormalVerification</code> turns the rules of a ticket into a model and asks Z3 for a counterexample. Neither blocks Done.</p>
+            <a href="https://github.com/Dattrong0512/kanban-shift/blob/main/docs/decisions.md">Decisions D36 and D37</a>
           </div>
           <div data-detail="terminals">
             <p>The Terminals module runs Claude Code, Codex, or a plain shell in a Windows ConPTY. Keys go in and output comes back through the SignalR hub. The output is never saved to the database.</p>
@@ -872,12 +925,12 @@
       { edges: ['e-explain-plan'], stage: 'plan', text: 'Plan drafts the change. The plan stays out of Git.' },
       { edges: ['e-plan-plan-review'], stage: 'plan-review', text: 'Plan Review checks the plan against every criterion.' },
       { edges: ['e-plan-review-d-plan', 'e-d-plan-implement'], stage: 'implement', text: 'You approve the plan, so the agent starts editing.' },
-      { edges: ['e-implement-testing'], stage: 'testing', text: 'Testing runs the approved checks.' },
+      { edges: ['e-implement-testing'], stage: 'testing', text: 'Testing runs the approved checks. Browser QA and Z3 are there when you want them.' },
       { edges: ['e-testing-d-tests', 'e-d-tests-implement'], stage: 'implement', text: 'A check failed: back to Implement (retry 1 of 3).' },
       { edges: ['e-implement-testing'], stage: 'testing', text: 'Testing runs the checks again.' },
       { edges: ['e-testing-d-tests', 'e-d-tests-code-review'], stage: 'code-review', text: 'Checks pass, so Code Review reads the verified diff.' },
       { edges: ['e-code-review-d-review', 'e-d-review-done'], stage: 'done', text: 'Changes approved: the ticket is Done.' },
-      { edges: ['e-done-delivery', 'e-delivery-end'], stage: null, text: 'Now you decide when to commit, merge, or push.' },
+      { edges: ['e-done-delivery', 'e-delivery-end'], stage: null, text: 'Now you decide when to commit, merge, push or open a pull request.' },
     ];
     const WF_SPEED = 70; // SVG units per second: slow enough to follow.
     const ARCH_SPEED = 112; // The same speed on screen: this sketch has more units per pixel.
@@ -1060,7 +1113,7 @@
     const routeCaption = document.getElementById('route-caption');
     const archToggle = document.getElementById('arch-toggle');
     const archReplay = document.getElementById('arch-replay');
-    const routeNames = { jira: 'Jira import', agent: 'Agent execution', terminal: 'Terminal I/O' };
+    const routeNames = { jira: 'Jira import', agent: 'Agent execution', terminal: 'Terminal I/O', qa: 'Browser QA' };
     // Each hop walks one edge (backwards when back is set), then rests on the box it reaches.
     const archTours = {
       jira: [
@@ -1097,6 +1150,18 @@
         { edge: 'api-mod-2', back: true, node: 'api-2', text: 'The hub streams the output.' },
         { edge: 'ui-api-2', back: true, node: 'ui-2', text: 'The browser draws it.' },
       ],
+      qa: [
+        { edge: 'ui-api-3', node: 'api-3', text: 'You start Browser QA for a ticket.' },
+        { edge: 'api-mod-3', node: 'mod-3', text: 'The host picks the application, the account and the agent.' },
+        { edge: 'mod-out-3', node: 'playwright', text: 'The agent works on your running app in a clean browser.' },
+        { edge: 'mod-out-3', back: true, node: 'mod-3', text: 'Steps, screenshots and findings come back.' },
+        { edge: 'z3', node: 'z3-box', text: 'Formal verification asks Z3 whether a rule can break.' },
+        { edge: 'z3', back: true, node: 'mod-3', text: 'A counterexample becomes a test for the browser.' },
+        { edge: 'persist-3', node: 'db', text: 'The result is saved with the ticket.' },
+        { edge: 'outbox', node: 'dispatcher', text: 'The outbox dispatcher picks up the event.' },
+        { edge: 'dispatch', node: 'push-box', text: 'It hands the event to SignalR.' },
+        { edge: 'push', node: 'ui-0', text: 'The Test tab shows the result.' },
+      ],
     };
     const detailTitles = {
       react: 'Browser frontend · React 19',
@@ -1111,6 +1176,7 @@
       credentials: 'Windows Credential Manager',
       atlassian: 'Atlassian Remote MCP',
       providers: 'Model providers',
+      qa: 'Browser QA and formal verification',
     };
     let activeRoute = 'jira';
     let archHop = 0;

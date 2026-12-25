@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **No terminal window.** KanbanShift runs in the background. Right-click its icon next to the clock and choose **Stop KanbanShift**. `kanban-shift --no-browser` still runs in the terminal and shows the events.
+- **Starts more than twice as fast:** about 1.5 s instead of 3.3 s. The program is 22 MB larger for it.
+- **See what the agent thinks.** The ticket shows its thinking, commands and file changes live, and keeps them as a log per step.
+- **Every agent can do everything.** Claude Code, Codex, Antigravity CLI and Gemini CLI write code, review and run Browser QA. Antigravity CLI uses the Google sign-in of your computer.
+- **Test a provider** in Settings with one short request. An expired or revoked sign-in says so within seconds and shows how to fix it.
+- **Changes toolbar:** show one file or all, **Stage all**, **Stash**, **Undo all**, and open a file with your editor. Stronger colors for changes, functions and components.
+- **Clearer Usage page.** Limits left first, one table of models, and failures grouped by reason. New data no longer sends you back to page 1.
+- **Playwright CLI and Z3 install themselves** at the first start when they are missing.
+- **New demo.** It is the real app with a recording of sample data.
+- **Fixed:** the file name in a diff stays visible in a narrow window.
 - **New diffs, drawn by [@pierre/diffs](https://diffs.com).** Visual Studio colors, exact words marked, and every change shown, also in whitespace. Lines between changes open where you need them.
 - **Edit files in the diff.** Double-click a line or press **Edit**, then **Save** or `Ctrl+S`. If the file changed on disk meanwhile, nothing is overwritten and your text stays.
 - **Skip steps when you want.** Drag a ticket to a later column or use **Skip to**. KanbanShift asks once. A ticket that skipped Testing or Code Review shows **Not verified** when it is done.
@@ -11,7 +21,7 @@
 - **Resolve conflicts with AI.** KanbanShift starts the merge from the base branch and the ticket's agent edits the files. You review, stage and commit.
 - **Finish or cancel a conflicted merge in the app.** Start it from the merge preview, edit and stage the files, then **Continue merge** or **Abort merge**. It is still there after a restart.
 - **Create a pull request** on GitHub from the Git panel, through GitHub CLI. The ticket then shows its state, review decision and checks, with links to failed ones.
-- **Quiet terminal.** KanbanShift prints its address, ticket events and errors. After an install it also prints the main folder and where the desktop icon is. Details stay in the log file.
+- **Quiet terminal output.** Only the address, ticket events and errors. After an install also the main folder and where the desktop icon is. Details stay in the log file.
 - **Retry failed events** under Settings → Diagnostics, and page through all requests and errors in Usage.
 - **Fixed:** updating a ticket from its base now fetches and uses the remote branch, not an old local copy.
 - **Fixed:** files that still have conflict markers can no longer be staged or committed.
@@ -19,7 +29,7 @@
 - **Failed tests lead to the right next step.** AI fixes code bugs. Environment errors show how to repair them. Outdated tests and unclear causes wait for you.
 - **Changes to existing tests need your approval.** KanbanShift shows the diff before the tests run and checks it again before Done.
 - **Acceptance criteria in one list** with their tests, the review result and your own check. Unchecked ones show a warning and never block Done.
-- **Browser QA.** Tick the applications and test accounts, press **Run QA**, and Claude Code tests your running app in locked browsers. It reports bugs with steps and screenshots.
+- **Browser QA.** Tick the applications and test accounts, press **Run QA**, and an agent tests your running app in locked browsers. It reports bugs with steps and screenshots.
 - **Settings → AI agent → Browser QA** keeps the applications of a project with their accounts and parameters. AI can find them for you, the Playwright CLI installs itself, and passwords stay in Windows Credential Manager.
 - **Formal verification.** AI writes the rules of a ticket as logic, and the [Z3](https://github.com/Z3Prover/z3) solver looks for a case that breaks one. Browser QA then tries that case in the app.
 - **One summary of all tests** at the top of the Test tab.

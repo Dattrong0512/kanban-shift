@@ -67,11 +67,16 @@ public sealed class SessionsTests
             ctx.Fake.AddIssue(key, "Sign in " + key, description);
         }
 
-        var imported = await ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{projectId}/tickets/import", new
+        string[] ticketIds = [];
+        if (tickets > 0)
         {
-            issueKeys = keys,
-        });
-        var ticketIds = imported.EnumerateArray().Select(t => t.GetProperty("ticketId").GetString()!).ToArray();
+            var imported = await ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{projectId}/tickets/import", new
+            {
+                issueKeys = keys,
+            });
+            ticketIds = [.. imported.EnumerateArray().Select(t => t.GetProperty("ticketId").GetString()!)];
+        }
+
         await ctx.JsonAsync(HttpMethod.Put, "/api/providers/claudeCode/path", new
         {
             path = claude.Exe,

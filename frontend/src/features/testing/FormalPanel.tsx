@@ -3,6 +3,8 @@ import { AlertTriangle, CheckCircle2, CircleHelp, Play, Send, Sigma, Square, XCi
 import { apiErrorMessage } from '../../lib/api'
 import { useRealtimeEvents, type EventEnvelope, type Realtime } from '../../lib/realtime'
 import { Button, Card, CardHeader, CardTitle, Chip } from '../../shared/ui'
+import { AgentActivityLog } from '../agents/AgentActivityLog'
+import { useAgentActivity } from '../agents/agentActivity'
 import { workflowAction } from '../workflow/workflowApi'
 import {
   cancelFormal,
@@ -114,6 +116,9 @@ export function FormalPanel({ projectId, ticketId, ticket, realtime, onRun }: Pr
     }
   }
 
+  const live = formal?.run?.status === 'running' ? formal.run : null
+  const activity = useAgentActivity({ realtime, id: live?.id ?? null, kind: 'activity', projectId, ticketId })
+
   if (!workflow || (!formal && !error)) {
     return null
   }
@@ -169,6 +174,7 @@ export function FormalPanel({ projectId, ticketId, ticket, realtime, onRun }: Pr
         )}
         {!hasWorkspace && <p className="text-ui text-muted-foreground">Start the ticket first. The check reads the code in its workspace.</p>}
         {run?.stale && !running && <p className="text-ui text-foreground">The code changed after this check. Check again before you rely on it.</p>}
+        {live && live.phase !== 'installing' && <AgentActivityLog activity={activity} startedAt={live.startedAt} />}
         {run?.detail && <p className="break-words text-ui text-foreground">{run.detail}</p>}
         {run?.summary && <p className="break-words text-ui text-foreground">{run.summary}</p>}
         {checks.length > 0 && run && (
