@@ -52,11 +52,11 @@ What KanbanShift does today. The [changelog](CHANGELOG.md) lists what changed in
 
 ## Setup
 
-- One portable Windows executable or `npx kanban-shift`. Updates check their SHA-256 sums.
+- One portable program for Windows or macOS, or `npx kanban-shift`. Updates check their SHA-256 sums.
 - Runs in the background with an icon next to the clock. Its menu opens the dashboard or stops KanbanShift.
 - Installs the Playwright CLI and Z3 at the first start when they are missing.
 - Skills, hooks, MCP servers and rules per project in [`.kanbanshift/`](docs/automation.md).
-- Everything stays on your machine: SQLite for data, Windows Credential Manager for secrets, `127.0.0.1` only.
+- Everything stays on your machine: SQLite for data, Windows Credential Manager or the macOS Keychain for secrets, `127.0.0.1` only.
 
 ## Diagnostics
 
@@ -67,4 +67,4 @@ What KanbanShift does today. The [changelog](CHANGELOG.md) lists what changed in
 
 - [ ] Import skills from Git repositories.
 - [ ] Show a badge for tickets reopened by Jira changes.
-- [ ] Linux, macOS, and Windows ARM64 support (deferred).
+- [ ] Linux and Windows ARM64 support (deferred).

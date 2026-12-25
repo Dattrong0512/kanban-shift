@@ -4,13 +4,17 @@ on:
     branches: [feat/macos]
 permissions:
   contents: read
-concurrency:
-  group: macos-dev
-  cancel-in-progress: true
 jobs:
-  build:
-    runs-on: macos-latest
-    timeout-minutes: 25
+  test:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-15, rid: osx-arm64 }
+          - { runner: macos-26, rid: osx-arm64 }
+          - { runner: macos-15-intel, rid: osx-x64 }
     env:
       CI: "true"
       DOTNET_NOLOGO: "true"
@@ -27,63 +31,19 @@ jobs:
         run: |
           dotnet restore kanban-shift.slnx --locked-mode
           dotnet build kanban-shift.slnx -c Release --no-restore -p:AnalysisLevel=none -p:EnforceCodeStyleInBuild=false
-      # A tar file keeps the execute permission.
-      - run: tar -czf test-build.tgz backend/KanbanShift/bin/Release tests/KanbanShift.Tests/bin/Release tests/FakeAgents/*/bin/Release
-      - uses: actions/upload-artifact@v7
-        with:
-          name: macos-test-build
-          path: test-build.tgz
-          retention-days: 1
-  test:
-    needs: build
-    runs-on: macos-latest
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ['1', '2', '3', 'rest']
-    defaults:
-      run:
-        shell: pwsh
-    env:
-      CI: "true"
-      DOTNET_NOLOGO: "true"
-      DOTNET_CLI_TELEMETRY_OPTOUT: "true"
-      SHARD: ${{ matrix.shard }}
-      TEST_MODULE: tests/KanbanShift.Tests/bin/Release/net11.0/osx-arm64/KanbanShift.Tests.dll
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
-        with:
-          global-json-file: global.json
-      - uses: actions/download-artifact@v8
-        with:
-          name: macos-test-build
-      - run: tar -xzf test-build.tgz
-      - name: Test (shard ${{ matrix.shard }})
+      - name: Test
         run: |
-          $config = Get-Content -LiteralPath tools/ci/test-shards.json -Raw | ConvertFrom-Json
-          if ($env:SHARD -eq 'rest')
-          {
-            $names = @($config.shards.PSObject.Properties | ForEach-Object { $_.Value }) + 'BrowserWorkflowTest', 'TestingBrowserTest'
-            $option = '--filter-not-class'
-          }
-          else
-          {
-            $names = @($config.shards.($env:SHARD))
-            $option = '--filter-class'
-          }
-          $filter = @()
-          foreach ($name in $names)
-          {
-            $filter += $option
-            $filter += "KanbanShift.Tests.$name"
-          }
-          dotnet test --test-modules $env:TEST_MODULE --results-directory .artifacts/test-results --show-slowest-tests 15 -- @filter --parallel all --report-xunit-xml --report-xunit-xml-filename test-timing.xml
+          dotnet test --test-modules tests/KanbanShift.Tests/bin/Release/net11.0/${{ matrix.rid }}/KanbanShift.Tests.dll --results-directory .artifacts/test-results --show-slowest-tests 15 -- --filter-not-class KanbanShift.Tests.BrowserWorkflowTest --filter-not-class KanbanShift.Tests.TestingBrowserTest --report-xunit-xml --report-xunit-xml-filename test-timing.xml
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: macos-results-${{ matrix.shard }}
+          name: results-${{ matrix.runner }}
           path: .artifacts/test-results/test-timing.xml
           if-no-files-found: ignore
           retention-days: 7
+      - name: Program
+        if: always()
+        run: |
+          dotnet publish backend/KanbanShift/KanbanShift.csproj -c Release -o out -p:SkipWeb=true
+          ls -la out; codesign -dv out/kanban-shift || true
+          cd packaging/npm && KANBANSHIFT_E2E_EXE="$GITHUB_WORKSPACE/out/kanban-shift" npm test

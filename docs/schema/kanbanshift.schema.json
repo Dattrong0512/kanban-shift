@@ -131,7 +131,7 @@
         "script": {
           "type": "boolean",
           "default": false,
-          "description": "When true, reads a single allowed inline command from .kanbanshift/<name>.cmd."
+          "description": "When true, reads a single allowed inline command from .kanbanshift/<name>.cmd (.sh on macOS)."
         },
         "timeout": {
           "type": "integer",

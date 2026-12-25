@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Runs on macOS** 14 or newer, on Apple silicon and Intel: agents, terminals, worktrees, tests, Browser QA and Z3. Its icon is in the menu bar and secrets are in your Keychain. The Mac programs are not notarized yet.
 - **No terminal window.** KanbanShift runs in the background. Right-click its icon next to the clock and choose **Stop KanbanShift**. `kanban-shift --no-browser` still runs in the terminal and shows the events.
 - **Starts more than twice as fast:** about 1.5 s instead of 3.3 s. The program is 22 MB larger for it.
 - **See what the agent thinks.** The ticket shows its thinking, commands and file changes live, and keeps them as a log per step.

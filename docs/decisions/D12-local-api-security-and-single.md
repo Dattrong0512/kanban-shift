@@ -7,3 +7,5 @@ The local server binds exclusively to `127.0.0.1` with no remote flag and no COR
 The content security policy has one exception for styles: `style-src-attr 'unsafe-inline'`. The diff library sets the color of each code token in a `style` attribute. The exception covers attributes only. `<style>` elements still need the nonce of the page, scripts are only allowed from the app itself, and no diff text is ever inserted as HTML.
 
 **Background process.** A start from a terminal hands the server to a process without a window and gives the terminal back. The icon next to the clock opens the dashboard or stops the server. A double-click opens no terminal (`consoleAllocationPolicy` in the manifest, Windows 11 24H2; older versions show one for a moment). `--no-browser` stays in the terminal and shows the events. When a start fails and there is no terminal, a dialog shows the reason.
+
+**macOS:** a locked file and a socket in `~/Library/Caches/KanbanShift` replace the mutex and the pipe, and the icon is in the menu bar.
