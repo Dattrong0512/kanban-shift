@@ -37,7 +37,7 @@ import {
   useSyncProjectTerminals,
   useTicketTerminal,
 } from '../features/agents/useProjectTerminals'
-import { promoteTerminal, type WorkspaceTab } from '../features/workspace/workspaceLayoutStore'
+import { promoteTerminal, setRightMainMode, type WorkspaceTab } from '../features/workspace/workspaceLayoutStore'
 import type { TicketDiffStats } from '../features/git/gitApi'
 import { refreshTicket, removeTicket } from '../features/jira/jiraApi'
 import { announcement } from '../features/board/announce'
@@ -471,6 +471,7 @@ export function AppShell({
     reason?: string
   } | null>(null)
   const [workflowRefreshKey, setWorkflowRefreshKey] = useState(0)
+  const [agentsOpenRequest, setAgentsOpenRequest] = useState(0)
   const [launchDialog, setLaunchDialog] = useState<{ ticketId: string; previous?: TerminalDescriptor } | null>(null)
   const [boardError, setBoardError] = useState<string | null>(null)
   const [skipRequest, setSkipRequest] = useState<{ ticketId: string; from: Column; target: Column } | null>(null)
@@ -1340,6 +1341,7 @@ export function AppShell({
                         onRemoveWorktree={handleOverlayRemoveWorktree}
                         onRemoveTicket={handleOverlayRemoveTicket}
                         nestedOverlayOpen={Boolean(startModalRequest || launchDialog || conflict || paletteOpen)}
+                        agentsOpenRequest={agentsOpenRequest}
                         onClose={closeWorkspaceOverlay}
                         renderChatPane={({ diffStats, onFocusChanges, onFocusTerminal, onPromoteTerminal, onOpenTab }) =>
                           projectId && workspaceTicketId ? (
@@ -1377,6 +1379,8 @@ export function AppShell({
                             onOpenPermissionsSettings={openPermissionsSettings}
                             onResumeSessionInTerminal={handleResumeSessionInTerminal}
                             onHandBackTerminal={handleHandBackTerminal}
+                            onOpenVerification={workspaceTicketId ? () => setRightMainMode(workspaceTicketId, 'test') : undefined}
+                            onOpenAgents={() => setAgentsOpenRequest((n) => n + 1)}
                           />
                         }
                       />

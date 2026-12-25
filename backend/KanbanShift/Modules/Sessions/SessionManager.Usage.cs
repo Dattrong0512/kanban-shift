@@ -182,6 +182,9 @@ internal sealed partial class SessionManager : ISessionUsageQuery
         return new SessionActivityCounts((int)row.Running, (int)row.Waiting);
     }
 
+    public IReadOnlyList<LiveSessionUsageDto> ListLiveUsageForTicket(string ticketId) =>
+        summaryTracker.SnapshotAllForTicket(ticketId);
+
     private static List<SessionTurnUsageRecord> BuildTurnUsageRecords(UsageSessionRow row, List<UsageEventRow> events)
     {
         var turns = new List<SessionTurnUsageRecord>();

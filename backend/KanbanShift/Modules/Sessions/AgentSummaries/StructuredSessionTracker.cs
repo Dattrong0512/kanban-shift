@@ -76,6 +76,22 @@ internal sealed class StructuredSessionTracker(SecretRedactor redactor, TimeProv
         }
     }
 
+    internal IReadOnlyList<LiveSessionUsageDto> SnapshotAllForTicket(string ticketId)
+    {
+        lock (_gate)
+        {
+            if (!_byTicket.TryGetValue(ticketId, out var states) || states.Count == 0)
+            {
+                return [];
+            }
+
+            return
+            [
+                .. states.Select(s => new LiveSessionUsageDto(s.SessionId, s.Provider, s.Model, s.ContextPercent, s.TokenUsage)),
+            ];
+        }
+    }
+
     internal void OnStatusChanged(
         string sessionId,
         string projectId,

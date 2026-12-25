@@ -7,6 +7,7 @@ import { AgentActivityLog } from '../agents/AgentActivityLog'
 import { buildActivity, type AgentActivity } from '../agents/agentActivity'
 import { getSession, type SessionEvent } from '../agents/sessionApi'
 import { providerLabel } from '../board/cardMeta'
+import { TeamPhaseLine } from './TeamPhaseLine'
 import { columnLabel, type StepRun, type Workflow } from './workflowApi'
 import { appendBoundedStructuredStream, extractVisibleStreamText, formatReadableStepStream } from './explainFormat'
 
@@ -77,16 +78,21 @@ export function LiveStepStream({ ticketId, workflow, realtime }: Props) {
   }
 
   return (
-    <ActiveStepStreamCard
-      key={sessionId ?? `${workflow.column}:${workflow.revision}:pending`}
-      ticketId={ticketId}
-      sessionId={sessionId}
-      step={activeRun?.step ?? workflow.column}
-      startedAt={activeRun?.startedAt ?? null}
-      agent={providerLabel(stepProvider(workflow))}
-      waitingDetail={workflow.waitingDetail ?? null}
-      realtime={realtime}
-    />
+    <div className="flex flex-col gap-2">
+      {workflow.teamRun && workflow.teamRun.step === workflow.column && (
+        <TeamPhaseLine teamRun={workflow.teamRun} running />
+      )}
+      <ActiveStepStreamCard
+        key={sessionId ?? `${workflow.column}:${workflow.revision}:pending`}
+        ticketId={ticketId}
+        sessionId={sessionId}
+        step={activeRun?.step ?? workflow.column}
+        startedAt={activeRun?.startedAt ?? null}
+        agent={providerLabel(stepProvider(workflow))}
+        waitingDetail={workflow.waitingDetail ?? null}
+        realtime={realtime}
+      />
+    </div>
   )
 }
 

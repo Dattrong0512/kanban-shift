@@ -31,12 +31,23 @@ export interface FormalRun {
   endedAt?: number | null
 }
 
+export type FormalStateValue = 'missing' | 'running' | 'passed' | 'counterexample' | 'unchecked' | 'noRules' | 'waived'
+
+export interface FormalWaiver {
+  reason: string
+  approvedAt: number
+}
+
 export interface FormalVerification {
   solverFound: boolean
   solverVersion: string
   /** It starts with every Testing step of the project. */
   automatic: boolean
   run?: FormalRun | null
+  /** What the verification says about the current code. */
+  state?: FormalStateValue
+  /** The user's reason why the verification does not apply to this code, or null. */
+  waiver?: FormalWaiver | null
 }
 
 export const getFormal = (ticketId: string) => api<FormalVerification>(`/api/tickets/${ticketId}/formal`)

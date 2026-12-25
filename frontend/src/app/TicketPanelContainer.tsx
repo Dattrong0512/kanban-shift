@@ -27,6 +27,8 @@ export interface TicketPanelContainerProps {
   onOpenPermissionsSettings?: () => void
   onResumeSessionInTerminal: (ticketId: string, request: StartTerminalRequest) => Promise<void>
   onHandBackTerminal: (terminalId: string) => Promise<void>
+  onOpenVerification?: () => void
+  onOpenAgents?: () => void
 }
 
 /** Right overview panel container: owns panel width locally (direct DOM width during drag) and lazy-loads TicketPanel. */
@@ -47,6 +49,8 @@ export const TicketPanelContainer = memo(function TicketPanelContainer({
   onOpenPermissionsSettings,
   onResumeSessionInTerminal,
   onHandBackTerminal,
+  onOpenVerification,
+  onOpenAgents,
 }: TicketPanelContainerProps) {
   const [panelWidth, setPanelWidth] = useState<number>(PANEL.initial)
   const asideRef = useRef<HTMLElement | null>(null)
@@ -115,6 +119,8 @@ export const TicketPanelContainer = memo(function TicketPanelContainer({
           onOpenPermissionsSettings={onOpenPermissionsSettings}
           onResumeSessionInTerminal={handleResumeSession}
           onHandBackTerminal={onHandBackTerminal}
+          onOpenVerification={onOpenVerification}
+          onOpenAgents={onOpenAgents}
         />
       </Suspense>
     ) : (

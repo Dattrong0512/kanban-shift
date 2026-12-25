@@ -3,7 +3,7 @@ import { apiErrorMessage } from '../../lib/api'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
 import { getWorkflow, type Workflow } from './workflowApi'
 
-const EVENTS = ['WorkflowChanged', 'WorkflowWaitingChanged', 'SessionChanged'] as const
+const EVENTS = ['WorkflowChanged', 'WorkflowTeamChanged', 'WorkflowWaitingChanged', 'SessionChanged'] as const
 
 export interface TicketWorkflow {
   workflow: Workflow | null
