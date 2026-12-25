@@ -99,7 +99,7 @@ export function NeedsInputSection({
   const reason = workflow?.reason === 'authExpired' && workflow.signInRestored
     ? workflow.detail
     : workflow?.reason ? REASON_TEXT[workflow.reason] : null
-  const provider = workflow?.column === 'planReview' || workflow?.column === 'codeReview'
+  const provider = workflow?.column === 'codeReview'
     ? workflow.reviewProvider ?? workflow.codeProvider
     : workflow?.codeProvider
 

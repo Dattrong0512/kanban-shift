@@ -17,7 +17,6 @@ import {
 const STEP_LABELS: Record<string, string> = {
   explain: 'Explain',
   plan: 'Plan',
-  planReview: 'Plan Review',
   implement: 'Implement',
   testing: 'Testing',
   codeReview: 'Code Review',

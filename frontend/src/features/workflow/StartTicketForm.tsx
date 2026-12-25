@@ -8,36 +8,38 @@ import { InlineCodeText } from '../../shared/ui/InlineCodeText'
 import { gitBranches, gitFetch, type BranchList } from '../git/gitApi'
 import {
   checkAdditionalProviders,
-  isProviderReady,
-  listAdditionalProviders,
-  listProviders,
   refreshProvider,
   type ProviderKind,
-  type ProviderModel,
 } from '../providers/providerApi'
 import type { TerminalPermissionMode } from '../agents/terminalApi'
 import {
   columnLabel,
+  getProjectTeam,
   getProjectWorkflowDefaults,
   previewStart,
   type Column,
   type StartPreview,
   type StartTicketBody,
+  type Team,
   type WorkspaceMode,
   stepsBetween,
 } from './workflowApi'
 import { permissionModesForProvider } from '../agents/terminalPermissions'
 import { BaseBranchCombobox, resolveRecommendedBase } from '../git/BaseBranchCombobox'
-import { DEFAULT_CHOICE, ModelEffortPicker, type ModelChoice } from '../providers/ModelEffortPicker'
+import { DEFAULT_CHOICE, type ModelChoice } from '../providers/ModelEffortPicker'
 import { ProviderSignIn } from '../providers/ProviderSignIn'
-
-interface ProviderOption {
-  kind: ProviderKind
-  displayName: string
-  models: ProviderModel[]
-  modelsUnavailableReason?: string | null
-  needsSignIn?: boolean
-}
+import { StepTeamSection } from './StepTeamSection'
+import {
+  agentCountSummary,
+  createDefaultTeam,
+  defaultEffortForModel,
+  loadTeamProviders,
+  normalizeTeam,
+  resolveEffectiveModel,
+  resolveEffortForModel,
+  type ProviderOption,
+} from './teamState'
+import { TeamSummaryFooter, VerificationSummary } from './TeamSummary'
 
 /** Returns true when a preview/start warning can be immediately resolved by switching to a worktree. */
 export function needsWorktreeEscapeHatch(message: string): boolean {
@@ -45,8 +47,25 @@ export function needsWorktreeEscapeHatch(message: string): boolean {
   return lower.includes('main working tree has uncommitted changes') || lower.includes('is already working on a local branch')
 }
 
+/** Full Access is the default CLI permission mode for Implementation. */
 export function defaultSetupPermissionMode(provider: ProviderKind | ''): TerminalPermissionMode {
-  return provider === 'claudeCode' ? 'acceptEdits' : 'default'
+  if (provider === 'claudeCode') {
+    return 'bypassPermissions'
+  }
+
+  if (provider === 'codex') {
+    return 'fullAccess'
+  }
+
+  return 'default'
+}
+
+function formatPermissionOptionLabel(value: TerminalPermissionMode, label: string): string {
+  if (value === 'bypassPermissions') {
+    return 'Full access (bypass permissions)'
+  }
+
+  return label
 }
 
 interface Props {
@@ -64,9 +83,8 @@ interface Props {
 }
 
 /**
- * Start form: pick code & review agents (with independent review model/effort), explicit CLI permission mode,
- * workspace mode (Worktree or Local branch, with an escape hatch), editable Title-Case branch name,
- * optional reuse of current/existing branch, and a single searchable BaseBranchCombobox.
+ * Start form: workspace mode, branch options, and Agent & options (Implementation & Code Review
+ * single/multi-agent teams, Verification summary, collapsed Advanced options, and agent count summary).
  */
 export function StartTicketForm({
   projectId,
@@ -101,14 +119,17 @@ export function StartTicketForm({
   const [reviewProfileId, setReviewProfileId] = useState<string | null>(null)
   const [codeChoice, setCodeChoice] = useState<ModelChoice>(DEFAULT_CHOICE)
   const [reviewChoice, setReviewChoice] = useState<ModelChoice>(DEFAULT_CHOICE)
-  const [permissionMode, setPermissionMode] = useState<TerminalPermissionMode>('acceptEdits')
+  const [team, setTeam] = useState<Team>(() => createDefaultTeam())
+  const [permissionMode, setPermissionMode] = useState<TerminalPermissionMode>('fullAccess')
   const [openTerminal, setOpenTerminal] = useState<boolean>(defaultOpenTerminal ?? false)
   const [preview, setPreview] = useState<StartPreview | null>(null)
   const [previewError, setPreviewError] = useState<string | null>(null)
   const [agentOptionsOpen, setAgentOptionsOpen] = useState(false)
+  const [advancedOpen, setAdvancedOpen] = useState(false)
   const userToggledAgentOptionsRef = useRef(false)
   const userPickedCodeRef = useRef(false)
   const userPickedReviewRef = useRef(false)
+  const userEditedTeamRef = useRef(false)
 
   const showTerminalToggle = defaultOpenTerminal !== undefined
   const canOpenInteractiveTerminal = code === 'claudeCode' || code === 'codex'
@@ -122,68 +143,59 @@ export function StartTicketForm({
   useEffect(() => {
     let cancelled = false
     Promise.all([
-      listProviders().catch(() => []),
-      listAdditionalProviders().catch(() => []),
+      loadTeamProviders(),
       getProjectWorkflowDefaults(projectId).catch(() => null),
+      getProjectTeam(projectId).catch(() => null),
     ])
-      .then(([primary, additional, defaults]) => {
+      .then(([{ codeProviders, reviewProviders: reviewList }, defaults, projectTeam]) => {
         if (cancelled) {
           return
         }
 
-        const installed: ProviderOption[] = (Array.isArray(primary) ? primary : [])
-          .filter((p) => p.installed)
-          .map((p) => ({
-            kind: p.kind,
-            displayName: p.displayName,
-            needsSignIn: !isProviderReady(p),
-            models: Array.isArray(p.models) ? p.models : [],
-          }))
-        const writeAdditional: ProviderOption[] = (Array.isArray(additional) ? additional : [])
-          .filter((a) => a.readyForAsk && a.allowedModes.includes('write') && a.capabilities?.approvalRequests)
-          .map((a) => ({
-            kind: a.kind,
-            displayName: a.name,
-            models: Array.isArray(a.models) ? a.models : [],
-            modelsUnavailableReason: a.modelsUnavailableReason ?? null,
-          }))
-        const reviewAdditional: ProviderOption[] = (Array.isArray(additional) ? additional : [])
-          .filter((a) => a.readyForAsk && a.capabilities?.readOnly && (a.capabilities?.nativeStructuredOutput || a.capabilities?.approvalRequests))
-          .map((a) => ({
-            kind: a.kind,
-            displayName: a.name,
-            models: Array.isArray(a.models) ? a.models : [],
-            modelsUnavailableReason: a.modelsUnavailableReason ?? null,
-          }))
-        const codeOptions = [...installed, ...writeAdditional]
-        const reviewOptions = [...installed, ...reviewAdditional]
-        setProviders(codeOptions)
-        setReviewProviders(reviewOptions)
+        setProviders(codeProviders)
+        setReviewProviders(reviewList)
+
+        if (!userEditedTeamRef.current && projectTeam) {
+          setTeam(normalizeTeam(projectTeam))
+        }
 
         const defaultCodeOption = defaults
-          ? codeOptions.find((p) => p.kind === defaults.codeProvider && !p.needsSignIn)
+          ? codeProviders.find((p) => p.kind === defaults.codeProvider && !p.needsSignIn)
           : undefined
-        const fallbackCodeOption = installed.find((p) => !p.needsSignIn)
+        const fallbackCodeOption = codeProviders.find((p) => !p.needsSignIn)
         const resolvedCode = defaultCodeOption?.kind ?? fallbackCodeOption?.kind ?? ''
 
         if (!userPickedCodeRef.current && resolvedCode) {
           setCode(resolvedCode)
           setPermissionMode(defaultSetupPermissionMode(resolvedCode))
 
+          const resolvedEntry = codeProviders.find((p) => p.kind === resolvedCode)
+          const defaultModel = resolvedEntry ? resolveEffectiveModel(resolvedEntry.models, '') : undefined
+          setCodeChoice({ model: '', effort: defaultEffortForModel(defaultModel) })
+
           if (defaultCodeOption && defaults?.codeProfileId) {
             setCodeProfileId(defaults.codeProfileId)
           }
         }
 
-        if (!userPickedReviewRef.current && defaults?.reviewProvider) {
-          const validReview = reviewOptions.find((p) => p.kind === defaults.reviewProvider && !p.needsSignIn)
+        if (!userPickedReviewRef.current) {
+          const validReview = defaults?.reviewProvider
+            ? reviewList.find((p) => p.kind === defaults.reviewProvider && !p.needsSignIn)
+            : undefined
 
           if (validReview) {
             setReview(validReview.kind)
+            const defaultModel = resolveEffectiveModel(validReview.models, '')
+            setReviewChoice({ model: '', effort: defaultEffortForModel(defaultModel) })
 
-            if (defaults.reviewProfileId) {
+            if (defaults?.reviewProfileId) {
               setReviewProfileId(defaults.reviewProfileId)
             }
+          } else if (resolvedCode) {
+            const fallbackReview =
+              reviewList.find((p) => p.kind === resolvedCode) ?? codeProviders.find((p) => p.kind === resolvedCode)
+            const defaultModel = fallbackReview ? resolveEffectiveModel(fallbackReview.models, '') : undefined
+            setReviewChoice({ model: '', effort: defaultEffortForModel(defaultModel) })
           }
         }
 
@@ -468,16 +480,46 @@ export function StartTicketForm({
     userPickedCodeRef.current = true
     setCode(nextKind)
     setCodeProfileId(null)
-    setCodeChoice(DEFAULT_CHOICE)
+
+    const nextEntry = providers.find((p) => p.kind === nextKind)
+    const nextModel = nextEntry ? resolveEffectiveModel(nextEntry.models, '') : undefined
+    const nextEffort = defaultEffortForModel(nextModel)
+    setCodeChoice({ model: '', effort: nextEffort })
 
     if (!review) {
-      setReviewChoice(DEFAULT_CHOICE)
+      const reviewEntry = reviewProviders.find((p) => p.kind === nextKind) ?? nextEntry
+      const reviewDefaultModel = reviewEntry ? resolveEffectiveModel(reviewEntry.models, '') : undefined
+      setReviewChoice({ model: '', effort: defaultEffortForModel(reviewDefaultModel) })
     }
 
     if (nextKind === 'claudeCode' || nextKind === 'codex') {
       setPermissionMode(defaultSetupPermissionMode(nextKind))
     }
   }
+
+  const handleReviewProviderChange = (nextKind: ProviderKind) => {
+    userPickedReviewRef.current = true
+    setReview(nextKind)
+    setReviewProfileId(null)
+
+    const nextEntry = reviewProviders.find((p) => p.kind === nextKind) ?? providers.find((p) => p.kind === nextKind)
+    const nextModel = nextEntry ? resolveEffectiveModel(nextEntry.models, '') : undefined
+    setReviewChoice({ model: '', effort: defaultEffortForModel(nextModel) })
+  }
+
+  const codeProviderEntry = providers.find((p) => p.kind === code)
+  const effectiveReviewKind = (review || code) as ProviderKind | ''
+  const reviewProviderEntry =
+    reviewProviders.find((p) => p.kind === effectiveReviewKind) ?? providers.find((p) => p.kind === effectiveReviewKind)
+
+  const resolvedCodeEffort = resolveEffortForModel(
+    codeProviderEntry ? resolveEffectiveModel(codeProviderEntry.models, codeChoice.model) : undefined,
+    codeChoice.effort,
+  )
+  const resolvedReviewEffort = resolveEffortForModel(
+    reviewProviderEntry ? resolveEffectiveModel(reviewProviderEntry.models, reviewChoice.model) : undefined,
+    reviewChoice.effort,
+  )
 
   const skipped = targetColumn ? stepsBetween('backlog', targetColumn) : []
 
@@ -501,22 +543,20 @@ export function StartTicketForm({
       reviewProvider: review || undefined,
       reviewProfileId: review ? (reviewProfileId ?? undefined) : undefined,
       codeModel: codeChoice.model || undefined,
-      codeEffort: codeChoice.effort || undefined,
+      codeEffort: resolvedCodeEffort || undefined,
       reviewModel: reviewChoice.model || undefined,
-      reviewEffort: reviewChoice.effort || undefined,
+      reviewEffort: resolvedReviewEffort || undefined,
       openTerminal: launchLiveTerminal ? true : undefined,
       permissionMode: canOpenInteractiveTerminal ? permissionMode : undefined,
       targetColumn: launchLiveTerminal || skipped.length > 0 ? (targetColumn ?? 'explain') : undefined,
       skip: skipped.length > 0 ? true : undefined,
+      team,
     })
   }
 
-  const codeProviderEntry = providers.find((p) => p.kind === code)
-  const effectiveReviewKind = (review || code) as ProviderKind | ''
-  const reviewProviderEntry =
-    reviewProviders.find((p) => p.kind === effectiveReviewKind) ?? providers.find((p) => p.kind === effectiveReviewKind)
   const permissionOptions = canOpenInteractiveTerminal ? permissionModesForProvider(code) : []
   const selectedPermissionOption = permissionOptions.find((opt) => opt.value === permissionMode) ?? permissionOptions[0]
+  const hasAdvancedOptions = (canOpenInteractiveTerminal && permissionOptions.length > 0) || showTerminalToggle
 
   const agentOptionsSummary = (() => {
     if (!code) {
@@ -527,135 +567,18 @@ export function StartTicketForm({
     const reviewLabel = review && review !== code ? (reviewProviderEntry?.displayName ?? review) : null
     const parts = [reviewLabel ? `${codeLabel} → ${reviewLabel}` : codeLabel]
 
-    if (codeChoice.model) {
+    if (team.implementation.mode === 'multi' || team.codeReview.mode === 'multi') {
+      parts.push(agentCountSummary(team.implementation, 'code'))
+      parts.push(agentCountSummary(team.codeReview, 'review'))
+    } else if (codeChoice.model) {
       parts.push(codeChoice.model)
     }
 
     return parts.join(' · ')
   })()
+
   const submitLabel =
     targetColumn && targetColumn !== 'explain' ? `Start ${columnLabel(targetColumn)}` : 'Start Explain'
-
-  const agentControls = (
-    <div className="flex flex-col gap-2">
-      <label className="flex items-center justify-between gap-3">
-        <span>Code agent</span>
-        <select
-          value={code}
-          onChange={(e) => handleCodeProviderChange(e.target.value as ProviderKind)}
-          className="h-9 min-w-44 rounded-input border border-input bg-card px-3 text-ui text-foreground"
-        >
-          {!code && <option value="">No agent ready</option>}
-          {providers.map((p) => (
-            <option key={p.kind} value={p.kind} disabled={p.needsSignIn}>
-              {p.displayName}{p.needsSignIn && ' · Not signed in'}
-            </option>
-          ))}
-        </select>
-      </label>
-      {providers.filter((p) => p.needsSignIn).map((p) => (
-        <ProviderSignIn
-          key={p.kind}
-          kind={p.kind}
-          label={p.displayName}
-          onSignedIn={(status) => {
-            const updateList = (prev: ProviderOption[]) =>
-              prev.map((entry) => (entry.kind === status.kind ? { ...entry, needsSignIn: false, models: status.models } : entry))
-            setProviders(updateList)
-            setReviewProviders(updateList)
-
-            if (!code) {
-              handleCodeProviderChange(status.kind)
-            }
-          }}
-        />
-      ))}
-      <label className="flex items-center justify-between gap-3">
-        <span>Review agent</span>
-        <select
-          value={review}
-          onChange={(e) => {
-            userPickedReviewRef.current = true
-            setReview(e.target.value as ProviderKind | '')
-            setReviewProfileId(null)
-            setReviewChoice(DEFAULT_CHOICE)
-          }}
-          className="h-9 min-w-44 rounded-input border border-input bg-card px-3 text-ui text-foreground"
-        >
-          <option value="">Same as code agent</option>
-          {reviewProviders.map((p) => (
-            <option key={p.kind} value={p.kind} disabled={p.needsSignIn}>
-              {p.displayName}{p.needsSignIn && ' · Not signed in'}
-            </option>
-          ))}
-        </select>
-      </label>
-      {(code || effectiveReviewKind) && (
-        <div className="flex flex-col gap-2 border-t border-border/60 pt-2">
-          {code && (
-            <div className="flex flex-col gap-1.5">
-              <span className="text-meta font-medium text-muted-foreground">Code model</span>
-              <div className="flex flex-wrap items-center gap-2">
-                <ModelEffortPicker
-                  idPrefix={`start-${ticketId}-code`}
-                  providerKind={code}
-                  models={codeProviderEntry?.models ?? []}
-                  unavailableReason={codeProviderEntry?.modelsUnavailableReason}
-                  value={codeChoice}
-                  disabled={busy}
-                  refreshing={refreshingKind === code}
-                  onRefresh={() => void refreshProviderModels(code)}
-                  onChange={setCodeChoice}
-                />
-              </div>
-            </div>
-          )}
-          {effectiveReviewKind && (
-            <div className="flex flex-col gap-1.5">
-              <span className="text-meta font-medium text-muted-foreground">Review model</span>
-              <div className="flex flex-wrap items-center gap-2">
-                <ModelEffortPicker
-                  idPrefix={`start-${ticketId}-review`}
-                  providerKind={effectiveReviewKind}
-                  models={reviewProviderEntry?.models ?? []}
-                  unavailableReason={reviewProviderEntry?.modelsUnavailableReason}
-                  value={reviewChoice}
-                  disabled={busy}
-                  refreshing={refreshingKind === effectiveReviewKind}
-                  onRefresh={() => void refreshProviderModels(effectiveReviewKind)}
-                  onChange={setReviewChoice}
-                />
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {canOpenInteractiveTerminal && permissionOptions.length > 0 && (
-        <div className="mt-1 flex flex-col gap-1 border-t border-border/60 pt-2">
-          <label htmlFor={`start-${ticketId}-permission`} className="flex items-center justify-between gap-3">
-            <span>CLI permission mode</span>
-            <select
-              id={`start-${ticketId}-permission`}
-              value={permissionMode}
-              disabled={busy}
-              onChange={(e) => setPermissionMode(e.target.value as TerminalPermissionMode)}
-              className="h-9 min-w-44 rounded-input border border-input bg-card px-3 text-ui text-foreground disabled:opacity-50"
-            >
-              {permissionOptions.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          {selectedPermissionOption && (
-            <p className="text-right text-meta text-muted-foreground">{selectedPermissionOption.hint}</p>
-          )}
-        </div>
-      )}
-    </div>
-  )
 
   const formContent = (
     <form onSubmit={submit} aria-label="Start ticket" className="flex flex-col gap-3 text-ui">
@@ -808,7 +731,7 @@ export function StartTicketForm({
         </label>
       </div>
 
-      {/* 3. Collapsed 1-line Agent & options disclosure (auto-expands if no ready provider) */}
+      {/* 3. Collapsed Agent & options disclosure (auto-expands if no ready provider) */}
       <Disclosure
         title="Agent & options"
         summary={agentOptionsSummary}
@@ -817,24 +740,131 @@ export function StartTicketForm({
           userToggledAgentOptionsRef.current = true
           setAgentOptionsOpen(next)
         }}
+        className="bg-card"
       >
-        <div className="flex flex-col gap-3">
-          {agentControls}
-          {showTerminalToggle && (
-            <label className="flex cursor-pointer items-start gap-2 border-t border-border/60 pt-2 text-meta">
-              <input
-                type="checkbox"
-                checked={openTerminal && canOpenInteractiveTerminal}
-                disabled={busy || !canOpenInteractiveTerminal}
-                onChange={(e) => setOpenTerminal(e.target.checked)}
-                className="mt-0.5 shrink-0"
-              />
-              <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-                <Terminal aria-hidden="true" className="size-3.5 text-primary" />
-                <span>Open live interactive terminal</span>
-              </span>
-            </label>
+        <div className="flex flex-col gap-4">
+          <StepTeamSection
+            kind="implementation"
+            idPrefix={`start-${ticketId}-impl`}
+            team={team.implementation}
+            providers={providers}
+            disabled={busy}
+            onTeamChange={(implementation) => {
+              userEditedTeamRef.current = true
+              setTeam((prev) => ({ ...prev, implementation }))
+            }}
+            primary={{
+              provider: code,
+              model: codeChoice.model,
+              effort: resolvedCodeEffort,
+              refreshing: refreshingKind === code,
+              onRefreshModels: (kind) => void refreshProviderModels(kind),
+              onProviderChange: handleCodeProviderChange,
+              onModelChange: (model, effort) => setCodeChoice({ model, effort }),
+              onEffortChange: (effort) => setCodeChoice((prev) => ({ ...prev, effort })),
+            }}
+          />
+
+          {providers.filter((p) => p.needsSignIn).map((p) => (
+            <ProviderSignIn
+              key={p.kind}
+              kind={p.kind}
+              label={p.displayName}
+              onSignedIn={(status) => {
+                const updateList = (prev: ProviderOption[]) =>
+                  prev.map((entry) => (entry.kind === status.kind ? { ...entry, needsSignIn: false, models: status.models } : entry))
+                setProviders(updateList)
+                setReviewProviders(updateList)
+
+                if (!code) {
+                  handleCodeProviderChange(status.kind)
+                }
+              }}
+            />
+          ))}
+
+          <div className="border-t border-border pt-4">
+            <StepTeamSection
+              kind="codeReview"
+              idPrefix={`start-${ticketId}-review`}
+              team={team.codeReview}
+              providers={reviewProviders}
+              disabled={busy}
+              onTeamChange={(codeReview) => {
+                userEditedTeamRef.current = true
+                setTeam((prev) => ({ ...prev, codeReview }))
+              }}
+              primary={{
+                provider: effectiveReviewKind,
+                model: reviewChoice.model,
+                effort: resolvedReviewEffort,
+                refreshing: refreshingKind === effectiveReviewKind,
+                onRefreshModels: (kind) => void refreshProviderModels(kind),
+                onProviderChange: handleReviewProviderChange,
+                onModelChange: (model, effort) => setReviewChoice({ model, effort }),
+                onEffortChange: (effort) => setReviewChoice((prev) => ({ ...prev, effort })),
+              }}
+            />
+          </div>
+
+          <div className="border-t border-border pt-4">
+            <VerificationSummary />
+          </div>
+
+          {hasAdvancedOptions && (
+            <div className="border-t border-border pt-3">
+              <Disclosure
+                title="Advanced options"
+                open={advancedOpen}
+                onOpenChange={setAdvancedOpen}
+                className="border-0 bg-transparent"
+              >
+                <div className="flex flex-col gap-3">
+                  {canOpenInteractiveTerminal && permissionOptions.length > 0 && (
+                    <div className="flex flex-col gap-1">
+                      <label htmlFor={`start-${ticketId}-permission`} className="text-meta font-medium text-muted-foreground">
+                        CLI permission mode
+                      </label>
+                      <select
+                        id={`start-${ticketId}-permission`}
+                        value={permissionMode}
+                        disabled={busy}
+                        onChange={(e) => setPermissionMode(e.target.value as TerminalPermissionMode)}
+                        className="h-9 w-full rounded-pill border border-input bg-card px-3 text-ui text-foreground disabled:opacity-50"
+                      >
+                        {permissionOptions.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {formatPermissionOptionLabel(opt.value, opt.label)}
+                          </option>
+                        ))}
+                      </select>
+                      {selectedPermissionOption && (
+                        <p className="text-meta text-muted-foreground">{selectedPermissionOption.hint}</p>
+                      )}
+                    </div>
+                  )}
+
+                  {showTerminalToggle && (
+                    <label className="flex cursor-pointer items-start gap-2 text-meta">
+                      <input
+                        type="checkbox"
+                        checked={openTerminal && canOpenInteractiveTerminal}
+                        disabled={busy || !canOpenInteractiveTerminal}
+                        onChange={(e) => setOpenTerminal(e.target.checked)}
+                        className="mt-0.5 shrink-0"
+                      />
+                      <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                        <Terminal aria-hidden="true" className="size-3.5 text-primary" />
+                        <span>Open live interactive terminal</span>
+                      </span>
+                    </label>
+                  )}
+                </div>
+              </Disclosure>
+            </div>
           )}
+
+          <TeamSummaryFooter team={team} />
         </div>
       </Disclosure>
 

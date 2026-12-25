@@ -1,6 +1,6 @@
 import { useCallback } from 'react'
 import { createStore, shallowEqual, useStore } from '../../lib/store'
-import type { Column } from '../workflow/workflowApi'
+import { normalizeColumn, type Column } from '../workflow/workflowApi'
 
 export type WorkspaceTab = 'plan' | 'changes' | 'test' | 'terminal' | 'ticket'
 /** The open tab of the main pane; null = the pane is hidden. */
@@ -80,10 +80,11 @@ function clampSidebarWidth(value: number): number {
 }
 
 /** What the user looks at in each step: the ticket before a plan exists, then the plan, then the code. */
-export function defaultTabFor(step: Column | null): WorkspaceTab {
-  switch (step) {
+export function defaultTabFor(step: Column | string | null): WorkspaceTab {
+  const normalized = step ? normalizeColumn(step) : null
+
+  switch (normalized) {
     case 'plan':
-    case 'planReview':
       return 'plan'
     case 'testing':
       return 'test'
@@ -330,24 +331,25 @@ export function setRightMainMode(ticketId: string, mode: RightMainMode): void {
  * Opens the tab that fits the step when the ticket moves on. A tab the user picked stays until then, a hidden pane stays
  * hidden, and an open terminal is never taken away.
  */
-export function syncTicketStep(ticketId: string, step: Column): void {
+export function syncTicketStep(ticketId: string, step: Column | string): void {
+  const normalizedStep = normalizeColumn(step)
   updateTicketLayout(ticketId, (current) => {
-    if (current.step === step) {
+    if (current.step === normalizedStep) {
       return current
     }
 
     const known = ticketId in layoutStore.getState().byTicket
-    const next = { ...current, step, requestingChanges: null }
+    const next = { ...current, step: normalizedStep, requestingChanges: null }
 
     if (known && (current.rightMainMode === null || current.rightMainMode === 'terminal')) {
       return next
     }
 
-    if (current.step !== null && defaultTabFor(current.step) === defaultTabFor(step)) {
+    if (current.step !== null && defaultTabFor(current.step) === defaultTabFor(normalizedStep)) {
       return next
     }
 
-    return { ...next, rightMainMode: known && current.step === null ? current.rightMainMode : defaultTabFor(step) }
+    return { ...next, rightMainMode: known && current.step === null ? current.rightMainMode : defaultTabFor(normalizedStep) }
   })
 }
 

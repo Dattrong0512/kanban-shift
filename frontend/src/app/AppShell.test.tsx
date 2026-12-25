@@ -802,7 +802,7 @@ describe('AppShell', () => {
               reason: null,
               detail: null,
               revision: 1,
-              budget: { planReviewUsed: 0, testingUsed: 0, codeReviewUsed: 0, implementationUsed: 0, limits: { planReview: 3, testing: 3, codeReview: 3, implementation: 5 } },
+              budget: { testingUsed: 0, codeReviewUsed: 0, implementationUsed: 0, limits: { testing: 3, codeReview: 3, implementation: 5 } },
               workspacePath: 'C:\\src\\shop-api.worktrees\\PROJ-42',
               workspaceMode: 'worktree',
               branch: 'PROJ-42-Add-audit-trail',
@@ -851,7 +851,7 @@ describe('AppShell', () => {
               reason: null,
               detail: null,
               revision: started ? 1 : 0,
-              budget: { planReviewUsed: 0, testingUsed: 0, codeReviewUsed: 0, implementationUsed: 0, limits: { planReview: 3, testing: 3, codeReview: 3, implementation: 5 } },
+              budget: { testingUsed: 0, codeReviewUsed: 0, implementationUsed: 0, limits: { testing: 3, codeReview: 3, implementation: 5 } },
               workspacePath: started ? 'C:\\src\\shop-api.worktrees\\PROJ-42' : null,
               workspaceMode: started ? 'worktree' : null,
               branch: started ? 'PROJ-42-Add-audit-trail' : null,
@@ -997,7 +997,7 @@ describe('AppShell', () => {
             reason: null,
             detail: null,
             revision: 3,
-            budget: { planReviewUsed: 0, testingUsed: 0, codeReviewUsed: 0, implementationUsed: 0, limits: { planReview: 3, testing: 3, codeReview: 3, implementation: 5 } },
+            budget: { testingUsed: 0, codeReviewUsed: 0, implementationUsed: 0, limits: { testing: 3, codeReview: 3, implementation: 5 } },
             workspacePath: 'C:\\src\\shop-api.worktrees\\PROJ-42',
             workspaceMode: 'worktree',
             branch: 'PROJ-42-Add-audit-trail',
@@ -1151,7 +1151,7 @@ describe('AppShell', () => {
               reason: null,
               detail: null,
               revision: 1,
-              budget: { planReviewUsed: 0, testingUsed: 0, codeReviewUsed: 0, implementationUsed: 0, limits: { planReview: 3, testing: 3, codeReview: 3, implementation: 5 } },
+              budget: { testingUsed: 0, codeReviewUsed: 0, implementationUsed: 0, limits: { testing: 3, codeReview: 3, implementation: 5 } },
               workspacePath: parsed.workspaceMode === 'localBranch' ? 'C:\\src\\shop-api' : 'C:\\src\\shop-api.worktrees\\PROJ-42',
               workspaceMode: parsed.workspaceMode ?? 'worktree',
               branch: 'PROJ-42-Add-audit-trail',
@@ -1299,7 +1299,7 @@ describe('AppShell', () => {
               reason: null,
               detail: null,
               revision: 1,
-              budget: { planReviewUsed: 0, testingUsed: 0, codeReviewUsed: 0, implementationUsed: 0, limits: { planReview: 3, testing: 3, codeReview: 3, implementation: 5 } },
+              budget: { testingUsed: 0, codeReviewUsed: 0, implementationUsed: 0, limits: { testing: 3, codeReview: 3, implementation: 5 } },
               workspacePath: started ? 'C:\\src\\shop-api' : null,
               workspaceMode: started ? 'localBranch' : null,
               branch: started ? 'PROJ-42-Add-audit-trail' : null,
@@ -1891,7 +1891,7 @@ describe('AppShell', () => {
               reason: null,
               detail: null,
               revision: 1,
-              budget: { planReviewUsed: 0, testingUsed: 0, codeReviewUsed: 0, implementationUsed: 0, limits: { planReview: 3, testing: 3, codeReview: 3, implementation: 5 } },
+              budget: { testingUsed: 0, codeReviewUsed: 0, implementationUsed: 0, limits: { testing: 3, codeReview: 3, implementation: 5 } },
               workspacePath: 'C:/wt/PROJ-42',
               workspaceMode: 'worktree',
               branch: 'PROJ-42-audit',
@@ -1912,7 +1912,7 @@ describe('AppShell', () => {
             Response.json([
               {
                 ticketId: 't1',
-                column: movedToPlan ? 'plan' : 'planReview',
+                column: movedToPlan ? 'plan' : 'implement',
                 substate: movedToPlan ? 'running' : 'idle',
                 reason: null,
                 revision: 1,
@@ -1937,7 +1937,7 @@ describe('AppShell', () => {
                 priority: 'Medium',
                 labels: [],
                 jiraStatus: 'In Progress',
-                column: movedToPlan ? 'plan' : 'planReview',
+                column: movedToPlan ? 'plan' : 'implement',
                 substate: movedToPlan ? 'running' : 'idle',
                 version: 1,
                 acCount: 1,
@@ -1960,7 +1960,7 @@ describe('AppShell', () => {
               labels: [],
               jiraStatus: 'In Progress',
               jiraUrl: null,
-              column: movedToPlan ? 'plan' : 'planReview',
+              column: movedToPlan ? 'plan' : 'implement',
               substate: movedToPlan ? 'running' : 'idle',
               version: 1,
               description: 'Track user changes.',
@@ -2000,15 +2000,15 @@ describe('AppShell', () => {
     // Render without SignalR (realtime=null) to prove moveTicket refreshes the board directly on HTTP 200.
     render(<AppShell connection="connected" system={system} projects={[project]} currentProject={project} />)
 
-    const planReviewColumn = screen.getByRole('region', { name: 'Plan Review' })
-    await within(planReviewColumn).findByRole('button', { name: /^PROJ-42 Add audit trail/ })
+    const implementColumn = screen.getByRole('region', { name: 'Implement' })
+    await within(implementColumn).findByRole('button', { name: /^PROJ-42 Add audit trail/ })
 
     fireEvent.click(screen.getByRole('button', { name: 'Move PROJ-42 to…' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Plan' }))
 
     const planColumn = screen.getByRole('region', { name: 'Plan' })
     const movedCard = await within(planColumn).findByRole('button', { name: /^PROJ-42 Add audit trail/ })
-    expect(within(planReviewColumn).queryByRole('button', { name: /^PROJ-42 Add audit trail/ })).not.toBeInTheDocument()
+    expect(within(implementColumn).queryByRole('button', { name: /^PROJ-42 Add audit trail/ })).not.toBeInTheDocument()
 
     // Double-clicking the moved card while its step is running opens TicketWorkspaceOverlay immediately.
     fireEvent.doubleClick(movedCard)
@@ -2019,7 +2019,7 @@ describe('AppShell', () => {
   it('asks once before a move that skips steps, and Cancel leaves the ticket where it is', async () => {
     const project: Project = { ...sampleProjects[0]!, id: 'p-ws-skip' }
     const moves: unknown[] = []
-    const card = { column: 'planReview', substate: 'awaitingUser', updatedAt: 1 }
+    const card = { column: 'plan', substate: 'awaitingUser', updatedAt: 1 }
 
     vi.stubGlobal(
       'fetch',
@@ -2072,7 +2072,7 @@ describe('AppShell', () => {
     )
 
     render(<AppShell connection="connected" system={system} projects={[project]} currentProject={project} />)
-    await within(screen.getByRole('region', { name: 'Plan Review' })).findByRole('button', { name: /^PROJ-42 Add audit trail/ })
+    await within(screen.getByRole('region', { name: 'Plan' })).findByRole('button', { name: /^PROJ-42 Add audit trail/ })
     const skipToTesting = () => {
       fireEvent.click(screen.getByRole('button', { name: 'Move PROJ-42 to…' }))
       fireEvent.click(screen.getByRole('menuitem', { name: 'Skip to Testing' }))
@@ -2080,7 +2080,7 @@ describe('AppShell', () => {
 
     skipToTesting()
     const dialog = await screen.findByRole('alertdialog', { name: 'Move PROJ-42 to Testing?' })
-    expect(dialog).toHaveTextContent('This skips Plan Review, Implement.')
+    expect(dialog).toHaveTextContent('This skips Plan, Implement.')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
     expect(moves).toHaveLength(1)

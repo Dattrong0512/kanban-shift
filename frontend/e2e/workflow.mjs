@@ -307,11 +307,11 @@ try {
   await explainReady.getByRole('button', { name: 'Open Plan' }).click()
   await workspace.getByRole('region', { name: 'Move to Plan' }).getByRole('button', { name: 'Move to Plan' }).click()
 
-  // The workflow stops after Plan Review: no code changes before the user approves the plan.
+  // The workflow stops after Plan: no code changes before the user approves the plan.
   await workspace.getByRole('region', { name: 'Plan ready' }).getByRole('button', { name: 'Open Plan' }).click({ timeout: 60000 })
   await workspace.getByRole('article', { name: 'Implementation plan' }).waitFor()
   const waiting = await (await context.request.get(`${origin}/api/projects/${projectId}/workflows`)).json()
-  assert.deepEqual(waiting.filter((w) => w.reason === 'approveImplementation').map((w) => [w.column, w.substate]), [['planReview', 'awaitingUser']])
+  assert.deepEqual(waiting.filter((w) => w.reason === 'approveImplementation').map((w) => [w.column, w.substate]), [['plan', 'awaitingUser']])
   await workspace.getByRole('group', { name: 'Plan decision' }).getByRole('button', { name: 'Approve' }).click()
 
   // Wait for ticket workflow to reach Done.

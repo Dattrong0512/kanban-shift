@@ -4,6 +4,7 @@ import { Button } from '../../shared/ui/Button'
 import { Card } from '../../shared/ui/Card'
 import { Chip } from '../../shared/ui/Chip'
 import { Disclosure } from '../../shared/ui/Disclosure'
+import { OpenInJiraLink } from '../../shared/ui/OpenInJiraLink'
 import { api, apiErrorMessage, isReauthError } from '../../lib/api'
 import { getTicket, refreshTicket, removeTicket, type TicketDetail } from '../jira/jiraApi'
 import { useRealtimeEvents, type EventEnvelope, type Realtime } from '../../lib/realtime'
@@ -425,7 +426,7 @@ export function TicketPanel({
         return
       }
 
-      const isReview = step.step === 'planReview' || step.step === 'codeReview'
+      const isReview = step.step === 'codeReview'
       const provider = (isReview ? workflow?.reviewProvider ?? workflow?.codeProvider : workflow?.codeProvider) ?? undefined
       void handleResumeSession(
         isReview
@@ -690,11 +691,12 @@ export function TicketPanel({
       )}
 
       {/* Sticky Ticket Panel Header (Overview only) */}
-      <header className={`sticky top-0 z-10 flex shrink-0 flex-col gap-2 px-4 ${embedded ? 'bg-background pt-2' : 'border-b border-border bg-surface py-3'}`}>
+      <header className={`@container sticky top-0 z-10 flex shrink-0 flex-col gap-2 px-4 ${embedded ? 'bg-background pt-2' : 'border-b border-border bg-surface py-3'}`}>
         <div className="flex flex-wrap items-center gap-2">
           {!embedded && (
             <>
               <span className="font-mono text-code text-muted-foreground">{ticket.issueKey}</span>
+              <OpenInJiraLink url={ticket.jiraUrl} variant="header" />
               <Chip tone={status.tone} icon={status.icon} spin={status.spin}>
                 {status.label}
               </Chip>
@@ -906,9 +908,8 @@ export function TicketPanel({
                   <>
                     <dt className="text-muted-foreground">Retry budget</dt>
                     <dd className="font-mono text-code">
-                      Plan {workflow.budget.planReviewUsed}/{workflow.budget.limits.planReview} · Tests {workflow.budget.testingUsed}/
-                      {workflow.budget.limits.testing} · Review {workflow.budget.codeReviewUsed}/{workflow.budget.limits.codeReview} · Rework{' '}
-                      {workflow.budget.implementationUsed}/{workflow.budget.limits.implementation}
+                      Tests {workflow.budget.testingUsed}/{workflow.budget.limits.testing} · Review {workflow.budget.codeReviewUsed}/
+                      {workflow.budget.limits.codeReview} · Rework {workflow.budget.implementationUsed}/{workflow.budget.limits.implementation}
                     </dd>
                   </>
                 )}

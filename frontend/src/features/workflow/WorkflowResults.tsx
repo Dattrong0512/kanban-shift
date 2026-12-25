@@ -205,7 +205,7 @@ export function StepTimeline({
         const status = stepStatus(step, reviews)
         const name = columnLabel(step.step)
         const at = step.endedAt ?? step.startedAt
-        const isReviewStep = step.step === 'planReview' || step.step === 'codeReview'
+        const isReviewStep = step.step === 'codeReview'
         const isOpening = openingStepId === step.id
         const errorForStep = stepError?.stepId === step.id ? stepError.message : null
         const isFilled = index === 0 || step.status === 'running'

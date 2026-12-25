@@ -632,8 +632,9 @@ describe('v0.2.0 Web UI review findings regressions (B1-B10)', () => {
 
     const form = await screen.findByRole('form', { name: 'Skill form' })
     const stepOptions = within(within(form).getByLabelText('Step')).getAllByRole('option').map((o) => o.textContent)
-    expect(stepOptions).toContain('Plan Review')
+    expect(stepOptions).toContain('Plan')
     expect(stepOptions).toContain('Code Review')
+    expect(stepOptions).not.toContain('Plan Review')
     expect(stepOptions).not.toContain('planReview')
     expect(stepOptions).not.toContain('codeReview')
 
@@ -818,7 +819,7 @@ describe('v0.2.0 Web UI review findings regressions (B1-B10)', () => {
 
     const stepSelect = await screen.findByLabelText('Workflow step')
     const stepLabels = within(stepSelect).getAllByRole('option').map((o) => o.textContent)
-    expect(stepLabels).toEqual(['Explain', 'Plan', 'Plan Review', 'Implement', 'Testing', 'Code Review'])
+    expect(stepLabels).toEqual(['Explain', 'Plan', 'Implement', 'Testing', 'Code Review'])
 
     const skillSection = await screen.findByRole('region', { name: 'Skill catalog' })
     expect(within(skillSection).getByText('Repository')).toBeInTheDocument()

@@ -3,7 +3,7 @@ import type { FileDiff } from '../git/gitApi'
 import type { ProviderKind } from '../providers/providerApi'
 import type { TerminalPermissionMode } from '../agents/terminalApi'
 
-export type Column = 'backlog' | 'explain' | 'plan' | 'planReview' | 'implement' | 'testing' | 'codeReview' | 'done'
+export type Column = 'backlog' | 'explain' | 'plan' | 'implement' | 'testing' | 'codeReview' | 'done'
 export type Substate = 'idle' | 'running' | 'awaitingUser' | 'blocked' | 'interrupted'
 export type WorkflowReason =
   | 'confirmAc' | 'manualChanges' | 'invalidStructuredOutput' | 'retryBudgetExhausted'
@@ -19,14 +19,29 @@ export const COLUMNS: { id: Column; label: string }[] = [
   { id: 'backlog', label: 'Backlog' },
   { id: 'explain', label: 'Explain' },
   { id: 'plan', label: 'Plan' },
-  { id: 'planReview', label: 'Plan Review' },
   { id: 'implement', label: 'Implement' },
   { id: 'testing', label: 'Testing' },
   { id: 'codeReview', label: 'Code Review' },
   { id: 'done', label: 'Done' },
 ]
 
-export const columnLabel = (c: Column) => COLUMNS.find((x) => x.id === c)?.label ?? c
+/** Maps legacy saved or stale column values (such as removed `planReview`) onto a valid column. */
+export function normalizeColumn(column: string | null | undefined): Column {
+  if (column === 'planReview') {
+    return 'plan'
+  }
+
+  if (column && COLUMNS.some((entry) => entry.id === column)) {
+    return column as Column
+  }
+
+  return 'backlog'
+}
+
+export const columnLabel = (c: Column | string) => {
+  const normalized = normalizeColumn(c)
+  return COLUMNS.find((x) => x.id === normalized)?.label ?? c
+}
 
 export interface StepRun {
   id: string
@@ -320,11 +335,10 @@ export interface Workflow {
   detail: string | null
   revision: number
   budget: {
-    planReviewUsed: number
     testingUsed: number
     codeReviewUsed: number
     implementationUsed: number
-    limits: { planReview: number; testing: number; codeReview: number; implementation: number }
+    limits: { testing: number; codeReview: number; implementation: number }
   }
   workspacePath: string | null
   workspaceMode: WorkspaceMode | null
@@ -608,11 +622,11 @@ export function stepsBetween(from: Column, to: Column): Column[] {
   return ids.slice(Math.max(ids.indexOf(from), 1), Math.max(ids.indexOf(to), 1))
 }
 
-/** Later columns the user may skip to. Plan Review is missing because it needs a plan, which only the Plan step writes. */
+/** Later columns the user may skip to. */
 export const skipTargets = (column: Column): Column[] =>
   COLUMNS.slice(COLUMNS.findIndex((c) => c.id === column) + 1)
     .map((c) => c.id)
-    .filter((c) => c !== 'planReview' && !(column === 'backlog' && (c === 'explain' || c === 'done')))
+    .filter((c) => !(column === 'backlog' && (c === 'explain' || c === 'done')))
 
 /** D26: Done means verified, unless the user skipped Testing or Code Review. */
 export const notVerified = (skipped: readonly Column[] | undefined) =>
@@ -693,7 +707,7 @@ export const pushDelivery = (ticketId: string, acknowledgeSecrets: boolean, prev
   })
 
 export interface ProjectWorkflowSettings {
-  /** Stop after Plan Review until the user approves the plan. */
+  /** Stop after Plan until the user approves the plan. */
   requirePlanApproval: boolean
   evidenceMode?: 'all' | 'failures'
   protectTests?: boolean

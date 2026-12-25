@@ -57,7 +57,7 @@ export function PlanWorkspace({
   const reviews = currentPlanReviews(workflow)
   const can = (action: string) => !!workflow?.allowedActions.includes(action as never)
   const questions = can('answer') ? reviews.find((r) => r.questions.length > 0 && !r.answers) ?? null : null
-  const working = workflow?.substate === 'running' && (workflow.column === 'plan' || workflow.column === 'planReview')
+  const working = workflow?.substate === 'running' && workflow.column === 'plan'
   const canApprove = can('approveImplementation')
   const canRequest = can('changeScope') && plan !== null
   const status = planRowStatus(workflow)

@@ -9,6 +9,7 @@ import { AgentOverviewSlot } from './agent/AgentOverviewSlot'
 import { AgentTabPanel, AgentTabs } from './agent/AgentTabs'
 import { ExportConfigDialog } from './agent/ExportConfigDialog'
 import { PlanApprovalCard } from './agent/PlanApprovalCard'
+import { ProjectTeamCard } from './agent/ProjectTeamCard'
 import { TestWorkflowCard } from './agent/TestWorkflowCard'
 import { HooksTab } from './agent/HooksTab'
 import { SkillsTab } from './agent/SkillsTab'
@@ -94,6 +95,7 @@ export function ProjectSettings({ project, section, realtime = null, onSectionCh
         {activeTab === 'overview' && (
           <div className="flex flex-col gap-4">
             <PlanApprovalCard key={project.id} projectId={project.id} />
+            <ProjectTeamCard key={`team-${project.id}`} projectId={project.id} />
             <AgentOverviewSlot key={project.id} projectId={project.id} projectName={project.name} onSelectTab={handleSelectTab} />
           </div>
         )}

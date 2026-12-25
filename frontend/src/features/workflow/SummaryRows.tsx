@@ -72,7 +72,7 @@ export function planRowStatus(workflow: Workflow | null): RowStatus {
   const planReviews = currentPlanReviews(workflow)
   const latestPlanReview = planReviews[0]
 
-  if (workflow && (workflow.column === 'plan' || workflow.column === 'planReview') && workflow.substate === 'running') {
+  if (workflow && workflow.column === 'plan' && workflow.substate === 'running') {
     return { icon: Loader2, label: 'Running', tone: 'text-running', spin: true }
   }
 

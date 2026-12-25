@@ -37,7 +37,7 @@ export function ChangesSummary({ projectId, ticketId, realtime, requestingChange
     return null
   }
 
-  const attention = questions !== null || requesting || (workflow.reason === 'retryBudgetExhausted' && workflow.column !== 'planReview')
+  const attention = questions !== null || requesting || (workflow.reason === 'retryBudgetExhausted' && workflow.column !== 'plan')
   const key = `${workflow.revision}:${workflow.column}:${workflow.substate}:${requesting}`
   const open = toggled?.key === key ? toggled.open : attention
   const statuses = [

@@ -211,7 +211,7 @@ try {
   if ((await agentOptionsBtn.getAttribute('aria-expanded')) !== 'true') {
     await agentOptionsBtn.click()
   }
-  await startForm.getByRole('combobox', { name: 'Code agent' }).selectOption('claudeCode')
+  await startForm.getByRole('combobox', { name: /Code agent provider/i }).selectOption('claudeCode')
   assert.equal(await startForm.getByRole('region', { name: 'Workspace preview' }).count(), 0, 'Workspace preview block should be removed')
   assert.equal(await startForm.getByRole('button', { name: /Git commands/ }).count(), 0, 'Git commands block should be removed')
   const liveTerminalToggle = startForm.getByRole('checkbox', { name: /Open live interactive terminal/ })
@@ -256,7 +256,7 @@ try {
     const tRes = await fetch(`/api/projects/${projects[0].id}/tickets`)
     const tickets = await tRes.json()
     const t = tickets.find((x) => x.issueKey === 'PROJ-30')
-    return t && (t.column === 'plan' || t.column === 'planReview' || t.column === 'implement')
+    return t && (t.column === 'plan' || t.column === 'implement')
   }, null, { timeout: 25000 })
   await explainedCard.waitFor({ state: 'detached' })
   await page.locator('[data-column]:not([data-column="explain"]) [data-card]').filter({ hasText: 'PROJ-30' }).first().waitFor({ state: 'visible' })
@@ -311,15 +311,18 @@ try {
   await workspace.getByRole('button', { name: 'Back to board' }).click()
   await workspace.waitFor({ state: 'detached' })
 
-  // 8. Forward drop guard: dragging directly to an adjacent later column needs a plan first, so it shows a short actionable error.
+  // 8. Forward drop guard: dragging directly to a later column before the step passes asks to confirm skipping.
   const cardForGuard = page.locator('[data-card]').filter({ hasText: 'PROJ-30' }).first()
-  const planReviewColumn = page.locator('[data-column="planReview"]').first()
-  const guardDrag = await dragCardToColumn(cardForGuard, planReviewColumn, 'Plan Review')
+  const testingColumn = page.locator('[data-column="testing"]').first()
+  const guardDrag = await dragCardToColumn(cardForGuard, testingColumn, 'Testing')
+  const skipDialog = page.getByRole('alertdialog', { name: /Move PROJ-30 to Testing/ })
   try {
-    await page.getByRole('alert').filter({ hasText: /There is no plan to review yet/i }).waitFor({ timeout: 10000 })
+    await skipDialog.waitFor({ timeout: 10000 })
+    await skipDialog.getByRole('button', { name: 'Cancel' }).click()
+    await skipDialog.waitFor({ state: 'detached' })
   } catch (err) {
     const alerts = await page.getByRole('alert').allInnerTexts()
-    throw new Error(`Expected forward-drag guard alert after drag (${JSON.stringify(guardDrag)}), alerts=${JSON.stringify(alerts)}: ${err.message}`)
+    throw new Error(`Expected forward-drag skip dialog after drag (${JSON.stringify(guardDrag)}), alerts=${JSON.stringify(alerts)}: ${err.message}`)
   }
 
   // 9. A second Backlog ticket opens the same dialog pre-filled with saved project defaults.
