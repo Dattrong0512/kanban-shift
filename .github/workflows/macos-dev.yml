@@ -54,14 +54,18 @@ jobs:
         run: |
           dotnet publish backend/KanbanShift/KanbanShift.csproj -c Release -o out -p:SkipWeb=true
           ls -la out; codesign -dv out/kanban-shift || true
-          for mode in same moved; do
-            echo "== start with HOME $mode"
-            dir=$(mktemp -d); mkdir -p "$dir/home" "$dir/ks"
-            ( [ $mode = moved ] && export HOME="$dir/home"; export KANBANSHIFT_HOME="$dir/ks" KANBANSHIFT_INSTANCE="dbg-$mode"; exec out/kanban-shift . --no-browser > "$dir/out.txt" 2>&1 < /dev/null ) &
-            sleep 12
-            cat "$dir/out.txt"; ps -axo pid,ppid,etime,stat,command | grep -i "kanban\|security\|osascript\|zsh\|codesign" | grep -v grep | cut -c1-200
-            find "$dir/ks" -maxdepth 2 | head -30; tail -n 40 "$dir"/ks/logs/* 2>/dev/null
-            pid=$(pgrep -f "out/kanban-shift . --no-browser" | head -1); [ -z "$pid" ] || sample "$pid" 1 | sed -n '/Call graph/,/Total number/p' | cut -c1-160 | head -30
-            pkill -f "out/kanban-shift . --no-browser" || true; sleep 1
-          done
           cd packaging/npm && KANBANSHIFT_E2E_EXE="$GITHUB_WORKSPACE/out/kanban-shift" npm test
+      - name: Real tools and browsers
+        if: always()
+        run: |
+          (cd frontend && npx playwright install --only-shell chromium && npx playwright install chromium)
+          out/kanban-shift --no-browser > start.txt 2>&1 < /dev/null &
+          tools="$HOME/Library/Application Support/KanbanShift/tools"
+          for i in $(seq 1 60); do [ -x "$tools"/z3/*/z3 ] && ls "$tools"/playwright-cli/*/node_modules/@playwright/cli/playwright-cli.js > /dev/null 2>&1 && break; sleep 2; done
+          cat start.txt; find "$tools" -maxdepth 3; file "$tools"/z3/*/z3; out/kanban-shift doctor || true; out/kanban-shift stop
+          export KANBANSHIFT_E2E=1 KANBANSHIFT_Z3="$(ls "$tools"/z3/*/z3)" KANBANSHIFT_PLAYWRIGHT_CLI="$(ls "$tools"/playwright-cli/*/node_modules/@playwright/cli/playwright-cli.js)"
+          N=KanbanShift.Tests
+          status=0
+          tests/KanbanShift.Tests/bin/Release/net11.0/${{ matrix.rid }}/$N -class $N.FormalVerificationTests -class $N.PlaywrightEvidenceTest -class $N.BrowserQaTests -longRunning 60 -noColor || status=1
+          tests/KanbanShift.Tests/bin/Release/net11.0/${{ matrix.rid }}/$N -class $N.BrowserWorkflowTest -class $N.TestingBrowserTest -longRunning 60 -noColor || status=1
+          exit $status
