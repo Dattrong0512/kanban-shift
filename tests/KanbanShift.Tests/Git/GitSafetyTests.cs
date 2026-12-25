@@ -747,12 +747,12 @@ public class GitSafetyTests
     public async Task A_file_that_cannot_be_recycled_stays_and_is_reported()
     {
         using var repo = await GitTestRepo.CreateAsync();
-        repo.Write("open.txt", "in use");
-        var full = Path.Combine(repo.Path, "open.txt");
+        repo.Write("held/open.txt", "in use");
+        var full = Path.Combine(repo.Path, "held", "open.txt");
 
-        using (File.Open(full, FileMode.Open, FileAccess.Read, FileShare.Read))
+        using (Hold(full))
         {
-            var error = await Assert.ThrowsAsync<GitOperationException>(() => Service().DiscardAsync(repo.Path, ["open.txt"]));
+            var error = await Assert.ThrowsAsync<GitOperationException>(() => Service().DiscardAsync(repo.Path, ["held/open.txt"]));
             Assert.Equal("recycle_failed", error.Code);
             Assert.Contains("open.txt", error.Message);
         }
@@ -760,7 +760,39 @@ public class GitSafetyTests
         Assert.Equal("in use", File.ReadAllText(full));
     }
 
-    [Fact]
+    /// <summary>An open file cannot be moved on Windows, and a file in a folder that is read-only cannot on macOS.</summary>
+    private static IDisposable Hold(string file)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read);
+        }
+
+        return new ReadOnlyFolder(Path.GetDirectoryName(file)!);
+    }
+
+    private sealed class ReadOnlyFolder : IDisposable
+    {
+        private readonly string _folder;
+
+        public ReadOnlyFolder(string folder)
+        {
+            _folder = folder;
+            Set(UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        }
+
+        public void Dispose() => Set(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+        private void Set(UnixFileMode mode)
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(_folder, mode);
+            }
+        }
+    }
+
+    [Fact(Skip = "Windows only", SkipUnless = nameof(TestOs.IsWindows), SkipType = typeof(TestOs))]
     public async Task The_real_recycle_bin_receives_the_file()
     {
         using var dir = new TempDir();

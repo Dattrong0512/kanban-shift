@@ -815,13 +815,14 @@ public sealed partial class TerminalsTests
     {
         using var tmp = new TempDir();
         using var fakeClaude = FakeAgent.Create(ProviderKind.ClaudeCode);
-        var shimPath = Path.Combine(tmp.Path, "claude-shim.cmd");
-        await File.WriteAllTextAsync(shimPath, $"@echo off\r\n\"{fakeClaude.Exe}\" %*\r\n", TestContext.Current.CancellationToken);
-
-        var (appName, cmdLine) = ConPtyLauncher.BuildProcessCommand(shimPath, ["--model", "claude-opus-4-6"]);
-        Assert.NotNull(appName);
-        Assert.EndsWith("cmd.exe", appName, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("/d /s /c", cmdLine, StringComparison.Ordinal);
+        var shimPath = TestOs.WriteScript(tmp.Path, "claude-shim", $"@echo off\r\n\"{fakeClaude.Exe}\" %*\r\n", $"\"{fakeClaude.Exe}\" \"$@\"\n");
+        if (OperatingSystem.IsWindows())
+        {
+            var (appName, cmdLine) = ConPtyLauncher.BuildProcessCommand(shimPath, ["--model", "claude-opus-4-6"]);
+            Assert.NotNull(appName);
+            Assert.EndsWith("cmd.exe", appName, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("/d /s /c", cmdLine, StringComparison.Ordinal);
+        }
 
         await using var env = await SessionsTests.SetupAsync();
         var conPtyLauncher = env.Ctx.F.App.Services.GetRequiredService<ConPtyLauncher>();
@@ -935,7 +936,7 @@ public sealed partial class TerminalsTests
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{firstId}/stop", new { reason = "test_cleanup" });
     }
 
-    [Fact]
+    [Fact(Skip = "Windows only", SkipUnless = nameof(TestOs.IsWindows), SkipType = typeof(TestOs))]
     public async Task Conpty_batch_shim_that_exits_after_spawning_child_stays_running_and_accepts_input()
     {
         using var tmp = new TempDir();
@@ -1834,7 +1835,7 @@ public sealed partial class TerminalsTests
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{terminalId}/stop");
     }
 
-    [Fact]
+    [Fact(Skip = "Windows only", SkipUnless = nameof(TestOs.IsWindows), SkipType = typeof(TestOs))]
     public void Shell_command_builder_prefers_pwsh_on_path_and_falls_back_to_windows_powershell_with_no_logo()
     {
         using var tmp = new TempDir();
@@ -1922,23 +1923,26 @@ public sealed partial class TerminalsTests
             Assert.False(started.TryGetProperty("cliSessionId", out var cliProp) && cliProp.ValueKind == JsonValueKind.String);
             Assert.False(started.TryGetProperty("resume", out var resumeProp) && resumeProp.ValueKind == JsonValueKind.Object);
             var shellModel = started.GetProperty("model").GetString();
-            Assert.True(shellModel is "pwsh" or "powershell", $"Expected shell model pwsh or powershell, got '{shellModel}'.");
+            string[] shells = OperatingSystem.IsWindows() ? ["pwsh", "powershell"] : ["zsh", "bash"];
+            Assert.Contains(shellModel, shells);
             Assert.Null(await leases.HolderAsync(env.Repo.Path));
 
             await terminalHub.InvokeAsync("SubscribeTerminal", terminalId, TestContext.Current.CancellationToken);
 
             // Run a command, check working directory, and confirm secret & MCP token env vars never leak into shell PTYs.
-            // Split marker literals so ConPTY input echo cannot satisfy output assertions before PowerShell executes the command.
+            // Split marker literals so the echo of the input cannot satisfy output assertions before the shell runs the command.
             await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{terminalId}/input", new
             {
-                data = "echo ('hello-' + 'workspace-shell')\r",
+                data = OperatingSystem.IsWindows() ? "echo ('hello-' + 'workspace-shell')\r" : "echo 'hello-''workspace-shell'\r",
             }, HttpStatusCode.NoContent);
             await WaitScrollbackContainsAsync(env, terminalId, "hello-workspace-shell");
             await WaitConditionAsync(() => !terminalChunks.IsEmpty, "SignalR terminalOutput chunk for workspace shell");
 
             await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{terminalId}/input", new
             {
-                data = "Write-Output ('CWD' + '=' + (Get-Location).Path); Write-Output ('LEAK' + '=' + $env:KANBANSHIFT_SECRET_SHELL_LEAK + '|MCP=' + $env:KANBANSHIFT_MCP_TOKEN + '=END')\r",
+                data = OperatingSystem.IsWindows()
+                    ? "Write-Output ('CWD' + '=' + (Get-Location).Path); Write-Output ('LEAK' + '=' + $env:KANBANSHIFT_SECRET_SHELL_LEAK + '|MCP=' + $env:KANBANSHIFT_MCP_TOKEN + '=END')\r"
+                    : "echo 'CWD''='\"$PWD\"; echo 'LEAK''='\"$KANBANSHIFT_SECRET_SHELL_LEAK|MCP=$KANBANSHIFT_MCP_TOKEN=END\"\r",
             }, HttpStatusCode.NoContent);
             await WaitScrollbackContainsAsync(env, terminalId, "LEAK=|MCP==END");
             var envSnap = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/terminals/{terminalId}");
@@ -1977,7 +1981,9 @@ public sealed partial class TerminalsTests
             var shell2Id = shell2.GetProperty("terminalId").GetString()!;
             await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{shell2Id}/input", new
             {
-                data = "$p = Start-Process -NoNewWindow -FilePath cmd.exe -ArgumentList '/c','ping -n 60 127.0.0.1 >nul' -PassThru; Write-Output ('SHELL_CHILD_' + 'PID:' + $p.Id)\r",
+                data = OperatingSystem.IsWindows()
+                    ? "$p = Start-Process -NoNewWindow -FilePath cmd.exe -ArgumentList '/c','ping -n 60 127.0.0.1 >nul' -PassThru; Write-Output ('SHELL_CHILD_' + 'PID:' + $p.Id)\r"
+                    : "sleep 60 & echo 'SHELL_CHILD_''PID:'\"$!\"\r",
             }, HttpStatusCode.NoContent);
             int childPid = 0;
             await WaitConditionAsync(async () =>
@@ -2179,19 +2185,29 @@ public sealed partial class TerminalsTests
         var terminalId = started.GetProperty("terminalId").GetString()!;
 
         // Wait for the PowerShell startup command (UTF-8 encoding + chcp 65001) to finish and print the prompt before typing.
-        await WaitScrollbackContainsAsync(env, terminalId, "PS ");
+        if (OperatingSystem.IsWindows())
+        {
+            await WaitScrollbackContainsAsync(env, terminalId, "PS ");
+        }
 
-        // Split the Vietnamese literal so ConPTY input echo cannot satisfy the assertion before PowerShell executes it.
+        // Split the Vietnamese literal so the echo of the input cannot satisfy the assertion before the shell runs it.
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{terminalId}/input", new
         {
-            data = $"Write-Output ('VIET_OK:' + '{VietnameseSamples.TerminalVietnamesePart1}' + '{VietnameseSamples.TerminalVietnamesePart2}'); Write-Output ('PYUTF8' + '=' + $env:PYTHONUTF8 + '|CP=' + [Console]::OutputEncoding.CodePage)\r",
+            data = OperatingSystem.IsWindows()
+                ? $"Write-Output ('VIET_OK:' + '{VietnameseSamples.TerminalVietnamesePart1}' + '{VietnameseSamples.TerminalVietnamesePart2}'); Write-Output ('PYUTF8' + '=' + $env:PYTHONUTF8 + '|CP=' + [Console]::OutputEncoding.CodePage)\r"
+                : $"echo 'VIET_OK:''{VietnameseSamples.TerminalVietnamesePart1}''{VietnameseSamples.TerminalVietnamesePart2}'; echo 'PYUTF8''='\"$PYTHONUTF8|CP=$(locale charmap)\"\r",
         }, HttpStatusCode.NoContent);
 
         var snap = await WaitScrollbackContainsAsync(env, terminalId, $"VIET_OK:{VietnameseSamples.TerminalVietnameseFull}");
-        await WaitScrollbackContainsAsync(env, terminalId, "PYUTF8=1|CP=65001");
+        await WaitScrollbackContainsAsync(env, terminalId, OperatingSystem.IsWindows() ? "PYUTF8=1|CP=65001" : "PYUTF8=1|CP=UTF-8");
         var text = snap.GetProperty("scrollback").GetString()!;
         Assert.DoesNotContain('\uFFFD', text);
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{terminalId}/stop");
+
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
 
         // Explicitly verify Windows PowerShell 5.1 (powershell.exe) fallback and UTF-8 init command even when pwsh.exe is on PATH.
         var winPsPlan = TerminalCommandBuilder.BuildShell(pathVariable: string.Empty);

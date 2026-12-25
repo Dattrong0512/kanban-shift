@@ -39,23 +39,28 @@ public sealed class TestCommandLineTests : IDisposable
     [Theory]
     [InlineData("npx playwright test", " ", "playwright.config.ts")]
     [InlineData("npx --no-install playwright test checkout --grep \"a & b\"", " ", "playwright.config.ts")]
-    [InlineData("node_modules\\.bin\\playwright.cmd test --config=e2e/pw.config.mjs", " ", "e2e\\pw.config.mjs")]
-    [InlineData("npx playwright test -c playwright.config.ts --config e2e/pw.config.mjs", " ", "e2e\\pw.config.mjs")]
+    [InlineData("node_modules/.bin/playwright test --config=e2e/pw.config.mjs", " ", "e2e/pw.config.mjs")]
+    [InlineData("npx playwright test -c playwright.config.ts --config e2e/pw.config.mjs", " ", "e2e/pw.config.mjs")]
     [InlineData("npm ci && npx playwright test", " ", "playwright.config.ts")]
     [InlineData("pnpm exec playwright test", " ", "playwright.config.ts")]
     [InlineData("yarn playwright test", " ", "playwright.config.ts")]
     [InlineData("npm run e2e", " -- ", "playwright.config.ts")]
     [InlineData("npm run e2e -- --grep pay", " ", "playwright.config.ts")]
-    [InlineData("npm run e2e:build", " -- ", "e2e\\pw.config.mjs")]
+    [InlineData("npm run e2e:build", " -- ", "e2e/pw.config.mjs")]
     [InlineData("pnpm e2e", " ", "playwright.config.ts")]
     [InlineData("yarn run e2e --grep pay", " ", "playwright.config.ts")]
     public void Playwright_commands_are_recognised_with_their_config(string command, string separator, string config)
     {
         var info = Inspect(command);
         Assert.Equal(TestRunner.Playwright, info.Runner);
-        Assert.Equal((separator, Path.Combine(_dir.Path, config)), (info.Separator, info.ConfigFile));
+        Assert.Equal((separator, Path.GetFullPath(Path.Combine(_dir.Path, config))), (info.Separator, info.ConfigFile));
         Assert.Equal(Path.GetDirectoryName(info.ConfigFile), info.ConfigDirectory);
     }
+
+    [Theory(Skip = "Windows only", SkipUnless = nameof(TestOs.IsWindows), SkipType = typeof(TestOs))]
+    [InlineData("node_modules\\.bin\\playwright.cmd test --config=e2e/pw.config.mjs")]
+    public void A_windows_path_to_playwright_is_recognised(string command) =>
+        Assert.Equal((TestRunner.Playwright, Path.Combine(_dir.Path, "e2e", "pw.config.mjs")), (Inspect(command).Runner, Inspect(command).ConfigFile));
 
     [Theory]
     [InlineData("npx playwright test | more")]
