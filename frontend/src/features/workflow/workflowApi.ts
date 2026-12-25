@@ -355,6 +355,8 @@ export interface Workflow {
   reviewEffort?: string | null
   /** D38: the ticket's team, or the project's default team before the ticket starts. Null for a single agent. */
   team?: Team | null
+  /** Null before the ticket is set up. */
+  lead?: Lead | null
   /** D38: the latest run of this revision that used several agents. */
   teamRun?: TeamRun | null
 }
@@ -367,33 +369,45 @@ export interface AgentChoice {
   effort?: string | null
 }
 
-export interface TeamWorker {
-  label: string
-  agent: AgentChoice
+/** D38: how many agents work in one step besides its Lead. A choice that does not count now is kept, so switching back brings it back. */
+export interface StepTeam {
+  mode: 'single' | 'multi'
+  selection: 'auto' | 'manual'
+  /** 1 to 10. The most workers the Lead may use with "auto". */
+  maxWorkers: number
+  /** The workers of "manual", 1 to 10. Several may use the same model. */
+  workers: AgentChoice[]
 }
 
-export interface TeamReviewer {
-  focus: string
-  agent: AgentChoice
-}
-
-/** D38: the agents of a ticket besides its coding agent (the Lead) and its first reviewer. Null means "as without a team". */
+/** Implement and Code Review are independent. The Lead and the lead reviewer are the ticket's code and review agents. */
 export interface Team {
-  planner: AgentChoice | null
-  /** 0 to 4. */
-  workers: TeamWorker[]
-  /** What the first reviewer looks at most. It only counts with extra reviewers. */
-  reviewFocus: string | null
-  /** 0 to 2. */
-  extraReviewers: TeamReviewer[]
-  formal: AgentChoice | null
-  evidence: AgentChoice | null
+  implementation: StepTeam
+  codeReview: StepTeam
+}
+
+/** A change of the Lead's provider, model or effort. */
+export interface LeadSwitch {
+  id: string
+  from: AgentChoice
+  to: AgentChoice
+  status: 'pending' | 'applied' | 'failed' | 'replaced'
+  detail: string | null
+  createdAt: number
+  settledAt: number | null
+}
+
+/** D39: the one agent that explains, plans, implements, reworks and answers in the chat. */
+export interface Lead {
+  /** What the next turn uses. While a change is pending, a turn that runs still uses the agent it changed from. */
+  selected: AgentChoice
+  /** Newest first. */
+  switches: LeadSwitch[]
 }
 
 /** One try of one agent of a team run. */
 export interface TeamAgent {
   id: string
-  role: 'split' | 'worker' | 'reviewer'
+  role: 'split' | 'worker' | 'reviewer' | 'clarify'
   position: number
   /** 1 for the first try. */
   attempt: number
@@ -412,11 +426,15 @@ export interface TeamAgent {
 export interface TeamRun {
   stepRunId: string
   step: Column
-  phase: 'split' | 'workers' | 'integrate' | 'finish' | 'review' | null
+  phase: 'split' | 'workers' | 'integrate' | 'finish' | 'review' | 'combine' | null
   /** Every try of every agent: the split, then workers or reviewers by position and attempt. */
   agents: TeamAgent[]
   /** Files in which the work of two agents conflicted. */
   conflicts: string[]
+  /** The limit when the run started. */
+  maxWorkers: number
+  /** Why the Lead works alone. */
+  note: string | null
 }
 
 type WorkflowWaiting = 'verificationSlot' | 'workspaceBusy' | 'subscriptionLimit' | 'agentSlot'
@@ -564,17 +582,13 @@ export const approveVerification = (id: string) =>
 
 export const removeVerification = (id: string) => api<void>(`/api/verification-commands/${encodeURIComponent(id)}`, { method: 'DELETE' })
 
-export interface UpdateTicketModelsBody {
-  codeModel: string | null
-  codeEffort: string | null
-  reviewModel: string | null
-  reviewEffort: string | null
-}
 
 export const editPlan = (ticketId: string, markdown: string, baseVersion?: number) => api<Workflow>(`${base(ticketId)}/plan`, { method: 'PUT', body: { markdown, baseVersion } })
 
-export const updateTicketModels = (ticketId: string, body: UpdateTicketModelsBody) =>
-  api<Workflow>(`${base(ticketId)}/models`, { method: 'PUT', body, keepalive: true })
+/** Changes the Lead from its next turn on. Also while it works. */
+export const switchLead = (ticketId: string, choice: AgentChoice) => api<Workflow>(`${base(ticketId)}/lead`, { method: 'PUT', body: choice, keepalive: true })
+
+export const changeReviewer = (ticketId: string, choice: AgentChoice) => api<Workflow>(`${base(ticketId)}/reviewer`, { method: 'PUT', body: choice })
 
 export const exportPlan = (ticketId: string) => api<{ path: string }>(`${base(ticketId)}/plan/export`, { method: 'POST' })
 
