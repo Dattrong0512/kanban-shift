@@ -33,6 +33,9 @@ public sealed class WorkflowOptions
     /// <summary>D35: how long the agent that classifies failed tests may run. After that the cause is unknown.</summary>
     public TimeSpan TriageTimeout { get; set; } = TimeSpan.FromMinutes(5);
 
+    /// <summary>D37: a passed code review leads to Done only with a formal verification, or with the user's reason why it does not apply.</summary>
+    public bool FormalRequired { get; set; } = true;
+
     /// <summary>How often a waiting verification run checks the workspace lease again.</summary>
     public TimeSpan LeasePollInterval { get; set; } = TimeSpan.FromMilliseconds(250);
 
@@ -163,6 +166,15 @@ internal sealed partial class WorkflowEngine(
                         "KanbanShift was closed while this step was running. Retry it when you are ready.")
                     : WorkflowDecider.Hold(state).State;
                 await SaveAsync(c, tx, row, state, next, "appRestarted", "system", cancellationToken).ConfigureAwait(false);
+            }
+
+            foreach (var row in await c.QueryAsync<Row>(new CommandDefinition(
+                $"SELECT {Columns} FROM ticket_workflow WHERE substate = 'idle' AND reason = '{WorkflowReasons.FormalRunning}'",
+                transaction: tx, cancellationToken: cancellationToken)).ConfigureAwait(false))
+            {
+                await SaveAsync(c, tx, row, row.State, row.State.To(Column.CodeReview, Contracts.Substate.AwaitingUser, WorkflowReasons.FormalDecision,
+                    "KanbanShift was closed before the rules were checked. Run the formal verification again."), "appRestarted", "system", cancellationToken)
+                    .ConfigureAwait(false);
             }
 
             return rows.Count;

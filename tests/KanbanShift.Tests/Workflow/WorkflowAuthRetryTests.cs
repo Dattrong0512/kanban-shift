@@ -413,6 +413,7 @@ public sealed class WorkflowAuthRetryTests
                 services.AddSingleton(new WorkflowOptions
                 {
                     ClaudeProjectsRoot = claudeRoot.Path,
+                    FormalRequired = false,
                 });
             });
         await SignOutCodexAsync(env);
@@ -513,6 +514,7 @@ public sealed class WorkflowAuthRetryTests
                 services.AddSingleton(new WorkflowOptions
                 {
                     ClaudeProjectsRoot = claudeRoot.Path,
+                    FormalRequired = false,
                 });
             });
         await SignOutCodexAsync(env);

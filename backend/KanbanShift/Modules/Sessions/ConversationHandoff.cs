@@ -68,7 +68,7 @@ internal static class ConversationHandoff
             }, cancellationToken: ct))!;
 
     /// <summary>Messages of the ticket's chats after <paramref name="afterMessage"/>, newest kept when they do not all fit; null when there are none.</summary>
-    internal static async Task<string?> BuildSummaryAsync(SqliteConnection c, string ticketId, long afterMessage, IReadOnlyList<FileChange> files,
+    internal static async Task<string?> BuildSummaryAsync(SqliteConnection c, string ticketId, long afterMessage, Func<Task<IReadOnlyList<FileChange>>> files,
         CancellationToken ct)
     {
         var messages = (await c.QueryAsync<HandoffMessage>(new CommandDefinition(
@@ -109,7 +109,7 @@ internal static class ConversationHandoff
         }
 
         summary.AppendJoin("\n\n", kept);
-        var changed = files.Where(f => !f.IsNestedRepository).Select(f => f.Path).ToList();
+        var changed = (await files().ConfigureAwait(false)).Where(f => !f.IsNestedRepository).Select(f => f.Path).ToList();
         if (changed.Count > 0)
         {
             summary.Append("\n\nUncommitted files in the workspace: ").AppendJoin(", ", changed.Take(MaxFiles));

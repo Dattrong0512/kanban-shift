@@ -474,6 +474,10 @@ internal sealed partial class WorkflowEngine : IEventHandler
         var (provider, profile, model, effort) = start.Agent;
         var brief = StepContracts.Join(sections);
 
+        // Everything slow comes first: from here on the ticket shows the id of a session that must exist soon.
+        var isLead = step != Column.CodeReview;
+        var current = isLead && await IsLeadConversationCurrentAsync(start, runId).ConfigureAwait(false);
+
         // F-15: pre-allocate and persist session_id BEFORE StartAsync pumps the queue so immediate launch failures are never dropped.
         var sessionId = Ulid.NewUlid(time.GetUtcNow());
         var linked = await db.WriteAsync(async (c, tx) =>
@@ -519,8 +523,6 @@ internal sealed partial class WorkflowEngine : IEventHandler
                 await beforeStart(sessionId).ConfigureAwait(false);
             }
 
-            var isLead = step != Column.CodeReview;
-            var current = isLead && await IsLeadConversationCurrentAsync(start, runId).ConfigureAwait(false);
             await sessions.StartAsync(new StartSessionRequest(ticketId, provider, spec.Mode, StepContracts.Opening(step, start.Ticket.IssueKey), profile, model)
             {
                 ContinueConversation = current,
@@ -535,7 +537,14 @@ internal sealed partial class WorkflowEngine : IEventHandler
                 ApprovalMode = approvalMode,
                 AgentRole = RoleOf(step),
             }).ConfigureAwait(false);
-            return true;
+            if (!await WasStoppedAsync(runId).ConfigureAwait(false))
+            {
+                return true;
+            }
+
+            // The step was stopped, or the ticket removed, just before its session existed. Nobody else would stop it.
+            await sessions.EndAsync(sessionId, SessionStatus.Cancelled, "workflow_stopped").ConfigureAwait(false);
+            return false;
         }
         catch (SessionException ex)
         {
@@ -549,6 +558,15 @@ internal sealed partial class WorkflowEngine : IEventHandler
                 busy ? WorkflowReasons.TicketBusy : WorkflowReasons.ProviderUnavailable, undone ?? ex.Message)).ConfigureAwait(false);
             return false;
         }
+    }
+
+    private async Task<bool> WasStoppedAsync(string runId)
+    {
+        await using var c = await db.OpenReadAsync().ConfigureAwait(false);
+        return await c.ExecuteScalarAsync<bool>("SELECT NOT EXISTS(SELECT 1 FROM step_runs WHERE id = @runId AND status NOT IN ('cancelled', 'superseded', 'interrupted'))", new
+        {
+            runId,
+        }).ConfigureAwait(false);
     }
 
     /// <summary>Verifies the workspace belongs to the project's Git repository and still has the ticket's branch checked out.</summary>

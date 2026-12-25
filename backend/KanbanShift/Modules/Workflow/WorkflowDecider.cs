@@ -69,6 +69,9 @@ internal enum OutcomeKind
     /// <summary>D35: only the user can say how to go on after failed tests or changed test files. Code = the waiting reason.</summary>
     NeedsDecision,
 
+    /// <summary>D37: the review passed, but Done also needs the formal verification. Code = the waiting reason.</summary>
+    NeedsProof,
+
     /// <summary>Structured output missing or invalid: retried once, then Blocked (D11).</summary>
     Invalid,
 
@@ -128,7 +131,8 @@ internal sealed record AutoPlanCommand(int Version, bool Implement = false) : Wo
 internal sealed record ApproveImplementationCommand : WorkflowCommand;
 
 /// <summary>D7: after manual changes the workspace is back to the code that passed tests and review.</summary>
-internal sealed record ManualRevertCommand : WorkflowCommand;
+/// <param name="Proof">D37: why the ticket cannot be Done yet; null when it can.</param>
+internal sealed record ManualRevertCommand(StepOutcome? Proof = null) : WorkflowCommand;
 
 /// <summary>D16: the user saved an edited plan (a new version): it waits for the user's approval.</summary>
 internal sealed record PlanEditedCommand : WorkflowCommand;
@@ -145,6 +149,9 @@ internal sealed record FixTestsCommand(string Note) : WorkflowCommand;
 
 /// <summary>D35: the user corrected a cause. The ticket shows the new reason; nothing starts by itself.</summary>
 internal sealed record TestCauseChangedCommand(StepOutcome Outcome) : WorkflowCommand;
+
+/// <summary>D37: what the formal verification says now, for a ticket whose code review passed.</summary>
+internal sealed record FormalSettledCommand(StepOutcome Outcome) : WorkflowCommand;
 
 internal abstract record WorkflowEffect;
 
@@ -237,9 +244,10 @@ internal static class WorkflowDecider
         ManualChangesCommand => ManualChanges(s),
         TicketChangedCommand t => TicketChanged(s, t.Version, ctx),
         ContinueCommand => Continue(s, ctx),
-        ManualRevertCommand => ManualRevert(s, ctx),
+        ManualRevertCommand revert => ManualRevert(s, revert.Proof, ctx),
         PlanEditedCommand => PlanEdited(s, ctx),
         AnswerCommand a => Answer(s, a, ctx),
+        FormalSettledCommand cmd => FormalSettled(s, cmd.Outcome, ctx),
         ApproveTestChangesCommand => s is { Column: Column.Testing, Substate: Substate.AwaitingUser, Reason: WorkflowReasons.TestProtection }
             ? Run(s with { InvalidRetries = 0 }, Column.Testing)
             : Decision.Reject(s, "not_awaiting_test_changes", "This ticket is not waiting for a decision about changed tests."),
@@ -308,6 +316,11 @@ internal static class WorkflowDecider
         if (s is { Column: Column.Testing, Substate: Substate.AwaitingUser, Reason: WorkflowReasons.TestProtection })
         {
             actions.Add("approveTestChanges");
+        }
+
+        if (WaitsForProof(s))
+        {
+            actions.Add("waiveFormal");
         }
 
         if (AwaitsTestDecision(s) && hasConfirmedAc && hasApprovedPlan)
@@ -472,6 +485,7 @@ internal static class WorkflowDecider
                 new Decision(next.To(Column.CodeReview, Substate.Blocked, WorkflowReasons.ReviewInvalid,
                     "An approved plan is required before Done."), []),
             (Column.CodeReview, OutcomeKind.Passed) => new Decision(next.To(Column.Done, Substate.Idle), []),
+            (Column.CodeReview, OutcomeKind.NeedsProof) => Waiting(next, o),
             (Column.CodeReview, OutcomeKind.Rejected) when !ctx.HasScope || !ctx.HasApprovedPlan =>
                 new Decision(next.To(Column.CodeReview, Substate.Blocked, WorkflowReasons.ReviewInvalid,
                     "Confirmed acceptance criteria and an approved plan are required before implementing."), []),
@@ -479,6 +493,33 @@ internal static class WorkflowDecider
                 b => b with { CodeReview = b.CodeReview + 1, Implementation = b.Implementation + 1 },
                 b => b.CodeReview > ctx.Limits.CodeReview || b.Implementation > ctx.Limits.Implementation, Column.Implement, o.Detail),
             _ => Decision.Reject(s, "invalid_outcome", $"A {o.Kind} outcome is not valid for {s.Column}."),
+        };
+    }
+
+    public static bool WaitsForProof(WorkflowState s) => s is
+    {
+        Column: Column.CodeReview, Substate: Substate.Idle or Substate.AwaitingUser,
+        Reason: WorkflowReasons.FormalRunning or WorkflowReasons.FormalDecision,
+    };
+
+    private static Decision Waiting(WorkflowState s, StepOutcome o) =>
+        new(s.To(Column.CodeReview, o.Code == WorkflowReasons.FormalRunning ? Substate.Idle : Substate.AwaitingUser, o.Code, o.Detail), []);
+
+    private static Decision FormalSettled(WorkflowState s, StepOutcome o, DecideContext ctx)
+    {
+        if (!WaitsForProof(s) || s.PendingTicketVersion is not null)
+        {
+            return Decision.Ignore(s);
+        }
+
+        return o.Kind switch
+        {
+            OutcomeKind.Passed when ctx is { HasScope: true, HasApprovedPlan: true } => new Decision(s.To(Column.Done, Substate.Idle), []),
+            OutcomeKind.Passed => new Decision(s.To(Column.CodeReview, Substate.Blocked, WorkflowReasons.ReviewInvalid,
+                "Confirmed acceptance criteria and an approved plan are required before Done."), []),
+            OutcomeKind.NeedsProof when s.Reason == o.Code && s.Detail == o.Detail => Decision.Ignore(s),
+            OutcomeKind.NeedsProof => Waiting(s, o),
+            _ => new Decision(s.To(Column.CodeReview, Substate.Blocked, o.Code, o.Detail), []),
         };
     }
 
@@ -996,7 +1037,7 @@ internal static class WorkflowDecider
         }, target, answer.Note);
     }
 
-    private static Decision ManualRevert(WorkflowState s, DecideContext ctx)
+    private static Decision ManualRevert(WorkflowState s, StepOutcome? proof, DecideContext ctx)
     {
         if (s is not { Column: Column.Testing, Substate: Substate.AwaitingUser, Reason: WorkflowReasons.ManualChanges })
         {
@@ -1008,7 +1049,7 @@ internal static class WorkflowDecider
             return Decision.Ignore(s);
         }
 
-        return new Decision(s.To(Column.Done, Substate.Idle), []);
+        return proof is null ? new Decision(s.To(Column.Done, Substate.Idle), []) : Waiting(s, proof);
     }
 
     private static bool IsAwaitingApproval(WorkflowState s) =>

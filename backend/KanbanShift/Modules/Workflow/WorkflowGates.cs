@@ -235,10 +235,12 @@ internal sealed partial class WorkflowEngine
             return;
         }
 
+        // The ticket may have waited for the formal verification when the files changed. Then it goes on waiting for it.
+        var proof = await FormalProblemAsync(ticketId).ConfigureAwait(false);
         var protection = await ReadTestProtectionAsync(row, current).ConfigureAwait(false);
         try
         {
-            var decision = await ExecuteAsync(ticketId, new ManualRevertCommand(), "manualRevert", "system", null, default,
+            var decision = await ExecuteAsync(ticketId, new ManualRevertCommand(proof), "manualRevert", "system", null, default,
                 afterDecide: async (c, tx, currentRow, _) =>
                 {
                     // D35: a restored result must not bring back test changes that nobody approved.
@@ -305,6 +307,10 @@ internal sealed partial class WorkflowEngine
             if (decision.Changed)
             {
                 log.LogInformation("Manual changes of ticket {Ticket} were reverted; earlier results restored.", ticketId);
+                if (proof is not null)
+                {
+                    Track(Task.Run(() => StartFormalAsync(ticketId)));
+                }
             }
         }
         catch (WorkflowException ex)

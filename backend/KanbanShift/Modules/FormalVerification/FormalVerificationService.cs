@@ -37,7 +37,7 @@ internal sealed class ActiveFormalRun(string id, string ticketId, string project
 
 /// <summary>
 /// Formal verification (D37). A read-only agent writes the rules of the ticket and the behaviour of the code as logic. Z3 looks for a case that
-/// breaks a rule. The run only reads the workspace, so it can run beside the tests. It informs, and never changes the workflow or the Done gate.
+/// breaks a rule. The run only reads the workspace, so it can run beside the tests. The workflow asks <see cref="JudgeAsync"/> before Done.
 /// </summary>
 internal sealed class FormalVerificationService(
     FormalStore store,
@@ -63,9 +63,92 @@ internal sealed class FormalVerificationService(
         var ticket = await tickets.GetAsync(ticketId, ct).ConfigureAwait(false) ?? throw NotFound("Ticket");
         var run = await store.LatestAsync(ticketId, ct).ConfigureAwait(false);
         var stale = run is { Status: not "running" } && await IsStaleAsync(ticketId, run, ct).ConfigureAwait(false);
+        var waiver = await WaiverAsync(ticket, run, stale, ct).ConfigureAwait(false);
         return new FormalVerificationDto(solver.IsInstalled, Z3.Version, await store.AutomaticAsync(ticket.ProjectId, ct).ConfigureAwait(false),
-            run is null ? null : new FormalRunDto(run.Id, run.Status, run.Phase, run.Detail, run.Summary, run.Checks, run.Revision, stale, run.StartedAt, run.EndedAt));
+            run is null ? null : new FormalRunDto(run.Id, run.Status, run.Phase, run.Detail, run.Summary, run.Checks, run.Revision, stale, run.StartedAt, run.EndedAt))
+        {
+            State = waiver is null ? State(stale ? null : run) : FormalStates.Waived,
+            Waiver = waiver is null ? null : new FormalWaiverDto(waiver.Reason, waiver.Created_At),
+        };
     }
+
+    // ================================================================ the gate before Done
+
+    public async Task<FormalVerdict> JudgeAsync(string ticketId, CancellationToken ct = default)
+    {
+        var ticket = await tickets.GetAsync(ticketId, ct).ConfigureAwait(false) ?? throw NotFound("Ticket");
+        var fingerprint = await CurrentAsync(ticketId, ct).ConfigureAwait(false);
+        var run = await store.LatestAsync(ticketId, ct).ConfigureAwait(false);
+        var stale = fingerprint is null || run?.Fingerprint != fingerprint;
+        var state = await WaiverAsync(ticket, run, stale, ct).ConfigureAwait(false) is null ? State(stale ? null : run) : FormalStates.Waived;
+        return new FormalVerdict(state, state switch
+        {
+            FormalStates.Running => "Z3 checks the rules of this ticket.",
+            FormalStates.Counterexample => "Z3 found a case that breaks a rule: " + string.Join("; ", run!.Checks.Where(c => c.Result == "violated").Select(c => c.Title)) + ".",
+            FormalStates.Unchecked => "The rules could not be checked. " + (run!.Detail ?? string.Join(" ", run.Checks.Where(c => c.Result is "unknown" or "invalid")
+                .Select(c => $"{c.Title}: {(c.Result == "unknown" ? "the solver found no answer." : "the model is not usable.")}"))),
+            FormalStates.NoRules => "The agent found no rule that Z3 can check. " + run!.Summary,
+            FormalStates.Missing => "The rules of this ticket were not checked for the code as it is now.",
+            _ => "",
+        }, fingerprint);
+    }
+
+    private static string State(StoredFormalRun? run) => run switch
+    {
+        null => FormalStates.Missing,
+        { Status: "running" } => FormalStates.Running,
+        { Status: not "completed" } => FormalStates.Unchecked,
+        { Checks.Count: 0 } => FormalStates.NoRules,
+        _ when run.Checks.Any(c => c.Result == "violated") => FormalStates.Counterexample,
+        _ => run.Checks.All(c => c.Result == "holds") ? FormalStates.Passed : FormalStates.Unchecked,
+    };
+
+    /// <summary>
+    /// A reason counts for the code it was given for. "No rules" is about the requirement, so it also counts for new code of the same ticket version, as
+    /// long as the agent finds no rule there either.
+    /// </summary>
+    private async Task<FormalStore.Waiver?> WaiverAsync(TicketDetailDto ticket, StoredFormalRun? run, bool stale, CancellationToken ct)
+    {
+        if (await store.LatestWaiverAsync(ticket.Id, ct).ConfigureAwait(false) is not { } waiver)
+        {
+            return null;
+        }
+
+        var stillNoRules = waiver.No_Rules == 1 && waiver.Ticket_Version == ticket.Version && !stale && State(run) == FormalStates.NoRules;
+        return stillNoRules || waiver.Fingerprint == await CurrentAsync(ticket.Id, ct).ConfigureAwait(false) ? waiver : null;
+    }
+
+    public async Task WaiveAsync(string ticketId, string reason, CancellationToken ct = default)
+    {
+        var ticket = await tickets.GetAsync(ticketId, ct).ConfigureAwait(false) ?? throw NotFound("Ticket");
+        var text = redactor.Redact(reason.Trim());
+        if (text.Length is 0 or > 1000)
+        {
+            throw new FormalVerificationException("invalid_reason", "Write why the verification does not apply, in at most 1000 characters.");
+        }
+
+        var verdict = await JudgeAsync(ticketId, ct).ConfigureAwait(false);
+        if (verdict.Fingerprint is null)
+        {
+            throw new FormalVerificationException("no_workspace", "The workspace of this ticket cannot be read.");
+        }
+
+        await store.WaiveAsync(ticketId, verdict.Fingerprint, ticket.Version, verdict.State == FormalStates.NoRules, text, ct).ConfigureAwait(false);
+    }
+
+    public async Task EnsureStartedAsync(string ticketId, CancellationToken ct = default)
+    {
+        if ((await JudgeAsync(ticketId, ct).ConfigureAwait(false)).State != FormalStates.Missing)
+        {
+            return;
+        }
+
+        await StopAsync(ticketId, "cancelled").ConfigureAwait(false);
+        await StartAsync(ticketId, ct).ConfigureAwait(false);
+    }
+
+    private async Task<string?> CurrentAsync(string ticketId, CancellationToken ct) =>
+        (await workflow.GetAsync(ticketId, ct).ConfigureAwait(false))?.WorkspacePath is { } workspace ? await FingerprintAsync(workspace, ct).ConfigureAwait(false) : null;
 
     public async Task<IReadOnlyList<FormalCounterexample>> CounterexamplesAsync(string ticketId, CancellationToken ct = default)
     {
@@ -198,10 +281,22 @@ internal sealed class FormalVerificationService(
             var rounds = 0;
             var firstCases = new Dictionary<string, string>(StringComparer.Ordinal);
             var brief = redactor.Redact(FormalBrief.Build(ticket, await PatchAsync(run, state, workspace, ct).ConfigureAwait(false), options.MaxChecks));
-            var provider = await helpers.ChooseAsync([state.ReviewProvider, state.CodeProvider], ct).ConfigureAwait(false);
-            await agent.AskAsync(new AgentQuestion(provider, workspace, brief,
+            // The ticket's reviewer does this check too, with the model that the user chose. No other agent takes over.
+            var (provider, model, effort) = state.ReviewProvider is { } reviewer
+                ? (reviewer, state.ReviewModel, state.ReviewEffort)
+                : state.CodeProvider is { } lead ? (lead, state.CodeModel, state.CodeEffort) : (await helpers.ChooseAsync([], ct).ConfigureAwait(false), null, null);
+            if (await helpers.ProblemAsync(provider, null, ct).ConfigureAwait(false) is { } problem)
+            {
+                throw new FormalVerificationException("agent_unavailable", problem);
+            }
+
+            await AskAsync(new AgentQuestion(provider, workspace, brief,
                 FormalBrief.Opening(ticket.IssueKey), FormalBrief.Schema, options.AgentTimeout)
             {
+                Model = model,
+                Effort = effort,
+                Opened = (conversation, _) => store.SetAgentAsync(run, JsonNamingPolicy.CamelCase.ConvertName(provider.ToString()), conversation.Model ?? model, effort,
+                    conversation.CliSessionId),
                 Activity = new AgentActivityTarget(run.Id, run.ProjectId, run.TicketId),
                 FollowUp = async (answer, token) =>
                 {
@@ -246,6 +341,23 @@ internal sealed class FormalVerificationService(
 
         Remove(run);
         log.LogInformation("Formal verification run {Run} ended: {Status}, {Checks} checks.", run.Id, status, checks.Count);
+    }
+
+    /// <summary>Waits for a free place when all agents work.</summary>
+    private async Task AskAsync(AgentQuestion question, CancellationToken ct)
+    {
+        while (true)
+        {
+            try
+            {
+                await agent.AskAsync(question, ct).ConfigureAwait(false);
+                return;
+            }
+            catch (AgentQuestionException ex) when (ex.Code == "agents_busy")
+            {
+                await Task.Delay(options.SlotPollInterval, ct).ConfigureAwait(false);
+            }
+        }
     }
 
     /// <param name="models">The checks of the agent's latest answer.</param>

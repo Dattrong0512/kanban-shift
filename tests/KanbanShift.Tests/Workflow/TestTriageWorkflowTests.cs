@@ -69,7 +69,7 @@ public sealed class TestTriageWorkflowTests
     private static async Task<(SessionsTests.Env Env, FakeCollector Collector)> SetupAsync(string command, Action<WorkflowOptions>? configure = null)
     {
         var collector = new FakeCollector();
-        var options = new WorkflowOptions();
+        var options = new WorkflowOptions { FormalRequired = false };
         configure?.Invoke(options);
         var env = await SessionsTests.SetupAsync(description: WithAc, configure: s =>
         {

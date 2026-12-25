@@ -63,6 +63,12 @@ public static class WorkflowReasons
     public const string TestEvidenceStale = "testEvidenceStale";
     public const string ReviewInvalid = "reviewInvalid";
 
+    /// <summary>D37: the code review passed, and Z3 checks the rules. Nobody has to do anything.</summary>
+    public const string FormalRunning = "formalRunning";
+
+    /// <summary>D37: the code review passed, but the rules are broken, could not be checked, or there are none. The user decides.</summary>
+    public const string FormalDecision = "formalDecision";
+
     /// <summary>D38: one of several reviewers failed. A review never passes with fewer reviewers than the user chose.</summary>
     public const string ReviewerFailed = "reviewerFailed";
     public const string TicketChanged = "ticketChanged";
@@ -486,6 +492,9 @@ public sealed record DeliveryRevertRequest(string? Sha);
 public sealed record DeliveryResultDto(DeliveryDto Delivery, string? Sha, string Output);
 
 public sealed record FindingMarkRequest(bool Resolved);
+
+/// <summary>D37: why the formal verification does not apply to this code.</summary>
+public sealed record WaiveFormalRequest(string? Reason);
 
 public sealed record ProjectWorkflowDefaultsDto(
     ProviderKind CodeProvider,

@@ -24,6 +24,9 @@ public sealed class FormalVerificationOptions
     public int MaxRounds { get; init; } = 3;
 
     public int MaxChecks { get; init; } = 12;
+
+    /// <summary>How often a run looks for a free place while all agents work.</summary>
+    public TimeSpan SlotPollInterval { get; init; } = TimeSpan.FromSeconds(2);
 }
 
 internal sealed record SolverAnswer(string Result, IReadOnlyList<FormalValueDto> Values, string? Problem);

@@ -4,6 +4,7 @@ using Dapper;
 using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Events;
 using KanbanShift.Modules.Automation.Contracts;
+using KanbanShift.Modules.FormalVerification.Contracts;
 using KanbanShift.Modules.Git.Contracts;
 using KanbanShift.Modules.Memory.Contracts;
 using KanbanShift.Modules.Providers.Contracts;
@@ -26,10 +27,21 @@ internal sealed partial class WorkflowEngine
             or SessionEventTypes.Changed
             or TicketEvents.VersionCreated
             or TicketEvents.Removed
-            or ProviderEvents.Changed;
+            or ProviderEvents.Changed
+            or FormalVerificationEvents.Changed;
 
     public async Task HandleAsync(EventEnvelope envelope, CancellationToken ct)
     {
+        if (envelope.Type == FormalVerificationEvents.Changed)
+        {
+            if (envelope.TicketId is { } checkedTicketId)
+            {
+                Track(Task.Run(() => CheckFormalAsync(checkedTicketId), CancellationToken.None));
+            }
+
+            return;
+        }
+
         if (envelope.Type == ProviderEvents.Changed)
         {
             await OnProviderChangedAsync(envelope, ct).ConfigureAwait(false);
@@ -774,6 +786,7 @@ internal sealed partial class WorkflowEngine
             var active = await ReadRowAsync(ticketId, default).ConfigureAwait(false);
             var isCurrentAttempt = false;
             TestProtection? protection = null;
+            StepOutcome? proof = null;
             if (active is { Workspace_Path: { } workspace, Substate: "running" } && active.Revision == revision && active.State.Column == step)
             {
                 await using (var c = await db.OpenReadAsync().ConfigureAwait(false))
@@ -812,6 +825,7 @@ internal sealed partial class WorkflowEngine
                         else
                         {
                             protection = await ReadTestProtectionAsync(active, reviewed).ConfigureAwait(false);
+                            proof = await FormalProblemAsync(ticketId).ConfigureAwait(false);
                         }
                     }
 
@@ -827,6 +841,7 @@ internal sealed partial class WorkflowEngine
             }
 
             var passedBeforeExecute = step == Column.CodeReview && outcome.Kind == OutcomeKind.Passed;
+            var needsProof = false;
             var teamSucceeded = false;
             var decision = await ExecuteAsync(ticketId, new StepCompletedCommand(step, revision, outcome, runId), "step:" + ColumnDb(step), "system", null,
                 default,
@@ -862,7 +877,14 @@ internal sealed partial class WorkflowEngine
                     evidence ??= changedTests;
                     if (evidence is null)
                     {
-                        return cmd;
+                        if (proof is null)
+                        {
+                            return cmd;
+                        }
+
+                        needsProof = true;
+                        outcome = proof;
+                        return new StepCompletedCommand(step, revision, outcome, runId);
                     }
 
                     if (runId is not null)
@@ -892,7 +914,7 @@ internal sealed partial class WorkflowEngine
 
                     var status = outcome.Kind switch
                     {
-                        OutcomeKind.Passed => "succeeded",
+                        OutcomeKind.Passed or OutcomeKind.NeedsProof => "succeeded",
                         OutcomeKind.NeedsAcConfirmation => "succeeded",
                         OutcomeKind.NeedsAnswer => "rejected",
                         OutcomeKind.NeedsDecision => "rejected",
@@ -959,6 +981,11 @@ internal sealed partial class WorkflowEngine
                     await StepAgents.CloseOrphansAsync(c, tx, ticketId, StepAgentStatus.Cancelled, "The step ended before this agent finished.", Now())
                         .ConfigureAwait(false);
                 }).ConfigureAwait(false);
+            }
+
+            if (needsProof && decision.Changed)
+            {
+                Track(Task.Run(() => StartFormalAsync(ticketId)));
             }
 
             if (teamSucceeded && decision.Changed && ImplementTeam is { } team)

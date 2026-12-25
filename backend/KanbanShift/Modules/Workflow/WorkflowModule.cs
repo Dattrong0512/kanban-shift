@@ -216,6 +216,8 @@ public sealed class WorkflowModule : IAppModule
             Run(() => engine.SwitchLeadAsync(ticketId, body, ct)));
         g.MapPut("/reviewer", (string ticketId, AgentChoiceDto body, WorkflowEngine engine, CancellationToken ct) =>
             Run(() => engine.ChangeReviewerAsync(ticketId, body, ct)));
+        g.MapPost("/waiveFormal", (string ticketId, WaiveFormalRequest body, WorkflowEngine engine, CancellationToken ct) =>
+            Run(() => engine.WaiveFormalAsync(ticketId, body.Reason, ct)));
         g.MapGet("/context", async (string ticketId, WorkflowEngine engine, CancellationToken ct) =>
             Results.Ok(await engine.GetSharedContextAsync(ticketId, ct).ConfigureAwait(false)));
         g.MapPost("/plan/export", (string ticketId, WorkflowEngine engine, CancellationToken ct) =>

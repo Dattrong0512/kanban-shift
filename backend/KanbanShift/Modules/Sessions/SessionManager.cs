@@ -649,7 +649,7 @@ internal sealed partial class SessionManager(
             ? await PreviousConversationAsync(c, ticketId, provider, profileId, model, workspace, ct).ConfigureAwait(false)
             : null;
         var summary = includeSummary
-            ? await ConversationHandoff.BuildSummaryAsync(c, ticketId, previous?.Last_Message ?? 0, await ChangedFilesAsync(workspace, ct).ConfigureAwait(false), ct)
+            ? await ConversationHandoff.BuildSummaryAsync(c, ticketId, previous?.Last_Message ?? 0, () => ChangedFilesAsync(workspace, ct), ct)
                 .ConfigureAwait(false)
             : null;
         return (cliSessionId ?? previous?.Cli_Session_Id, summary is null ? prompt : ConversationHandoff.AppendTo(prompt, summary));

@@ -8,6 +8,7 @@ using KanbanShift.Infrastructure.Hosting;
 using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Infrastructure.Security;
 using KanbanShift.Modules.Providers;
+using KanbanShift.Modules.Workflow;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
@@ -50,6 +51,8 @@ public sealed class HostFixture : IAsyncDisposable
                 });
                 s.AddSingleton(f.Credentials);
                 s.AddSingleton(IsolatedProviders);
+                // Most tests end at the code review. FormalGateTests turns the last gate on, as it is in the product.
+                s.AddSingleton(new WorkflowOptions { FormalRequired = false });
                 configure?.Invoke(s);
             }, SpaFiles: spaFiles));
         await f.StartHostAsync();
