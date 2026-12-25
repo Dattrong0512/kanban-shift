@@ -446,6 +446,8 @@ public sealed record WorkflowCardDto(
     public string? ReviewEffort { get; init; }
 }
 
+public sealed record DeliveryTextDto(string CommitMessage, string Description);
+
 /// <summary>A changed file of the ticket's workspace; <paramref name="Kind"/> is staged, unstaged, untracked or conflicted.</summary>
 public sealed record DeliveryFileDto(string Path, string Kind, string? OriginalPath = null);
 
@@ -529,4 +531,8 @@ public interface IWorkflow
     /// <summary>D40: the facts that the agents of a ticket share, rules first.</summary>
     Task<IReadOnlyList<ContextEntryDto>> GetSharedContextAsync(string ticketId, CancellationToken ct = default) =>
         Task.FromResult<IReadOnlyList<ContextEntryDto>>([]);
+
+    /// <summary>D26: the prepared commit message and pull request description of a ticket.</summary>
+    Task<DeliveryTextDto?> GetDeliveryTextAsync(string ticketId, CancellationToken ct = default) =>
+        Task.FromResult<DeliveryTextDto?>(null);
 }

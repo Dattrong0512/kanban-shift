@@ -21,10 +21,14 @@ internal interface IRemoteCliCommand
 
 internal sealed class RemoteCliCommand(ProcessLauncher launcher) : IRemoteCliCommand
 {
-    private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(45);
+    private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(45);
+
+    /// <summary>An image can have 10 MB, and the upload speed of a home connection is low.</summary>
+    private static readonly TimeSpan UploadTimeout = TimeSpan.FromMinutes(5);
 
     public async Task<RemoteCliResult> RunAsync(string cli, string[] args, string? stdin = null, CancellationToken ct = default)
     {
+        var timeout = stdin?.Length > 100_000 || args.Contains("--form") ? UploadTimeout : RequestTimeout;
         string executable;
         Dictionary<string, string> env;
 
@@ -57,13 +61,13 @@ internal sealed class RemoteCliCommand(ProcessLauncher launcher) : IRemoteCliCom
 
         if (stdin is null)
         {
-            var output = await launcher.RunToEndAsync(spec, DefaultTimeout, ct).ConfigureAwait(false);
+            var output = await launcher.RunToEndAsync(spec, timeout, ct).ConfigureAwait(false);
             return new RemoteCliResult(output.ExitCode ?? -1, output.Stdout, output.Stderr, output.TimedOut);
         }
 
         await using var managed = await launcher.StartAsync(spec, ct).ConfigureAwait(false);
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(DefaultTimeout);
+        cts.CancelAfter(timeout);
 
         var stdoutTask = managed.Process.StandardOutput.ReadToEndAsync(cts.Token);
         var stderrTask = managed.Process.StandardError.ReadToEndAsync(cts.Token);

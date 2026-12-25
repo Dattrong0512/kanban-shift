@@ -42,8 +42,8 @@ internal static class PullRequestEndpoints
 
             try
             {
-                var workflow = await workflows.GetAsync(ticketId, ct).ConfigureAwait(false);
-                var data = await flow.PrepareAsync(resolved.Project!, resolved.Checkout!, resolved.Ticket!, workflow, ct).ConfigureAwait(false);
+                var text = await workflows.GetDeliveryTextAsync(ticketId, ct).ConfigureAwait(false);
+                var data = await flow.PrepareAsync(resolved.Project!, resolved.Checkout!, resolved.Ticket!, text, ct).ConfigureAwait(false);
                 return Results.Ok(data);
             }
             catch (GitOperationException ex)
@@ -130,37 +130,6 @@ internal static class PullRequestEndpoints
                     resolved.Ticket!,
                     request.Step,
                     request.Flow,
-                    ct).ConfigureAwait(false);
-                return Results.Ok(result);
-            }
-            catch (GitOperationException ex)
-            {
-                return Results.Conflict(new { error = ex.Message, code = ex.Code });
-            }
-        }).WithMetadata(new RequestSizeLimitAttribute(MaxUploadRequestBytes));
-
-        routes.MapPost("/flow", async (
-            string ticketId,
-            PullRequestFlowRequest request,
-            ITickets tickets,
-            IProjectsFacade projects,
-            CheckoutService checkouts,
-            PullRequestFlowService flow,
-            CancellationToken ct) =>
-        {
-            var resolved = await ResolveCheckoutAsync(ticketId, request.CheckoutId, tickets, projects, checkouts, ct).ConfigureAwait(false);
-            if (resolved.Error is not null)
-            {
-                return resolved.Error;
-            }
-
-            try
-            {
-                var result = await flow.RunFlowAsync(
-                    resolved.Project!,
-                    resolved.Checkout!,
-                    resolved.Ticket!,
-                    request,
                     ct).ConfigureAwait(false);
                 return Results.Ok(result);
             }

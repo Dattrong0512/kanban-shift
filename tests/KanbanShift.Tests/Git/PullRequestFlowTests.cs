@@ -62,6 +62,28 @@ public class PullRequestFlowTests
         public Task MarkDeletedAsync(IReadOnlyList<string> fileIds, CancellationToken ct = default) => Task.CompletedTask;
     }
 
+    private sealed record FlowRun(Dictionary<string, PullRequestStepResult> Steps, PullRequestStepResult Last);
+
+    /// <summary>Runs the steps in their order like the page does: the first failed one ends the run.</summary>
+    private static async Task<FlowRun> RunFlowAsync(PullRequestFlowService flow, ProjectDto project, GitCheckout checkout, PullRequestFlowRequest request,
+        string start = PullRequestSteps.Commit)
+    {
+        var steps = new Dictionary<string, PullRequestStepResult>(StringComparer.Ordinal);
+        PullRequestStepResult? last = null;
+        foreach (var step in PullRequestSteps.Ordered.SkipWhile(s => s != start))
+        {
+            last = await flow.ExecuteStepAsync(project, checkout, SampleTicket(), step, request, TestContext.Current.CancellationToken);
+            steps.Add(step, last);
+            request = request with { UploadedImages = last.UploadedImages ?? request.UploadedImages };
+            if (last.Status == "failed")
+            {
+                break;
+            }
+        }
+
+        return new FlowRun(steps, last!);
+    }
+
     private static TicketDetailDto SampleTicket() => new(
         "ticket",
         "project",
@@ -118,21 +140,16 @@ public class PullRequestFlowTests
              "author":{"login":"dev"},"headRefName":"feature/ks-10","baseRefName":"main","headRefOid":"abc","statusCheckRollup":[]}
             """, ""));
 
-        var result = await flow.RunFlowAsync(
-            project,
-            checkout,
-            SampleTicket(),
-            new PullRequestFlowRequest(checkout.Id, "KS-10: Add feature", "KS-10: Add PR view", "Body", "main", false),
-            default);
+        var result = await RunFlowAsync(flow, project, checkout, new PullRequestFlowRequest(checkout.Id, "KS-10: Add feature", "KS-10: Add PR view", "Body", "main", false));
 
-        Assert.True(result.Succeeded);
-        Assert.Equal("done", result.Steps.Single(s => s.Step == PullRequestSteps.Commit).Status);
-        Assert.Equal("done", result.Steps.Single(s => s.Step == PullRequestSteps.Track).Status);
-        Assert.Equal("done", result.Steps.Single(s => s.Step == PullRequestSteps.Sync).Status);
-        Assert.Equal("done", result.Steps.Single(s => s.Step == PullRequestSteps.Push).Status);
-        Assert.Equal("skipped", result.Steps.Single(s => s.Step == PullRequestSteps.Upload).Status);
-        Assert.Equal("done", result.Steps.Single(s => s.Step == PullRequestSteps.Create).Status);
-        Assert.Equal(55, result.Snapshot!.Number);
+        Assert.Equal((PullRequestSteps.Create, "done"), (result.Last.Step, result.Last.Status));
+        Assert.Equal("done", result.Steps[PullRequestSteps.Commit].Status);
+        Assert.Equal("done", result.Steps[PullRequestSteps.Track].Status);
+        Assert.Equal("done", result.Steps[PullRequestSteps.Sync].Status);
+        Assert.Equal("done", result.Steps[PullRequestSteps.Push].Status);
+        Assert.Equal("skipped", result.Steps[PullRequestSteps.Upload].Status);
+        Assert.Equal("done", result.Steps[PullRequestSteps.Create].Status);
+        Assert.Equal(55, result.Last.Snapshot!.Number);
 
         var cached = await tracker.CachedAsync("ticket", "feature/ks-10", default);
         Assert.Equal(55, cached!.Number);
@@ -180,20 +197,15 @@ public class PullRequestFlowTests
         var project = new ProjectDto("project", "Repo", repo.Path, "main", false, 0, null, "main");
         var checkout = (await new CheckoutService(git, new WorktreeService(git), new GitDiffService(), tickets).ListAsync(project, default)).Single();
 
-        var result = await flow.RunFlowAsync(
-            project,
-            checkout,
-            SampleTicket(),
-            new PullRequestFlowRequest(checkout.Id, null, "Diverged PR", "Body", "main", false),
-            default);
+        var result = await RunFlowAsync(flow, project, checkout, new PullRequestFlowRequest(checkout.Id, null, "Diverged PR", "Body", "main", false));
 
-        Assert.False(result.Succeeded);
-        Assert.Equal("done", result.Steps.Single(s => s.Step == PullRequestSteps.Track).Status);
-        Assert.Equal(PullRequestSteps.Sync, result.FailedStep);
-        Assert.Equal("branch_diverged", result.ErrorCode);
-        Assert.True(result.Diverged);
-        Assert.Equal(1, result.Ahead);
-        Assert.Equal(1, result.Behind);
+        Assert.Equal("failed", result.Last.Status);
+        Assert.Equal("done", result.Steps[PullRequestSteps.Track].Status);
+        Assert.Equal(PullRequestSteps.Sync, result.Last.Step);
+        Assert.Equal("branch_diverged", result.Last.ErrorCode);
+        Assert.True(result.Last.Diverged);
+        Assert.Equal(1, result.Last.Ahead);
+        Assert.Equal(1, result.Last.Behind);
         // Never called gh to create PR.
         Assert.Empty(cli.Calls);
     }
@@ -248,11 +260,11 @@ public class PullRequestFlowTests
 
             // Attempt 1: upload fails on ref check (500). PR must NOT be created!
             cli.Responses.Enqueue(new RemoteCliResult(1, "", "500 Internal Server Error"));
-            var failed = await flow.RunFlowAsync(project, checkout, SampleTicket(), req, default);
-            Assert.False(failed.Succeeded);
-            Assert.Equal(PullRequestSteps.Upload, failed.FailedStep);
-            Assert.Equal("image_upload_failed", failed.ErrorCode);
-            Assert.Null(failed.Snapshot);
+            var failed = await RunFlowAsync(flow, project, checkout, req);
+            Assert.Equal("failed", failed.Last.Status);
+            Assert.Equal(PullRequestSteps.Upload, failed.Last.Step);
+            Assert.Equal("image_upload_failed", failed.Last.ErrorCode);
+            Assert.Null(failed.Last.Snapshot);
             Assert.Single(cli.Calls);
 
             // Attempt 2: Retry starting from upload -> uploads to kanbanshift-assets and creates PR!
@@ -267,16 +279,11 @@ public class PullRequestFlowTests
                 {"number":77,"url":"https://github.com/owner/repo/pull/77","title":"KS-10: With image","body":"Body text\n\n![QA screenshot](https://github.com/owner/repo/blob/c1/images/KS-10/img.png?raw=true)","state":"OPEN","isDraft":false,"headRefOid":"abc","statusCheckRollup":[]}
                 """, ""));
 
-            var retried = await flow.RunFlowAsync(
-                project,
-                checkout,
-                SampleTicket(),
-                req with { StartFromStep = PullRequestSteps.Upload },
-                default);
+            var retried = await RunFlowAsync(flow, project, checkout, req, PullRequestSteps.Upload);
 
-            Assert.True(retried.Succeeded);
-            Assert.Equal(77, retried.Snapshot!.Number);
-            Assert.Single(retried.UploadedImages!);
+            Assert.Equal((PullRequestSteps.Create, "done"), (retried.Last.Step, retried.Last.Status));
+            Assert.Equal(77, retried.Last.Snapshot!.Number);
+            Assert.Single(retried.Steps[PullRequestSteps.Upload].UploadedImages!);
             Assert.Contains("![QA screenshot](https://github.com/owner/repo/blob/c1/", cli.Calls[5].Stdin!);
             // Local worktree branch stayed untouched on feature/images.
             Assert.Equal("feature/images", (await git.GetStatusAsync(repo.Path)).Branch);

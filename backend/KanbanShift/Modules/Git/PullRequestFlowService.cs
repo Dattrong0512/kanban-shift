@@ -1,5 +1,3 @@
-using System.Globalization;
-using System.Text;
 using KanbanShift.Modules.Git.Contracts;
 using KanbanShift.Modules.Projects.Contracts;
 using KanbanShift.Modules.Tickets.Contracts;
@@ -44,36 +42,12 @@ internal sealed record PullRequestFlowRequest(
     IReadOnlyList<PullRequestImageInput>? Images = null,
     bool AcknowledgeSecrets = false,
     string? PreviewToken = null,
-    string? StartFromStep = null,
     IReadOnlyList<UploadedImage>? UploadedImages = null);
-
-internal sealed record PullRequestStepState(
-    string Step,
-    string Label,
-    string Status,
-    string? Detail = null,
-    string? Error = null,
-    string? ErrorCode = null);
 
 internal sealed record PullRequestStepResult(
     string Step,
     string Status,
     string? Detail = null,
-    string? Error = null,
-    string? ErrorCode = null,
-    int Ahead = 0,
-    int Behind = 0,
-    bool Diverged = false,
-    IReadOnlyList<string>? SecretWarnings = null,
-    bool SecretScanFailed = false,
-    string? PreviewToken = null,
-    IReadOnlyList<UploadedImage>? UploadedImages = null,
-    PullSnapshot? Snapshot = null);
-
-internal sealed record PullRequestFlowResult(
-    bool Succeeded,
-    IReadOnlyList<PullRequestStepState> Steps,
-    string? FailedStep = null,
     string? Error = null,
     string? ErrorCode = null,
     int Ahead = 0,
@@ -95,17 +69,6 @@ internal static class PullRequestSteps
     public const string Create = "create";
 
     public static readonly string[] Ordered = [Commit, Track, Sync, Push, Upload, Create];
-
-    public static string LabelOf(string step, string provider) => step switch
-    {
-        Commit => "Commit local changes",
-        Track => "Ensure remote branch tracking",
-        Sync => "Fetch and check sync",
-        Push => "Push branch",
-        Upload => "Upload images",
-        Create => provider == "gitlab" ? "Create merge request" : "Create pull request",
-        _ => step,
-    };
 }
 
 internal sealed class PullRequestFlowService(
@@ -116,7 +79,6 @@ internal sealed class PullRequestFlowService(
     PullRequestTracker tracker,
     PullRequestEvidence evidence)
 {
-    private const int SummaryLimit = 300;
     private const int MaxTitleLength = 256;
     private const int MaxBodyLength = 65_000;
 
@@ -124,7 +86,7 @@ internal sealed class PullRequestFlowService(
         ProjectDto project,
         GitCheckout checkout,
         TicketDetailDto ticket,
-        WorkflowDto? workflow,
+        DeliveryTextDto? text,
         CancellationToken ct)
     {
         var status = await git.GetStatusAsync(checkout.Path, ct).ConfigureAwait(false);
@@ -133,7 +95,6 @@ internal sealed class PullRequestFlowService(
         var baseBranch = GitService.FindBase(branches);
         var targetBranch = baseBranch?.Remote?.ShortName
             ?? baseBranch?.Name
-            ?? workflow?.BaseBranch
             ?? project.DefaultBaseBranch
             ?? "main";
 
@@ -207,9 +168,6 @@ internal sealed class PullRequestFlowService(
             defaultTitle = defaultTitle[..MaxTitleLength].TrimEnd();
         }
 
-        var defaultCommitMessage = BuildCommitMessage(ticket, workflow);
-        var defaultDescription = BuildDescription(ticket, workflow, status.Branch ?? checkout.Branch, targetBranch);
-
         return new PullRequestPrepareDto(
             providerKind,
             host,
@@ -225,92 +183,11 @@ internal sealed class PullRequestFlowService(
             localBranch is { UpstreamGone: false } ? localBranch.Upstream : null,
             localBranch?.Ahead ?? status.Ahead,
             localBranch?.Behind ?? status.Behind,
-            defaultCommitMessage,
+            text?.CommitMessage ?? defaultTitle,
             defaultTitle,
-            defaultDescription,
+            text?.Description ?? "",
             evidenceImages,
             targetOptions);
-    }
-
-    public async Task<PullRequestFlowResult> RunFlowAsync(
-        ProjectDto project,
-        GitCheckout checkout,
-        TicketDetailDto ticket,
-        PullRequestFlowRequest request,
-        CancellationToken ct)
-    {
-        var remote = await ResolveCheckoutRemoteAsync(project, checkout, ct).ConfigureAwait(false);
-        var startIndex = 0;
-        if (!string.IsNullOrWhiteSpace(request.StartFromStep))
-        {
-            startIndex = Array.IndexOf(PullRequestSteps.Ordered, request.StartFromStep);
-            if (startIndex < 0)
-            {
-                throw new GitOperationException("invalid_step", $"Unknown pull request step '{request.StartFromStep}'.");
-            }
-        }
-
-        var states = new List<PullRequestStepState>(PullRequestSteps.Ordered.Length);
-        for (var i = 0; i < PullRequestSteps.Ordered.Length; i++)
-        {
-            var id = PullRequestSteps.Ordered[i];
-            states.Add(new PullRequestStepState(
-                id,
-                PullRequestSteps.LabelOf(id, remote.Provider),
-                i < startIndex ? "done" : "waiting"));
-        }
-
-        var uploaded = request.UploadedImages ?? [];
-        PullSnapshot? snapshot = null;
-
-        for (var i = startIndex; i < PullRequestSteps.Ordered.Length; i++)
-        {
-            var step = PullRequestSteps.Ordered[i];
-            var stepRequest = request with { UploadedImages = uploaded };
-            var res = await ExecuteStepCoreAsync(project, checkout, ticket, remote, step, stepRequest, ct).ConfigureAwait(false);
-
-            states[i] = states[i] with
-            {
-                Status = res.Status,
-                Detail = res.Detail,
-                Error = res.Error,
-                ErrorCode = res.ErrorCode,
-            };
-
-            if (res.UploadedImages is not null)
-            {
-                uploaded = res.UploadedImages;
-            }
-
-            if (res.Snapshot is not null)
-            {
-                snapshot = res.Snapshot;
-            }
-
-            if (res.Status == "failed")
-            {
-                return new PullRequestFlowResult(
-                    Succeeded: false,
-                    Steps: states,
-                    FailedStep: step,
-                    Error: res.Error,
-                    ErrorCode: res.ErrorCode,
-                    Ahead: res.Ahead,
-                    Behind: res.Behind,
-                    Diverged: res.Diverged,
-                    SecretWarnings: res.SecretWarnings,
-                    SecretScanFailed: res.SecretScanFailed,
-                    PreviewToken: res.PreviewToken,
-                    UploadedImages: uploaded,
-                    Snapshot: snapshot);
-            }
-        }
-
-        return new PullRequestFlowResult(
-            Succeeded: true,
-            Steps: states,
-            UploadedImages: uploaded,
-            Snapshot: snapshot);
     }
 
     public async Task<PullRequestStepResult> ExecuteStepAsync(
@@ -731,165 +608,4 @@ internal sealed class PullRequestFlowService(
 
     private static PullRequestStepResult Failed(string step, string code, string error) =>
         new(step, "failed", Error: error, ErrorCode: code);
-
-    private static string BuildCommitMessage(TicketDetailDto ticket, WorkflowDto? workflow)
-    {
-        var header = $"{ticket.IssueKey}: {ticket.Title.Trim()}";
-        var summary = PlanSummary(workflow?.Plan?.Markdown);
-        return summary is null ? header : header + "\n\n" + summary;
-    }
-
-    internal static string BuildDescription(TicketDetailDto ticket, WorkflowDto? workflow, string? sourceBranch, string? targetBranch)
-    {
-        var sb = new StringBuilder();
-        sb.Append(CultureInfo.InvariantCulture, $"## {ticket.IssueKey}: {ticket.Title.Trim()}\n\n");
-
-        if (!string.IsNullOrWhiteSpace(ticket.JiraUrl))
-        {
-            sb.Append(CultureInfo.InvariantCulture, $"Ticket: {ticket.JiraUrl}\n\n");
-        }
-
-        if (!string.IsNullOrWhiteSpace(sourceBranch) && !string.IsNullOrWhiteSpace(targetBranch))
-        {
-            sb.Append(CultureInfo.InvariantCulture, $"Branch: `{sourceBranch}` -> `{targetBranch}`\n\n");
-        }
-
-        if (PlanSummary(workflow?.Plan?.Markdown) is { } summary)
-        {
-            sb.Append("### Summary\n\n").Append(summary).Append("\n\n");
-        }
-        else if (!string.IsNullOrWhiteSpace(ticket.Description))
-        {
-            var excerpt = ticket.Description.Trim();
-            if (excerpt.Length > SummaryLimit)
-            {
-                excerpt = excerpt[..SummaryLimit].TrimEnd() + "...";
-            }
-
-            sb.Append("### Summary\n\n").Append(excerpt).Append("\n\n");
-        }
-
-        var review = workflow?.Reviews.Where(r => r.Kind == "code").MaxBy(r => r.CreatedAt);
-        var criteria = workflow?.AcceptanceCriteria?.Items;
-        if (criteria is { Count: > 0 })
-        {
-            var results = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            if (review is not null)
-            {
-                foreach (var item in review.AcceptanceCriteria)
-                {
-                    if (!results.TryGetValue(item.CriterionId, out var existing) || existing == "met")
-                    {
-                        results[item.CriterionId] = item.Status;
-                    }
-                }
-            }
-
-            sb.Append("### Acceptance criteria\n\n");
-            foreach (var item in criteria)
-            {
-                var status = results.GetValueOrDefault(item.Key);
-                var box = status == "met" ? "x" : " ";
-                var suffix = status is null or "met" ? "" : $" ({status})";
-                sb.Append(CultureInfo.InvariantCulture, $"- [{box}] **{item.Key}** {item.Text.Trim()}{suffix}\n");
-            }
-
-            sb.Append('\n');
-        }
-        else if (ticket.AcceptanceCriteria.Count > 0)
-        {
-            sb.Append("### Acceptance criteria\n\n");
-            foreach (var item in ticket.AcceptanceCriteria.Where(a => a.State != "removed"))
-            {
-                sb.Append(CultureInfo.InvariantCulture, $"- [ ] **{item.Key}** {item.Text.Trim()}\n");
-            }
-
-            sb.Append('\n');
-        }
-
-        var latestTest = workflow?.Tests.MaxBy(t => t.StartedAt);
-        if (latestTest is not null)
-        {
-            sb.Append(CultureInfo.InvariantCulture, $"### Tests\n\nLatest run: **{latestTest.Status}**\n\n");
-            foreach (var command in latestTest.Commands)
-            {
-                var outcome = command.TimedOut
-                    ? "timed out"
-                    : command.ExitCode == 0
-                        ? "passed"
-                        : $"failed (exit {command.ExitCode})";
-                var seconds = (command.DurationMs / 1000.0).ToString("0.0", CultureInfo.InvariantCulture);
-                sb.Append(CultureInfo.InvariantCulture, $"- `{command.Command}`: {outcome}, {seconds} s{(command.Required ? "" : " (optional)")}\n");
-            }
-
-            sb.Append('\n');
-        }
-
-        return sb.ToString().TrimEnd();
-    }
-
-    private static string? PlanSummary(string? markdown)
-    {
-        if (string.IsNullOrWhiteSpace(markdown))
-        {
-            return null;
-        }
-
-        var lines = new List<string>();
-        var inCode = false;
-        foreach (var raw in markdown.Replace("\r", "", StringComparison.Ordinal).Split('\n'))
-        {
-            var line = raw.Trim();
-            if (line.StartsWith("```", StringComparison.Ordinal))
-            {
-                inCode = !inCode;
-                if (lines.Count > 0)
-                {
-                    break;
-                }
-
-                continue;
-            }
-
-            if (inCode)
-            {
-                continue;
-            }
-
-            var prose = line.Length > 0
-                && !line.StartsWith('#')
-                && !line.StartsWith('-')
-                && !line.StartsWith('*')
-                && !line.StartsWith('>')
-                && !line.StartsWith('|')
-                && !(line.Length > 1 && char.IsDigit(line[0]) && line.Contains(". ", StringComparison.Ordinal));
-            if (prose)
-            {
-                lines.Add(line);
-            }
-            else if (lines.Count > 0)
-            {
-                break;
-            }
-        }
-
-        if (lines.Count == 0)
-        {
-            return null;
-        }
-
-        var text = string.Join(' ', lines);
-        if (text.Length <= SummaryLimit)
-        {
-            return text;
-        }
-
-        var cut = text.LastIndexOf(' ', SummaryLimit - 1);
-        if (cut <= SummaryLimit / 2)
-        {
-            cut = char.IsHighSurrogate(text[SummaryLimit - 2]) ? SummaryLimit - 2 : SummaryLimit - 1;
-        }
-
-        return text[..cut].TrimEnd() + "...";
-    }
 }
