@@ -20,6 +20,7 @@ const {
   dropMisplacedVersionTags,
   ensureBinary,
   isServerCommand,
+  killProcessTree,
   launchBinary,
   releaseUrl,
   renderProgressBar,
@@ -138,12 +139,12 @@ function findSingleFileExe() {
   const distDir = path.join(repoRoot, '.artifacts', 'dist')
   if (fs.existsSync(distDir)) {
     for (const entry of fs.readdirSync(distDir)) {
-      if (/^kanban-shift-.*-win-x64\.exe$/i.test(entry)) {
+      if (process.platform === 'win32' ? /^kanban-shift-.*-win-x64\.exe$/i.test(entry) : entry.endsWith(`-osx-${process.arch}`)) {
         candidates.push(path.join(distDir, entry))
       }
     }
   }
-  candidates.push(path.join(repoRoot, '.artifacts', 'publish', 'kanban-shift.exe'))
+  candidates.push(path.join(repoRoot, '.artifacts', 'publish', process.platform === 'win32' ? 'kanban-shift.exe' : 'kanban-shift'))
 
   for (const file of candidates) {
     if (fs.existsSync(file)) {
@@ -160,24 +161,48 @@ test('release URL points at the tagged GitHub release asset', () => {
   )
 })
 
-test('binaries are cached per version under LOCALAPPDATA', () => {
+test('binaries are cached per version in the data folder of the system', () => {
   assert.equal(
-    cacheDir('1.0.0', { LOCALAPPDATA: 'C:\\L' }),
+    cacheDir('1.0.0', { LOCALAPPDATA: 'C:\\L' }, 'win32'),
     path.join('C:\\L', 'KanbanShift', 'bin', '1.0.0'),
   )
+  assert.equal(
+    cacheDir('1.0.0', { HOME: '/Users/me' }, 'darwin'),
+    path.join('/Users/me', 'Library', 'Application Support', 'KanbanShift', 'bin', '1.0.0'),
+  )
+})
+
+test('a Mac gets the asset for its processor under the name kanban-shift', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ks-npm-mac-'))
+  try {
+    const dir = cacheDir('9.9.9', { HOME: root }, 'darwin')
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, 'kanban-shift'), 'mac-binary')
+    const sha256 = crypto.createHash('sha256').update('mac-binary').digest('hex')
+    const got = await ensureBinary({
+      manifest: { version: '9.9.9', assets: { 'darwin-arm64': { file: 'kanban-shift-9.9.9-osx-arm64', sha256 }, 'win32-x64': { file: 'x.exe', sha256: '0'.repeat(64) } } },
+      env: { HOME: root },
+      log: () => {},
+      platform: 'darwin',
+      arch: 'arm64',
+    })
+    assert.equal(got, path.join(dir, 'kanban-shift'))
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
 })
 
 test('a cached binary with the right hash is used without downloading', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ks-npm-'))
   try {
-    const dir = cacheDir('9.9.9', { LOCALAPPDATA: root })
+    const dir = cacheDir('9.9.9', { LOCALAPPDATA: root }, 'win32')
     fs.mkdirSync(dir, { recursive: true })
     const exe = path.join(dir, 'kanban-shift.exe')
     fs.writeFileSync(exe, 'fake-binary')
     const sha256 = crypto.createHash('sha256').update('fake-binary').digest('hex')
     assert.equal(await sha256File(exe), sha256)
     const got = await ensureBinary({
-      manifest: { version: '9.9.9', file: 'x.exe', sha256 },
+      manifest: { version: '9.9.9', assets: { 'win32-x64': { file: 'x.exe', sha256 } } },
       env: { LOCALAPPDATA: root },
       log: () => {},
       platform: 'win32',
@@ -192,7 +217,7 @@ test('a cached binary with the right hash is used without downloading', async ()
 test('pre-release copies without checksums refuse to run with a clear message', async () => {
   await assert.rejects(
     ensureBinary({
-      manifest: { version: '0.1.0-alpha.0', file: null, sha256: null },
+      manifest: { version: '0.1.0-alpha.0', assets: {} },
       env: {},
       log: () => {},
       platform: 'win32',
@@ -213,27 +238,25 @@ test('KANBANSHIFT_BINARY overrides for local builds on Windows x64', async () =>
   assert.equal(got, 'C:\\dev\\kanban-shift.exe')
 })
 
-test('rejects non-Windows-x64 platforms with a clear message', async () => {
+test('rejects other platforms with a clear message', async () => {
   for (const [platform, arch] of [
     ['linux', 'x64'],
-    ['darwin', 'arm64'],
-    ['darwin', 'x64'],
     ['win32', 'arm64'],
     ['win32', 'ia32'],
   ]) {
     assert.throws(
       () => assertSupportedPlatform(platform, arch),
-      new RegExp(`Windows x64 only.*${platform}/${arch}`),
+      new RegExp(`Windows x64 and macOS.*${platform}/${arch}`),
     )
     await assert.rejects(
       ensureBinary({
-        manifest: { version: '0.1.0', file: 'x.exe', sha256: 'a'.repeat(64) },
+        manifest: { version: '0.1.0', assets: { 'win32-x64': { file: 'x.exe', sha256: 'a'.repeat(64) } } },
         env: {},
         log: () => {},
         platform,
         arch,
       }),
-      /Windows x64 only/,
+      /Windows x64 and macOS/,
     )
   }
 })
@@ -262,7 +285,7 @@ test('downloads asset from local fake release server with redirect, verifies SHA
 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ks-npm-dl-'))
   try {
-    const manifest = { version: '0.1.0-rc.1', file, sha256 }
+    const manifest = { version: '0.1.0-rc.1', assets: { 'win32-x64': { file, sha256 } } }
     const logs = []
     const exe = await ensureBinary({
       manifest,
@@ -318,7 +341,7 @@ test('rejects tampered download with bad SHA-256 and leaves no corrupt binary in
   try {
     await assert.rejects(
       ensureBinary({
-        manifest: { version: '0.1.0-rc.1', file, sha256: expectedSha },
+        manifest: { version: '0.1.0-rc.1', assets: { 'win32-x64': { file, sha256: expectedSha } } },
         env: { LOCALAPPDATA: root },
         log: () => {},
         platform: 'win32',
@@ -328,7 +351,7 @@ test('rejects tampered download with bad SHA-256 and leaves no corrupt binary in
       /Checksum mismatch/,
     )
 
-    const dir = cacheDir('0.1.0-rc.1', { LOCALAPPDATA: root })
+    const dir = cacheDir('0.1.0-rc.1', { LOCALAPPDATA: root }, 'win32')
     const leftovers = fs.existsSync(dir) ? fs.readdirSync(dir) : []
     assert.deepEqual(leftovers, [])
   } finally {
@@ -350,7 +373,7 @@ test('rejects untrusted hosts and redirects to untrusted hosts', async () => {
   try {
     await assert.rejects(
       ensureBinary({
-        manifest: { version: '0.1.0-rc.1', file, sha256 },
+        manifest: { version: '0.1.0-rc.1', assets: { 'win32-x64': { file, sha256 } } },
         env: { LOCALAPPDATA: root },
         log: () => {},
         platform: 'win32',
@@ -362,7 +385,7 @@ test('rejects untrusted hosts and redirects to untrusted hosts', async () => {
 
     await assert.rejects(
       ensureBinary({
-        manifest: { version: '0.1.0-rc.1', file, sha256 },
+        manifest: { version: '0.1.0-rc.1', assets: { 'win32-x64': { file, sha256 } } },
         env: { LOCALAPPDATA: root },
         log: () => {},
         platform: 'win32',
@@ -390,7 +413,7 @@ test('rejects malformed redirect Location headers cleanly without uncaught excep
   try {
     await assert.rejects(
       ensureBinary({
-        manifest: { version: '0.1.0-rc.1', file, sha256 },
+        manifest: { version: '0.1.0-rc.1', assets: { 'win32-x64': { file, sha256 } } },
         env: { LOCALAPPDATA: root },
         log: () => {},
         platform: 'win32',
@@ -400,7 +423,7 @@ test('rejects malformed redirect Location headers cleanly without uncaught excep
       /Invalid URL/,
     )
 
-    const dir = cacheDir('0.1.0-rc.1', { LOCALAPPDATA: root })
+    const dir = cacheDir('0.1.0-rc.1', { LOCALAPPDATA: root }, 'win32')
     const leftovers = fs.existsSync(dir) ? fs.readdirSync(dir) : []
     assert.deepEqual(leftovers, [])
   } finally {
@@ -431,7 +454,7 @@ test('closes destination stream and removes temp file cleanly when server aborts
   try {
     await assert.rejects(
       ensureBinary({
-        manifest: { version: '0.1.0-rc.1', file, sha256 },
+        manifest: { version: '0.1.0-rc.1', assets: { 'win32-x64': { file, sha256 } } },
         env: { LOCALAPPDATA: root },
         log: () => {},
         platform: 'win32',
@@ -446,7 +469,7 @@ test('closes destination stream and removes temp file cleanly when server aborts
       },
     )
 
-    const dir = cacheDir('0.1.0-rc.1', { LOCALAPPDATA: root })
+    const dir = cacheDir('0.1.0-rc.1', { LOCALAPPDATA: root }, 'win32')
     const leftovers = fs.existsSync(dir) ? fs.readdirSync(dir) : []
     assert.deepEqual(leftovers, [])
   } finally {
@@ -539,15 +562,16 @@ test('bin/kanban-shift.js forwards arguments, repo cwd, and KANBANSHIFT_LAUNCHER
   }
 })
 
-test('end-to-end against real single-file kanban-shift.exe via local fake release server (download, verify, repo dot, console-less Ctrl+C)', async (t) => {
+test('end-to-end against the real single-file program via local fake release server (download, verify, repo dot, console-less Ctrl+C)', async (t) => {
   const realExe = findSingleFileExe()
   if (!realExe) {
-    t.skip('No published single-file kanban-shift.exe found (set KANBANSHIFT_E2E_EXE or run dotnet publish).')
+    t.skip('No published single-file program found (set KANBANSHIFT_E2E_EXE or run dotnet publish).')
     return
   }
 
   const version = '0.1.0-rc.1'
-  const file = `kanban-shift-${version}-win-x64.exe`
+  const target = `${process.platform}-${process.arch}`
+  const file = process.platform === 'win32' ? `kanban-shift-${version}-win-x64.exe` : `kanban-shift-${version}-osx-${process.arch}`
   const sha256 = await sha256File(realExe)
   const stat = fs.statSync(realExe)
   let downloadCount = 0
@@ -589,7 +613,7 @@ test('end-to-end against real single-file kanban-shift.exe via local fake releas
   fs.copyFileSync(path.join(srcRoot, 'lib', 'launcher.js'), path.join(pkgDir, 'lib', 'launcher.js'))
   fs.writeFileSync(
     path.join(pkgDir, 'checksums.json'),
-    JSON.stringify({ version, file, sha256 }, null, 2),
+    JSON.stringify({ version, assets: { [target]: { file, sha256 } } }, null, 2),
   )
 
   execFileSync('git', ['init'], { cwd: repoDir, stdio: 'ignore', windowsHide: true })
@@ -597,6 +621,7 @@ test('end-to-end against real single-file kanban-shift.exe via local fake releas
   const env = {
     ...process.env,
     LOCALAPPDATA: localAppData,
+    HOME: localAppData,
     KANBANSHIFT_HOME: ksHome,
     KANBANSHIFT_INSTANCE: instance,
     DOTNET_BUNDLE_EXTRACT_BASE_DIR: extractDir,
@@ -618,7 +643,7 @@ test('end-to-end against real single-file kanban-shift.exe via local fake releas
     assert.equal(downloadCount, 1, 'should download once from fake release server')
 
     // 2. Launch `kanban-shift . --no-browser` console-less and verify it listens, reports status, and stops cleanly on Ctrl+C (SIGINT).
-    const manifest = { version, file, sha256 }
+    const manifest = { version, assets: { [target]: { file, sha256 } } }
     const signalTarget = new EventEmitter()
     let out = ''
     let listeningResolve
@@ -667,7 +692,7 @@ test('end-to-end against real single-file kanban-shift.exe via local fake releas
     assert.equal(await waitForDead(serverPid, 10_000), true, `kanban-shift.exe PID ${serverPid} survived shutdown`)
   } finally {
     if (serverPid && isProcessAlive(serverPid)) {
-      spawn('taskkill', ['/PID', String(serverPid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
+      killProcessTree(serverPid)
     }
     await fake.close()
     fs.rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })

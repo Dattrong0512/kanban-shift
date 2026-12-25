@@ -53,6 +53,7 @@ import { GitFileList } from './GitFileList'
 import { MergeBranchDialog } from './MergeBranchDialog'
 import { useGitStatus, type GitStatusState } from './useGitStatus'
 import { useOpenFileDiff } from './useOpenFileDiff'
+import { shortcut } from '@/lib/platform'
 
 interface Props {
   projectId: string
@@ -765,7 +766,7 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running, realti
                   onChange={(e) => setMessage(e.target.value)}
                   onKeyDown={onMessageKey}
                   rows={3}
-                  placeholder="Commit message (Ctrl+Enter to commit)"
+                  placeholder={`Commit message (${shortcut('Ctrl+Enter')} to commit)`}
                   className="resize-none rounded-input border border-input bg-card px-2.5 py-2 font-mono text-code text-foreground placeholder:text-muted-foreground"
                 />
 

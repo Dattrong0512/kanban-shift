@@ -1,5 +1,5 @@
 'use strict'
-// npm launcher for kanban-shift.exe. No runtime dependencies.
+// npm launcher for KanbanShift. No runtime dependencies.
 // The binary is downloaded once per version from GitHub Releases and verified against the SHA-256 shipped inside
 // this npm package (checksums.json is written by the release workflow), so a tampered download is rejected even if
 // the release asset were replaced.
@@ -20,6 +20,7 @@ const ALLOWED_HOSTS = new Set([
   'objects.githubusercontent.com',
   'release-assets.githubusercontent.com',
 ])
+const SUPPORTED = new Set(['win32-x64', 'darwin-arm64', 'darwin-x64'])
 const NON_SERVER_COMMANDS = new Set([
   'help',
   '--help',
@@ -35,11 +36,13 @@ const NON_SERVER_COMMANDS = new Set([
 ])
 
 function assertSupportedPlatform(platform = process.platform, arch = process.arch) {
-  if (platform !== 'win32' || arch !== 'x64') {
-    throw new Error(
-      `KanbanShift supports Windows x64 only (detected ${platform}/${arch}). Linux, macOS, and ARM64 are not supported yet.`,
-    )
+  if (!SUPPORTED.has(`${platform}-${arch}`)) {
+    throw new Error(`KanbanShift supports Windows x64 and macOS (detected ${platform}/${arch}).`)
   }
+}
+
+function programName(platform = process.platform) {
+  return platform === 'win32' ? 'kanban-shift.exe' : 'kanban-shift'
 }
 
 function isLoopbackHost(hostname) {
@@ -87,7 +90,11 @@ function releaseUrl(version, file, baseUrl = null) {
   return `https://github.com/${REPO}/releases/download/v${encodedVersion}/${encodedFile}`
 }
 
-function cacheDir(version, env = process.env) {
+/** The same folders as AppPaths.cs uses for updates. */
+function cacheDir(version, env = process.env, platform = process.platform) {
+  if (platform === 'darwin') {
+    return path.join(env.HOME || os.homedir(), 'Library', 'Application Support', 'KanbanShift', 'bin', version)
+  }
   const base = env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local')
   return path.join(base, 'KanbanShift', 'bin', version)
 }
@@ -291,7 +298,7 @@ function replaceFileSync(src, dest) {
   }
 }
 
-/** Returns the verified path of kanban-shift.exe for this package version, downloading it if needed. */
+/** Returns the verified path of the program for this package version, downloading it if needed. */
 async function ensureBinary({
   manifest,
   env = process.env,
@@ -306,16 +313,17 @@ async function ensureBinary({
   if (env.KANBANSHIFT_BINARY) {
     return env.KANBANSHIFT_BINARY
   }
-  if (!manifest || !manifest.file || typeof manifest.sha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(manifest.sha256)) {
+  const asset = manifest && manifest.assets && manifest.assets[`${platform}-${arch}`]
+  if (!asset || !asset.file || typeof asset.sha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(asset.sha256)) {
     const version = manifest && manifest.version ? manifest.version : 'unknown'
     throw new Error(
       `This pre-release copy of kanban-shift (${version}) has no bundled release checksum yet. Install a published release from GitHub Releases or wait for the next release.`,
     )
   }
 
-  const expected = manifest.sha256.toLowerCase()
-  const dir = cacheDir(manifest.version, env)
-  const exe = path.join(dir, 'kanban-shift.exe')
+  const expected = asset.sha256.toLowerCase()
+  const dir = cacheDir(manifest.version, env, platform)
+  const exe = path.join(dir, programName(platform))
   if (fs.existsSync(exe) && (await sha256File(exe)) === expected) {
     return exe
   }
@@ -323,7 +331,7 @@ async function ensureBinary({
   const { baseUrl, allowLoopbackHttp } = resolveReleaseBaseUrl(releaseBaseUrl, env)
   fs.mkdirSync(dir, { recursive: true })
   const tmp = `${exe}.${process.pid}.${Date.now()}.download`
-  const url = releaseUrl(manifest.version, manifest.file, baseUrl)
+  const url = releaseUrl(manifest.version, asset.file, baseUrl)
   log(`Downloading KanbanShift ${manifest.version} (one time) to ${dir}\n`)
   const progress = createProgressReporter(log, interactive)
   try {
@@ -342,10 +350,10 @@ async function ensureBinary({
     log('Verifying the download...\n')
     const actual = (await sha256File(tmp)).toLowerCase()
     if (actual !== expected) {
-      throw new Error(`Checksum mismatch for ${manifest.file}: expected ${expected}, got ${actual}`)
+      throw new Error(`Checksum mismatch for ${asset.file}: expected ${expected}, got ${actual}`)
     }
     replaceFileSync(tmp, exe)
-    log('Starting KanbanShift. The first start can take a few seconds while Windows scans the new file...\n')
+    log('Starting KanbanShift. The first start can take a few seconds while the system scans the new file...\n')
   } finally {
     fs.rmSync(tmp, { force: true })
   }
@@ -390,6 +398,10 @@ function killProcessTree(pid, platform = process.platform) {
     })
     return
   }
+  const { stdout } = spawnSync('pgrep', ['-P', String(pid)], { encoding: 'utf8' })
+  for (const child of (stdout || '').split('\n').filter(Boolean)) {
+    killProcessTree(Number(child), platform)
+  }
   try {
     process.kill(pid, 'SIGKILL')
   } catch {
@@ -398,7 +410,7 @@ function killProcessTree(pid, platform = process.platform) {
 }
 
 /**
- * Spawns kanban-shift.exe and forwards Ctrl+C / SIGTERM cleanly, including when launched without an attached console.
+ * Spawns the program and forwards Ctrl+C / SIGTERM cleanly, including when launched without an attached console.
  * Returns the child exit code.
  */
 function launchBinary(exe, argv = [], options = {}) {

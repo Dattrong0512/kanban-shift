@@ -8,6 +8,7 @@ import { useModalFocus } from '../../shared/ui/useModalFocus'
 import type { GitCheckout, SyncPreview } from './checkoutApi'
 import { undoChanges, useCheckoutEntry, type UndoRequest } from './checkoutStore'
 import { gitBranches, gitListCommits, type CommitInfo, type PublishPreview, type RemoteBranchInfo } from './gitApi'
+import { recycleBin } from '@/lib/platform'
 
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
 
@@ -305,7 +306,7 @@ export function UndoDialog({ projectId, checkout, request, onClose }: {
           </p>
         </Warning>
       )}
-      {created.length > 0 && <p>{count(created.length, 'new file')} will move to the Recycle Bin.</p>}
+      {created.length > 0 && <p>{count(created.length, 'new file')} will move to {recycleBin}.</p>}
       {checkout.busy && <p>{checkout.busy} It can write these files again.</p>}
       {failed && failure && <CalmError message={failure.message} detail={failure.detail} />}
     </GitDialog>

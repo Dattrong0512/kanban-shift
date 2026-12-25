@@ -25,6 +25,7 @@ import {
 } from './providerApi'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
 import { useTabReturnRefresh } from '../../lib/useTabReturnRefresh'
+import { isMac, secretStore } from '@/lib/platform'
 
 const input = 'h-8 rounded-card border border-border bg-background px-2'
 const primaryButton =
@@ -280,7 +281,7 @@ function ProviderCard({
         <form onSubmit={savePath} aria-label={`${p.displayName} executable`} className="flex flex-wrap items-end gap-2">
           <label className={`flex min-w-0 ${compact ? 'basis-44' : 'basis-56'} flex-1 flex-col gap-1 text-meta text-muted-foreground`}>
             Executable override (leave empty to auto-detect)
-            <input className={`${input} w-full min-w-0`} value={path} placeholder="C:\path\to\tool.exe" onChange={(e) => setPath(e.target.value)} />
+            <input className={`${input} w-full min-w-0`} value={path} placeholder={isMac ? '/path/to/tool' : 'C:\\path\\to\\tool.exe'} onChange={(e) => setPath(e.target.value)} />
           </label>
           <button type="submit" className={secondaryButton} disabled={busy !== null}>
             Save path
@@ -418,7 +419,7 @@ function Profiles({
           </label>
           {canUseKey ? (
             <label className="flex flex-col gap-1 text-meta text-muted-foreground">
-              API key (optional, stored in Windows Credential Manager)
+              API key (optional, stored in {secretStore})
               <input className={input} type="password" autoComplete="off" value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
             </label>
           ) : (
@@ -662,7 +663,7 @@ function AdditionalCliCard({
             <input
               className={`${input} w-full min-w-0`}
               value={path}
-              placeholder="C:\path\to\cli.exe"
+              placeholder={isMac ? '/path/to/cli' : 'C:\\path\\to\\cli.exe'}
               onChange={(e) => setPath(e.target.value)}
             />
           </label>

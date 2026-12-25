@@ -24,7 +24,9 @@ jobs:
         with:
           bundle: 'true'
       - name: Build
-        run: dotnet build kanban-shift.slnx -c Release -p:AnalysisLevel=none -p:EnforceCodeStyleInBuild=false
+        run: |
+          dotnet restore kanban-shift.slnx --locked-mode
+          dotnet build kanban-shift.slnx -c Release --no-restore -p:AnalysisLevel=none -p:EnforceCodeStyleInBuild=false
       # A tar file keeps the execute permission.
       - run: tar -czf test-build.tgz backend/KanbanShift/bin/Release tests/KanbanShift.Tests/bin/Release tests/FakeAgents/*/bin/Release
       - uses: actions/upload-artifact@v7

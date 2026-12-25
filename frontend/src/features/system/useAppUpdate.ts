@@ -9,6 +9,7 @@ import {
   type AppUpdateState,
   type AppUpdateStatus,
 } from './updateApi'
+import { programName } from '@/lib/platform'
 
 export type AppUpdateSource = 'topbar' | 'navbar'
 export type AppUpdateFeedbackKind = 'upToDate' | 'manual' | 'error'
@@ -68,7 +69,7 @@ function isBusyState(state: AppUpdateState | undefined): boolean {
 
 function manualMessage(version: string | null): string {
   const label = formatVersion(version)
-  return `${label || 'Update'} available — run packaged kanban-shift.exe to auto-update`
+  return `${label || 'Update'} available — run packaged ${programName} to auto-update`
 }
 
 function clearTimers(both: boolean): void {

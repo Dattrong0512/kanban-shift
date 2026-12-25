@@ -4,6 +4,7 @@ import { apiErrorMessage } from '../../lib/api'
 import { Button, Card, CardHeader, CardTitle, Field, FIELD_INPUT_CLASS } from '../../shared/ui'
 import { FormFeedback } from '../../shared/ui/FormFeedback'
 import { saveQaApplication, testQaApplication, type QaApplication, type QaConnection, type QaSuggestion } from './browserQaApi'
+import { secretStore } from '@/lib/platform'
 
 interface AccountRow {
   row: number
@@ -203,7 +204,7 @@ export function QaApplicationForm({ projectId, application, suggestion = null, o
         <section aria-label="Authentication" className="flex flex-col gap-2">
           <h3 className="text-ui font-semibold text-foreground">Authentication</h3>
           <p className="text-meta text-muted-foreground">
-            Use test accounts only. Passwords stay in Windows Credential Manager. The AI never sees them: KanbanShift types them into the page.
+            Use test accounts only. Passwords stay in {secretStore}. The AI never sees them: KanbanShift types them into the page.
           </p>
           {accounts.length > 0 && (
             <div className="overflow-x-auto">
