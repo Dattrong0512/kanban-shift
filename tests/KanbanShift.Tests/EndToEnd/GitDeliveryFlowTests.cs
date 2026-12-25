@@ -86,7 +86,7 @@ public sealed class GitDeliveryFlowTests
         var stage = await git.PostAsync(id, "stage", new { paths = Shared }, HttpStatusCode.Conflict);
         Assert.Equal("unresolved", stage.GetProperty("code").GetString());
         var all = await git.PostAsync(id, "commit", new { scope = "all", message = "Too early" }, HttpStatusCode.Conflict);
-        Assert.Equal("unresolved", all.GetProperty("code").GetString());
+        Assert.Equal("unresolved_conflicts", all.GetProperty("code").GetString());
 
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/changeCode", new
         {
@@ -134,6 +134,24 @@ public sealed class GitDeliveryFlowTests
 
         var after = await git.PostAsync(await git.IdOfAsync("main"), "compare", new { scope = "local", branch = second });
         Assert.True(after.GetProperty("preview").GetProperty("hasConflicts").GetBoolean());
+
+        // The user resolves that conflict here: abort leaves the branch as it was, continue finishes the merge.
+        var file = Path.Combine(env.Repo.Path, "shared.txt");
+        var request = new { branch = second, previewToken = after.GetProperty("preview").GetProperty("previewToken").GetString() };
+        await git.PostAsync(await git.IdOfAsync("main"), "merge-policy", new { scope = "block" });
+        blocked = await git.PostAsync(await git.IdOfAsync("main"), "resolve-local", request, HttpStatusCode.Conflict);
+        Assert.Equal("merge_disabled", blocked.GetProperty("code").GetString());
+        await git.PostAsync(await git.IdOfAsync("main"), "merge-policy", new { scope = "allow" });
+        var pending = (await git.PostAsync(await git.IdOfAsync("main"), "resolve-local", request)).GetProperty("pendingMergeHead").GetString();
+        await git.PostAsync(await git.IdOfAsync("main"), "abort-resolution", new { expected = pending });
+        Assert.Equal("first\n", await File.ReadAllTextAsync(file));
+
+        await git.PostAsync(await git.IdOfAsync("main"), "resolve-local", request);
+        await git.PostAsync(await git.IdOfAsync("main"), "continue-resolution", new { expected = pending }, HttpStatusCode.Conflict);
+        await File.WriteAllTextAsync(file, "first and second\n");
+        await git.PostAsync(await git.IdOfAsync("main"), "stage", new { paths = Shared });
+        await git.PostAsync(await git.IdOfAsync("main"), "continue-resolution", new { expected = pending });
+        Assert.Equal(pending, (await env.Repo.GitAsync("rev-parse", "HEAD^2")).Trim());
     }
 
     [Fact]

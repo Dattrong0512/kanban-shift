@@ -1,4 +1,5 @@
 using Dapper;
+using KanbanShift.Infrastructure;
 using KanbanShift.Modules.Git.Contracts;
 using KanbanShift.Modules.Sessions.Contracts;
 using KanbanShift.Modules.Terminals.Contracts;
@@ -48,7 +49,7 @@ internal sealed partial class WorkflowEngine : ICheckoutTickets
 
     private sealed class CheckoutLease(IWorkspaceLeases service) : IAsyncDisposable
     {
-        internal List<SemaphoreSlim> Gates { get; } = [];
+        internal List<KeyedResources<SemaphoreSlim>.Lease> Gates { get; } = [];
         internal List<string> Ids { get; } = [];
 
         public async ValueTask DisposeAsync()
@@ -64,7 +65,8 @@ internal sealed partial class WorkflowEngine : ICheckoutTickets
             {
                 foreach (var gate in Gates.AsEnumerable().Reverse())
                 {
-                    gate.Release();
+                    gate.Value.Release();
+                    gate.Dispose();
                 }
             }
         }
@@ -75,9 +77,17 @@ internal sealed partial class WorkflowEngine : ICheckoutTickets
         var hold = new CheckoutLease(leases);
         async Task LockAsync(string key)
         {
-            var gate = _locks.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
-            await gate.WaitAsync(ct).ConfigureAwait(false);
-            hold.Gates.Add(gate);
+            var lease = _locks.Rent(key);
+            try
+            {
+                await lease.Value.WaitAsync(ct).ConfigureAwait(false);
+                hold.Gates.Add(lease);
+            }
+            catch
+            {
+                lease.Dispose();
+                throw;
+            }
         }
 
         try

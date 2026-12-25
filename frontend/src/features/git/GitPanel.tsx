@@ -1,3 +1,4 @@
+import { PullRequestStatus } from './PullRequestStatus'
 import { memo, useCallback, useEffect, useId, useState, type KeyboardEvent, type ReactNode } from 'react'
 import {
   AlertTriangle,
@@ -34,11 +35,13 @@ import {
   switchBranch,
   commitCheckout,
   fetchCheckout,
+  finishResolution,
   openMain,
   previewPush,
   previewSync,
   pullCheckout,
   pushCheckout,
+  refreshPullRequest,
   removeCheckout,
   syncCheckout,
   trackBranch,
@@ -72,6 +75,7 @@ import {
 import { useActiveFileInView, useWorkspaceChanges } from './diffStore'
 import { HistoryDialog, OpenMainDialog, PushDialog, RemoveLockDialog, RemoveWorktreeDialog, SyncDialog, TrackDialog, UndoDialog } from './GitDialogs'
 import { LocalMerge, PullRequest } from './DeliveryDialogs'
+import { workflowAction } from '../workflow/workflowApi'
 import { BranchPicker, CheckoutPicker, Stashes } from './CheckoutTools'
 import { GitFileList } from './GitFileList'
 import { GitMenu, type GitMenuItem } from './GitMenu'
@@ -485,6 +489,9 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
             }}
           />
           {state && <Remote state={state} />}
+          {checkout.ticketId && checkout.branch && !checkout.missing && (
+            <PullRequestStatus key={checkout.id} project={projectId} ticket={checkout.ticketId} branch={checkout.branch} checkout={checkout.id} />
+          )}
           {state?.merged && !checkout.holdsBase && (
             <p className="flex items-center gap-1.5">
               <CheckCircle2 aria-hidden="true" className="size-3.5 shrink-0 text-success" />
@@ -649,6 +656,25 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
             onOpen={onSelectFile}
           />
         )}
+        {state?.pendingMergeHead && (
+          <section className="space-y-2 rounded-card border border-border p-3 text-ui">
+            <h3 className="font-semibold">Pending merge in {checkout.branch}</h3>
+            <p>Edit the conflicting files and stage each resolution before continuing.</p>
+            {checkout.ticketId && <Button variant="secondary" disabled={!!working || !!checkout.busy}
+              onClick={() => void run('merge', 'Could not request AI resolution.', async () => {
+                await workflowAction(checkout.ticketId!, 'changeCode', 'Resolve the pending Git conflict markers in this checkout. Edit the affected files only. Leave staging, committing, pushing and merging to me.')
+                report('AI resolution requested. Review progress in the ticket.')
+              })}>Retry AI</Button>}
+            <Button variant="secondary" disabled={!!working || !!checkout.busy || files.some((f) => f.kind === 'conflicted')}
+              onClick={() => void change('merge', 'Could not continue the merge.', () => finishResolution(projectId, checkout.id, state.pendingMergeHead!, false), 'Merge completed.')}>Continue merge</Button>
+            <Button variant="secondary" disabled={!!working || !!checkout.busy}
+              onClick={() => {
+                if (window.confirm('Abort this merge in ' + checkout.branch + '? Git will undo the merge and its conflict resolutions.')) {
+                  void change('merge', 'Could not abort the merge.', () => finishResolution(projectId, checkout.id, state.pendingMergeHead!, true), 'Merge aborted.')
+                }
+              }}>Abort merge</Button>
+          </section>
+        )}
         {state && !checkout.missing && (
           <Stashes project={projectId} state={state} disabled={!!working || !!checkout.busy || !!checkout.locked}
             onSave={() => change('stash', 'Could not stash changes.', () => saveStash(projectId, checkout.id, message), 'Stashed changes.')}
@@ -706,14 +732,22 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
       )}
       {dialog?.kind === 'merge' && (
         <LocalMerge key={checkout.id} project={projectId} checkout={checkout} ticket={ticketId}
-          clean={!!status?.isClean} onClose={closeDialog} onMerged={(next) => {
+          clean={!!status?.isClean} onClose={closeDialog} onResolution={(next) => {
+            apply(next)
+            report('Edit and stage the conflicting files, then choose Continue merge.')
+            closeDialog()
+          }} onMerged={(next) => {
             apply(next)
             report(`Merged into ${checkout.branch} locally. Nothing was pushed.`)
             closeDialog()
           }} />
       )}
       {dialog?.kind === 'pr' && (
-        <PullRequest key={checkout.id} project={projectId} checkout={checkout} onClose={closeDialog} />
+        <PullRequest key={checkout.id} project={projectId} checkout={checkout} onClose={closeDialog} onCreated={() => {
+          if (checkout.ticketId) {
+            refreshPullRequest(checkout.ticketId, checkout.id).catch(() => undefined)
+          }
+        }} />
       )}
       {dialog?.kind === 'undo' && <UndoDialog projectId={projectId} checkout={checkout} request={dialog.request} onClose={closeDialog} />}
       {dialog?.kind === 'removeLock' && (

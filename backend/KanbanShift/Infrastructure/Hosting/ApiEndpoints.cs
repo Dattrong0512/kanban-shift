@@ -1,3 +1,4 @@
+using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Realtime;
 using KanbanShift.Infrastructure.Security;
 using KanbanShift.Infrastructure.Sqlite;
@@ -71,6 +72,14 @@ internal static class ApiEndpoints
             }
 
             ctx.Response.Cookies.Delete(identity.CookieName, new CookieOptions { Path = "/", SameSite = SameSiteMode.Strict, HttpOnly = true });
+            return Results.NoContent();
+        });
+
+        app.MapGet("/api/system/dead-letters", (long? after, OutboxMaintenance store, CancellationToken ct) =>
+            store.ListAsync(after ?? 0, ct));
+        app.MapPost("/api/system/dead-letters/{id:long}/retry", async (long id, OutboxMaintenance store, CancellationToken ct) =>
+        {
+            await store.RetryAsync(id, ct).ConfigureAwait(false);
             return Results.NoContent();
         });
 

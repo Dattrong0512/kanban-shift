@@ -503,6 +503,7 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
     public async Task<CommitResult> CommitAsync(string repo, string message, IReadOnlyList<string> paths, CancellationToken ct = default)
     {
         RequireMessage(message);
+        await RequireResolvedIndexAsync(repo, ct).ConfigureAwait(false);
 
         if (paths.Count == 0)
         {
@@ -525,6 +526,7 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
                     .ConfigureAwait(false);
             }
 
+            await RequireMarkerFreeAsync(repo, commitPaths, ct).ConfigureAwait(false);
             var commit = await GitRunner
                 .RunAsync(repo, ["commit", "--quiet", "--message", message.Trim(), "--", .. commitPaths], GitRunner.HookTimeout, literalPathspecs: true, ct: ct)
                 .ConfigureAwait(false);
@@ -642,6 +644,7 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
     internal async Task<CommitResult> CommitStagedAsync(string repo, string message, string? amendHead, CancellationToken ct)
     {
         RequireMessage(message);
+        await RequireResolvedIndexAsync(repo, ct).ConfigureAwait(false);
 
         var status = await GetStatusAsync(repo, ct).ConfigureAwait(false);
 
@@ -660,17 +663,13 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
     internal async Task<CommitResult> CommitAllAsync(string repo, string message, string? amendHead, CancellationToken ct)
     {
         RequireMessage(message);
+        await RequireResolvedIndexAsync(repo, ct).ConfigureAwait(false);
 
         var status = await GetStatusAsync(repo, ct).ConfigureAwait(false);
 
         if (status.Files.All(f => f.IsNestedRepository))
         {
             throw new GitOperationException("nothing_to_commit", "There are no changes to commit.");
-        }
-
-        if (status.Files.Any(f => f.Kind == FileChangeKind.Conflicted))
-        {
-            throw new GitOperationException("unresolved", "Resolve the conflicts and stage those files first.");
         }
 
         var nested = status.Files
@@ -691,6 +690,56 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
         }
 
         return await CommitIndexAsync(repo, message, amendHead, ct).ConfigureAwait(false);
+    }
+
+    private static async Task RequireResolvedIndexAsync(string repo, CancellationToken ct)
+    {
+        var unmerged = await GitRunner.RunCheckedAsync(repo, ["diff", "--name-only", "--diff-filter=U", "-z", "--"],
+            "index_check_failed", readOnly: true, ct: ct).ConfigureAwait(false);
+        if (unmerged.Length > 0)
+        {
+            throw new GitOperationException("unresolved_conflicts", "Resolve and stage the conflicting files before committing.",
+                string.Join("\n", unmerged.Split('\0', StringSplitOptions.RemoveEmptyEntries)));
+        }
+    }
+
+    private static async Task RequireMarkerFreeAsync(string repo, IReadOnlyList<string> paths, CancellationToken ct)
+    {
+        var result = await GitRunner.RunAsync(repo, ["diff", "--cached", "--check", "--", .. paths],
+            literalPathspecs: true, readOnly: true, ct: ct).ConfigureAwait(false);
+        if (result.Ok)
+        {
+            return;
+        }
+
+        var markers = result.Stdout.Split('\n').Select(line => line.TrimEnd('\r'))
+            .Where(line => line.EndsWith(": leftover conflict marker", StringComparison.Ordinal)).ToArray();
+        if (markers.Length > 0)
+        {
+            // Git also reports a lone "=======", which underlines a Markdown heading.
+            var ends = await GitRunner.RunAsync(repo, ["grep", "--cached", "-I", "-n", "-E", "^(<<<<<<<|>>>>>>>)( |$)", "--", .. paths],
+                literalPathspecs: true, readOnly: true, ct: ct).ConfigureAwait(false);
+            var lines = ends.Stdout.Split('\n').ToArray();
+            markers = [.. markers.Where(marker => lines.Any(line => line.StartsWith(marker[..^" leftover conflict marker".Length], StringComparison.Ordinal)))];
+            if (ends.ExitCode is not (0 or 1))
+            {
+                throw new GitOperationException("index_check_failed", "Git could not inspect the staged changes.");
+            }
+
+            if (markers.Length == 0)
+            {
+                return;
+            }
+
+            throw new GitOperationException("conflict_markers", "Remove the new conflict markers and stage the resolved files.",
+                string.Join("\n", markers));
+        }
+
+        // Git also reports ordinary whitespace diagnostics with exit code 2.
+        if (result.ExitCode != 2 || result.Stdout.Length == 0)
+        {
+            throw new GitOperationException("index_check_failed", "Git could not inspect the staged changes.");
+        }
     }
 
     private static void RequireMessage(string message)
@@ -719,6 +768,7 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
                 throw new GitOperationException("preview_stale", "The last commit changed. Review it again before amending.");
             }
 
+            await RequireMarkerFreeAsync(repo, [], ct).ConfigureAwait(false);
             var commit = await GitRunner
                 .RunAsync(repo, ["commit", "--quiet", .. amendHead is null ? Array.Empty<string>() : ["--amend"], "--message", message.Trim()], GitRunner.HookTimeout, ct: ct)
                 .ConfigureAwait(false);
@@ -803,7 +853,7 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
     public async Task<MergePreview> PreviewMergeAsync(string repo, string sourceBranch, string? expectedTarget = null, CancellationToken ct = default)
     {
         var source = await GitRefs.ValidateBranchNameAsync(repo, sourceBranch, ct).ConfigureAwait(false);
-        var status = await GetStatusAsync(repo, ct).ConfigureAwait(false);
+        var status = await ComputeStatusAsync(repo, ct).ConfigureAwait(false);
 
         if (status.Detached || status.Branch is null)
         {
@@ -817,17 +867,18 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
             throw new GitOperationException("same_branch", $"'{source}' is already the current branch.");
         }
 
-        var branches = await GetBranchesAsync(repo, ct).ConfigureAwait(false);
+        var branches = await ComputeBranchesAsync(repo, null, ct).ConfigureAwait(false);
 
-        if (FindLocal(branches, source) is null)
+        if (FindLocal(branches, source) is not { Sha: { } sourceSha } || status.HeadSha is null)
         {
             throw new GitOperationException("unknown_ref", $"Local branch '{source}' does not exist.");
         }
 
-        return await CompareAsync(repo, status, source, $"refs/heads/{source}", ct).ConfigureAwait(false);
+        return await CompareAsync(repo, status, source, sourceSha, ct).ConfigureAwait(false);
     }
 
-    internal async Task<MergePreview> CompareAsync(string repo, WorkingTreeStatus status, string source, string sourceRef, CancellationToken ct)
+    /// <summary>Compares <paramref name="sourceSha"/> with the checked-out branch. The token binds both names and both commits.</summary>
+    internal async Task<MergePreview> CompareAsync(string repo, WorkingTreeStatus status, string source, string sourceSha, CancellationToken ct)
     {
         var targetRef = status.HeadSha ?? throw new GitOperationException("no_commits", "Create an initial commit.");
         if (status.Branch is null)
@@ -835,6 +886,8 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
             throw new GitOperationException("detached", "Check out a branch first.");
         }
 
+        var sourceRef = sourceSha;
+        var token = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\0', repo, source, sourceRef, status.Branch, targetRef))));
         var counts = await GitRunner
             .RunAsync(repo, ["rev-list", "--left-right", "--count", $"{targetRef}...{sourceRef}"], readOnly: true, ct: ct)
             .ConfigureAwait(false);
@@ -849,7 +902,7 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
                 string.IsNullOrWhiteSpace(detail) ? null : redactor.Redact(detail));
         }
 
-        var targetDirty = status.HasTrackedChanges;
+        var targetDirty = !status.IsClean || PendingMergeHead(repo) is not null;
 
         if (aheadCommits == 0)
         {
@@ -862,7 +915,8 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
                 TargetDirty: targetDirty,
                 AheadCommits: 0,
                 BehindCommits: behindCommits,
-                ConflictingFiles: []);
+                ConflictingFiles: [])
+            { SourceSha = sourceRef, TargetSha = targetRef, PreviewToken = token };
         }
 
         var mergeTree = await GitRunner
@@ -880,7 +934,8 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
                 TargetDirty: targetDirty,
                 AheadCommits: aheadCommits,
                 BehindCommits: behindCommits,
-                ConflictingFiles: []);
+                ConflictingFiles: [])
+            { SourceSha = sourceRef, TargetSha = targetRef, PreviewToken = token };
         }
 
         var rawOutput = (mergeTree.Stdout + "\n" + mergeTree.Stderr).Trim();
@@ -899,13 +954,35 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
                 AheadCommits: aheadCommits,
                 BehindCommits: behindCommits,
                 ConflictingFiles: conflictingFiles,
-                Detail: redactedDetail);
+                Detail: redactedDetail)
+            { SourceSha = sourceRef, TargetSha = targetRef, PreviewToken = token };
         }
 
         throw new GitOperationException(
             "merge_preview_failed",
             mergeTree.Message,
             redactedDetail);
+    }
+
+    public async Task<MergeResult> MergeReviewedAsync(string repo, string source, string? token, CancellationToken ct)
+    {
+        var preview = await PreviewMergeAsync(repo, source, ct: ct).ConfigureAwait(false);
+        if (preview.TargetDirty)
+        {
+            throw new GitOperationException("dirty", "Commit or move the changes in the target checkout first.");
+        }
+
+        if (preview.HasConflicts)
+        {
+            throw new GitOperationException("merge_conflict", "Resolve the conflicting files first.", string.Join("\n", preview.ConflictingFiles));
+        }
+
+        if (!preview.CanMerge || token is null || token != preview.PreviewToken)
+        {
+            throw new GitOperationException("preview_stale", "Review the current source and target before merging.");
+        }
+
+        return await MergeAsync(repo, source, new MergeExpectation(preview.TargetBranch, preview.TargetSha, preview.SourceSha), ct).ConfigureAwait(false);
     }
 
     /// <summary>What the caller checked before a merge; anything else is refused.</summary>
@@ -919,7 +996,7 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
     {
         await RequireLocalMergeAsync(repo, ct).ConfigureAwait(false);
         var source = await GitRefs.ValidateBranchNameAsync(repo, sourceBranch, ct).ConfigureAwait(false);
-        var status = await GetStatusAsync(repo, ct).ConfigureAwait(false);
+        var status = await ComputeStatusAsync(repo, ct).ConfigureAwait(false);
 
         if (status.Detached || status.Branch is null)
         {
@@ -928,7 +1005,7 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
 
         RequireTarget(repo, status.Branch, expected?.Target);
 
-        if (status.HasTrackedChanges)
+        if (!status.IsClean || PendingMergeHead(repo) is not null)
         {
             throw new GitOperationException("dirty", "Commit or discard tracked changes before merging.");
         }
@@ -938,7 +1015,7 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
             throw new GitOperationException("same_branch", $"'{source}' is already the current branch.");
         }
 
-        var branches = await GetBranchesAsync(repo, ct).ConfigureAwait(false);
+        var branches = await ComputeBranchesAsync(repo, null, ct).ConfigureAwait(false);
 
         var tip = FindLocal(branches, source)?.Sha
             ?? throw new GitOperationException("unknown_ref", $"Local branch '{source}' does not exist.");
@@ -974,7 +1051,12 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
 
                 if (mergeHead.Ok)
                 {
-                    _ = await GitRunner.RunAsync(repo, ["merge", "--abort"], ct: ct).ConfigureAwait(false);
+                    var aborted = await GitRunner.RunAsync(repo, ["merge", "--abort"], ct: ct).ConfigureAwait(false);
+                    if (!aborted.Ok)
+                    {
+                        throw new GitOperationException("merge_pending", "Git left a pending merge. Open Git Changes to finish or abort it.",
+                            redactor.Redact(aborted.Message));
+                    }
                 }
 
                 if (conflicted)

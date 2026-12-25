@@ -15,8 +15,7 @@ internal sealed partial class GitService
 
     internal async Task PrepareConflictsAsync(string path, string sha, CancellationToken ct)
     {
-        var existing = await GitRunner.RunAsync(path, ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], readOnly: true, ct: ct).ConfigureAwait(false);
-        if (existing.Ok)
+        if (PendingMergeHead(path) is not null)
         {
             throw new GitOperationException("merge_active", "Finish the current merge first.");
         }
@@ -25,10 +24,9 @@ internal sealed partial class GitService
         {
             var result = await GitRunner.RunAsync(path, ["merge", "--no-autostash", "--no-ff", "--no-commit", sha],
                 GitRunner.HookTimeout, ct: ct).ConfigureAwait(false);
-            var pending = await GitRunner.RunAsync(path, ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], readOnly: true, ct: ct).ConfigureAwait(false);
-            if (result.ExitCode != 1 || !pending.Ok || pending.Stdout.Trim() != sha)
+            if (result.ExitCode != 1 || PendingMergeHead(path) != sha)
             {
-                throw new GitOperationException("merge_changed", "Check Git status. If a merge is pending, review it or use git merge --abort.");
+                throw new GitOperationException("merge_changed", "Refresh Git changes. If a merge is pending, review or abort it there.");
             }
         }
         finally

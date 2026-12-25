@@ -9,7 +9,10 @@
 - **Jira descriptions are readable** when Jira sends them as HTML.
 - **Merge into the branch you have open.** Pick a local branch, see its commits and conflicts first, then merge locally. This also shows conflicts between two tickets. You can turn local merges off per repository.
 - **Resolve conflicts with AI.** KanbanShift starts the merge from the base branch and the ticket's agent edits the files. You review, stage and commit.
-- **Create a pull request** on GitHub from the Git panel, through GitHub CLI.
+- **Finish or cancel a conflicted merge in the app.** Start it from the merge preview, edit and stage the files, then **Continue merge** or **Abort merge**. It is still there after a restart.
+- **Create a pull request** on GitHub from the Git panel, through GitHub CLI. The ticket then shows its state, review decision and checks, with links to failed ones.
+- **Quiet terminal.** KanbanShift prints its address, ticket events and errors. After an install it also prints the main folder and where the desktop icon is. Details stay in the log file.
+- **Retry failed events** under Settings → Diagnostics, and page through all requests and errors in Usage.
 - **Fixed:** updating a ticket from its base now fetches and uses the remote branch, not an old local copy.
 - **Fixed:** files that still have conflict markers can no longer be staged or committed.
 - **Test tab.** It opens at the Testing step and lists every test, failed first, with expected and actual values, regressions and history. Playwright tests also get a screenshot, video and trace.

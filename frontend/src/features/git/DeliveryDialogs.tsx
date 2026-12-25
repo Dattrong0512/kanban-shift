@@ -5,7 +5,7 @@ import { Button, FIELD_INPUT_CLASS } from '../../shared/ui'
 import { getWorkflow, workflowAction } from '../workflow/workflowApi'
 import { GitDialog } from './GitDialogs'
 import {
-  checkoutBranches, compareBranches, createPr, mergeCurrent, prepareConflicts, previewPr, setMergePolicy,
+  checkoutBranches, compareBranches, createPr, mergeCurrent, prepareConflicts, previewPr, setMergePolicy, startResolution,
   type CheckoutState, type Comparison, type GitCheckout, type PrPreview,
 } from './checkoutApi'
 
@@ -15,10 +15,11 @@ interface Props {
   onClose: () => void
 }
 
-export function LocalMerge({ project, checkout, ticket, clean, onClose, onMerged }: Props & {
+export function LocalMerge({ project, checkout, ticket, clean, onClose, onMerged, onResolution }: Props & {
   ticket: string
   clean: boolean
   onMerged: (next: CheckoutState) => void
+  onResolution: (next: CheckoutState) => void
 }) {
   const { id, branch } = checkout
   const [branches, setBranches] = useState<string[]>([])
@@ -90,7 +91,7 @@ export function LocalMerge({ project, checkout, ticket, clean, onClose, onMerged
     } catch (e) {
       if (fresh.remote) {
         setComparison(undefined)
-        setError('AI did not confirm startup. Check the ticket and pending merge. Resolve manually or run git merge --abort in this worktree.')
+        setError('AI did not confirm startup. Check the ticket and pending merge. Resolve the files yourself, or choose Abort merge in Git changes.')
         return
       }
       throw e
@@ -133,9 +134,13 @@ export function LocalMerge({ project, checkout, ticket, clean, onClose, onMerged
         {p.hasConflicts ? <>
           <p role="alert">Conflicts detected. No files changed.</p>
           <ul>{p.conflictingFiles.map((file) => <li className="break-all font-mono" key={file}>{file}</li>)}</ul>
+          {!comparison.remote && comparison.enabled && p.previewToken && <Button variant="secondary" disabled={busy || !available}
+            onClick={() => void run(async () => onResolution(await startResolution(project, id, p.sourceBranch, p.previewToken!)))}>
+            Start merge and resolve conflicts
+          </Button>}
           {checkout.ticketId === ticket && !checkout.holdsBase && <>
             <Button variant="secondary" disabled={busy || !available} onClick={() => void resolve()}>{comparison.remote ? 'Start base merge and resolve with AI' : 'Ask AI for compatible edits'}</Button>
-            {comparison.remote && <p>This starts an uncommitted merge in the ticket. Stage resolved files yourself or cancel with git merge --abort.</p>}
+            {comparison.remote && <p>This starts an uncommitted merge in the ticket. Stage resolved files yourself, then choose Continue merge or Abort merge.</p>}
             <p>Starts Change code on this ticket. Review edits, run tests, commit and compare again.</p>
           </>}
         </> : <p>{p.alreadyUpToDate ? 'Already up to date.' : 'No conflicts detected.'}</p>}
@@ -153,7 +158,7 @@ export function LocalMerge({ project, checkout, ticket, clean, onClose, onMerged
   )
 }
 
-export function PullRequest({ project, checkout, onClose }: Props) {
+export function PullRequest({ project, checkout, onClose, onCreated }: Props & { onCreated?: () => void }) {
   const [pr, setPr] = useState<PrPreview>()
   const [title, setTitle] = useState(checkout.branch ?? '')
   const [body, setBody] = useState('')
@@ -182,6 +187,7 @@ export function PullRequest({ project, checkout, onClose }: Props) {
     setError('')
     try {
       setUrl((await createPr(project, checkout.id, pr.token, title.trim(), body)).url)
+      onCreated?.()
     } catch (e) {
       setError(apiErrorMessage(e, 'Check GitHub before retrying.'))
     } finally {

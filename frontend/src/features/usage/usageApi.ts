@@ -319,6 +319,16 @@ export function getUsage(
   return api<UsageResponse>(path, { signal: optionsOrDays.signal ?? signalArg })
 }
 
+export function getUsagePage(start: number, end: number, offset: number, errors: boolean, projectId: string,
+  provider: ProviderKind | 'all', signal: AbortSignal): Promise<UsageTurnRow[]> {
+  const query = usageParams({ projectId, provider })
+  query.set('start', String(start))
+  query.set('end', String(end))
+  query.set('offset', String(offset))
+  query.set('errors', String(errors))
+  return api<UsageTurnRow[]>(`/api/usage/turns?${query}`, { signal })
+}
+
 export function getTicketStats(ticketId: string, signal?: AbortSignal): Promise<SessionStatsDto> {
   return api<SessionStatsDto>(`/api/tickets/${encodeURIComponent(ticketId)}/stats`, { signal })
 }

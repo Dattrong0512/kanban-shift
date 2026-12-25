@@ -51,7 +51,10 @@ public sealed record CheckoutState(
     string? PublishTo,
     string? Base,
     bool Merged,
-    IReadOnlyDictionary<string, ActionState> Actions);
+    IReadOnlyDictionary<string, ActionState> Actions)
+{
+    public string? PendingMergeHead { get; init; }
+}
 
 /// <summary>Pull then push as they would run now. The token is refused once either side moved.</summary>
 public sealed record SyncPreview(string Upstream, int Incoming, int Outgoing, bool Diverged, string Token);

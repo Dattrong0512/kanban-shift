@@ -34,6 +34,7 @@ export interface ActionState {
 }
 
 export interface CheckoutState {
+  pendingMergeHead?: string | null
   checkout: GitCheckout
   status: WorkingTreeStatus
   upstream: { name: string; gone: boolean } | null
@@ -185,3 +186,26 @@ export const createPr = (project: string, id: string, token: string, message: st
 
 export const prepareConflicts = (project: string, id: string, token: string, ticket: string) =>
   post<{ prepared: boolean }>(project, id, 'prepare-conflicts', { scope: 'base', token, expected: ticket })
+
+export const startResolution = (project: string, id: string, branch: string, previewToken: string) =>
+  post<CheckoutState>(project, id, 'resolve-local', { branch, previewToken })
+
+export const finishResolution = (project: string, id: string, expected: string, abort: boolean) =>
+  post<CheckoutState>(project, id, abort ? 'abort-resolution' : 'continue-resolution', { expected })
+
+export interface PullRequestSnapshot {
+  repository: string
+  branch: string
+  number?: number
+  url?: string
+  state?: string
+  review?: string
+  head?: string
+  checks: string
+  failed?: { name: string; url?: string }[]
+  error?: string
+}
+
+/** Reads the pull request of a ticket branch from GitHub. Every open view gets the change through PullRequestChanged. */
+export const refreshPullRequest = (ticketId: string, checkoutId: string, createDraft = false) =>
+  api<{ snapshot: PullRequestSnapshot }>(`/api/tickets/${encodeURIComponent(ticketId)}/pull-request`, { method: 'POST', body: { checkoutId, createDraft } })

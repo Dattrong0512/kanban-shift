@@ -90,6 +90,7 @@ if (appJob is null)
     appJob.AssignCurrentProcess();
 }
 
+var firstStart = !File.Exists(paths.Database);
 WebApplication? app = null;
 try
 {
@@ -135,8 +136,7 @@ await using var running = app;
 var endpoint = app.Services.GetRequiredService<LocalEndpoint>();
 var browserLauncher = app.Services.GetRequiredService<BrowserLauncher>();
 var trayLogger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("KanbanShift.Tray");
-Console.WriteLine($"KanbanShift {AppInfo.Version} listening on {endpoint.Origin}  (data: {paths.Root})");
-Console.WriteLine("Stop with Ctrl+C, the tray icon (Exit), or `kanban-shift stop`.");
+Console.WriteLine($"KanbanShift {AppInfo.Version} is running at {endpoint.Origin}  (stop: Ctrl+C)");
 using var tray = !cli.NoBrowser
     ? SystemTrayIcon.TryStart(
         AppInfo.Version,
@@ -148,11 +148,22 @@ using var tray = !cli.NoBrowser
 if (!cli.NoBrowser)
 {
     browserLauncher.OpenNewSession();
-    DesktopShortcut.EnsureForCurrentUser();
 }
 else
 {
     Console.WriteLine("Browser not opened (--no-browser). Run kanban-shift again to open a tab.");
+}
+
+// Only after an install or a new version: where everything is.
+var shortcut = cli.NoBrowser ? null : DesktopShortcut.EnsureForCurrentUser();
+if (firstStart || shortcut is not null)
+{
+    Console.WriteLine($"  Main folder:  {paths.Root}");
+    Console.WriteLine($"  Program:      {Environment.ProcessPath}");
+    if (shortcut is not null)
+    {
+        Console.WriteLine($"  Desktop icon: {shortcut}");
+    }
 }
 
 await app.WaitForShutdownAsync();

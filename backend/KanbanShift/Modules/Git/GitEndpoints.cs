@@ -17,7 +17,7 @@ public sealed record CommitRequest(string? Message, IReadOnlyList<string>? Paths
 
 public sealed record GenerateCommitMessageRequest(string? TicketKey = null, string? TicketTitle = null);
 
-public sealed record MergeRequest(string? SourceBranch);
+public sealed record MergeRequest(string? SourceBranch, string? PreviewToken);
 
 public sealed record RemoveWorktreeRequest(string? Path);
 
@@ -98,9 +98,9 @@ internal static class GitEndpoints
             WithProjectAsync(projectId, projects, async p =>
                 Results.Ok(await git.PreviewMergeAsync(p.RepoPath, source ?? "", ct: ct).ConfigureAwait(false)), ct));
 
-        g.MapPost("/merge", (string projectId, MergeRequest body, IProjectsFacade projects, GitService git, CancellationToken ct) =>
+        g.MapPost("/merge", (string projectId, MergeRequest body, IProjectsFacade projects, CheckoutService checkouts, CancellationToken ct) =>
             WithProjectAsync(projectId, projects, async p =>
-                Results.Ok(await git.MergeAsync(p.RepoPath, body.SourceBranch ?? "", ct: ct).ConfigureAwait(false)), ct));
+                Results.Ok(await checkouts.MergePrimaryAsync(p, body, ct).ConfigureAwait(false)), ct));
 
         g.MapPost("/sync", async (string projectId, HttpRequest request, IProjectsFacade projects, GitService git, CancellationToken ct) =>
         {

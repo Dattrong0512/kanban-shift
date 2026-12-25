@@ -20,78 +20,102 @@ internal sealed partial class UsageService
 
     private static readonly string[] StepOrder = ["explain", "plan", "planReview", "implement", "testing", "codeReview"];
 
-    /// <summary>The turns that the period totals count.</summary>
-    private static List<UsageTurnRow> InPeriod(List<UsageTurnRow> rows, long periodStartMs, long periodEndMs) =>
-        [.. rows.Where(r => r.Started_At > 0 && r.Started_At >= periodStartMs && r.Started_At <= periodEndMs)];
-
-    private async Task<List<AttributedTurn>> AttributeAsync(List<UsageTurnRow> rows, CancellationToken ct)
-    {
-        var sessionIds = rows.Select(r => r.Session_Id).OfType<string>().ToHashSet(StringComparer.Ordinal);
-        var runs = (await stepRuns.ListBySessionsAsync(sessionIds, ct).ConfigureAwait(false)).ToLookup(r => r.SessionId, StringComparer.Ordinal);
-        return [.. rows.Select(r => new AttributedTurn(r, r.Session_Id is { } id ? FindRun(runs[id], r.Started_At) : null))];
-    }
+    private static AttributedTurn Attribute(UsageTurnRow row, ILookup<string, StepRunSpan> runs) =>
+        new(row, row.Session_Id is { } id ? FindRun(runs[id], row.Started_At) : null);
 
     /// <summary>The run of this session that was active when the turn started. A turn before, between or after the runs has none.</summary>
     internal static StepRunSpan? FindRun(IEnumerable<StepRunSpan> runs, long startedAt) =>
         runs.LastOrDefault(r => r.StartedAt <= startedAt && (r.EndedAt is not { } end || startedAt <= end));
 
-    private static UsageBreakdownDto BuildBreakdown(List<AttributedTurn> turns, Dictionary<string, TicketLookup> ticketsById)
+    private sealed class Amount
     {
-        var byTicket = turns
-            .GroupBy(t => t.TicketRef, StringComparer.Ordinal)
-            .Select(group =>
-            {
-                var list = group.ToList();
-                var ticket = group.Key is { } id ? ticketsById.GetValueOrDefault(id) : null;
-                return new TicketStepUsageDto(
-                    group.Key,
-                    ticket?.IssueKey ?? list.Select(t => t.Row.Ticket_Key).FirstOrDefault(k => !string.IsNullOrWhiteSpace(k)),
-                    ticket?.Title,
-                    Sum(list),
-                    BySteps(list),
-                    ByRework(list));
-            })
-            .OrderBy(t => t.TicketId is null)
-            .ThenByDescending(t => t.Total.Tokens)
-            .ThenBy(t => t.TicketKey, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        return new UsageBreakdownDto(BySteps(turns), ByRework(turns), byTicket);
-    }
+        internal int Requests;
+        internal long Tokens;
+        internal decimal? Cost;
+        internal long? Time;
 
-    private static List<StepUsageDto> BySteps(List<AttributedTurn> turns) =>
-        [.. turns.GroupBy(t => t.Step, StringComparer.Ordinal)
-            .Select(g => new StepUsageDto(g.Key, Sum(g)))
-            .OrderBy(s => s.Step is null)
-            .ThenBy(s => Array.IndexOf(StepOrder, s.Step) is var index and >= 0 ? index : StepOrder.Length)
-            .ThenBy(s => s.Step, StringComparer.Ordinal)];
-
-    private static ReworkUsageDto ByRework(List<AttributedTurn> turns) => new(
-        Sum(turns.Where(t => t.Run is { Attempt: <= 1 })),
-        Sum(turns.Where(t => t.Run is { Attempt: > 1 })),
-        Sum(turns.Where(t => t.Run is null)));
-
-    private static UsageAmountDto Sum(IEnumerable<AttributedTurn> turns)
-    {
-        var requests = 0;
-        long tokens = 0;
-        decimal? cost = null;
-        long? time = null;
-        foreach (var (row, _) in turns)
+        internal void Add(UsageTurnRow row, decimal? cost, long? duration)
         {
-            requests++;
-            tokens += row.TotalTokens;
-            if (EffectiveCost(row) is { } priced)
+            Requests++;
+            Tokens += row.TotalTokens;
+            if (cost is { } priced)
             {
-                cost = (cost ?? 0m) + priced;
+                Cost = (Cost ?? 0) + priced;
             }
-
-            if (row.Is_Subagent == 0 && DurationMs(row) is { } duration)
+            if (duration is { } ms)
             {
-                time = (time ?? 0) + duration;
+                Time = (Time ?? 0) + ms;
             }
         }
 
-        return new UsageAmountDto(requests, tokens, cost, time);
+        internal UsageAmountDto Result() => new(Requests, Tokens, Cost, Time);
+    }
+
+    private sealed class StepTotals
+    {
+        internal readonly Amount Total = new();
+        internal string? TicketKey;
+        private readonly Dictionary<string, Amount> _steps = new(StringComparer.Ordinal);
+        private readonly Amount[] _rework = [new(), new(), new()];
+
+        internal void Add(AttributedTurn turn, decimal? cost, long? duration)
+        {
+            var key = turn.Step ?? "";
+            if (!_steps.TryGetValue(key, out var step))
+            {
+                step = new Amount();
+                _steps.Add(key, step);
+            }
+            if (TicketKey is null && !string.IsNullOrWhiteSpace(turn.Row.Ticket_Key))
+            {
+                TicketKey = turn.Row.Ticket_Key;
+            }
+
+            Total.Add(turn.Row, cost, duration);
+            step.Add(turn.Row, cost, duration);
+            _rework[turn.Run switch { null => 2, { Attempt: > 1 } => 1, _ => 0 }].Add(turn.Row, cost, duration);
+        }
+
+        internal List<StepUsageDto> Steps() =>
+            [.. _steps.Select(pair => new StepUsageDto(pair.Key.Length == 0 ? null : pair.Key, pair.Value.Result()))
+                .OrderBy(s => s.Step is null)
+                .ThenBy(s => Array.IndexOf(StepOrder, s.Step) is var index and >= 0 ? index : StepOrder.Length)
+                .ThenBy(s => s.Step, StringComparer.Ordinal)];
+
+        internal ReworkUsageDto Rework() => new(_rework[0].Result(), _rework[1].Result(), _rework[2].Result());
+    }
+
+    private sealed class Breakdown
+    {
+        private readonly StepTotals _all = new();
+        private readonly Dictionary<string, StepTotals> _tickets = new(StringComparer.Ordinal);
+
+        internal void Add(AttributedTurn turn)
+        {
+            var key = turn.TicketRef ?? "";
+            if (!_tickets.TryGetValue(key, out var group))
+            {
+                group = new StepTotals();
+                _tickets.Add(key, group);
+            }
+
+            var cost = EffectiveCost(turn.Row);
+            var duration = turn.Row.Is_Subagent == 0 ? DurationMs(turn.Row) : null;
+            _all.Add(turn, cost, duration);
+            group.Add(turn, cost, duration);
+        }
+
+        internal UsageBreakdownDto Result(Dictionary<string, TicketLookup> ticketsById)
+        {
+            var tickets = _tickets.Select(pair =>
+            {
+                var ticket = ticketsById.GetValueOrDefault(pair.Key);
+                var group = pair.Value;
+                return new TicketStepUsageDto(pair.Key.Length == 0 ? null : pair.Key, ticket?.IssueKey ?? group.TicketKey,
+                    ticket?.Title, group.Total.Result(), group.Steps(), group.Rework());
+            }).OrderBy(t => t.TicketId is null).ThenByDescending(t => t.Total.Tokens).ThenBy(t => t.TicketKey, StringComparer.OrdinalIgnoreCase);
+            return new(_all.Steps(), _all.Rework(), [.. tickets]);
+        }
     }
 
     /// <summary>What the totals count: the cost Claude Code reported, otherwise the estimate from public API prices.</summary>
@@ -112,8 +136,11 @@ internal sealed partial class UsageService
     /// <summary>One line per request of the same period and filters as <see cref="GetUsageAsync"/>, so its sums are the shown totals.</summary>
     public async Task<string> ExportCsvAsync(UsageQueryOptions query, CancellationToken ct = default)
     {
-        var data = await LoadAsync(query, ct).ConfigureAwait(false);
-        var turns = await AttributeAsync(InPeriod(data.Rows, data.PeriodStartMs, data.PeriodEndMs), ct).ConfigureAwait(false);
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        using var tx = c.BeginTransaction(deferred: true);
+        var data = await LoadAsync(c, tx, query, ct).ConfigureAwait(false);
+        var turns = data.Rows.Where(row => row.Started_At > 0 && row.Started_At >= data.PeriodStartMs && row.Started_At <= data.PeriodEndMs)
+            .Select(row => Attribute(row, data.Runs));
         var csv = new CsvWriter();
         csv.WriteRow(CsvHeader);
         foreach (var turn in turns)

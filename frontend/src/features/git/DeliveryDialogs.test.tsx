@@ -4,6 +4,8 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { LocalMerge, PullRequest } from './DeliveryDialogs'
 import * as api from './checkoutApi'
 
+const onResolution = vi.fn()
+
 const checkout: api.GitCheckout = {
   id: 'folder', branch: 'release', path: 'C:/repo', name: 'repo', primary: true, holdsBase: false, headSha: '123',
   ticketId: 'T', ticketKey: 'T', locked: null, busy: null, missing: false,
@@ -21,10 +23,10 @@ function setup(conflicts: boolean) {
   vi.spyOn(api, 'compareBranches').mockResolvedValue({
     enabled: true, sourceSha: 'abc', token: 'reviewed', remote: false,
     preview: { sourceBranch: 'a', targetBranch: 'release', canMerge: !conflicts, hasConflicts: conflicts,
-      alreadyUpToDate: false, targetDirty: false, aheadCommits: 1, behindCommits: 1, conflictingFiles: conflicts ? ['app.cs'] : [] },
+      alreadyUpToDate: false, targetDirty: false, aheadCommits: 1, behindCommits: 1, conflictingFiles: conflicts ? ['app.cs'] : [], previewToken: 'tips' },
   })
   const merge = vi.spyOn(api, 'mergeCurrent').mockRejectedValue(new Error('stale'))
-  render(<LocalMerge project="P" checkout={checkout} ticket="T" clean onClose={vi.fn()} onMerged={vi.fn()} />)
+  render(<LocalMerge project="P" checkout={checkout} ticket="T" clean onClose={vi.fn()} onMerged={vi.fn()} onResolution={onResolution} />)
   return merge
 }
 
@@ -45,6 +47,18 @@ it('shows cross-ticket conflicts without merging', async () => {
   expect(await screen.findByText('app.cs')).toBeVisible()
   expect(screen.getByRole('button', { name: 'Merge locally' })).toBeDisabled()
   expect(merge).not.toHaveBeenCalled()
+})
+
+it('starts a local conflict resolution only on request', async () => {
+  setup(true)
+  const next = { pendingMergeHead: 'abc' } as api.CheckoutState
+  const start = vi.spyOn(api, 'startResolution').mockResolvedValue(next)
+  fireEvent.click(await screen.findByRole('button', { name: 'a' }))
+  const button = await screen.findByRole('button', { name: 'Start merge and resolve conflicts' })
+  expect(start).not.toHaveBeenCalled()
+  fireEvent.click(button)
+  await waitFor(() => expect(onResolution).toHaveBeenCalledWith(next))
+  expect(start).toHaveBeenCalledWith('P', 'folder', 'a', 'tips')
 })
 
 it('requires explicit confirmation to submit a PR', async () => {

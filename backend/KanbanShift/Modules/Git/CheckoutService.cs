@@ -26,6 +26,14 @@ internal sealed partial class CheckoutService(GitService git, WorktreeService wo
             !Directory.Exists(t.Path))).ToList();
     }
 
+    internal async Task<MergeResult> MergePrimaryAsync(ProjectDto project, MergeRequest request, CancellationToken ct)
+    {
+        var primary = (await ListAsync(project, ct).ConfigureAwait(false)).Find(t => t.Primary && !t.Missing)
+            ?? throw new GitOperationException("unknown_worktree", "The primary checkout is unavailable.");
+        await using var lease = await tickets.HoldAsync(project.Id, [new(primary.Path, CheckoutWork.ChangeFiles)], ct).ConfigureAwait(false);
+        return await git.MergeReviewedAsync(primary.Path, request.SourceBranch ?? "", request.PreviewToken, CancellationToken.None).ConfigureAwait(false);
+    }
+
     private async Task<GitCheckout> FindAsync(ProjectDto p, string id, CancellationToken ct) =>
         (await ListAsync(p, ct).ConfigureAwait(false)).FirstOrDefault(t => t.Id == id && !t.Missing)
         ?? throw new GitOperationException("unknown_worktree", "This checkout changed or disappeared. Refresh the list.");
@@ -55,12 +63,15 @@ internal sealed partial class CheckoutService(GitService git, WorktreeService wo
             ["sync"] = Action(tracking),
             ["push"] = Action(detached ?? noRemote),
             ["commit"] = Action(detached ?? (status.IsClean ? "No changes to commit." : null)),
-            ["merge"] = Action(noBase),
+            ["merge"] = Action(detached),
             ["updateFromBase"] = Action(noBase),
             ["removeWorktree"] = Action(unavailable ?? (t.Primary || t.HoldsBase ? "Keep the primary and base checkouts." :
                 !status.IsClean ? "Commit local changes first." : null)),
         };
-        return new CheckoutState(t, status, upstream, remote is null ? null : $"{remote}/{status.Branch}", target?.Name, merged, actions);
+        return new CheckoutState(t, status, upstream, remote is null ? null : $"{remote}/{status.Branch}", target?.Name, merged, actions)
+        {
+            PendingMergeHead = GitService.PendingMergeHead(t.Path),
+        };
     }
 
     public async Task<CheckoutState> MainAsync(ProjectDto p, CancellationToken ct)
@@ -165,7 +176,7 @@ internal sealed partial class CheckoutService(GitService git, WorktreeService wo
         }
 
         // DescribeAsync sees our own workspace lease as busy after HoldAsync.
-        if (key is "prepare-conflicts" or "merge-current" or "pr-preview" or "create-pr" && t.Busy is not null)
+        if (key is "prepare-conflicts" or "merge-current" or "resolve-local" or "abort-resolution" or "continue-resolution" or "pr-preview" or "create-pr" && t.Busy is not null)
         {
             throw new GitOperationException("busy", t.Busy);
         }
@@ -173,7 +184,7 @@ internal sealed partial class CheckoutService(GitService git, WorktreeService wo
         var folders = new List<CheckoutHold> { new(t.Path, key switch
         {
             "removeWorktree" => CheckoutWork.Remove,
-            "prepare-conflicts" or "merge-current" or "merge" or "pull" or "sync" or "updateFromBase" or "switch" or "create" or "stash" or "apply-stash" => CheckoutWork.ChangeFiles,
+            "prepare-conflicts" or "merge-current" or "resolve-local" or "abort-resolution" or "continue-resolution" or "merge" or "pull" or "sync" or "updateFromBase" or "switch" or "create" or "stash" or "apply-stash" => CheckoutWork.ChangeFiles,
             "discard" or "save-file" => CheckoutWork.EditFiles,
             _ => CheckoutWork.Commit,
         }) };
@@ -190,7 +201,7 @@ internal sealed partial class CheckoutService(GitService git, WorktreeService wo
             ct = CancellationToken.None;
             t = await FindAsync(p, id, ct).ConfigureAwait(false);
             var path = t.Path;
-            if (key is not ("stash" or "create" or "discard" or "save-file") && folders[0].Work != CheckoutWork.Commit && !(await git.GetStatusAsync(path, ct).ConfigureAwait(false)).IsClean)
+            if (key is not ("stash" or "create" or "discard" or "save-file" or "continue-resolution" or "abort-resolution") && folders[0].Work != CheckoutWork.Commit && !(await git.GetStatusAsync(path, ct).ConfigureAwait(false)).IsClean)
             {
                 throw new GitOperationException("dirty", "Commit local changes first.");
             }
@@ -349,6 +360,24 @@ internal sealed partial class CheckoutService(GitService git, WorktreeService wo
                     }
 
                     await git.SyncFromBaseAsync(path, basis?.Remote?.Ref ?? state.Base, "merge", false, ct).ConfigureAwait(false);
+                    break;
+                case "resolve-local":
+                case "continue-resolution":
+                case "abort-resolution":
+                    if (t.Locked is not null)
+                    {
+                        throw new GitOperationException("locked", t.Locked);
+                    }
+
+                    if (key == "resolve-local")
+                    {
+                        await git.StartResolutionAsync(path, body.Branch ?? "", body.PreviewToken, ct).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await git.FinishResolutionAsync(path, body.Expected, key == "abort-resolution", ct).ConfigureAwait(false);
+                    }
+
                     break;
                 case "merge":
                     var (merge, target, targetSha) = await PreviewAsync(p, t, ct).ConfigureAwait(false);

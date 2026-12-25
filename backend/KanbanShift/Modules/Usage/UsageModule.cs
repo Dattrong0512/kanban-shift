@@ -83,6 +83,17 @@ public sealed class UsageModule : IAppModule
             CancellationToken ct) =>
             Results.Ok(await usage.GetUsageAsync(Query(days, period, projectId, provider, tzOffsetMinutes), ct).ConfigureAwait(false)));
 
+        api.MapGet("/usage/turns", async (long start, long end, int offset, string? projectId, string? provider,
+            bool errors, UsageService usage, CancellationToken ct) =>
+        {
+            if (offset < 0 || start > end)
+            {
+                return Results.BadRequest();
+            }
+            var query = Query(null, null, projectId, provider, null);
+            return Results.Ok(await usage.GetPageAsync(start, end, offset, query.ProjectId, query.Provider, errors, ct).ConfigureAwait(false));
+        });
+
         api.MapGet("/usage/export.csv", async (
             int? days,
             string? period,

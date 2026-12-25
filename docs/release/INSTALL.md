@@ -1,6 +1,6 @@
 # Installing KanbanShift
 
-KanbanShift ships as one portable `kanban-shift.exe` for **Windows 10/11 x64** (no .NET, Node.js, or database server required). It listens on `127.0.0.1` and opens in your browser. On first interactive launch with the default data folder, it creates a **KanbanShift** shortcut on your desktop.
+KanbanShift ships as one portable `kanban-shift.exe` for **Windows 10/11 x64** (no .NET, Node.js, or database server required). It listens on `127.0.0.1` and opens in your browser. On first interactive launch with the default data folder, it creates a **KanbanShift** shortcut on your desktop. The first start prints the main folder, the program and the desktop icon. Later it prints only its address, ticket events and errors.
 
 ## 1. Requirements
 

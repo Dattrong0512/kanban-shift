@@ -37,10 +37,10 @@ public static class KanbanShiftHost
             EnvironmentName = Environments.Production,
         });
         builder.Logging.ClearProviders();
-        builder.Logging.AddSimpleConsole(o => { o.SingleLine = true; o.TimestampFormat = "HH:mm:ss "; });
         builder.Logging.SetMinimumLevel(LogLevel.Warning);
         builder.Logging.AddFilter("KanbanShift", LogLevel.Information);
         builder.Services.AddSingleton<ILoggerProvider, FileLoggerProvider>();
+        builder.Services.AddSingleton<ILoggerProvider>(sp => new ConsoleEventsProvider(sp.GetRequiredService<SecretRedactor>(), sp.GetRequiredService<TimeProvider>()));
 
         // D12: loopback only, never a wildcard bind address, no CORS.
         builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, options.Port));
@@ -54,6 +54,7 @@ public static class KanbanShiftHost
         s.AddSingleton<MigrationRunner>();
         s.AddSingleton<OutboxSignal>();
         s.AddSingleton<EventStore>();
+        s.AddSingleton<OutboxMaintenance>();
         s.AddSingleton<ProcessRegistry>();
         s.AddSingleton<ProcessLauncher>();
         s.AddSingleton<KanbanShift.Infrastructure.Windows.ConPtyLauncher>();

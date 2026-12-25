@@ -15,7 +15,8 @@ public sealed class DesktopShortcutTests
         File.WriteAllBytes(original, []);
         File.WriteAllBytes(updated, []);
 
-        DesktopShortcut.Ensure(desktop.Path, original);
+        Assert.True(DesktopShortcut.Ensure(desktop.Path, original));
+        Assert.False(DesktopShortcut.Ensure(desktop.Path, original));
         var link = Path.Combine(desktop.Path, DesktopShortcut.FileName);
         ReadShortcut(link, shortcut =>
         {
@@ -24,7 +25,7 @@ public sealed class DesktopShortcutTests
             Assert.Empty((string)shortcut.Arguments);
         });
 
-        DesktopShortcut.Ensure(desktop.Path, updated);
+        Assert.True(DesktopShortcut.Ensure(desktop.Path, updated));
         ReadShortcut(link, shortcut => Assert.Equal(updated, (string)shortcut.TargetPath));
     }
 
@@ -47,7 +48,7 @@ public sealed class DesktopShortcutTests
         });
         var before = File.ReadAllBytes(link);
 
-        DesktopShortcut.Ensure(desktop.Path, updated);
+        Assert.False(DesktopShortcut.Ensure(desktop.Path, updated));
 
         Assert.Equal(before, File.ReadAllBytes(link));
     }

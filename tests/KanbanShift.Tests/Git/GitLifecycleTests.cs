@@ -498,6 +498,7 @@ public sealed class GitLifecycleTests
         // 6. Merge with cleanupAfterMerge = true, deleteBranch = true.
         var merged = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{ticketId}/workflow/git/merge", new
         {
+            previewToken = preview.GetProperty("previewToken").GetString(),
             cleanupAfterMerge = true,
             deleteBranch = true,
         });
@@ -517,7 +518,7 @@ public sealed class GitLifecycleTests
         Assert.Equal(JsonValueKind.Null, afterWorkflow.GetProperty("workspacePath").ValueKind);
         Assert.Equal(JsonValueKind.Null, afterWorkflow.GetProperty("branch").ValueKind);
 
-        // 7. Backward compatibility: empty-body POST /git/merge (no Content-Type) keeps cleanup null, then standalone /git/cleanup works!
+        // 7. An empty body cannot confirm a merge. A reviewed merge keeps the worktree by default.
         var started2 = await WorkflowTests.StartAsync(env, ticket: 1);
         var ticketId2 = env.Tickets[1];
         var workspace2 = started2.GetProperty("workspacePath").GetString()!;
@@ -535,12 +536,18 @@ public sealed class GitLifecycleTests
             req.Headers.Add("Origin", env.Ctx.F.Origin);
             req.Headers.Add(LocalSecurityMiddleware.CsrfHeader, env.Ctx.Csrf);
             using var res = await client.SendAsync(req);
-            Assert.Equal(HttpStatusCode.OK, res.StatusCode);
-            var mergeNoBody = await res.Content.ReadFromJsonAsync<JsonElement>();
-            Assert.Equal(branch2, mergeNoBody.GetProperty("sourceBranch").GetString());
-            Assert.Equal(JsonValueKind.Null, mergeNoBody.GetProperty("cleanup").ValueKind);
+            Assert.Equal(HttpStatusCode.Conflict, res.StatusCode);
+            var refused = await res.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal("preview_stale", refused.GetProperty("code").GetString());
         }
 
+        var secondPreview = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{ticketId2}/workflow/git/merge/preview");
+        var mergeNoCleanup = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{ticketId2}/workflow/git/merge", new
+        {
+            previewToken = secondPreview.GetProperty("previewToken").GetString(),
+        });
+        Assert.Equal(branch2, mergeNoCleanup.GetProperty("sourceBranch").GetString());
+        Assert.Equal(JsonValueKind.Null, mergeNoCleanup.GetProperty("cleanup").ValueKind);
         Assert.True(Directory.Exists(workspace2));
 
         var standaloneCleanup = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{ticketId2}/workflow/git/cleanup", new
@@ -585,6 +592,7 @@ public sealed class GitLifecycleTests
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/git/merge", new
         {
             sourceBranch = "proj-topic",
+            previewToken = projPreview.GetProperty("previewToken").GetString(),
         });
     }
 }

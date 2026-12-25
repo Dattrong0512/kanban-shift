@@ -112,6 +112,12 @@ internal static class GitRunner
         public void Dispose() => SpawnObserver.Value = previous;
     }
 
+    /// <summary>Only a real program: a batch file would read special characters of a title or branch name as commands.</summary>
+    internal static string FindGitHubCli() =>
+        CommandProbe.Find("gh") is { } path && path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+            ? path
+            : throw new GitOperationException("gh_missing", "Install GitHub CLI and run gh auth login.");
+
     public static async Task<GitResult> RunAsync(
         string workingDirectory,
         IEnumerable<string> args,
@@ -127,9 +133,8 @@ internal static class GitRunner
         // A private index (D6) belongs to one run, so that run may be stopped like a read.
         var ownIndex = environment?.ContainsKey("GIT_INDEX_FILE") == true;
         var isWrite = !readOnly && !ownIndex;
-        // Only a real program: a batch file would read special characters of a branch name as commands.
         var git = github
-            ? (CommandProbe.Find("gh") is { } gh && gh.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? gh : null) ?? throw new GitOperationException("gh_missing", "Install GitHub CLI and run gh auth login.")
+            ? FindGitHubCli()
             : (readOnly ? ReadOnlyGitPath : GitPath).Value
             ?? throw new GitOperationException("git_missing", "Git is not installed or not on PATH.");
         var argList = args as IReadOnlyList<string> ?? [.. args];

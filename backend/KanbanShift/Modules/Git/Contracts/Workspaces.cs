@@ -74,7 +74,7 @@ public interface IWorkspaces
     Task<MergePreview> PreviewMergeAsync(string repoPath, string sourceBranch, string? preferredBase, CancellationToken ct = default);
 
     /// <summary>Merges a local branch into the repository's current branch; refuses cleanly on dirty working trees or conflicts (D26).</summary>
-    Task<MergeResult> MergeAsync(string repoPath, string sourceBranch, string? preferredBase, CancellationToken ct = default);
+    Task<MergeResult> MergeAsync(string repoPath, string sourceBranch, string? preferredBase, string? previewToken, CancellationToken ct = default);
 
     /// <summary>Safely removes a merged/pushed worktree and optionally deletes its merged local branch (D26).</summary>
     Task<CleanupResult> CleanupWorkspaceAsync(string repoPath, string? worktreePath, string? branchName, bool deleteBranch = true, CancellationToken ct = default);

@@ -307,6 +307,74 @@ public class OutboxTests
         Assert.Equal(0, await r.ExecuteScalarAsync<long>("SELECT count(*) FROM outbox"));
     }
 
+    private sealed class FailsUntilRepaired : IEventHandler
+    {
+        internal bool Repaired;
+        internal int Delivered;
+        public bool CanHandle(string type) => true;
+        public Task HandleAsync(EventEnvelope envelope, CancellationToken ct)
+        {
+            if (!Repaired)
+            {
+                throw new InvalidOperationException("unavailable");
+            }
+            Delivered++;
+            return Task.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public async Task Concurrent_retries_resume_at_the_failed_handler_after_restart()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var completed = new Recorder();
+        var repaired = new FailsUntilRepaired();
+        var dispatcher = Dispatcher(t.Db, completed, repaired);
+        using var signal = new OutboxSignal();
+        var store = new OutboxMaintenance(t.Db, signal);
+        await t.Db.WriteAsync((c, tx) => EventStore.AppendAsync(c, tx, EventEnvelope.Create("TestRetry", new { })));
+        for (var attempt = 0; attempt < OutboxDispatcher.MaxAttempts; attempt++)
+        {
+            await dispatcher.DispatchPendingAsync(default);
+        }
+
+        var dead = Assert.Single(await store.ListAsync(0, default));
+        Assert.Contains("unavailable", dead.Error, StringComparison.Ordinal);
+        Assert.Equal(0, await OutboxMaintenance.CleanAsync(t.Db, long.MaxValue, 10, default));
+        await Task.WhenAll(store.RetryAsync(dead.Id, default), store.RetryAsync(dead.Id, default));
+        repaired.Repaired = true;
+        Assert.Equal(1, await Dispatcher(t.Db, completed, repaired).DispatchPendingAsync(default));
+        Assert.Single(completed.Seen);
+        Assert.Equal(1, repaired.Delivered);
+        Assert.Empty(await store.ListAsync(0, default));
+    }
+
+    [Fact]
+    public async Task Retention_is_batched_and_preserves_pending_dead_recent_and_audit_events()
+    {
+        await using var t = await TestDb.CreateAsync();
+        await t.Db.WriteAsync(async (c, tx) =>
+        {
+            for (var i = 1; i <= 5; i++)
+            {
+                await EventStore.AppendAsync(c, tx, EventEnvelope.Create(i == 2 ? "WorkflowChanged" : "ProviderChanged", new { }));
+            }
+            await c.ExecuteAsync("""
+                UPDATE outbox SET dispatched_at=1 WHERE id IN (1,2,3);
+                UPDATE outbox SET last_error='DEAD: failed', attempts=10 WHERE id=3;
+                UPDATE outbox SET dispatched_at=100 WHERE id=4;
+                """, transaction: tx);
+        });
+
+        Assert.Equal(1, await OutboxMaintenance.CleanAsync(t.Db, 50, 1, default));
+        Assert.Equal(1, await OutboxMaintenance.CleanAsync(t.Db, 50, 1, default));
+        Assert.Equal(0, await OutboxMaintenance.CleanAsync(t.Db, 50, 1, default));
+        await using var reader = await t.Db.OpenReadAsync();
+        Assert.Equal(new long[] { 3, 4, 5 }, await reader.QueryAsync<long>("SELECT id FROM outbox ORDER BY id"));
+        Assert.Equal(4, await reader.ExecuteScalarAsync<int>("SELECT count(*) FROM events"));
+        Assert.Equal(1, await reader.ExecuteScalarAsync<int>("SELECT count(*) FROM events WHERE type='WorkflowChanged'"));
+    }
+
     [Fact]
     public async Task Failing_handler_keeps_order_then_dead_letters()
     {
