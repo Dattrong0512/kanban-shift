@@ -39,6 +39,7 @@ internal sealed class AgentMcpHandlers(
     public const string PlanTool = "kanbanshift_get_plan";
     public const string FindingsTool = "kanbanshift_get_findings";
     public const string TestOutputTool = "kanbanshift_get_test_output";
+    public const string SharedContextTool = "kanbanshift_get_shared_context";
     public const string GetSkillTool = "kanbanshift_get_skill";
 
     private const string EmptyObjectSchema = """{"type":"object","properties":{},"additionalProperties":false}""";
@@ -108,6 +109,14 @@ internal sealed class AgentMcpHandlers(
             "Reads the most recent KanbanShift verification run, including overall pass/fail status and each command's exit code and redacted output.",
             "Session's bound ticket only; read-only.",
             "Agents call this after a failed Testing step to diagnose build or test failures.",
+            []),
+        new(
+            SharedContextTool,
+            "All facts that the agents of this ticket share: constraints, decisions, interfaces, progress and what is open.",
+            EmptyObjectSchema,
+            "Reads the ticket's stored constraints, decisions with their reason, changed interfaces, progress, open points and evidence, each with its version.",
+            "Session's bound ticket only; read-only. Not for reviewers, who judge the code without the reasoning behind it.",
+            "Agents call this when their brief says that it left out some of the shared facts.",
             []),
         new(
             GetSkillTool,
@@ -382,6 +391,11 @@ internal sealed class AgentMcpHandlers(
             if (name == TicketContextTool)
             {
                 return await TicketContextAsync(grant, ct).ConfigureAwait(false);
+            }
+
+            if (name == SharedContextTool)
+            {
+                return await SharedContextAsync(grant, ct).ConfigureAwait(false);
             }
 
             if (name is PlanTool or FindingsTool or TestOutputTool)
@@ -730,6 +744,29 @@ internal sealed class AgentMcpHandlers(
         }
 
         return Ok(Wrap(TicketContextTool, ticket.IssueKey, sb.ToString()));
+    }
+
+    private async Task<CallToolResult> SharedContextAsync(AgentGrant grant, CancellationToken ct)
+    {
+        if (grant.TicketId is null)
+        {
+            return Error("This session is not bound to a ticket.");
+        }
+
+        if (string.Equals(grant.Step, "codeReview", StringComparison.OrdinalIgnoreCase))
+        {
+            return Error("A reviewer works without the facts of the implementation. Judge the code, the plan and the acceptance criteria.");
+        }
+
+        var text = new StringBuilder();
+        foreach (var e in await workflow.GetSharedContextAsync(grant.TicketId, ct).ConfigureAwait(false))
+        {
+            text.Append("- [").Append(e.Kind).Append(" v").Append(e.Version).Append("] ").Append(e.Topic).Append(": ").Append(e.Content);
+            text.Append(string.IsNullOrEmpty(e.Reason) ? "" : $" (because {e.Reason})").Append(" [").Append(e.Author);
+            text.AppendLine(e.Stale ? $", for the older ticket version {e.TicketVersion}]" : "]");
+        }
+
+        return Ok(Wrap(SharedContextTool, null, text.Length == 0 ? "There are no shared facts yet." : text.ToString().TrimEnd()));
     }
 
     private async Task<CallToolResult> WorkflowArtifactAsync(AgentGrant grant, string tool, CancellationToken ct)

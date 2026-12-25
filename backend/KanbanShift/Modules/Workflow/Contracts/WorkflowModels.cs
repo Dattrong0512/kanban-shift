@@ -525,4 +525,8 @@ public interface IWorkflow
 
     Task<ProjectWorkflowDefaultsDto?> GetProjectDefaultsAsync(string projectId, CancellationToken ct = default) =>
         Task.FromResult<ProjectWorkflowDefaultsDto?>(null);
+
+    /// <summary>D40: the facts that the agents of a ticket share, rules first.</summary>
+    Task<IReadOnlyList<ContextEntryDto>> GetSharedContextAsync(string ticketId, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<ContextEntryDto>>([]);
 }
