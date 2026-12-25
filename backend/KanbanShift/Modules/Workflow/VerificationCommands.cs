@@ -445,13 +445,15 @@ internal sealed class VerificationCommands(
     /// <summary>A sub-folder of the workspace; never absolute or outside it.</summary>
     private static string NormalizeCwd(string? cwd)
     {
-        var value = (cwd ?? "").Trim().Replace('/', '\\').Trim('\\');
+        var value = (cwd ?? "").Trim();
+        // "/web" means the folder "web" to Windows users. On macOS it is a full path.
+        value = OperatingSystem.IsWindows() ? value.Replace('/', '\\').Trim('\\') : value.Replace('\\', '/').TrimEnd('/');
         if (value.Length == 0 || value == ".")
         {
             return "";
         }
 
-        if (Path.IsPathRooted(value) || value.Split('\\').Any(p => p == ".."))
+        if (Path.IsPathRooted(value) || value.Split('\\', '/').Any(p => p == ".."))
         {
             throw new WorkflowException("invalid", "The working folder must be inside the workspace.");
         }

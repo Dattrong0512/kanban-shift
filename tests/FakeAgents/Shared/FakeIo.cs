@@ -50,17 +50,24 @@ internal static class FakeIo
             ["cwd"] = Environment.CurrentDirectory,
             ["mcpServers"] = ServerNamesFromFile(ArgValue(args, "--mcp-config"), "mcpServers"),
         };
+        Append("fake-log.jsonl", entry);
+    }
+
+    /// <summary>Version, help, and model probes may write at once from separate processes. macOS would let them overwrite each other.</summary>
+    private static void Append(string name, JsonObject entry)
+    {
+        var path = Path.Combine(Dir, name);
         lock (WriteLock)
         {
-            // Version, help, and model probes may log concurrently from separate processes.
             for (var attempt = 0; ; attempt++)
             {
                 try
                 {
-                    File.AppendAllText(Path.Combine(Dir, "fake-log.jsonl"), entry.ToJsonString() + "\n");
+                    using var turn = new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                    File.AppendAllText(path, entry.ToJsonString() + "\n");
                     break;
                 }
-                catch (IOException) when (attempt < 10)
+                catch (IOException) when (attempt < 50)
                 {
                     Thread.Sleep(10);
                 }
@@ -76,10 +83,7 @@ internal static class FakeIo
             ["event"] = kind,
             ["payload"] = payload,
         };
-        lock (WriteLock)
-        {
-            File.AppendAllText(Path.Combine(Dir, "fake-events.jsonl"), entry.ToJsonString() + "\n");
-        }
+        Append("fake-events.jsonl", entry);
     }
 
     /// <summary>Server names (never headers) from a JSON config file; null when absent or not a readable file.</summary>

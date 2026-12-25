@@ -175,7 +175,7 @@ public sealed class TestReportFlowTests
 
         // A stored path that leaves the evidence folder is refused, and a deleted file says so.
         var db = env.Ctx.F.App.Services.GetRequiredService<SqliteDatabase>();
-        await db.WriteAsync((c, tx) => c.ExecuteAsync("UPDATE test_evidence SET relative_path = '..\\..\\config.json' WHERE id = @id", new { id = evidence["Trace"] }, tx));
+        await db.WriteAsync((c, tx) => c.ExecuteAsync("UPDATE test_evidence SET relative_path = '../../config.json' WHERE id = @id", new { id = evidence["Trace"] }, tx));
         await GetAsync(env, "evidence/" + evidence["Trace"], HttpStatusCode.NotFound);
         await db.WriteAsync((c, tx) => c.ExecuteAsync("UPDATE test_evidence SET deleted_at = 1 WHERE id = @id", new { id = evidence["Screenshot"] }, tx));
         Assert.Equal("evidence_deleted", (await GetAsync(env, "evidence/" + evidence["Screenshot"], HttpStatusCode.Gone)).GetProperty("code").GetString());

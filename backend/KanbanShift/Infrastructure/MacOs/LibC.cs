@@ -14,6 +14,7 @@ internal static partial class LibC
     public const int PROC_PIDVNODEPATHINFO = 9;
     public const int CTL_KERN = 1;
     public const int KERN_PROCARGS2 = 49;
+    public const int CS_DARWIN_USER_CACHE_DIR = 65538;
     private const nuint TIOCSWINSZ = 0x80087467;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -30,6 +31,9 @@ internal static partial class LibC
 
     [LibraryImport("libc")]
     public static partial int getuid();
+
+    [LibraryImport("libc")]
+    public static partial nuint confstr(int name, Span<byte> buffer, nuint size);
 
     [LibraryImport("libc")]
     public static partial int isatty(int descriptor);

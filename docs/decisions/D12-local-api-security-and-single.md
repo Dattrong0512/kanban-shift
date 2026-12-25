@@ -8,4 +8,4 @@ The content security policy has one exception for styles: `style-src-attr 'unsaf
 
 **Background process.** A start from a terminal hands the server to a process without a window and gives the terminal back. The icon next to the clock opens the dashboard or stops the server. A double-click opens no terminal (`consoleAllocationPolicy` in the manifest, Windows 11 24H2; older versions show one for a moment). `--no-browser` stays in the terminal and shows the events. When a start fails and there is no terminal, a dialog shows the reason.
 
-**macOS:** a locked file and a socket in `~/Library/Caches/KanbanShift` replace the mutex and the pipe, and the icon is in the menu bar.
+**macOS:** a locked file and a socket in the user's cache folder (`getconf DARWIN_USER_CACHE_DIR`; a socket path below the home folder can be too long) replace the mutex and the pipe, and the icon is in the menu bar.

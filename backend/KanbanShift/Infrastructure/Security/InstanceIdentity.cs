@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
+using KanbanShift.Infrastructure.MacOs;
 
 namespace KanbanShift.Infrastructure.Security;
 
@@ -12,7 +13,7 @@ public sealed class InstanceIdentity
         var suffix = suffixOverride ?? Environment.GetEnvironmentVariable("KANBANSHIFT_INSTANCE");
         if (string.IsNullOrWhiteSpace(suffix))
         {
-            suffix = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(UserId())))[..16];
+            suffix = Hash(UserId());
         }
 
         if (OperatingSystem.IsWindows())
@@ -22,9 +23,9 @@ public sealed class InstanceIdentity
         }
         else
         {
-            // macOS removes old files from its temporary folder, where .NET would put the socket.
-            var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Caches", "KanbanShift");
+            var folder = Path.Combine(MacShell.CacheFolder(), "KanbanShift");
             Directory.CreateDirectory(folder);
+            suffix = suffix.Length > 32 ? Hash(suffix) : suffix;
             MutexName = Path.Combine(folder, suffix + ".lock");
             PipeName = Path.Combine(folder, suffix + ".sock");
         }
@@ -32,6 +33,8 @@ public sealed class InstanceIdentity
         // Cookie name unique per running instance so two dev instances never share a session cookie.
         CookieName = "ks_sid_" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(4));
     }
+
+    private static string Hash(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..16];
 
     private static string UserId()
     {

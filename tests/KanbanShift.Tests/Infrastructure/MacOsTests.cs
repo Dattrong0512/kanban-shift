@@ -1,8 +1,10 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
+using System.Text;
 using KanbanShift.Infrastructure.MacOs;
 using KanbanShift.Infrastructure.Processes;
 using KanbanShift.Infrastructure.Redaction;
+using KanbanShift.Infrastructure.Security;
 using KanbanShift.Infrastructure.Windows;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -151,6 +153,15 @@ public sealed class MacOsTests
         await File.WriteAllTextAsync(file + ".new", string.Join(' ', ids), TestContext.Current.CancellationToken);
         File.Move(file + ".new", file);
         await Task.Delay(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+    }
+
+    [Fact(Skip = "macOS only", SkipUnless = nameof(IsMac))]
+    public void Socket_path_is_short_enough_for_macos()
+    {
+        var identity = new InstanceIdentity(new string('x', 200));
+
+        Assert.StartsWith("/var/folders/", identity.PipeName, StringComparison.Ordinal);
+        Assert.True(Encoding.UTF8.GetByteCount(identity.PipeName) < 104, identity.PipeName);
     }
 
     [Fact(Skip = "macOS only", SkipUnless = nameof(IsMac))]

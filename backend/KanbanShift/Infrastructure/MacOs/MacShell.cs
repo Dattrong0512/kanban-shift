@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using KanbanShift.Infrastructure.Processes;
 
 namespace KanbanShift.Infrastructure.MacOs;
@@ -11,6 +12,19 @@ internal static class MacShell
 
     public static string UserShell() =>
         Environment.GetEnvironmentVariable("SHELL") is { Length: > 0 } shell && Path.IsPathRooted(shell) && ExecutableFile.IsProgram(shell) ? shell : "/bin/zsh";
+
+    /// <summary>
+    /// The user's private folder for caches, in <c>/var/folders</c>. The path of a socket may have 103 bytes, which a folder below the home folder can
+    /// exceed, and macOS removes old files from the temporary folder next to it.
+    /// </summary>
+    public static string CacheFolder()
+    {
+        var name = new byte[1024];
+        var length = (int)LibC.confstr(LibC.CS_DARWIN_USER_CACHE_DIR, name, (nuint)name.Length);
+        return length > 1 && length <= name.Length
+            ? Encoding.UTF8.GetString(name, 0, length - 1)
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Caches");
+    }
 
     /// <summary>
     /// An app that Finder starts gets a PATH without Homebrew, Node.js and the agents. The user's shell knows the real one.

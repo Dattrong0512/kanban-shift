@@ -12,7 +12,7 @@ There is one code base and no platform layer of interfaces. A class that touches
 | End the children when KanbanShift is killed | Job Object closes | `ProcessGuard`: a small shell that waits on a pipe |
 | Interactive terminal (D33) | ConPTY | Pseudo terminal (`MacTerminal`) |
 | Secrets (D5, D13) | Credential Manager | Login keychain through `/usr/bin/security` |
-| One instance (D12) | Named mutex and pipe | Locked file and socket in `~/Library/Caches/KanbanShift` |
+| One instance (D12) | Named mutex and pipe | Locked file and socket in the user's cache folder of macOS |
 | Icon to open and stop (D12) | Next to the clock | Menu bar |
 | Start from the desktop | Desktop shortcut | `~/Applications/KanbanShift.app` |
 | Approved commands and hooks (D10) | `cmd.exe` | `/bin/sh` |
