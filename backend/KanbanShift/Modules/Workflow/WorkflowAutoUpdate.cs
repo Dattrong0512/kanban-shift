@@ -137,7 +137,7 @@ internal sealed partial class WorkflowEngine
         }
 
         var workers = new[] { row.Team.Implementation, row.Team.CodeReview }
-            .Where(t => t is { Mode: TeamModes.Multi, Selection: WorkerSelections.Manual })
+            .Where(t => t is { Mode: TeamModes.MultiAgent, Selection: WorkerSelections.Manual })
             .SelectMany(t => t.Workers)
             .Select(w => ((ProviderKind?)w.Provider, w.ProfileId));
         foreach (var (kind, profileId) in workers.Prepend((KindOf(row.Review_Provider), row.Review_Profile_Id))

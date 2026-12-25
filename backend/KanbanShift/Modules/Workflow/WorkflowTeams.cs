@@ -150,8 +150,8 @@ internal sealed partial class WorkflowEngine
         {
             return start.Step switch
             {
-                Column.Implement when start.Team.Implementation.Mode == TeamModes.Multi && ImplementTeam is { } team => await team.TryStartAsync(start).ConfigureAwait(false),
-                Column.CodeReview when start.Team.CodeReview.Mode == TeamModes.Multi && ReviewTeam is { } team =>
+                Column.Implement when start.Team.Implementation.Mode == TeamModes.MultiAgent && ImplementTeam is { } team => await team.TryStartAsync(start).ConfigureAwait(false),
+                Column.CodeReview when start.Team.CodeReview.Mode == TeamModes.MultiAgent && ReviewTeam is { } team =>
                     await team.TryStartAsync(start).ConfigureAwait(false),
                 _ => false,
             };

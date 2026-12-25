@@ -51,7 +51,6 @@ public sealed class GitDeliveryFlowTests
     [
         Step("Explain", new { summary = "Sign-in.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() }),
         Step("Plan", WorkflowTests.Plan),
-        Step("PlanReview", WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met"))),
         .. implement,
     ];
 

@@ -519,7 +519,6 @@ public sealed partial class TerminalsTests
         WorkflowTests.Script(env.Claude,
             new { match = "Current step: Explain.", structured = new { summary = "Sign-in form.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
             new { match = "Current step: Plan.", structured = WorkflowTests.Plan },
-            new { match = "Current step: PlanReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
             new { match = "Current step: Implement.", structured = new { summary = "Implemented.", filesChanged = new[] { "app.txt" } }, writeFiles = new Dictionary<string, string> { ["app.txt"] = "v1" } },
             new { match = "Current step: CodeReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) });
 
@@ -1660,7 +1659,6 @@ public sealed partial class TerminalsTests
         WorkflowTests.Script(env.Claude,
             new { match = "Current step: Explain.", structured = new { summary = "Sign-in.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
             new { match = "Current step: Plan.", structured = WorkflowTests.Plan },
-            new { match = "Current step: PlanReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
             new { match = "Current step: Implement.", structured = new { summary = "Implemented.", filesChanged = new[] { "app.txt" } }, writeFiles = new Dictionary<string, string> { ["app.txt"] = "v1" } });
 
         await WorkflowTests.StartAsync(env);
@@ -2047,7 +2045,6 @@ public sealed partial class TerminalsTests
         WorkflowTests.Script(env.Claude,
             new { match = "Current step: Explain.", structured = new { summary = "Sign-in form.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
             new { match = "Current step: Plan.", structured = WorkflowTests.Plan },
-            new { match = "Current step: PlanReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
             new { match = "Current step: Implement.", structured = new { summary = "Implemented.", filesChanged = new[] { "app.txt" } }, writeFiles = new Dictionary<string, string> { ["app.txt"] = "v1" } });
 
         await WorkflowTests.StartAsync(env);

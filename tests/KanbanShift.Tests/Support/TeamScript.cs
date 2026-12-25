@@ -32,26 +32,19 @@ internal static class TeamScript
         effort,
     };
 
-    /// <summary>Workers called "Worker 1", "Worker 2" and so on, one for each provider.</summary>
-    internal static object[] Workers(params string[] providers) =>
-        [.. providers.Select((provider, i) => new { label = "Worker " + (i + 1), agent = Agent(provider) })];
+    internal static readonly object SingleAgent = new { mode = "single", selection = "auto", maxWorkers = 2, workers = Array.Empty<object>() };
 
-    internal static object Reviewer(string focus, string provider = "claudeCode", string? model = null) => new
+    /// <summary>The Lead chooses the workers.</summary>
+    internal static object Auto(int maxWorkers = 2) => new { mode = "multi", selection = "auto", maxWorkers, workers = Array.Empty<object>() };
+
+    /// <summary>One worker for each provider.</summary>
+    internal static object Manual(params string[] providers) => new { mode = "multi", selection = "manual", maxWorkers = 2, workers = providers.Select(p => Agent(p)).ToArray() };
+
+    internal static object Team(object? implementation = null, object? codeReview = null) => new
     {
-        focus,
-        agent = Agent(provider, model),
+        implementation = implementation ?? SingleAgent,
+        codeReview = codeReview ?? SingleAgent,
     };
-
-    internal static object Team(object[]? workers = null, object[]? extraReviewers = null, string? reviewFocus = null, object? planner = null,
-        object? formal = null, object? evidence = null) => new
-        {
-            planner,
-            workers = workers ?? [],
-            reviewFocus,
-            extraReviewers = extraReviewers ?? [],
-            formal,
-            evidence,
-        };
 
     // ------------------------------------------------------------------ what the agents answer
 
@@ -132,7 +125,6 @@ internal static class TeamScript
     [
         new { match = "Current step: Explain.", structured = new { summary = "Sign-in form.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
         new { match = "Current step: Plan.", structured = WorkflowTests.Plan },
-        new { match = "Current step: PlanReview.", structured = Approved },
     ];
 
     // ------------------------------------------------------------------ the ticket
@@ -147,7 +139,7 @@ internal static class TeamScript
             required = true,
         });
 
-    /// <summary>Starts the ticket in <paramref name="column"/>. "implement" skips Explain, Plan and Plan Review, which no team changes.</summary>
+    /// <summary>Starts the ticket in <paramref name="column"/>. "implement" skips Explain and Plan, which no team changes.</summary>
     internal static Task<JsonElement> StartAsync(SessionsTests.Env env, object? team, string column = "implement", int ticket = 0,
         HttpStatusCode expected = HttpStatusCode.OK, string codeProvider = "claudeCode") =>
         env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[ticket]}/workflow/start", new

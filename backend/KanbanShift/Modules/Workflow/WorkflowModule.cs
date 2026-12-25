@@ -22,7 +22,6 @@ public sealed record WorkflowActionRequest(string? Text, Column? Column, bool Sk
 
 public sealed record EditPlanRequest(string? Markdown, int? BaseVersion = null);
 
-public sealed record UpdateTicketModelsRequest(string? CodeModel, string? CodeEffort, string? ReviewModel, string? ReviewEffort);
 
 /// <summary>Workflow engine (M5): state machine, steps, gates and the ticket workflow REST surface.</summary>
 public sealed class WorkflowModule : IAppModule
@@ -208,8 +207,6 @@ public sealed class WorkflowModule : IAppModule
             Run(() => engine.WorkspaceDiffAsync(ticketId, path ?? "", mode, @base, force == true, ct)));
         g.MapPut("/plan", (string ticketId, EditPlanRequest body, WorkflowEngine engine, CancellationToken ct) =>
             Run(() => engine.EditPlanAsync(ticketId, body.Markdown ?? "", body.BaseVersion, ct)));
-        g.MapPut("/models", (string ticketId, UpdateTicketModelsRequest body, WorkflowEngine engine, CancellationToken ct) =>
-            Run(() => engine.UpdateModelsAsync(ticketId, body, ct)));
         g.MapPut("/team", (string ticketId, TeamDto body, WorkflowEngine engine, CancellationToken ct) =>
             Run(() => engine.UpdateTeamAsync(ticketId, body, ct)));
         g.MapPut("/lead", (string ticketId, AgentChoiceDto body, WorkflowEngine engine, CancellationToken ct) =>

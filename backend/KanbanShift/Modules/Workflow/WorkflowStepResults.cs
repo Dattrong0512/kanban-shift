@@ -131,7 +131,7 @@ internal sealed partial class WorkflowEngine
                         outcome = new StepOutcome(OutcomeKind.AuthRetry, WorkflowReasons.AuthExpired, outcome.Detail);
                     }
                     else if (status == "failed" && run.Step != "codeReview"
-                        && await UndoSwitchAsync(run.Ticket_Id, sessionId, outcome.Detail, run.Started_At).ConfigureAwait(false) is { } undone)
+                        && await UndoSwitchAsync(run.Ticket_Id, sessionId, outcome.Detail, run.Agent).ConfigureAwait(false) is { } undone)
                     {
                         outcome = outcome with { Detail = undone };
                     }
@@ -228,10 +228,10 @@ internal sealed partial class WorkflowEngine
         {
             if (turnOk)
             {
-                await ConfirmSwitchAsync(stepRun.Ticket_Id, sessionId, stepRun.Started_At).ConfigureAwait(false);
+                await ConfirmSwitchAsync(stepRun.Ticket_Id, sessionId, stepRun.Agent).ConfigureAwait(false);
             }
             else if (turnStatus != "interrupted" && !retryAuth
-                     && await UndoSwitchAsync(stepRun.Ticket_Id, sessionId, result.Detail, stepRun.Started_At).ConfigureAwait(false) is { } undone)
+                     && await UndoSwitchAsync(stepRun.Ticket_Id, sessionId, result.Detail, stepRun.Agent).ConfigureAwait(false) is { } undone)
             {
                 result = result with { Detail = undone };
             }

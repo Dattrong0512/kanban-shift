@@ -483,7 +483,6 @@ public sealed class WorkflowAuthRetryTests
         WorkflowTests.Script(env.Claude,
             new { match = "Current step: Explain.", structured = new { summary = "Resumed explain.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
             new { match = "Current step: Plan.", structured = WorkflowTests.Plan },
-            new { match = "Current step: PlanReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
             new { match = "Current step: Implement.", structured = new { summary = "Implemented.", filesChanged = new[] { "a.txt" } } });
 
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/retry");
@@ -544,7 +543,6 @@ public sealed class WorkflowAuthRetryTests
         WorkflowTests.Script(env.Claude,
             new { match = "Current step: Explain.", structured = new { summary = "Fresh explain.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
             new { match = "Current step: Plan.", structured = WorkflowTests.Plan },
-            new { match = "Current step: PlanReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
             new { match = "Current step: Implement.", structured = new { summary = "Implemented.", filesChanged = new[] { "a.txt" } } });
 
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/retry");

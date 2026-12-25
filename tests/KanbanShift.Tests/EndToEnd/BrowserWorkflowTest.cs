@@ -21,7 +21,6 @@ public sealed class BrowserWorkflowTest
         Script(env.Claude,
             new { match = "Current step: Explain.", structured = new { summary = "Login", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
             new { match = "Current step: Plan.", structured = Plan },
-            new { match = "Current step: PlanReview.", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
             new
             {
                 match = "Current step: Implement.",
@@ -284,13 +283,6 @@ public sealed class BrowserWorkflowTest
             },
             new
             {
-                match = "Current step: PlanReview.",
-                delayMs = Math.Min(implementDelayMs, 1_500),
-                text = "The plan covers AC-1 and AC-2. Approved.",
-                structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")),
-            },
-            new
-            {
                 match = "Current step: Implement.",
                 delayMs = implementDelayMs,
                 text = "Added `src/login.ts`: the form posts to `/login` and shows an error banner when the server answers 401.",
@@ -320,7 +312,7 @@ public sealed class BrowserWorkflowTest
 
     private static async Task ApprovePlanAsync(SessionsTests.Env env, string ticketId)
     {
-        await WaitTicketAsync(env, ticketId, w => State(w) == "planReview/awaitingUser");
+        await WaitTicketAsync(env, ticketId, w => State(w) == "plan/awaitingUser");
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{ticketId}/workflow/approveImplementation");
     }
 

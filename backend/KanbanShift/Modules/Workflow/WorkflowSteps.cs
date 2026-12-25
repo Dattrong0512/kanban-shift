@@ -21,8 +21,11 @@ internal sealed partial class WorkflowEngine : IEventHandler
 {
     internal sealed record StepRow(string Id, string Ticket_Id, string Step, long Attempt, long Revision, long Ticket_Version, long? Plan_Version,
         string Status, string? Session_Id, string? Fingerprint_Start, string Open_Findings_Json, long Started_At, string? Phase, string? Snapshot_Commit,
-        string? Team_State_Json)
+        string? Team_State_Json, string? Agent_Json)
     {
+        /// <summary>What the step started with. Null for a run from before it was stored.</summary>
+        public AgentChoiceDto? Agent => Agent_Json is null ? null : JsonSerializer.Deserialize<AgentChoiceDto>(Agent_Json, EventEnvelope.Json);
+
         public List<FindingThreadDto> OpenFindings => Threads(Open_Findings_Json);
 
         public TeamRunState TeamState => TeamRunState.Parse(Team_State_Json);
@@ -30,7 +33,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
 
     internal const string StepColumns =
         "id, ticket_id, step, attempt, revision, ticket_version, plan_version, status, session_id, fingerprint_start, open_findings_json, started_at, " +
-        "phase, snapshot_commit, team_state_json";
+        "phase, snapshot_commit, team_state_json, agent_json";
 
     private async Task RunEffectsAsync(string ticketId, int revision, IReadOnlyList<WorkflowEffect> effects)
     {
@@ -411,9 +414,9 @@ internal sealed partial class WorkflowEngine : IEventHandler
                 await c.ExecuteAsync(new CommandDefinition(
                     """
                     INSERT INTO step_runs(id, ticket_id, step, attempt, revision, ticket_version, plan_version, status, session_id, brief,
-                        brief_sections_json, brief_delta, note, fingerprint_start, open_findings_json, started_at, phase, snapshot_commit, team_state_json)
+                        brief_sections_json, brief_delta, note, fingerprint_start, open_findings_json, started_at, phase, snapshot_commit, team_state_json, agent_json)
                     VALUES (@id, @ticketId, @step, @attempt, @revision, @ticketVersion, @planVersion, 'running', @session, @brief,
-                        @sections, @delta, @note, @fingerprint, @open, @now, @phase, @snapshot, @teamState)
+                        @sections, @delta, @note, @fingerprint, @open, @now, @phase, @snapshot, @teamState, @agent)
                     """, new
                     {
                         id = runId,
@@ -434,6 +437,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
                         phase = start.Phase,
                         snapshot = start.SnapshotCommit,
                         teamState = start.State?.ToJson(),
+                        agent = JsonSerializer.Serialize(start.Agent, EventEnvelope.Json),
                     }, tx)).ConfigureAwait(false);
                 if (also is not null || start.MovedAgents.Count > 0)
                 {
@@ -679,7 +683,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
 
     internal sealed record ResumePlan(string SessionId, string Delta);
 
-    private sealed record PreviousRun(long RowId, string Status, string? Session_Id, string? Brief_Sections_Json, long Started_At);
+    private sealed record PreviousRun(string Status, string? Session_Id, string? Brief_Sections_Json, long Started_At);
 
     /// <summary>
     /// D24/B08: a rerun of the same step in the same revision continues the previous run's session when:
@@ -693,12 +697,13 @@ internal sealed partial class WorkflowEngine : IEventHandler
     {
         var (ticketId, issueKey, workspacePath, step, revision, spec) =
             (start.TicketId, start.Ticket.IssueKey, start.Workspace, start.Step, start.Revision, start.Spec);
+        var row = start.Row;
         var (provider, profile, model, effort) = start.Agent;
         PreviousRun? previous;
         await using (var c = await db.OpenReadAsync().ConfigureAwait(false))
         {
             previous = await c.QueryFirstOrDefaultAsync<PreviousRun>(new CommandDefinition("""
-                SELECT rowid AS RowId, status, session_id, brief_sections_json, started_at FROM step_runs
+                SELECT status, session_id, brief_sections_json, started_at FROM step_runs
                 WHERE ticket_id = @ticketId AND step = @step AND revision = @revision
                 ORDER BY started_at DESC, rowid DESC LIMIT 1
                 """, new
@@ -707,19 +712,15 @@ internal sealed partial class WorkflowEngine : IEventHandler
                 step = ColumnDb(step),
                 revision,
             })).ConfigureAwait(false);
-            if (previous is not null && step != Column.CodeReview && await LeadChangedSinceAsync(c, ticketId, previous.Started_At).ConfigureAwait(false))
+            if (previous is not null && (step == Column.CodeReview
+                ? row.Reviewer_Changed_At >= previous.Started_At
+                : await LeadChangedSinceAsync(c, ticketId, previous.Started_At).ConfigureAwait(false)))
             {
                 return null;
             }
         }
 
         if (previous is not { Status: "succeeded" or "rejected" or "failed", Session_Id: { } sessionId })
-        {
-            return null;
-        }
-
-        var floor = await ReadResumeFloorAsync(ticketId).ConfigureAwait(false);
-        if (previous.RowId <= (step == Column.CodeReview ? floor.ReviewRowId : floor.CodeRowId))
         {
             return null;
         }

@@ -8,10 +8,10 @@ public sealed record AgentChoiceDto(ProviderKind Provider, string? ProfileId, st
 public static class TeamModes
 {
     /// <summary>One agent does the whole step.</summary>
-    public const string Single = "single";
+    public const string SingleAgent = "single";
 
     /// <summary>A Lead divides the work, and workers do the parts.</summary>
-    public const string Multi = "multi";
+    public const string MultiAgent = "multi";
 }
 
 public static class WorkerSelections
@@ -34,7 +34,7 @@ public static class WorkerSelections
 public sealed record StepTeamDto(string Mode, string Selection, int MaxWorkers, IReadOnlyList<AgentChoiceDto> Workers)
 {
     /// <summary>The most workers that can run in this step; 0 for a single agent.</summary>
-    public int Limit() => Mode != TeamModes.Multi ? 0 : Selection == WorkerSelections.Manual ? Workers.Count : MaxWorkers;
+    public int Limit() => Mode != TeamModes.MultiAgent ? 0 : Selection == WorkerSelections.Manual ? Workers.Count : MaxWorkers;
 }
 
 /// <summary>

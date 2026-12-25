@@ -72,13 +72,12 @@ public sealed class WorkflowRunStepTests
     }
 
     [Fact]
-    public async Task Same_ticket_writable_terminal_allows_read_only_plan_and_review_but_pauses_implement()
+    public async Task Same_ticket_writable_terminal_allows_the_read_only_plan_but_pauses_implement()
     {
         await using var env = await SessionsTests.SetupAsync(description: WithAc);
         Script(env.Claude,
             new { match = "Current step: Explain.", structured = new { summary = "Login summary.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
             new { match = "Current step: Plan.", structured = Plan },
-            new { match = "Current step: PlanReview.", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
             new { match = "Current step: Implement.", structured = new { summary = "Done.", filesChanged = Array.Empty<string>() } });
 
         var ticket = $"/api/tickets/{env.Tickets[0]}";
@@ -94,7 +93,7 @@ public sealed class WorkflowRunStepTests
         var termId = terminal.GetProperty("terminalId").GetString()!;
         Assert.True(terminal.GetProperty("holdsWorkspaceLease").GetBoolean());
 
-        // Move to Plan: read-only Plan and PlanReview complete smoothly without stalling,
+        // Move to Plan: the read-only Plan completes smoothly without stalling,
         // then Implement (a write step) pauses with workspaceBusy until hand-back.
         await env.Ctx.JsonAsync(HttpMethod.Post, $"{ticket}/workflow/drag", new
         {
@@ -131,7 +130,6 @@ public sealed class WorkflowRunStepTests
 
     [Theory]
     [InlineData(Column.Plan, false, "ac_required")]
-    [InlineData(Column.PlanReview, false, "ac_required")]
     [InlineData(Column.Implement, false, "ac_required")]
     [InlineData(Column.Implement, true, "plan_required")]
     public void Manual_run_and_hand_back_respect_the_same_gates(Column column, bool confirmed, string code)

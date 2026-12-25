@@ -20,7 +20,7 @@ namespace KanbanShift.Modules.Workflow;
 /// </summary>
 internal sealed partial class WorkflowEngine
 {
-    private sealed record LeadSwitchRow(string Id, string From_Json, string To_Json, string Status, string? Detail, string? Session_Id, long Created_At,
+    private sealed record LeadSwitchRow(string Id, string From_Json, string To_Json, string Status, string? Detail, string? Busy_With, long Created_At,
         long? Settled_At)
     {
         public AgentChoiceDto From => JsonSerializer.Deserialize<AgentChoiceDto>(From_Json, EventEnvelope.Json)!;
@@ -28,7 +28,7 @@ internal sealed partial class WorkflowEngine
         public AgentChoiceDto To => JsonSerializer.Deserialize<AgentChoiceDto>(To_Json, EventEnvelope.Json)!;
     }
 
-    private const string SwitchColumns = "id, from_json, to_json, status, detail, session_id, created_at, settled_at";
+    private const string SwitchColumns = "id, from_json, to_json, status, detail, busy_with, created_at, settled_at";
 
     /// <summary>Changes the Lead for its next turn. A turn or step that runs keeps what it started with; workers and the reviewer are not touched.</summary>
     public async Task<WorkflowDto> SwitchLeadAsync(string ticketId, AgentChoiceDto choice, CancellationToken ct = default)
@@ -68,7 +68,7 @@ internal sealed partial class WorkflowEngine
                 {
                     await c.ExecuteAsync(new CommandDefinition(
                         """
-                        INSERT INTO lead_switches(id, ticket_id, from_json, to_json, status, session_id, created_at)
+                        INSERT INTO lead_switches(id, ticket_id, from_json, to_json, status, busy_with, created_at)
                         VALUES (@id, @ticketId, @from, @to, 'pending', @busy, @now)
                         """, new
                         {
@@ -119,7 +119,7 @@ internal sealed partial class WorkflowEngine
                     throw new WorkflowException("step_running", "Code Review is running. Change the reviewer when it has finished, or stop it first.");
                 }
 
-                await SaveReviewerAsync(c, tx, ticketId, next).ConfigureAwait(false);
+                await SaveReviewerAsync(c, tx, ticketId, next, chosen: true).ConfigureAwait(false);
                 await AnnounceRowAsync(c, tx, row).ConfigureAwait(false);
             }, ct).ConfigureAwait(false);
             outbox.Notify();
@@ -149,9 +149,9 @@ internal sealed partial class WorkflowEngine
     }
 
     /// <summary>A turn of this session worked: a pending change to its agent is now proven.</summary>
-    private async Task ConfirmSwitchAsync(string ticketId, string sessionId, long? startedAt = null)
+    private async Task ConfirmSwitchAsync(string ticketId, string sessionId, AgentChoiceDto? agent = null)
     {
-        if (await SwitchOfTurnAsync(ticketId, sessionId, startedAt).ConfigureAwait(false) is not { } pending)
+        if (await SwitchOfTurnAsync(ticketId, sessionId, agent).ConfigureAwait(false) is not { } pending)
         {
             return;
         }
@@ -168,8 +168,8 @@ internal sealed partial class WorkflowEngine
     /// A turn of this session failed. When it was the first one after a change, the Lead goes back to the agent from before. Returns what to tell
     /// the user, or null when nothing was undone.
     /// </summary>
-    private async Task<string?> UndoSwitchAsync(string ticketId, string sessionId, string? reason, long? startedAt = null) =>
-        await SwitchOfTurnAsync(ticketId, sessionId, startedAt).ConfigureAwait(false) is { } pending
+    private async Task<string?> UndoSwitchAsync(string ticketId, string sessionId, string? reason, AgentChoiceDto? agent = null) =>
+        await SwitchOfTurnAsync(ticketId, sessionId, agent).ConfigureAwait(false) is { } pending
             ? await UndoSwitchAsync(ticketId, pending, reason).ConfigureAwait(false)
             : null;
 
@@ -224,9 +224,9 @@ internal sealed partial class WorkflowEngine
             return;
         }
 
-        if (pending.Session_Id == sessionId)
+        if (pending.Busy_With == sessionId)
         {
-            await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition("UPDATE lead_switches SET session_id = NULL WHERE id = @id", new
+            await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition("UPDATE lead_switches SET busy_with = NULL WHERE id = @id", new
             {
                 id = pending.Id,
             }, tx)), ct).ConfigureAwait(false);
@@ -262,6 +262,11 @@ internal sealed partial class WorkflowEngine
 
     private async Task SaveHandoffAsync(StepRow run, JsonNode? output)
     {
+        if (output?["handoff"] is null)
+        {
+            return;
+        }
+
         if (AgentHandoff.Parse(output) is not { } handoff)
         {
             log.LogWarning("The handoff of step run {Run} has the wrong shape and was left out.", run.Id);
@@ -336,14 +341,23 @@ internal sealed partial class WorkflowEngine
     }
 
     /// <summary>
-    /// The pending change that a turn of this session used, or null. A step that started before the change (<paramref name="startedAt"/>) did not use
-    /// it. The model is not compared: a CLI reports the full name of the model that was asked for.
+    /// The pending change that a turn of this session used, or null. A step knows the <paramref name="agent"/> it started with. A chat turn that already
+    /// ran at the time of the change did not use it; its model says nothing, because a CLI reports the full name of the model that was asked for.
     /// </summary>
-    private async Task<LeadSwitchRow?> SwitchOfTurnAsync(string ticketId, string sessionId, long? startedAt)
+    private async Task<LeadSwitchRow?> SwitchOfTurnAsync(string ticketId, string sessionId, AgentChoiceDto? agent)
     {
         await using var c = await db.OpenReadAsync().ConfigureAwait(false);
-        if (await PendingSwitchAsync(c, null, ticketId).ConfigureAwait(false) is not { } pending
-            || startedAt < pending.Created_At || await sessions.GetAsync(sessionId).ConfigureAwait(false) is not { } session)
+        if (await PendingSwitchAsync(c, null, ticketId).ConfigureAwait(false) is not { } pending)
+        {
+            return null;
+        }
+
+        if (agent is not null)
+        {
+            return agent == pending.To ? pending : null;
+        }
+
+        if (pending.Busy_With == sessionId || await sessions.GetAsync(sessionId).ConfigureAwait(false) is not { } session)
         {
             return null;
         }
@@ -367,8 +381,8 @@ internal sealed partial class WorkflowEngine
                 ticketId,
             }, tx))!;
 
-    private Task SettleSwitchAsync(SqliteConnection c, SqliteTransaction tx, string id, string status, string? detail) =>
-        c.ExecuteAsync(new CommandDefinition("UPDATE lead_switches SET status = @status, detail = @detail, session_id = NULL, settled_at = @now WHERE id = @id",
+    private Task<int> SettleSwitchAsync(SqliteConnection c, SqliteTransaction tx, string id, string status, string? detail) =>
+        c.ExecuteAsync(new CommandDefinition("UPDATE lead_switches SET status = @status, detail = @detail, busy_with = NULL, settled_at = @now WHERE id = @id",
             new
             {
                 id,
@@ -382,7 +396,7 @@ internal sealed partial class WorkflowEngine
     {
         if (row.Review_Provider is null)
         {
-            await SaveReviewerAsync(c, tx, row.Ticket_Id, StepAgent(row, Column.CodeReview)!).ConfigureAwait(false);
+            await SaveReviewerAsync(c, tx, row.Ticket_Id, StepAgent(row, Column.CodeReview)!, chosen: false).ConfigureAwait(false);
         }
 
         await c.ExecuteAsync(new CommandDefinition(
@@ -401,11 +415,12 @@ internal sealed partial class WorkflowEngine
         await AnnounceRowAsync(c, tx, row).ConfigureAwait(false);
     }
 
-    private Task SaveReviewerAsync(SqliteConnection c, SqliteTransaction tx, string ticketId, AgentChoiceDto reviewer) =>
+    /// <param name="chosen">The user picked another reviewer, so the next review starts a new session. Else it is the same agent, only written out.</param>
+    private Task<int> SaveReviewerAsync(SqliteConnection c, SqliteTransaction tx, string ticketId, AgentChoiceDto reviewer, bool chosen) =>
         c.ExecuteAsync(new CommandDefinition(
             """
             UPDATE ticket_workflow SET review_provider = @provider, review_profile_id = @ProfileId, review_model = @Model, review_effort = @Effort,
-                updated_at = @now
+                reviewer_changed_at = COALESCE(@changedAt, reviewer_changed_at), updated_at = @now
             WHERE ticket_id = @ticketId
             """, new
             {
@@ -414,6 +429,7 @@ internal sealed partial class WorkflowEngine
                 reviewer.ProfileId,
                 reviewer.Model,
                 reviewer.Effort,
+                changedAt = chosen ? Now() : (long?)null,
                 now = Now(),
             }, tx));
 

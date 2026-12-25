@@ -159,7 +159,7 @@ internal sealed class SharedContext(SqliteDatabase db, SecretRedactor redactor, 
 
         if (left > 0)
         {
-            text.Append("(").Append(left).AppendLine(" more: read them with kanbanshift_get_shared_context.)");
+            text.Append('(').Append(left).AppendLine(" more: read them with kanbanshift_get_shared_context.)");
         }
 
         return text.ToString().TrimEnd();

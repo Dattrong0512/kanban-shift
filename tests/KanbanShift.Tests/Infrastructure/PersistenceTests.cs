@@ -121,6 +121,36 @@ public class MigrationTests
     }
 
     [Fact]
+    public async Task Tickets_in_the_old_plan_review_step_wait_in_plan_and_lose_nothing()
+    {
+        await using var t = new TestDb();
+        var runner = new MigrationRunner(t.Db);
+        var all = MigrationRunner.LoadEmbedded();
+        await runner.MigrateAsync(all.Where(m => m.Version <= 62).ToList());
+        await t.Db.WriteAsync((c, tx) => c.ExecuteAsync(
+            """
+            INSERT INTO ticket_workflow(ticket_id, project_id, col, substate, reason, revision, updated_at, skipped_steps) VALUES
+                ('running', 'p', 'planReview', 'running', NULL, 1, 1, 0), ('approve', 'p', 'planReview', 'awaitingUser', 'approveImplementation', 1, 1, 0),
+                ('question', 'p', 'planReview', 'awaitingUser', 'reviewQuestion', 1, 1, 0), ('no-plan', 'p', 'planReview', 'blocked', 'stepFailed', 1, 1, 0),
+                ('coding', 'p', 'implement', 'running', NULL, 1, 1, 7);
+            INSERT INTO plans(id, ticket_id, ticket_version, version, markdown, ac_mapping_json, hash, status, created_by, created_at) VALUES
+                ('p1', 'running', 1, 1, 'a', '[]', 'h', 'draft', 'agent', 1), ('p2', 'approve', 1, 2, 'b', '[]', 'h', 'approved', 'agent', 2),
+                ('p3', 'question', 1, 1, 'c', '[]', 'h', 'draft', 'agent', 3);
+            INSERT INTO step_runs(id, ticket_id, step, attempt, revision, ticket_version, plan_version, status, started_at)
+            VALUES ('s1', 'running', 'planReview', 1, 1, 1, 1, 'running', 1);
+            """, transaction: tx));
+
+        await runner.MigrateAsync(all);
+
+        await using var r = await t.Db.OpenReadAsync();
+        Assert.Equal(["approve plan awaitingUser approveImplementation 0", "coding implement running  3", "no-plan plan interrupted appRestarted 0",
+                "question plan awaitingUser reviewQuestion 0", "running plan awaitingUser approveImplementation 0"],
+            await r.QueryAsync<string>("SELECT ticket_id || ' ' || col || ' ' || substate || ' ' || COALESCE(reason, '') || ' ' || skipped_steps FROM ticket_workflow ORDER BY ticket_id"));
+        Assert.Equal(["p1 approved", "p2 approved", "p3 draft"], await r.QueryAsync<string>("SELECT id || ' ' || status FROM plans ORDER BY id"));
+        Assert.Equal("interrupted", await r.ExecuteScalarAsync<string>("SELECT status FROM step_runs WHERE id = 's1'"));
+    }
+
+    [Fact]
     public async Task Upgrading_through_migration_0025_drops_opencode_and_preserves_other_sessions()
     {
         await using var t = new TestDb();

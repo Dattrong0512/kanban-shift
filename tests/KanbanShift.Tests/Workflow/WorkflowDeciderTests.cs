@@ -42,7 +42,7 @@ public sealed class WorkflowDeciderTests
         Assert.Equal((Column.Plan, Substate.Running, 1), (d.State.Column, d.State.Substate, d.State.Revision));
         Assert.Equal(Column.Plan, Started(d));
 
-        var expected = new[] { Column.PlanReview, Column.Implement, Column.Testing, Column.CodeReview };
+        var expected = new[] { Column.Implement, Column.Testing, Column.CodeReview };
         var s = d.State;
         foreach (var next in expected)
         {
@@ -99,8 +99,8 @@ public sealed class WorkflowDeciderTests
         Assert.Equal(Column.Plan, Started(toPlan));
 
         // Still requires an approved plan before implementing or Done.
-        var planBlocked = Done(At(Column.PlanReview), OutcomeKind.Passed, allowZero);
-        Assert.Equal((Column.PlanReview, Substate.Blocked), (planBlocked.State.Column, planBlocked.State.Substate));
+        var planBlocked = Done(At(Column.Plan), OutcomeKind.Passed, allowZero);
+        Assert.Equal((Column.Plan, Substate.Blocked), (planBlocked.State.Column, planBlocked.State.Substate));
         var implementRejected = WorkflowDecider.Decide(At(Column.Implement, Substate.Idle), new RunStepCommand(), allowZero);
         Assert.Equal("plan_required", implementRejected.Error);
         var codeReviewBlocked = Done(At(Column.CodeReview), OutcomeKind.Passed, allowZero);
@@ -131,7 +131,7 @@ public sealed class WorkflowDeciderTests
         Assert.DoesNotContain("startPlan", WorkflowDecider.AllowedActions(idleExplain, hasConfirmedAc: false, hasPassedExplain: true));
         Assert.DoesNotContain("startPlan", WorkflowDecider.AllowedActions(At(Column.Plan, Substate.Idle), hasConfirmedAc: true, hasPassedExplain: true));
 
-        var skipTargets = new[] { Column.PlanReview, Column.Implement, Column.Testing, Column.CodeReview, Column.Done };
+        var skipTargets = new[] { Column.Implement, Column.Testing, Column.CodeReview, Column.Done };
         foreach (var target in skipTargets)
         {
             Assert.Equal("forward_drag", WorkflowDecider.Decide(idleExplain, new DragCommand(target), passedWithScope).Error);
@@ -139,19 +139,19 @@ public sealed class WorkflowDeciderTests
     }
 
     [Fact]
-    public void Plan_review_rejections_loop_back_until_the_budget_is_spent()
+    public void Code_review_rejections_loop_back_until_the_budget_is_spent()
     {
-        var s = At(Column.PlanReview);
+        var s = At(Column.CodeReview);
         for (var i = 1; i <= 3; i++)
         {
             var d = Done(s, OutcomeKind.Rejected);
-            Assert.Equal(Column.Plan, d.State.Column);
-            Assert.Equal(i, d.State.Used.PlanReview);
-            s = d.State with { Column = Column.PlanReview };
+            Assert.Equal(Column.Implement, d.State.Column);
+            Assert.Equal(i, d.State.Used.CodeReview);
+            s = d.State with { Column = Column.CodeReview };
         }
 
         var blocked = Done(s, OutcomeKind.Rejected);
-        Assert.Equal((Column.PlanReview, Substate.Blocked, WorkflowReasons.RetryBudgetExhausted), (blocked.State.Column, blocked.State.Substate, blocked.State.Reason));
+        Assert.Equal((Column.CodeReview, Substate.Blocked, WorkflowReasons.RetryBudgetExhausted), (blocked.State.Column, blocked.State.Substate, blocked.State.Reason));
         Assert.Equal("budget_exhausted", WorkflowDecider.Decide(blocked.State, new RetryCommand(), WithAc).Error);
         Assert.DoesNotContain("retry", WorkflowDecider.AllowedActions(blocked.State));
 
@@ -163,11 +163,11 @@ public sealed class WorkflowDeciderTests
     }
 
     [Fact]
-    public void Reviewed_plan_waits_for_the_user_and_cannot_be_bypassed()
+    public void Finished_plan_waits_for_the_user_and_cannot_be_bypassed()
     {
         var gated = WithAc with { RequirePlanApproval = true };
-        var waiting = Done(At(Column.PlanReview), OutcomeKind.Passed, gated);
-        Assert.Equal((Column.PlanReview, Substate.AwaitingUser, WorkflowReasons.ApproveImplementation),
+        var waiting = Done(At(Column.Plan), OutcomeKind.Passed, gated);
+        Assert.Equal((Column.Plan, Substate.AwaitingUser, WorkflowReasons.ApproveImplementation),
             (waiting.State.Column, waiting.State.Substate, waiting.State.Reason));
         Assert.Null(Started(waiting));
 
@@ -196,7 +196,7 @@ public sealed class WorkflowDeciderTests
     [Fact]
     public void Plan_approval_can_still_be_given_after_the_setting_is_turned_off()
     {
-        var waiting = Done(At(Column.PlanReview), OutcomeKind.Passed, WithAc with { RequirePlanApproval = true }).State;
+        var waiting = Done(At(Column.Plan), OutcomeKind.Passed, WithAc with { RequirePlanApproval = true }).State;
         Assert.Equal(Column.Implement, Started(WorkflowDecider.Decide(waiting, new ApproveImplementationCommand(), WithAc)));
         Assert.Contains("approveImplementation", WorkflowDecider.AllowedActions(waiting, true, true));
     }
@@ -209,7 +209,7 @@ public sealed class WorkflowDeciderTests
     private static WorkflowState Allowed(string source)
     {
         var d = source == ImplementPermission.Answer
-            ? WorkflowDecider.Decide(At(Column.PlanReview, Substate.AwaitingUser) with { Reason = WorkflowReasons.ReviewQuestion }, new AnswerCommand("Decided", 4), Gated)
+            ? WorkflowDecider.Decide(At(Column.Plan, Substate.AwaitingUser) with { Reason = WorkflowReasons.ReviewQuestion }, new AnswerCommand("Decided", 4), Gated)
             : WorkflowDecider.Decide(At(Column.Plan, Substate.AwaitingUser) with { Reason = WorkflowReasons.TicketChanged }, new AutoPlanCommand(4, Implement: true), Gated);
         Assert.Null(d.Error);
         Assert.Equal(Column.Plan, Started(d));
@@ -220,21 +220,17 @@ public sealed class WorkflowDeciderTests
     [Theory]
     [InlineData(ImplementPermission.Answer)]
     [InlineData(ImplementPermission.AutoUpdate)]
-    public void Permission_to_implement_starts_one_implementation_when_the_next_review_passes(string source)
+    public void Permission_to_implement_starts_one_implementation_when_the_next_plan_is_ready(string source)
     {
-        var review = Done(Allowed(source), OutcomeKind.Passed, Gated);
-        Assert.Equal(Column.PlanReview, Started(review));
-        Assert.NotNull(review.State.Implement);
-
-        var code = Done(review.State, OutcomeKind.Passed, Gated);
+        var code = Done(Allowed(source), OutcomeKind.Passed, Gated);
         Assert.Equal((Column.Implement, Substate.Running, 1), (code.State.Column, code.State.Substate, code.State.Revision));
         Assert.Equal(Column.Implement, Started(code));
         Assert.Null(code.State.Implement);
         Assert.Null(code.State.AutoVersion);
 
-        // It was for this one run: the next reviewed plan waits for the user again.
+        // It was for this one run: the next plan waits for the user again.
         var again = WorkflowDecider.Decide(code.State, new ReworkCommand(true, "More"), Gated);
-        Assert.Equal(Substate.AwaitingUser, Done(Done(again.State, OutcomeKind.Passed, Gated).State, OutcomeKind.Passed, Gated).State.Substate);
+        Assert.Equal(Substate.AwaitingUser, Done(again.State, OutcomeKind.Passed, Gated).State.Substate);
     }
 
     [Theory]
@@ -243,36 +239,34 @@ public sealed class WorkflowDeciderTests
     public void Permission_to_implement_ends_when_anything_else_happens_first(string source)
     {
         var planning = Allowed(source);
-        var reviewing = Done(planning, OutcomeKind.Passed, Gated).State;
         var ended = new Dictionary<string, WorkflowState>
         {
-            ["rejected"] = Done(reviewing, OutcomeKind.Rejected, Gated).State,
-            ["question"] = Done(reviewing, OutcomeKind.NeedsAnswer, Gated).State,
-            ["blocked"] = Done(reviewing, OutcomeKind.Blocked, Gated).State,
+            ["question"] = Done(planning, OutcomeKind.NeedsAnswer, Gated).State,
+            ["blocked"] = Done(planning, OutcomeKind.Blocked, Gated).State,
             ["failed"] = Done(planning, OutcomeKind.Failed, Gated).State,
             ["interrupted"] = Done(planning, OutcomeKind.Interrupted, Gated).State,
             ["cancelled"] = WorkflowDecider.Decide(planning, new CancelCommand(), Gated).State,
-            ["scope"] = WorkflowDecider.Decide(reviewing, new ReworkCommand(true, "Also export"), Gated).State,
-            ["dragged"] = WorkflowDecider.Decide(reviewing, new DragCommand(Column.Plan), Gated).State,
+            ["scope"] = WorkflowDecider.Decide(planning, new ReworkCommand(true, "Also export"), Gated).State,
+            ["dragged"] = WorkflowDecider.Decide(planning, new DragCommand(Column.Explain), Gated).State,
             ["ticket"] = WorkflowDecider.Decide(planning, new TicketChangedCommand(5), Gated).State,
         };
         Assert.All(ended, e => Assert.True(e.Value.Implement is null, e.Key));
 
         // Taking the plan up again does not bring the permission back.
         var retried = WorkflowDecider.Decide(ended["cancelled"], new RetryCommand(), Gated).State;
-        Assert.Equal(Substate.AwaitingUser, Done(Done(retried, OutcomeKind.Passed, Gated).State, OutcomeKind.Passed, Gated).State.Substate);
+        Assert.Equal(Substate.AwaitingUser, Done(retried, OutcomeKind.Passed, Gated).State.Substate);
         var edited = WorkflowDecider.Decide(ended["question"], new PlanEditedCommand(), Gated).State;
-        Assert.Equal((Column.PlanReview, Substate.AwaitingUser), (Done(edited, OutcomeKind.Passed, Gated).State.Column, Done(edited, OutcomeKind.Passed, Gated).State.Substate));
+        Assert.Equal((Column.Plan, Substate.AwaitingUser, WorkflowReasons.ApproveImplementation), (edited.Column, edited.Substate, edited.Reason));
     }
 
     [Fact]
     public void Permission_to_implement_does_not_count_for_another_ticket_version_or_a_changed_workspace()
     {
-        var answered = Done(Allowed(ImplementPermission.Answer), OutcomeKind.Passed, Gated).State;
+        var answered = Allowed(ImplementPermission.Answer);
         Assert.Equal(WorkflowReasons.ApproveImplementation, Done(answered, OutcomeKind.Passed, Gated with { TicketVersion = 5 }).State.Reason);
         Assert.Equal(WorkflowReasons.ApproveImplementation, Done(answered with { Revision = 2 }, OutcomeKind.Passed, Gated).State.Reason);
 
-        var watched = Done(Allowed(ImplementPermission.AutoUpdate), OutcomeKind.Passed, Gated).State;
+        var watched = Allowed(ImplementPermission.AutoUpdate);
         Assert.Equal(WorkflowReasons.ApproveImplementation, Done(watched, OutcomeKind.Passed, Gated with { AutoWriteProblem = "Dirty" }).State.Reason);
     }
 
@@ -288,13 +282,13 @@ public sealed class WorkflowDeciderTests
     [Fact]
     public void Only_a_current_plan_answer_can_allow_the_implementation()
     {
-        var question = At(Column.PlanReview, Substate.AwaitingUser) with { Reason = WorkflowReasons.ReviewQuestion };
+        var question = At(Column.Plan, Substate.AwaitingUser) with { Reason = WorkflowReasons.ReviewQuestion };
         Assert.Equal("stale_answer", WorkflowDecider.Decide(question, new AnswerCommand("Decided", 3), Gated).Error);
         Assert.Equal("invalid_answer", WorkflowDecider.Decide(question with { Column = Column.CodeReview }, new AnswerCommand("Decided", 4), Gated).Error);
 
         var plain = WorkflowDecider.Decide(question, new AnswerCommand("Decided"), Gated).State;
         Assert.Null(plain.Implement);
-        Assert.Equal(WorkflowReasons.ApproveImplementation, Done(Done(plain, OutcomeKind.Passed, Gated).State, OutcomeKind.Passed, Gated).State.Reason);
+        Assert.Equal(WorkflowReasons.ApproveImplementation, Done(plain, OutcomeKind.Passed, Gated).State.Reason);
     }
 
     [Fact]
@@ -399,7 +393,7 @@ public sealed class WorkflowDeciderTests
         Assert.Equal((Column.Implement, Substate.Running, 1), (d.State.Column, d.State.Substate, d.State.Revision));
         Assert.Contains(d.Effects, e => e is StopStepEffect);
         Assert.Equal(Column.Implement, Started(d));
-        Assert.Equal([Column.Explain, Column.Plan, Column.PlanReview], d.State.Skipped.Columns());
+        Assert.Equal([Column.Explain, Column.Plan], d.State.Skipped.Columns());
 
         // The missing plan does not stop the loops that follow.
         var retried = WorkflowDecider.Decide(d.State with { Substate = Substate.Blocked }, new RetryCommand(), NoAc);
@@ -418,7 +412,7 @@ public sealed class WorkflowDeciderTests
 
         // Running the tests later clears the mark of Testing, not the earlier ones.
         var retested = WorkflowDecider.Decide(done.State, new RunTestsCommand(), NoAc);
-        Assert.Equal([Column.Explain, Column.Plan, Column.PlanReview], retested.State.Skipped.Columns());
+        Assert.Equal([Column.Explain, Column.Plan], retested.State.Skipped.Columns());
         Assert.Equal(SkippedSteps.None, WorkflowDecider.Decide(done.State, new DragCommand(Column.Explain), NoAc).State.Skipped);
     }
 
@@ -428,7 +422,7 @@ public sealed class WorkflowDeciderTests
         var configured = NoAc with { IsConfigured = true };
         var started = WorkflowDecider.Decide(At(Column.Backlog, Substate.Idle, revision: 2), new DragCommand(Column.Testing, Skip: true), configured);
         Assert.Equal((Column.Testing, Substate.Running, 3), (started.State.Column, started.State.Substate, started.State.Revision));
-        Assert.Equal([Column.Explain, Column.Plan, Column.PlanReview, Column.Implement], started.State.Skipped.Columns());
+        Assert.Equal([Column.Explain, Column.Plan, Column.Implement], started.State.Skipped.Columns());
 
         var fromSetup = WorkflowDecider.Decide(WorkflowState.New, new StartCommand(TargetColumn: Column.Plan, Skip: true), NoAc);
         Assert.Equal(Column.Plan, Started(fromSetup));
@@ -440,9 +434,8 @@ public sealed class WorkflowDeciderTests
         Assert.Equal((Column.Done, Substate.Idle), (done.State.Column, done.State.Substate));
         Assert.Equal([Column.CodeReview], done.State.Skipped.Columns());
 
-        var waiting = At(Column.PlanReview, Substate.AwaitingUser) with { Reason = WorkflowReasons.ApproveImplementation };
+        var waiting = At(Column.Plan, Substate.AwaitingUser) with { Reason = WorkflowReasons.ApproveImplementation };
         Assert.Equal("forward_drag", WorkflowDecider.Decide(waiting, new DragCommand(Column.Implement, Skip: true), WithAc).Error);
-        Assert.Equal("no_plan", WorkflowDecider.Decide(At(Column.Explain, Substate.Idle), new DragCommand(Column.PlanReview, Skip: true), WithAc).Error);
     }
 
     [Fact]
@@ -534,7 +527,7 @@ public sealed class WorkflowDeciderTests
     public void Explain_gate_blocks_open_terminal_skip_ticket_change_jump_change_code_and_hand_back_rerun()
     {
         // Loophole A: Start(OpenTerminal=true) with TargetColumn in Plan..CodeReview must NOT bypass Explain.
-        foreach (var target in new[] { Column.Plan, Column.PlanReview, Column.Implement, Column.Testing, Column.CodeReview })
+        foreach (var target in new[] { Column.Plan, Column.Implement, Column.Testing, Column.CodeReview })
         {
             var rejected = WorkflowDecider.Decide(WorkflowState.New, new StartCommand(OpenTerminal: true, TargetColumn: target), WithAc);
             Assert.Equal("explain_required", rejected.Error);
@@ -600,7 +593,6 @@ public sealed class WorkflowDeciderTests
     [Theory]
     [InlineData(Column.Explain)]
     [InlineData(Column.Plan)]
-    [InlineData(Column.PlanReview)]
     [InlineData(Column.Implement)]
     [InlineData(Column.CodeReview)]
     public void Step_output_schemas_satisfy_strict_object_required_rules(Column step)
@@ -647,7 +639,7 @@ public sealed class WorkflowDeciderTests
     [InlineData(WorkflowReasons.TestsFailed)]
     public void Test_decisions_wait_for_the_user_and_cost_no_retry(string reason)
     {
-        var used = At(Column.Testing) with { Used = new Budget(0, 3, 0, 3) };
+        var used = At(Column.Testing) with { Used = new Budget(3, 0, 3) };
         var waiting = Done(used, OutcomeKind.NeedsDecision, code: reason);
         Assert.Equal((Column.Testing, Substate.AwaitingUser, reason), (waiting.State.Column, waiting.State.Substate, waiting.State.Reason));
         Assert.Empty(waiting.Effects);

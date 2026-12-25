@@ -314,22 +314,6 @@ public sealed class GeminiAcpTests
                 },
                 new
                 {
-                    match = "Current step: PlanReview.",
-                    fenced = true,
-                    structured = new
-                    {
-                        verdict = "approved",
-                        summary = "Plan satisfies AC-1.",
-                        findings = Array.Empty<object>(),
-                        acceptanceCriteria = new[]
-                        {
-                            new { criterionId = "AC-1", status = "met", evidence = "Plan updates app.txt." },
-                        },
-                        previousFindings = Array.Empty<object>(),
-                    },
-                },
-                new
-                {
                     match = "Current step: Implement.",
                     fenced = true,
                     writeFiles = new Dictionary<string, string>

@@ -163,7 +163,7 @@ public sealed class DemoRecordingTest
         });
         await BrowserWorkflowTest.WaitTicketAsync(env, ticketId, w => State(w) == "explain/idle");
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{ticketId}/workflow/drag", new { column = "plan" });
-        await BrowserWorkflowTest.WaitTicketAsync(env, ticketId, w => State(w) == "planReview/awaitingUser");
+        await BrowserWorkflowTest.WaitTicketAsync(env, ticketId, w => State(w) == "plan/awaitingUser");
     }
 
     /// <summary>A month of turns with a busy week and a few failures.</summary>
@@ -175,7 +175,7 @@ public sealed class DemoRecordingTest
         [
             ("claudeCode", "claude-sonnet-5-5", 0.09), ("claudeCode", "claude-opus-5-5", 0.31), ("codex", "gpt-6.2-sol", 0.07), ("geminiCli", "gemini-3.5-pro", 0.05),
         ];
-        string[] steps = ["explain", "plan", "planReview", "implement", "testing", "codeReview"];
+        string[] steps = ["explain", "plan", "implement", "testing", "codeReview"];
         var keys = tickets.Keys.ToArray();
         return Db(env).WriteAsync(async (c, tx) =>
         {
@@ -233,7 +233,6 @@ public sealed class DemoRecordingTest
                 acMapping = new[] { new { criterionId = "AC-1", approach = "Checkbox, off by default." }, new { criterionId = "AC-2", approach = "30 days when it is on." } },
                 findingResponses = Array.Empty<object>(),
             }, delay),
-            Step("PlanReview", "Both criteria have a step and a test.\n", "The plan covers both criteria.", Review("approved", ("AC-1", "met"), ("AC-2", "met")), delay),
             new
             {
                 match = "Current step: Implement.",

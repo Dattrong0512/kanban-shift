@@ -63,7 +63,6 @@ public sealed class TestTriageWorkflowTests
         .. responses,
         Step("Current step: Explain.", new { summary = "Sign-in.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() }),
         Step("Current step: Plan.", Plan),
-        Step("Current step: PlanReview.", Review("approved", ("AC-1", "met"), ("AC-2", "met"))),
         CodeReview(),
     ]);
 

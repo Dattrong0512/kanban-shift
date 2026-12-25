@@ -305,9 +305,9 @@ public sealed class ReviewDialogueTest
     }
 
     [Theory]
-    [InlineData(Column.PlanReview)]
+    [InlineData(Column.Plan)]
     [InlineData(Column.CodeReview)]
-    public void Reviewers_get_a_strict_schema_and_the_rules_for_asking(Column step)
+    public void Agents_that_ask_get_a_strict_schema_and_the_rules_for_asking(Column step)
     {
         var spec = StepContracts.Spec(step);
 
@@ -322,7 +322,7 @@ public sealed class ReviewDialogueTest
     public void Decider_waits_for_answers_without_spending_budget_then_reruns_the_producer()
     {
         var limits = new DecideContext(true, new RetryLimits(), true);
-        foreach (var (review, producer) in new[] { (Column.PlanReview, Column.Plan), (Column.CodeReview, Column.Implement) })
+        foreach (var (review, producer) in new[] { (Column.Plan, Column.Plan), (Column.CodeReview, Column.Implement) })
         {
             var running = WorkflowState.New with { Column = review, Substate = Substate.Running };
 
@@ -369,7 +369,7 @@ public sealed class ReviewDialogueTest
         Assert.Contains("do not raise them again", review, StringComparison.Ordinal);
     }
 
-    // ------------------------------------------------------------------ end to end with the fake agent (Plan Review)
+    // ------------------------------------------------------------------ end to end with the fake agents
 
     private static object Explain => new
     {
@@ -395,17 +395,13 @@ public sealed class ReviewDialogueTest
         },
     };
 
-    private static object ReviewWith(string match, string verdict, object[] findings, object[] previous) => new
+    private static object ReviewAnswer(string verdict, object[] findings, object[] previous) => new
     {
-        match,
-        structured = new
-        {
-            verdict,
-            summary = verdict == "approved" ? "Looks good." : "Needs work.",
-            findings,
-            acceptanceCriteria = new[] { new { criterionId = "AC-1", status = "met", evidence = "e" }, new { criterionId = "AC-2", status = "met", evidence = "e" } },
-            previousFindings = previous,
-        },
+        verdict,
+        summary = verdict == "approved" ? "Looks good." : "Needs work.",
+        findings,
+        acceptanceCriteria = new[] { new { criterionId = "AC-1", status = "met", evidence = "e" }, new { criterionId = "AC-2", status = "met", evidence = "e" } },
+        previousFindings = previous,
     };
 
     private static object Major(string title) => new { id = "x", severity = "major", title, detail = "See AC-2." };
@@ -419,41 +415,52 @@ public sealed class ReviewDialogueTest
     private static JsonElement Latest(JsonElement w, string step) =>
         w.GetProperty("steps").EnumerateArray().First(s => s.GetProperty("step").GetString() == step);
 
+    private static object ImplementWith(string match, params object[] responses) => new
+    {
+        match,
+        structured = new { summary = "Done.", filesChanged = Array.Empty<string>(), findingResponses = responses },
+    };
+
+    private static object Once(string verdict, object[] findings, object[] previous) => new
+    {
+        match = "Current step: CodeReview.",
+        times = 1,
+        structured = ReviewAnswer(verdict, findings, previous),
+    };
+
     [Fact]
-    public async Task Reviewer_question_waits_for_the_user_and_the_answer_reaches_the_planner_and_the_next_review()
+    public async Task Reviewer_question_waits_for_the_user_and_the_answer_reaches_the_lead_and_the_next_review()
     {
         await using var env = await SessionsTests.SetupAsync(description: WithAc);
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification", new { name = "check", command = "echo ok", timeoutSeconds = 30, required = true });
         Script(env.Claude,
             Explain,
-            ReviewWith("Plan to review v2", "approved", [], [new { id = "F-1", status = "resolved", note = "Lockout is in step 3." }]),
-            ReviewWith("Current step: PlanReview.", "changes_requested",
-                [Major("No lockout"), new { id = "q", severity = "question", title = "How many failed attempts lock the account?", detail = "AC-2 does not say." }], []),
-            // Only matches when the user's decision is in the brief.
-            PlanWith("- F-2: Lock after 3 attempts.", "## Plan\n3. Lock after 3 attempts", new { id = "F-1", status = "fixed", note = "Added step 3." }),
             PlanWith("Current step: Plan.", "## Plan\n1. Form"),
-            Implement);
+            Once("changes_requested", [Major("No lockout"), new { id = "q", severity = "question", title = "How many failed attempts lock the account?", detail = "AC-2 does not say." }], []),
+            Once("approved", [], [new { id = "F-1", status = "resolved", note = "The lockout is there." }]),
+            // Only matches when the user's decision is in the brief.
+            ImplementWith("- F-2: Lock after 3 attempts.", new { id = "F-1", status = "fixed", note = "Added the lockout." }),
+            ImplementWith("Current step: Implement."));
 
         await StartAsync(env);
         await MoveToPlanAfterExplainAsync(env);
-        var w = await WaitAsync(env, "planReview/awaitingUser");
+        var w = await WaitAsync(env, "codeReview/awaitingUser");
         Assert.Equal("reviewQuestion", w.GetProperty("reason").GetString());
         Assert.Contains("How many failed attempts", w.GetProperty("detail").GetString(), StringComparison.Ordinal);
         Assert.Contains("answer", w.GetProperty("allowedActions").EnumerateArray().Select(a => a.GetString()));
         var review = w.GetProperty("reviews")[0];
         Assert.Equal(["F-1", "F-2"], review.GetProperty("findings").EnumerateArray().Select(f => f.GetProperty("id").GetString()));
         Assert.Equal(("F-2", "question"), (review.GetProperty("questions")[0].GetProperty("id").GetString(), review.GetProperty("questions")[0].GetProperty("kind").GetString()));
-        Assert.Equal(0, w.GetProperty("budget").GetProperty("planReviewUsed").GetInt32());
 
         Assert.Equal("invalid_answer", (await AnswerAsync(env, Array.Empty<object>(), HttpStatusCode.BadRequest)).GetProperty("code").GetString());
         await AnswerAsync(env, new[] { new { findingId = "F-2", answer = "Lock after 3 attempts." } });
 
-        w = await WaitAsync(env, "implement/running");
-        Assert.Contains("Lock after 3 attempts", w.GetProperty("plan").GetProperty("markdown").GetString(), StringComparison.Ordinal);
-        Assert.Equal(0, w.GetProperty("budget").GetProperty("planReviewUsed").GetInt32());
-        var plan = Latest(w, "plan");
-        Assert.Equal(("F-1", "fixed"), (plan.GetProperty("findingResponses")[0].GetProperty("id").GetString(),
-            plan.GetProperty("findingResponses")[0].GetProperty("status").GetString()));
-        var recheck = Latest(w, "planReview").GetProperty("openFindings");
+        w = await WaitAsync(env, "done/idle");
+        Assert.Equal(0, w.GetProperty("budget").GetProperty("codeReviewUsed").GetInt32());
+        var implement = Latest(w, "implement");
+        Assert.Equal(("F-1", "fixed"), (implement.GetProperty("findingResponses")[0].GetProperty("id").GetString(),
+            implement.GetProperty("findingResponses")[0].GetProperty("status").GetString()));
+        var recheck = Latest(w, "codeReview").GetProperty("openFindings");
         Assert.Equal(("F-1", "fixed"), (recheck[0].GetProperty("finding").GetProperty("id").GetString(),
             recheck[0].GetProperty("response").GetProperty("status").GetString()));
         var passed = w.GetProperty("reviews")[0];
@@ -466,12 +473,12 @@ public sealed class ReviewDialogueTest
         Assert.Equal("not_awaiting_answer", (await AnswerAsync(env, Array.Empty<object>(), HttpStatusCode.Conflict)).GetProperty("code").GetString());
     }
 
-    /// <summary>The same review replayed by each provider's fake CLI: choices reach the user, and the picked labels reach the planner.</summary>
+    /// <summary>The same plan written by each provider's fake CLI: choices reach the user, and the picked labels reach the next plan.</summary>
     [Theory]
     [InlineData("claudeCode")]
     [InlineData("codex")]
     [InlineData("geminiCli")]
-    public async Task Every_reviewer_can_ask_with_choices_and_the_picked_answer_reaches_the_planner(string reviewer)
+    public async Task Every_lead_can_ask_with_choices_and_the_picked_answer_reaches_the_next_plan(string lead)
     {
         await using var env = await SessionsTests.SetupAsync(description: WithAc);
         using var gemini = FakeAgent.Create(ProviderKind.GeminiCli);
@@ -481,54 +488,49 @@ public sealed class ReviewDialogueTest
         });
         var question = new
         {
-            id = "q",
-            severity = "question",
-            file = (string?)null,
-            line = (int?)null,
-            title = "Supplied inputs",
-            detail = "AC-2 does not say.",
-            question = new
+            prompt = "Which inputs count as supplied?",
+            rationale = "It changes the denominator.",
+            format = "multiple",
+            options = new[]
             {
-                prompt = "Which inputs count as supplied?",
-                rationale = "It changes the denominator.",
-                format = "multiple",
-                options = new[]
-                {
-                    new { id = "null", label = "Null", detail = (string?)null, recommended = false, exclusive = false },
-                    new { id = "empty", label = "Empty", detail = (string?)"An empty string.", recommended = true, exclusive = false },
-                    new { id = "none", label = "None of these", detail = (string?)null, recommended = false, exclusive = true },
-                },
-                allowOther = true,
-                minChoices = (int?)null,
-                maxChoices = (int?)2,
+                new { id = "null", label = "Null", detail = (string?)null, recommended = false, exclusive = false },
+                new { id = "empty", label = "Empty", detail = (string?)"An empty string.", recommended = true, exclusive = false },
+                new { id = "none", label = "None of these", detail = (string?)null, recommended = false, exclusive = true },
             },
+            allowOther = true,
+            minChoices = (int?)null,
+            maxChoices = (int?)2,
         };
-        object[] producer =
-        [
+        Script(lead switch
+            {
+                "codex" => env.Codex,
+                "geminiCli" => gemini,
+                _ => env.Claude,
+            },
             Explain,
             PlanWith("- F-1: Empty; Whitespace only", "## Plan\nv2"),
-            PlanWith("Current step: Plan.", "## Plan\nv1"),
-            Implement,
-        ];
-        object[] review =
-        [
-            ReviewWith("Plan to review v2", "approved", [], []),
-            ReviewWith("Current step: PlanReview.", "changes_requested", [question], []),
-        ];
-        Script(env.Claude, reviewer == "claudeCode" ? [.. review, .. producer] : producer);
-        Script(env.Codex, review);
-        Script(gemini, review);
+            new
+            {
+                match = "Current step: Plan.",
+                structured = new
+                {
+                    markdown = "## Plan\nv1",
+                    acMapping = new[] { new { criterionId = "AC-1", approach = "Form" }, new { criterionId = "AC-2", approach = "Banner" } },
+                    questions = new[] { question },
+                    findingResponses = Array.Empty<object>(),
+                },
+            },
+            Implement);
 
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/start", new
         {
             workspaceMode = "worktree",
             reuseExisting = false,
-            codeProvider = "claudeCode",
-            reviewProvider = reviewer,
+            codeProvider = lead,
         });
         await MoveToPlanAfterExplainAsync(env);
-        var w = await WaitAsync(env, "planReview/awaitingUser");
-        Assert.Equal(reviewer, w.GetProperty("reviewProvider").GetString());
+        var w = await WaitAsync(env, "plan/awaitingUser");
+        Assert.Equal(("reviewQuestion", "draft"), (w.GetProperty("reason").GetString(), w.GetProperty("plan").GetProperty("status").GetString()));
         var asked = w.GetProperty("reviews")[0].GetProperty("questions")[0];
         Assert.Equal(("F-1", "multiple", "Which inputs count as supplied?", "It changes the denominator."), (asked.GetProperty("id").GetString(),
             asked.GetProperty("format").GetString(), asked.GetProperty("text").GetString(), asked.GetProperty("rationale").GetString()));
@@ -551,7 +553,7 @@ public sealed class ReviewDialogueTest
     {
         var spec = new AgentSessionSpec("s1", "C:/work", AgentMode.Review,
             new ResolvedProfile(ProviderKind.GeminiCli, "gemini.exe", "sub", ProfileAuthMode.Subscription, null, null, null), null, "Brief",
-            StepContracts.Spec(Column.PlanReview).Schema, null, null, null);
+            StepContracts.Spec(Column.CodeReview).Schema, null, null, null);
         Assert.Contains("\"allowOther\"", GeminiCliAgent.BuildSystemPrompt(spec), StringComparison.Ordinal);
 
         var output = GeminiCliAgent.TryExtractStructuredOutput("""
@@ -569,34 +571,34 @@ public sealed class ReviewDialogueTest
     public async Task Unanswered_finding_is_sent_back_and_a_wont_fix_the_reviewer_rejects_goes_to_the_user()
     {
         await using var env = await SessionsTests.SetupAsync(description: WithAc);
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification", new { name = "check", command = "echo ok", timeoutSeconds = 30, required = true });
         Script(env.Claude,
             Explain,
-            ReviewWith("Plan to review v3", "approved", [], [new { id = "F-1", status = "accepted", note = "The user decided." }]),
-            ReviewWith("Plan to review v2", "changes_requested", [], [new { id = "F-1", status = "still_open", note = "AC-2 needs the lockout." }]),
-            ReviewWith("Current step: PlanReview.", "changes_requested", [Major("No lockout")], []),
-            PlanWith("- F-1: Keep it as is.", "## Plan\nv3", new { id = "F-1", status = "wont_fix", note = "The user accepted it." }),
-            PlanWith("Missing: F-1.", "## Plan\nv2", new { id = "F-1", status = "wont_fix", note = "Lockout is out of scope." }),
             PlanWith("Current step: Plan.", "## Plan\nv1"),
-            Implement);
+            Once("changes_requested", [Major("No lockout")], []),
+            Once("changes_requested", [], [new { id = "F-1", status = "still_open", note = "AC-2 needs the lockout." }]),
+            Once("approved", [], [new { id = "F-1", status = "accepted", note = "The user decided." }]),
+            ImplementWith("- F-1: Keep it as is.", new { id = "F-1", status = "wont_fix", note = "The user accepted it." }),
+            ImplementWith("Missing: F-1.", new { id = "F-1", status = "wont_fix", note = "Lockout is out of scope." }),
+            ImplementWith("Current step: Implement."));
 
         await StartAsync(env);
         await MoveToPlanAfterExplainAsync(env);
-        var w = await WaitAsync(env, "planReview/awaitingUser");
+        var w = await WaitAsync(env, "codeReview/awaitingUser");
 
-        // The planner first left F-1 unanswered: that answer was refused and retried with the reason.
-        var plans = (await StepRunsAsync(env)).Where(s => s.GetProperty("step").GetString() == "plan").ToList();
-        Assert.Equal(["succeeded", "failed", "succeeded"], plans.Select(p => p.GetProperty("status").GetString()));
-        Assert.Contains("Missing: F-1.", plans[1].GetProperty("outcomeDetail").GetString(), StringComparison.Ordinal);
+        // The Lead first left F-1 unanswered: that answer was refused and retried with the reason.
+        var runs = (await StepRunsAsync(env)).Where(s => s.GetProperty("step").GetString() == "implement").ToList();
+        Assert.Equal(["succeeded", "failed", "succeeded"], runs.Select(p => p.GetProperty("status").GetString()));
+        Assert.Contains("Missing: F-1.", runs[1].GetProperty("outcomeDetail").GetString(), StringComparison.Ordinal);
 
-        // Implementer wont_fix + reviewer still_open on a major finding: the user decides, no loop is spent on it.
+        // The Lead will not fix it and the reviewer keeps a major finding: the user decides, no loop is spent on it.
         var question = w.GetProperty("reviews")[0].GetProperty("questions")[0];
         Assert.Equal(("F-1", "disagreement"), (question.GetProperty("id").GetString(), question.GetProperty("kind").GetString()));
         Assert.Contains("Lockout is out of scope.", question.GetProperty("text").GetString(), StringComparison.Ordinal);
-        Assert.Equal(1, w.GetProperty("budget").GetProperty("planReviewUsed").GetInt32());
+        Assert.Equal(1, w.GetProperty("budget").GetProperty("codeReviewUsed").GetInt32());
 
         await AnswerAsync(env, new[] { new { findingId = "F-1", answer = "Keep it as is." } });
-        w = await WaitAsync(env, "implement/running");
-        Assert.Equal("## Plan\nv3", w.GetProperty("plan").GetProperty("markdown").GetString());
+        w = await WaitAsync(env, "done/idle");
         Assert.Equal("accepted", w.GetProperty("reviews")[0].GetProperty("followups")[0].GetProperty("status").GetString());
     }
 }

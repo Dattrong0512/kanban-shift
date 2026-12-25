@@ -186,12 +186,13 @@ public sealed class ModelEffortTests
     public async Task Workflow_start_forwards_code_and_review_model_and_effort_to_step_sessions()
     {
         await using var env = await SessionsTests.SetupAsync(description: WorkflowTests.WithAc);
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification", new { name = "check", command = "echo ok", timeoutSeconds = 30, required = true });
         WorkflowTests.Script(env.Claude,
             new { match = "Current step: Explain.", structured = new { summary = "Explained.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
             new { match = "Current step: Plan.", structured = WorkflowTests.Plan },
             new { match = "Current step: Implement.", structured = new { summary = "Implemented.", filesChanged = Array.Empty<string>() } });
         WorkflowTests.Script(env.Codex,
-            new { match = "Current step: PlanReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) });
+            new { match = "Current step: CodeReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) });
 
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/start", new
         {
@@ -206,7 +207,7 @@ public sealed class ModelEffortTests
         });
         await WorkflowTests.MoveToPlanAfterExplainAsync(env);
 
-        await WorkflowTests.WaitAsync(env, "testing/blocked");
+        await WorkflowTests.WaitAsync(env, "done/idle");
 
         var sessions = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{env.Tickets[0]}/sessions");
         var list = sessions.EnumerateArray().ToList();
@@ -232,11 +233,12 @@ public sealed class ModelEffortTests
     public async Task Workflow_start_with_same_as_code_agent_keeps_independent_review_model_and_effort_and_persists_base()
     {
         await using var env = await SessionsTests.SetupAsync(description: WorkflowTests.WithAc);
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification", new { name = "check", command = "echo ok", timeoutSeconds = 30, required = true });
         WorkflowTests.Script(env.Claude,
             new { match = "Current step: Explain.", structured = new { summary = "Explained.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
             new { match = "Current step: Plan.", structured = WorkflowTests.Plan },
-            new { match = "Current step: PlanReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
-            new { match = "Current step: Implement.", structured = new { summary = "Implemented.", filesChanged = Array.Empty<string>() } });
+            new { match = "Current step: Implement.", structured = new { summary = "Implemented.", filesChanged = Array.Empty<string>() } },
+            new { match = "Current step: CodeReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) });
 
         var started = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/start", new
         {
@@ -257,13 +259,13 @@ public sealed class ModelEffortTests
         Assert.Equal("opus", started.GetProperty("reviewModel").GetString());
         Assert.Equal("max", started.GetProperty("reviewEffort").GetString());
 
-        await WorkflowTests.WaitAsync(env, "testing/blocked");
+        await WorkflowTests.WaitAsync(env, "done/idle");
 
         var sessions = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{env.Tickets[0]}/sessions");
         var list = sessions.EnumerateArray().ToList();
-        var planReview = Assert.Single(list, s => s.GetProperty("workflowStep").GetString() == "planReview");
-        Assert.Equal("opus", planReview.GetProperty("model").GetString());
-        Assert.Equal("max", planReview.GetProperty("effort").GetString());
+        var review = Assert.Single(list, s => s.GetProperty("workflowStep").GetString() == "codeReview");
+        Assert.Equal("opus", review.GetProperty("model").GetString());
+        Assert.Equal("max", review.GetProperty("effort").GetString());
 
         var codeSteps = list.Where(s => s.GetProperty("workflowStep").GetString() is "explain" or "plan" or "implement").ToList();
         Assert.NotEmpty(codeSteps);

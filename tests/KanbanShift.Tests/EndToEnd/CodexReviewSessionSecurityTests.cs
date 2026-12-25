@@ -669,7 +669,6 @@ public sealed class CodexReviewSessionSecurityTests
         WorkflowTests.Script(env.Claude,
             new { match = "Current step: Explain.", structured = new { summary = "Login", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
             new { match = "Current step: Plan.", structured = WorkflowTests.Plan },
-            new { match = "Current step: PlanReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
             new
             {
                 match = "Current step: Implement.",
@@ -844,7 +843,6 @@ public sealed class CodexReviewSessionSecurityTests
         WorkflowTests.Script(env.Claude,
             new { match = "Current step: Explain.", structured = new { summary = "Login", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
             new { match = "Current step: Plan.", structured = WorkflowTests.Plan },
-            new { match = "Current step: PlanReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
             // Specific match for queued turn 2 must appear BEFORE the generic "Current step: Implement." match!
             new
             {
@@ -873,7 +871,7 @@ public sealed class CodexReviewSessionSecurityTests
         await WorkflowTests.MoveToPlanAfterExplainAsync(env);
         var worktreePath = wfStarted.GetProperty("workspacePath").GetString()!;
 
-        await WorkflowTests.WaitAsync(env, "planReview/awaitingUser");
+        await WorkflowTests.WaitAsync(env, "plan/awaitingUser");
         await WorkflowTests.ApprovePlanAsync(env);
 
         // Wait until the Implement write session is running, then queue a follow-up message before turn 1 completes.

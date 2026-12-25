@@ -12,7 +12,7 @@ internal static class TeamSettings
     public const int DefaultWorkers = 2;
     private const int MaxProfileIdLength = 100;
 
-    public static readonly StepTeamDto SingleAgent = new(TeamModes.Single, WorkerSelections.Auto, DefaultWorkers, []);
+    public static readonly StepTeamDto SingleAgent = new(TeamModes.SingleAgent, WorkerSelections.Auto, DefaultWorkers, []);
 
     /// <summary>A single agent and one reviewer.</summary>
     public static readonly TeamDto Default = new(SingleAgent, SingleAgent);
@@ -91,7 +91,7 @@ internal static class TeamSettings
             return SingleAgent;
         }
 
-        if (step.Mode is not (TeamModes.Single or TeamModes.Multi))
+        if (step.Mode is not (TeamModes.SingleAgent or TeamModes.MultiAgent))
         {
             throw Invalid($"{name}: choose a single agent or a team.");
         }
@@ -107,7 +107,7 @@ internal static class TeamSettings
         }
 
         IReadOnlyList<AgentChoiceDto> workers = step.Workers ?? [];
-        if (step is { Mode: TeamModes.Multi, Selection: WorkerSelections.Manual } && workers.Count == 0)
+        if (step is { Mode: TeamModes.MultiAgent, Selection: WorkerSelections.Manual } && workers.Count == 0)
         {
             throw Invalid($"{name}: add a worker, or let the Lead choose the workers.");
         }
@@ -117,7 +117,7 @@ internal static class TeamSettings
     }
 
     private static StepTeamDto Read(StepTeamDto? step) =>
-        step is { Mode: TeamModes.Single or TeamModes.Multi, Selection: WorkerSelections.Auto or WorkerSelections.Manual }
+        step is { Mode: TeamModes.SingleAgent or TeamModes.MultiAgent, Selection: WorkerSelections.Auto or WorkerSelections.Manual }
             ? step with
             {
                 MaxWorkers = Math.Clamp(step.MaxWorkers, 1, MaxWorkers),

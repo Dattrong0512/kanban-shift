@@ -18,7 +18,6 @@ public sealed class TestReportFlowTests
     [
         new { match = "Current step: Explain.", structured = new { summary = "Sign-in form.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
         new { match = "Current step: Plan.", structured = Plan },
-        new { match = "Current step: PlanReview.", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
         new { match = "Current step: Implement.", structured = new { summary = "Done.", filesChanged = Array.Empty<string>(), findingResponses = Responses } },
         new { match = "Current step: CodeReview.", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
     ];
