@@ -184,7 +184,7 @@ internal static class GitEndpoints
         throw new GitOperationException("invalid_mode", "Diff mode must be 'current' or 'base'.");
     }
 
-    private static async Task<IResult> WithProjectAsync(string projectId, IProjectsFacade projects, Func<ProjectDto, Task<IResult>> action,
+    internal static async Task<IResult> WithProjectAsync(string projectId, IProjectsFacade projects, Func<ProjectDto, Task<IResult>> action,
         CancellationToken ct)
     {
         var project = await projects.GetAsync(projectId, ct).ConfigureAwait(false);

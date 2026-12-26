@@ -24,6 +24,16 @@ public sealed class GitModule : IAppModule
         services.AddSingleton<ITicketRemovalHook>(sp => sp.GetRequiredService<PullRequestTracker>());
         services.AddSingleton<IProjectRemovalHook>(sp => sp.GetRequiredService<PullRequestTracker>());
         services.AddHostedService(sp => sp.GetRequiredService<PullRequestTracker>());
+        services.AddSingleton<IPullRequestOperations, GitHubOperations>();
+        services.AddSingleton<IPullRequestOperations, GitLabOperations>();
+        services.AddSingleton<Checkpoints>();
+        services.AddSingleton<ICheckpoints>(sp => sp.GetRequiredService<Checkpoints>());
+        services.AddSingleton<ICheckpointChanges>(sp => sp.GetRequiredService<Checkpoints>());
+        services.AddSingleton<ITicketRemovalHook>(sp => sp.GetRequiredService<Checkpoints>());
+        services.AddSingleton<ReviewCommentStore>();
+        services.AddSingleton<ReviewComments>();
+        services.AddSingleton<WorkspaceFiles>();
+        services.AddSingleton<LocalWorkspace>();
         services.AddSingleton<GitFacade>();
         services.AddSingleton<WorkspaceGitCache>();
         services.AddSingleton<GitService>();
@@ -52,5 +62,9 @@ public sealed class GitModule : IAppModule
     {
         GitEndpoints.Map(api);
         PullRequestEndpoints.Map(api);
+        PullRequestOperationEndpoints.Map(api);
+        ReviewEndpoints.Map(api);
+        WorkspaceFileEndpoints.Map(api);
+        LocalWorkspaceEndpoints.MapEndpoints(api);
     }
 }

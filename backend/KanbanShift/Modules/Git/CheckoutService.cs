@@ -8,7 +8,7 @@ namespace KanbanShift.Modules.Git;
 internal sealed record CheckoutRequest(string? Message, string? Scope, bool Push, string? PreviewToken, bool AcknowledgeSecrets,
     string? RemoteBranch, string? Token, bool AllowMergeCommit, bool DeleteMergedBranch, string[]? Paths,
     string? Branch = null, string? AmendHead = null, string? StashSha = null, bool IncludeStaged = false,
-    string? Expected = null, string? Content = null);
+    string? Expected = null, string? Content = null, string? Remote = null);
 
 internal sealed partial class CheckoutService(GitService git, WorktreeService worktrees, GitDiffService diff, ICheckoutTickets tickets)
 {
@@ -46,6 +46,36 @@ internal sealed partial class CheckoutService(GitService git, WorktreeService wo
         return File.Exists(file) ? (folder, file) : throw new GitOperationException("missing_file", "This file is not on disk any more.");
     }
 
+    internal async Task<string> FolderAsync(ProjectDto p, string id, CancellationToken ct) => (await FindAsync(p, id, ct).ConfigureAwait(false)).Path;
+
+    /// <summary>Runs <paramref name="action"/> while no agent writes in the folder.</summary>
+    internal async Task<T> EditFilesAsync<T>(ProjectDto p, string id, Func<string, Task<T>> action, CancellationToken ct)
+    {
+        var checkout = await FindAsync(p, id, ct).ConfigureAwait(false);
+        if (checkout.Locked is { } locked)
+        {
+            throw new GitOperationException("locked", locked);
+        }
+
+        await using (await tickets.HoldAsync(p.Id, [new(checkout.Path, CheckoutWork.EditFiles)], ct).ConfigureAwait(false))
+        {
+            return await action(checkout.Path).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<TrackPreview> TrackPreviewAsync(GitCheckout t, string? remoteBranch, CancellationToken ct)
+    {
+        var known = (await git.GetBranchesAsync(t.Path, ct).ConfigureAwait(false)).Remote.FirstOrDefault(r => r.Name == remoteBranch)
+            ?? throw new GitOperationException("unknown_ref", $"Remote branch '{remoteBranch}' was not found. Fetch and try again.");
+        await git.FetchAsync(t.Path, known.Remote, ct).ConfigureAwait(false);
+        var branches = await git.GetBranchesAsync(t.Path, ct).ConfigureAwait(false);
+        var fresh = branches.Remote.FirstOrDefault(r => r.Name == remoteBranch)
+            ?? throw new GitOperationException("unknown_ref", $"'{remoteBranch}' no longer exists on the remote.");
+        var branch = GitService.FindLocal(branches, t.Branch) ?? throw new GitOperationException("detached", "Check out a branch first.");
+        var (ahead, behind) = await GitService.CompareTipsAsync(t.Path, branch.Sha, fresh.Sha, ct).ConfigureAwait(false);
+        return new TrackPreview(fresh.Name, branch.Upstream, ahead, behind, Digest($"{t.Id}:{branch.Sha}:{branch.Upstream}:{fresh.Name}:{fresh.Sha}"));
+    }
+
     private async Task<CheckoutState> StateAsync(ProjectDto p, GitCheckout t, CancellationToken ct)
     {
         var status = await git.GetStatusAsync(t.Path, ct).ConfigureAwait(false);
@@ -61,11 +91,18 @@ internal sealed partial class CheckoutService(GitService git, WorktreeService wo
         var noRemote = remote is null ? "No remote is configured." : null;
         var tracking = dirty ?? (upstream is not { Gone: false } ? "Track an existing remote branch first." : null);
         var noBase = dirty ?? (target is null || target.Name == t.Branch ? "Choose a feature branch first." : null);
+        var (baseAhead, baseBehind) = status.HeadSha is { } head && target is not null && target.Name != t.Branch
+            ? await GitService.CompareTipsAsync(t.Path, head, target.Remote?.Sha ?? target.Local!.Sha, ct).ConfigureAwait(false)
+            : (0, 0);
+        var follows = detached ?? (branch?.Upstream is null ? "This branch follows no remote branch." : null);
         static ActionState Action(string? why) => new(why is null, why);
         var actions = new Dictionary<string, ActionState>
         {
             ["openMain"] = Action(t.HoldsBase ? "Already on the base branch." : null),
             ["track"] = Action(detached ?? noRemote),
+            ["track-preview"] = Action(detached ?? noRemote),
+            ["change-upstream"] = Action(follows),
+            ["stop-tracking"] = Action(follows),
             ["fetch"] = Action(unavailable ?? noRemote),
             ["pull"] = Action(tracking),
             ["sync"] = Action(tracking),
@@ -79,6 +116,11 @@ internal sealed partial class CheckoutService(GitService git, WorktreeService wo
         return new CheckoutState(t, status, upstream, remote is null ? null : $"{remote}/{status.Branch}", target?.Name, merged, actions)
         {
             PendingMergeHead = GitService.PendingMergeHead(t.Path),
+            BaseAhead = baseAhead,
+            BaseBehind = baseBehind,
+            RemoteBranch = branches.Remote.FirstOrDefault(r => r.ShortName == status.Branch && r.Remote == remote)?.Name
+                ?? branches.Remote.FirstOrDefault(r => r.ShortName == status.Branch)?.Name,
+            Remotes = await git.RemotesAsync(t.Path, ct).ConfigureAwait(false),
         };
     }
 
@@ -157,6 +199,11 @@ internal sealed partial class CheckoutService(GitService git, WorktreeService wo
         if (action == "compare")
         {
             return await CompareAsync(p, t, body, ct).ConfigureAwait(false);
+        }
+
+        if (action == "publish-preview")
+        {
+            return await git.PreviewPublishAsync(t.Path, body.Remote, ct).ConfigureAwait(false);
         }
 
         if (action == "merge-policy")
@@ -275,6 +322,15 @@ internal sealed partial class CheckoutService(GitService git, WorktreeService wo
                 case "fetch":
                     await git.FetchAsync(path, ct: ct).ConfigureAwait(false);
                     break;
+                case "track-preview":
+                    return await TrackPreviewAsync(t, body.RemoteBranch, ct).ConfigureAwait(false);
+                case "change-upstream":
+                    CheckToken(body.Token, (await TrackPreviewAsync(t, body.RemoteBranch, ct).ConfigureAwait(false)).Token);
+                    await git.TrackAsync(path, t.Branch!, body.RemoteBranch!, ct).ConfigureAwait(false);
+                    break;
+                case "stop-tracking":
+                    await git.StopTrackingAsync(path, t.Branch!, ct).ConfigureAwait(false);
+                    break;
                 case "track":
                     await git.TrackAsync(path, t.Branch!, body.RemoteBranch ?? "", ct).ConfigureAwait(false);
                     break;
@@ -304,8 +360,8 @@ internal sealed partial class CheckoutService(GitService git, WorktreeService wo
                     IndexLock.Remove(path, DateTime.UtcNow);
                     break;
                 case "push":
-                    CheckToken(body.PreviewToken, (await git.PreviewPublishAsync(path, null, ct).ConfigureAwait(false)).PreviewToken);
-                    await git.PushAsync(path, null, body.AcknowledgeSecrets, body.PreviewToken, ct).ConfigureAwait(false);
+                    CheckToken(body.PreviewToken, (await git.PreviewPublishAsync(path, body.Remote, ct).ConfigureAwait(false)).PreviewToken);
+                    await git.PushAsync(path, body.Remote, body.AcknowledgeSecrets, body.PreviewToken, ct).ConfigureAwait(false);
                     break;
                 case "commit":
                     if (body.AmendHead is not null && (body.Push || t.HeadSha != body.AmendHead))
@@ -343,6 +399,14 @@ internal sealed partial class CheckoutService(GitService git, WorktreeService wo
                     if (key == "sync")
                     {
                         CheckToken(body.Token, preview.Token);
+                    }
+
+                    if (preview.Diverged && key == "sync" && body.AllowMergeCommit)
+                    {
+                        // The user saw both sides. A conflict aborts the merge, so nothing is pushed then.
+                        await git.SyncFromBaseAsync(path, tip, "merge", false, ct).ConfigureAwait(false);
+                        await git.PushAsync(path, null, false, null, ct).ConfigureAwait(false);
+                        break;
                     }
 
                     if (preview.Diverged)

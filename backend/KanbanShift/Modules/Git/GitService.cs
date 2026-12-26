@@ -372,6 +372,13 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
 
         var (remote, upstreamRemote) = await ResolveRemoteAsync(repo, status, remoteOverride, ct).ConfigureAwait(false);
         var useUpstream = status.Upstream is not null && string.Equals(upstreamRemote, remote, StringComparison.Ordinal);
+        var upstreamGone = false;
+        if (useUpstream)
+        {
+            var (_, upstreamRef) = await ResolveUpstreamTargetAsync(repo, status.Branch, remote, ct).ConfigureAwait(false);
+            upstreamGone = !(await GitRunner.RunAsync(repo, ["show-ref", "--verify", "--quiet", upstreamRef], readOnly: true, ct: ct).ConfigureAwait(false)).Ok;
+            useUpstream = !upstreamGone;
+        }
 
         var remoteRef = $"refs/remotes/{remote}/{status.Branch}";
         var exists = await GitRunner.RunAsync(repo, ["show-ref", "--verify", "--quiet", remoteRef], readOnly: true, ct: ct).ConfigureAwait(false);
@@ -417,7 +424,7 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
                 : $"git push {remote} {status.Branch}:{remoteBranch}";
             pushArgs = ["push", "--", remote, refspec];
         }
-        else if (status.Upstream is null)
+        else if (status.Upstream is null || upstreamGone)
         {
             command = $"git push -u {remote} {status.Branch}";
             pushArgs = ["push", "--set-upstream", "--", remote, refspec];

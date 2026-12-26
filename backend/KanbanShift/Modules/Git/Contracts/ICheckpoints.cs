@@ -27,6 +27,12 @@ public sealed record CheckpointDto(
     long Additions,
     long Deletions);
 
+/// <summary>What changed in the workspace since a checkpoint.</summary>
+public interface ICheckpointChanges
+{
+    Task<WorkspaceChangesDto> ChangesAsync(string ticketId, string id, CancellationToken ct = default);
+}
+
 public interface ICheckpoints
 {
     Task<CheckpointDto> SaveAsync(

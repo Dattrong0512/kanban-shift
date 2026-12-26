@@ -54,7 +54,20 @@ public sealed record CheckoutState(
     IReadOnlyDictionary<string, ActionState> Actions)
 {
     public string? PendingMergeHead { get; init; }
+
+    /// <summary>Commits of this branch that the base does not have, and the other way round. Not the same as ahead and behind of the upstream.</summary>
+    public int BaseAhead { get; init; }
+
+    public int BaseBehind { get; init; }
+
+    /// <summary>The remote already has a branch with the name of this one: follow it instead of publishing.</summary>
+    public string? RemoteBranch { get; init; }
+
+    public IReadOnlyList<string> Remotes { get; init; } = [];
 }
+
+/// <summary>What following <paramref name="RemoteBranch"/> would mean. Nothing is changed yet.</summary>
+public sealed record TrackPreview(string RemoteBranch, string? Current, int Ahead, int Behind, string Token);
 
 /// <summary>Pull then push as they would run now. The token is refused once either side moved.</summary>
 public sealed record SyncPreview(string Upstream, int Incoming, int Outgoing, bool Diverged, string Token);

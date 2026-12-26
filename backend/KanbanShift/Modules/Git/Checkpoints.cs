@@ -3,10 +3,11 @@ using Dapper;
 using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Modules.Git.Contracts;
+using KanbanShift.Modules.Tickets.Contracts;
 
 namespace KanbanShift.Modules.Git;
 
-internal sealed class Checkpoints(SqliteDatabase database, FingerprintService fingerprints, TimeProvider time) : ICheckpoints
+internal sealed class Checkpoints(SqliteDatabase database, FingerprintService fingerprints, TimeProvider time) : ICheckpoints, ICheckpointChanges, ITicketRemovalHook
 {
     private const int Limit = 50;
 
@@ -73,6 +74,33 @@ internal sealed class Checkpoints(SqliteDatabase database, FingerprintService fi
         await RemoveAsync(ticketId, Limit, [target.Id, before.Id], ct).ConfigureAwait(false);
         return before.ToDto();
     }
+
+    public async Task<WorkspaceChangesDto> ChangesAsync(string ticketId, string id, CancellationToken ct = default)
+    {
+        var target = (await RowsAsync(ticketId, ct).ConfigureAwait(false)).Find(r => r.Id == id)
+            ?? throw new GitOperationException("not_found", "This checkpoint does not exist any more.");
+        var now = await TreeAsync(target.Workspace, ct).ConfigureAwait(false);
+        var output = await GitRunner.RunCheckedAsync(target.Workspace,
+            ["diff", "--raw", "--no-abbrev", "--numstat", "-z", "--find-renames", target.Tree, now, "--"], "diff_failed", readOnly: true, ct: ct).ConfigureAwait(false);
+        var changed = GitDiffService.ParseRawNumstat(output).Files;
+        static string Spec(string tree, string path) => tree + ":" + path;
+        var blobs = await GitRunner.CatFileBatchAsync(target.Workspace,
+            [.. changed.SelectMany(f => new[] { Spec(target.Tree, f.OldPath ?? f.Path), Spec(now, f.Path) })],
+            GitDiffService.MaxInlineFileBytes, GitDiffService.MaxBatchContentBytes, ct: ct).ConfigureAwait(false);
+        var files = changed.Select(f =>
+        {
+            var before = blobs.GetValueOrDefault(Spec(target.Tree, f.OldPath ?? f.Path));
+            var after = blobs.GetValueOrDefault(Spec(now, f.Path));
+            string? Text(BatchBlobResult? blob) => f.Binary || blob?.Content is not { } bytes || GitDiffService.IsBinaryBytes(bytes) ? null : GitDiffService.DecodeText(bytes);
+            return new WorkspaceFileChangeDto(f.Path, f.OldPath, GitDiffService.MapDiffStatusName(f.Status), FileDiffKind.File, Untracked: false, Staged: false,
+                Unstaged: false, f.Binary, TooLarge: before?.TooLarge == true || after?.TooLarge == true,
+                ContentOmitted: before?.BudgetExceeded == true || after?.BudgetExceeded == true, f.Additions, f.Deletions, Text(before), Text(after));
+        }).ToList();
+        return new WorkspaceChangesDto(DiffMode.Current, target.CommitSha, null, null, 0, files.Count, files.Sum(f => f.Additions), files.Sum(f => f.Deletions),
+            GitDiffService.MaxBatchContentBytes, blobs.Values.Sum(b => (long)(b.Content?.Length ?? 0)), files);
+    }
+
+    public Task OnTicketRemovedAsync(string ticketId, CancellationToken ct = default) => DeleteForTicketAsync(ticketId, ct);
 
     public Task DeleteForTicketAsync(string ticketId, CancellationToken ct = default) => RemoveAsync(ticketId, keep: 0, [], ct);
 
