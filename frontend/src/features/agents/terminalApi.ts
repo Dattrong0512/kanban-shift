@@ -3,7 +3,8 @@ import type { ProviderKind } from '../providers/providerApi'
 
 export type TerminalPermissionMode = 'default' | 'acceptEdits' | 'bypassPermissions' | 'fullAccess' | 'readOnly'
 export type TerminalRole = 'code' | 'review' | 'shell'
-export type TerminalKind = 'agent' | 'shell'
+/** `chat` shows the CLI of a chat. The chat owns it, so it has no actions of its own. */
+export type TerminalKind = 'agent' | 'shell' | 'chat'
 export type TerminalStatus = 'queued' | 'starting' | 'running' | 'exited' | 'stopped' | 'failed' | 'interrupted'
 export type TerminalWaitingCode = 'waiting_slot' | 'waiting_subscription' | 'waiting_workspace'
 export type TerminalChangedAction = 'queued' | 'started' | 'exited' | 'stopped' | 'handed_back' | 'failed' | 'dismissed' | 'interrupted' | 'hidden'
@@ -58,6 +59,8 @@ export interface TerminalDescriptor {
   createdAt: number
   startedAt: number | null
   endedAt: number | null
+  /** The chat whose CLI this terminal shows. */
+  chatSessionId?: string | null
   replacedTerminalId?: string | null
   hiddenAt?: number | null
   resume?: ResumeInfo | null
@@ -244,7 +247,7 @@ function normalizeTerminalRole(value: unknown): TerminalRole {
   return 'code'
 }
 
-/** Defensively normalizes TerminalKind ('agent' | 'shell'), inferring 'shell' from role when omitted. */
+/** Defensively normalizes TerminalKind, inferring 'shell' from role when omitted. */
 export function normalizeTerminalKind(value: unknown, role: TerminalRole): TerminalKind {
   if (typeof value === 'string') {
     const lower = value.trim().toLowerCase()
@@ -253,8 +256,8 @@ export function normalizeTerminalKind(value: unknown, role: TerminalRole): Termi
       return 'shell'
     }
 
-    if (lower === 'agent') {
-      return 'agent'
+    if (lower === 'agent' || lower === 'chat') {
+      return lower
     }
   }
 
@@ -355,6 +358,10 @@ export function terminalRoleLabel(terminal: Pick<TerminalDescriptor, 'provider' 
   }
 
   const provider = terminalProviderLabel(terminal.provider)
+
+  if (terminal.kind === 'chat') {
+    return `Chat · ${provider}`
+  }
 
   if (terminal.isReadOnly || role === 'review') {
     return `${provider} review`

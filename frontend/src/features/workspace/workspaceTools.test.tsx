@@ -45,11 +45,31 @@ describe('WriterBar', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Pause & take over' }))
     expect(await screen.findByText('Pausing… waiting for npm test')).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Keep waiting' })).toBeVisible()
+    // Waiting goes on by itself, so the only choice is to stop it.
+    expect(screen.queryByRole('button', { name: 'Run after workflow' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Cancel takeover' })).toBeVisible()
 
     const body = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))
     expect(body).toEqual({ requestId: 'req-1', choice: 'takeOver' })
+  })
+
+  it('says why a message is back and lets the running agent have it instead', async () => {
+    const state = { holder: 'workflow', phase: 'idle', waitingFor: null, request: null, queued: [] }
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        jsonResponse({ ...state, request: { id: 'req-1', text: 'Rename it', createdAt: 1, problem: 'The checkpoint could not be saved.' } }),
+      )
+      .mockResolvedValueOnce(jsonResponse(state))
+    const onSendToStep = vi.fn().mockResolvedValue(true)
+
+    render(<WriterBar projectId="p1" ticketId="t1" onSendToStep={onSendToStep} />)
+    expect(await screen.findByText('The checkpoint could not be saved.')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Tell the running agent' }))
+
+    await waitFor(() => expect(screen.queryByText('Rename it')).not.toBeInTheDocument())
+    expect(onSendToStep).toHaveBeenCalledWith('Rename it')
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({ requestId: 'req-1', choice: 'cancel' })
   })
 
   it('renders Paused with Resume workflow and Waiting for chat with Cancel', async () => {
@@ -64,7 +84,7 @@ describe('WriterBar', () => {
     )
 
     const { unmount } = render(<WriterBar projectId="p1" ticketId="t1" />)
-    expect(await screen.findByText('Paused')).toBeVisible()
+    expect(await screen.findByText(/Workflow paused/)).toBeVisible()
     expect(screen.getByRole('button', { name: 'Resume workflow' })).toBeVisible()
     unmount()
 

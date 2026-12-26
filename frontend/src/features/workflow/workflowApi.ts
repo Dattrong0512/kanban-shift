@@ -13,9 +13,9 @@ export type WorkflowReason =
   | 'testsFailed' | 'testEvidenceStale' | 'reviewInvalid' | 'reviewQuestion' | 'ticketChanged'
   | 'cancelled' | 'appRestarted' | 'approveImplementation' | 'branch_changed' | 'hookFailed'
   | 'testProtection' | 'testOutdated' | 'testCauseUnknown' | 'testEnvironment' | 'reviewerFailed'
-  | 'formalRunning' | 'formalDecision'
+  | 'formalRunning' | 'formalDecision' | 'pausedForChat'
 export type WorkspaceMode = 'worktree' | 'localBranch'
-export type WorkflowAction = 'start' | 'startPlan' | 'cancel' | 'retry' | 'approveImplementation' | 'continue' | 'confirmAc' | 'runStep' | 'runTests' | 'changeCode' | 'changeScope' | 'answer' | 'approveTestChanges' | 'fixTests' | 'waiveFormal'
+export type WorkflowAction = 'start' | 'startPlan' | 'cancel' | 'retry' | 'approveImplementation' | 'continue' | 'confirmAc' | 'runStep' | 'runTests' | 'changeCode' | 'changeScope' | 'answer' | 'approveTestChanges' | 'fixTests' | 'waiveFormal' | 'resume'
 
 export const COLUMNS: { id: Column; label: string }[] = [
   { id: 'backlog', label: 'Backlog' },
@@ -453,7 +453,7 @@ export interface TeamRun {
   note: string | null
 }
 
-type WorkflowWaiting = 'verificationSlot' | 'workspaceBusy' | 'subscriptionLimit' | 'agentSlot'
+type WorkflowWaiting = 'verificationSlot' | 'workspaceBusy' | 'subscriptionLimit' | 'agentSlot' | 'chat'
 
 export interface StartTicketBody {
   workspaceMode: WorkspaceMode

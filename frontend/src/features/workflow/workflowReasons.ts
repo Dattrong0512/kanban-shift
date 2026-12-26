@@ -31,6 +31,7 @@ export const REASON_TEXT: Record<WorkflowReason, string> = {
   testCauseUnknown: 'It is not clear why the tests failed. Decide in the Verification tab what to do.',
   testEnvironment: 'This computer is not ready for the tests. Fix the problem, then run them again.',
   formalRunning: 'Code review passed. Z3 checks the rules.',
+  pausedForChat: 'The chat took over the workspace. Resume the workflow in the chat when you are done.',
   formalDecision: 'Code review passed. Formal verification needs your decision.',
 }
 

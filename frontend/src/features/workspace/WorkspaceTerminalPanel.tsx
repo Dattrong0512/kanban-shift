@@ -212,15 +212,17 @@ export const WorkspaceTerminalPanel = memo(function WorkspaceTerminalPanel({
                       />
                       <span className="whitespace-nowrap">{label}</span>
                     </button>
-                    <button
-                      type="button"
-                      aria-label={`Close ${label}`}
-                      title={`Close ${label}`}
-                      onClick={() => handleCloseTerminal(term.terminalId)}
-                      className="inline-flex size-4 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
-                    >
-                      <X aria-hidden="true" className="size-2.5" />
-                    </button>
+                    {term.kind !== 'chat' && (
+                      <button
+                        type="button"
+                        aria-label={`Close ${label}`}
+                        title={`Close ${label}`}
+                        onClick={() => handleCloseTerminal(term.terminalId)}
+                        className="inline-flex size-4 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+                      >
+                        <X aria-hidden="true" className="size-2.5" />
+                      </button>
+                    )}
                   </div>
                 )
               })

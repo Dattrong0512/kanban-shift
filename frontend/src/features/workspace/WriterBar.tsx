@@ -13,6 +13,8 @@ export interface WriterQueuedMessage {
   id: string
   text: string
   createdAt: number
+  /** Why the message is back, for example after a takeover that failed. */
+  problem?: string | null
 }
 
 export interface WriterState {
@@ -49,15 +51,18 @@ export const removeQueuedWriterMessage = (ticketId: string, id: string) =>
 export interface WriterBarProps {
   projectId: string
   ticketId: string
+  /** Gives the message to the agent of the running step. Left out when no step runs. */
+  onSendToStep?: (text: string) => Promise<boolean>
+  /** Changes when the page itself asked for something, so the bar does not wait for the event. */
+  revision?: number
   className?: string
 }
 
-export function WriterBar({ projectId, ticketId, className }: WriterBarProps) {
+export function WriterBar({ projectId, ticketId, onSendToStep, revision = 0, className }: WriterBarProps) {
   const realtime = useRealtime()
   const [state, setState] = useState<WriterState | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [keepingWaiting, setKeepingWaiting] = useState(false)
 
   const refresh = useCallback(async () => {
     try {
@@ -74,7 +79,7 @@ export function WriterBar({ projectId, ticketId, className }: WriterBarProps) {
 
     void getWriterState(ticketId, controller.signal)
       .then((next) => {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && Array.isArray(next?.queued)) {
           setState(next)
           setError(null)
         }
@@ -82,7 +87,7 @@ export function WriterBar({ projectId, ticketId, className }: WriterBarProps) {
       .catch(() => undefined)
 
     return () => controller.abort()
-  }, [ticketId])
+  }, [ticketId, revision])
 
   useRealtimeEvents(
     realtime,
@@ -94,7 +99,6 @@ export function WriterBar({ projectId, ticketId, className }: WriterBarProps) {
 
         if (match?.payload && typeof match.payload === 'object' && 'holder' in match.payload && 'phase' in match.payload) {
           setState(match.payload as WriterState)
-          setKeepingWaiting(false)
           return
         }
 
@@ -129,7 +133,7 @@ export function WriterBar({ projectId, ticketId, className }: WriterBarProps) {
     return error ? <CalmError message={error} /> : null
   }
 
-  const showDecision = state.holder === 'workflow' && state.request !== null && state.phase === 'idle'
+  const showDecision = state.request !== null && state.phase !== 'pausing'
   const showPausing = state.phase === 'pausing'
   const showPaused = state.phase === 'paused'
   const showWaitingForChat = state.phase === 'waitingForChat'
@@ -152,9 +156,12 @@ export function WriterBar({ projectId, ticketId, className }: WriterBarProps) {
           <div className="flex items-start gap-2">
             <Hourglass aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warning" />
             <div className="min-w-0 flex-1">
-              <p className="font-semibold">The workflow is writing in this workspace</p>
+              <p className="font-semibold">
+                {state.holder === 'workflow' ? 'The workflow is writing in this workspace' : 'What should happen with your message?'}
+              </p>
+              {state.request.problem && <p className="mt-0.5 text-meta">{state.request.problem}</p>}
               <p className="mt-0.5 text-meta text-muted-foreground">
-                Your message is waiting: <span className="text-foreground">&ldquo;{state.request.text}&rdquo;</span>
+                Your message is waiting: <span className="line-clamp-3 text-foreground">&ldquo;{state.request.text}&rdquo;</span>
               </p>
             </div>
           </div>
@@ -175,8 +182,24 @@ export function WriterBar({ projectId, ticketId, className }: WriterBarProps) {
               className="h-8 px-3 text-meta"
             >
               <PauseCircle aria-hidden="true" className="size-3.5" />
-              <span>Pause &amp; take over</span>
+              <span>{state.holder === 'workflow' ? 'Pause & take over' : 'Send now'}</span>
             </Button>
+            {onSendToStep && (
+              <Button
+                variant="ghost"
+                disabled={busy}
+                title="The agent of the running step reads it right away"
+                onClick={() =>
+                  void runAction(async () => {
+                    const { id, text } = state.request!
+                    return (await onSendToStep(text)) ? decideWriterRequest(ticketId, id, 'cancel') : undefined
+                  })
+                }
+                className="h-8 px-3 text-meta"
+              >
+                <span>Tell the running agent</span>
+              </Button>
+            )}
             <Button
               variant="ghost"
               disabled={busy}
@@ -198,19 +221,11 @@ export function WriterBar({ projectId, ticketId, className }: WriterBarProps) {
           <div className="flex min-w-0 items-center gap-2">
             <Loader2 aria-hidden="true" className="size-4 shrink-0 animate-spin text-warning motion-reduce:animate-none" />
             <span className="min-w-0 truncate">
-              Pausing… waiting for {state.waitingFor ?? 'the current command'}
+              Pausing… {state.waitingFor ? `waiting for ${state.waitingFor}` : 'nothing is cut off'}
             </span>
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            <Button
-              variant="secondary"
-              disabled={busy || keepingWaiting}
-              onClick={() => setKeepingWaiting(true)}
-              className="h-8 px-3 text-meta"
-            >
-              <span>Keep waiting</span>
-            </Button>
             <Button
               variant="ghost"
               disabled={busy}
@@ -231,7 +246,7 @@ export function WriterBar({ projectId, ticketId, className }: WriterBarProps) {
         >
           <div className="flex items-center gap-2">
             <PauseCircle aria-hidden="true" className="size-4 shrink-0 text-warning" />
-            <span>Paused</span>
+            <span>Workflow paused. The chat may edit the code.</span>
           </div>
           <Button
             variant="primary"

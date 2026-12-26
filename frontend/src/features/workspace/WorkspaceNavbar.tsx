@@ -82,7 +82,7 @@ const MENU_ITEM_CLASS =
   'flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-ui text-foreground transition-colors duration-150 hover:bg-muted focus-visible:bg-muted disabled:cursor-not-allowed disabled:opacity-50'
 
 function terminalStatusChip(terminal: TerminalDescriptor | null, waitingDetail?: string | null) {
-  if (!terminal || !isTerminalActive(terminal.status) || terminal.kind === 'shell' || terminal.role === 'shell') {
+  if (!terminal || !isTerminalActive(terminal.status) || terminal.kind === 'shell' || terminal.kind === 'chat' || terminal.role === 'shell') {
     return null
   }
 

@@ -139,8 +139,9 @@ function orderTabs(previous: readonly TerminalDescriptor[], next: TerminalDescri
   return next.sort((a, b) => rank(a) - rank(b) || a.createdAt - b.createdAt)
 }
 
+/** An agent that the user started in a terminal. The terminal of a chat belongs to that chat. */
 function isAgentTerminal(terminal: TerminalDescriptor): boolean {
-  return terminal.kind !== 'shell' && terminal.role !== 'shell'
+  return terminal.kind !== 'shell' && terminal.kind !== 'chat' && terminal.role !== 'shell'
 }
 
 function selectTicketTerminalFromList(

@@ -55,6 +55,8 @@ export interface ChatComposerProps {
   planning?: boolean
   /** The running workflow step that gets the next message. */
   messageStep?: string | null
+  /** A workflow step writes, so an edit waits for the choice of the user. */
+  workflowWrites?: boolean
   intent: ChatIntent
   diffStats: TicketDiffStats
   tokenUsage: AgentTokenUsage | null
@@ -293,6 +295,7 @@ export function ChatComposer({
   approvalMode,
   planning,
   messageStep = null,
+  workflowWrites = false,
   intent,
   diffStats,
   tokenUsage,
@@ -620,6 +623,8 @@ export function ChatComposer({
       ? disabledHint
       : messageStep
       ? `Message ${messageStep} while it runs...`
+      : workflowWrites
+      ? 'Ask for an edit. You choose when it runs...'
       : intent === 'ask'
         ? planning ? 'Ask about the plan (read-only)...' : 'Ask about this ticket (read-only)...'
         : intent === 'changeScope'

@@ -1901,9 +1901,10 @@ describe('TicketChatPane integration', () => {
     expect(await screen.findByRole('button', { name: /Permission mode: Full access/ })).toBeInTheDocument()
   })
 
-  it('sends into the running step, shows what was sent, and answers its open question by switching to Full access', async () => {
+  it('asks who writes when an edit comes during a step, can hand it to the running agent, and answers its open question by switching to Full access', async () => {
     const calls: Array<{ method: string; url: string; body?: unknown }> = []
     const stepMessages: unknown[] = []
+    const writer = { holder: 'workflow', phase: 'idle', waitingFor: null, request: null as unknown, queued: [] }
     let approval: unknown = {
       requestId: 'req-1',
       toolName: 'Bash',
@@ -1948,6 +1949,20 @@ describe('TicketChatPane integration', () => {
           return Promise.resolve(Response.json(stepMessages))
         }
 
+        if (url.endsWith('/tickets/t1/writer/request')) {
+          writer.request = { id: 'req-w', text: (body as { text: string }).text, createdAt: 1 }
+          return Promise.resolve(Response.json({ outcome: 'needsDecision' }))
+        }
+
+        if (url.endsWith('/tickets/t1/writer/decide')) {
+          writer.request = null
+          return Promise.resolve(Response.json(writer))
+        }
+
+        if (url.endsWith('/tickets/t1/writer')) {
+          return Promise.resolve(Response.json(writer))
+        }
+
         if (method === 'POST' && url.endsWith('/sessions/sess-step/messages')) {
           stepMessages.push({ id: 'm1', sessionId: 'sess-step', step: 'implement', text: (body as { text: string }).text, at: 5 })
           return Promise.resolve(Response.json(step()))
@@ -1976,16 +1991,23 @@ describe('TicketChatPane integration', () => {
     // The level saved for the ticket is shown, and the box says who reads the message.
     expect(await screen.findByRole('button', { name: /Permission mode: Auto/ })).toBeInTheDocument()
     const box = screen.getByRole('textbox', { name: 'Message to agent' })
-    await waitFor(() => expect(box).toHaveAttribute('placeholder', 'Message Implement while it runs...'))
+    await waitFor(() => expect(box).toHaveAttribute('placeholder', 'Ask for an edit. You choose when it runs...'))
     fireEvent.change(box, { target: { value: 'Use the existing form' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
 
+    // Nothing reaches an agent before the user chose.
+    expect(await screen.findByRole('button', { name: 'Pause & take over' })).toBeInTheDocument()
+    expect(box).toHaveValue('')
+    expect(stepMessages).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Tell the running agent' }))
+
     expect(await screen.findByText('Use the existing form', { selector: 'div' })).toBeInTheDocument()
     expect(screen.getByText('To Implement')).toBeInTheDocument()
-    expect(box).toHaveValue('')
-    expect(calls.filter((c) => c.method === 'POST')).toEqual([
+    await waitFor(() => expect(calls.filter((c) => c.method === 'POST')).toEqual([
+      { method: 'POST', url: '/api/tickets/t1/writer/request', body: { text: 'Use the existing form' } },
       { method: 'POST', url: '/api/sessions/sess-step/messages', body: { text: 'Use the existing form', delivery: 'now' } },
-    ])
+      { method: 'POST', url: '/api/tickets/t1/writer/decide', body: { requestId: 'req-w', choice: 'cancel' } },
+    ]))
 
     // Full access answers the question that is on screen; nobody has to click Allow.
     expect(screen.getAllByText(/npm install/).length).toBeGreaterThan(0)
