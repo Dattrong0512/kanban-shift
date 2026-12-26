@@ -1,4 +1,5 @@
-import { statSync } from 'node:fs'
+import { accessSync, constants, statSync } from 'node:fs'
+import { delimiter, resolve } from 'node:path'
 import { isValidSessionId, RequestError } from './protocol'
 import type { SessionSpec } from './session'
 
@@ -28,6 +29,11 @@ export function readStart(params: Params): SessionSpec {
   // node-pty leaves a thread and a console behind when the folder is wrong.
   if (!isFolder(spec.cwd)) {
     throw new RequestError('start_failed', 'The working folder does not exist.')
+  }
+
+  // On macOS node-pty starts a helper first, so a wrong program would look like one that ended at once.
+  if (process.platform !== 'win32' && !isProgram(spec)) {
+    throw new RequestError('start_failed', 'The program does not exist or may not run.')
   }
 
   return spec
@@ -117,6 +123,19 @@ function isFolder(path: string): boolean {
   } catch {
     return false
   }
+}
+
+function isProgram({ file, cwd, env }: SessionSpec): boolean {
+  const folders = file.includes('/') ? [cwd] : (env.PATH ?? '').split(delimiter).map((folder) => resolve(cwd, folder))
+  return folders.some((folder) => {
+    const path = resolve(folder, file)
+    try {
+      accessSync(path, constants.X_OK)
+      return statSync(path).isFile()
+    } catch {
+      return false
+    }
+  })
 }
 
 // Names the field only. Its value could be a secret.
