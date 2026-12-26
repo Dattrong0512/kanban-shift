@@ -117,8 +117,10 @@ public sealed class WorkspaceWriterTests
         Assert.Equal("implement/running", State(await GetAsync(env)));
 
         env.Claude.Release("background");
-        var paused = await UntilAsync(() => WriterAsync(env), w => w.GetProperty("holder").GetString() == "chat", "the chat writes");
-        Assert.Equal(("paused", JsonValueKind.Null), (paused.GetProperty("phase").GetString(), paused.GetProperty("request").ValueKind));
+        // The chat starts a moment before the handover ends.
+        var paused = await UntilAsync(() => WriterAsync(env), w => w.GetProperty("phase").GetString() != "pausing", "the handover ends");
+        Assert.Equal(("chat", "paused", JsonValueKind.Null),
+            (paused.GetProperty("holder").GetString(), paused.GetProperty("phase").GetString(), paused.GetProperty("request").ValueKind));
         var workflow = await GetAsync(env);
         Assert.Equal(("implement/interrupted", "pausedForChat"), (State(workflow), workflow.GetProperty("reason").GetString()));
         Assert.Contains("resume", workflow.GetProperty("allowedActions").EnumerateArray().Select(a => a.GetString()));
