@@ -113,7 +113,11 @@ test('a terminal that ends while its client is slow loses nothing', async () => 
   client.input('tail', 'one\r')
   await until('the last output before the stop', async () => (await tail()).endOffset > before)
   client.input('tail', 'quit\r')
-  await until('the exit', async () => (await tail()).exited)
+  // macOS ends a program only when its last output was read.
+  if (WINDOWS) {
+    await until('the exit', async () => (await tail()).exited)
+  }
+
   slow.socket.resume()
   await Promise.all(replays)
   await slow.waitForExit('tail')
