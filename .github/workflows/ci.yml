@@ -374,9 +374,8 @@ jobs:
         shell: pwsh
         run: |
           ./tools/release/package.ps1 -Version 0.0.1 -Arch ('${{ matrix.rid }}' -replace 'osx-', '')
-          $app = Get-ChildItem .artifacts/dist/mac* -Filter KanbanShift.app | Select-Object -First 1
-          codesign --verify --deep --strict $app.FullName
-          if ($LASTEXITCODE -ne 0) { throw 'The app has no valid signature.' }
+          bash tools/ci/smoke-mac-app.sh (Get-Item .artifacts/dist/mac*/KanbanShift.app).FullName
+          if ($LASTEXITCODE -ne 0) { throw 'The packaged app does not work.' }
 
   # Docs-only changes: check documentation links and English-only text against the shared binaries.
   docs:
