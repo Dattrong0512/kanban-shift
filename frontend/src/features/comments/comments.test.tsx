@@ -52,7 +52,7 @@ const SAMPLE_COMMENTS: ReviewComment[] = [
     currentLine: 2,
     createdAt: 1700000002000,
     sentAt: null,
-    remote: { threadId: 't1', url: 'https://github.com/org/repo/pull/1#r1', canResolve: true },
+    remote: { threadId: 't1', url: 'https://github.com/org/repo/pull/1#r1' },
   },
 ]
 

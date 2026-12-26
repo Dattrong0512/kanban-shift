@@ -50,7 +50,7 @@ function stateMeta(state: CommentState): { label: string; icon: typeof CircleDot
   }
 }
 
-function isSafeExternalUrl(raw: string | undefined): raw is string {
+function isSafeExternalUrl(raw: string | null | undefined): raw is string {
   if (!raw) {
     return false
   }
@@ -77,7 +77,7 @@ export function CommentThread({
   const source = sourceMeta(comment.source)
   const state = stateMeta(comment.state)
   const lineRange = comment.endLine > comment.line ? `L${comment.line}–${comment.endLine}` : `L${comment.line}`
-  const safeRemoteUrl = isSafeExternalUrl(comment.remote?.url) ? comment.remote.url : null
+  const safeRemoteUrl = comment.remote && isSafeExternalUrl(comment.remote.url) ? comment.remote.url : null
 
   const runAction = async (fn: () => Promise<void> | void) => {
     setBusy(true)
@@ -173,7 +173,8 @@ export function CommentThread({
               <span>Fix with AI</span>
             </Button>
           )}
-          {onSetState && (comment.source !== 'remote' || comment.remote?.canResolve) && (
+          {/* A thread of the pull request is resolved in the Pull request tab, where the host learns about it too. */}
+          {onSetState && comment.source !== 'remote' && (
             <Button
               variant="ghost"
               disabled={busy}

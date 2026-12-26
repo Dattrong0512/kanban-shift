@@ -2,7 +2,7 @@ import { setCheckoutDiffMode, type CheckoutView } from '../git/checkoutStore'
 import { OptionPicker, type PickerOption } from '../../shared/ui/OptionPicker'
 import { GitPanel } from '../git/GitPanel'
 import type { DiffMode } from '../git/gitApi'
-import { memo, useCallback, useRef } from 'react'
+import { lazy, memo, Suspense, useCallback, useId, useRef, useState } from 'react'
 import {
   ChevronDown,
   ChevronRight,
@@ -12,12 +12,15 @@ import {
 } from 'lucide-react'
 import type { Realtime } from '../../lib/realtime'
 import { ResizeHandle } from '../../shared/ui/ResizeHandle'
+import { TabPanel, Tabs } from '../../shared/ui/Tabs'
 import { useWorkflowCard } from '../board/useWorkflowCards'
 import { FileTree } from '../git/FileTree'
 import { useActiveFileInView, useWorkspaceChanges } from '../git/diffStore'
 import type { TicketDiffStats, WorkspaceFileChangeDto } from '../git/gitApi'
 import { RightSidebarGitCard } from './RightSidebarGitCard'
 import { RIGHT_SIDEBAR_WIDTH, type RightSectionKey } from './workspaceLayoutStore'
+
+const LazyFileExplorer = lazy(() => import('../editor/FileExplorer').then((m) => ({ default: m.FileExplorer })))
 
 const DIFF_MODES: readonly (PickerOption & { id: DiffMode })[] = [
   { id: 'current', label: 'Uncommitted changes' },
@@ -39,6 +42,9 @@ export interface WorkspaceRightSidebarProps {
   onToggleSection: (section: RightSectionKey) => void
   checkoutView?: CheckoutView
   onSelectFile: (path: string, mode?: DiffMode) => void
+  /** Opens a file of this checkout in its own tab. */
+  onOpenFile: (path: string, checkoutId: string) => void
+  onOpenPullRequest: (create: boolean) => void
 }
 
 /** Zone 4: changed files and Git, resizable from its left edge. */
@@ -55,6 +61,8 @@ export const WorkspaceRightSidebar = memo(function WorkspaceRightSidebar({
   onToggleSection,
   checkoutView,
   onSelectFile,
+  onOpenFile,
+  onOpenPullRequest,
 }: WorkspaceRightSidebarProps) {
   const workflow = useWorkflowCard(projectId, ticketId)
   const hasWorkspace = Boolean(workflow && workflow.column !== 'backlog' && workflow.branch)
@@ -63,6 +71,9 @@ export const WorkspaceRightSidebar = memo(function WorkspaceRightSidebar({
   const effectiveActiveFile = activeFileInView ?? selectedFilePath
   const treeFiles = hasWorkspace ? workspaceChanges.files : EMPTY_FILES
 
+  const tabsId = useId()
+  const [tab, setTab] = useState<'git' | 'files'>('git')
+  const checkout = checkoutView?.checkout ?? null
   const asideRef = useRef<HTMLElement | null>(null)
   const handleDrag = useCallback((next: number) => {
     if (asideRef.current) {
@@ -95,22 +106,45 @@ export const WorkspaceRightSidebar = memo(function WorkspaceRightSidebar({
       data-testid="workspace-right-sidebar"
       className="flex min-h-0 shrink-0 flex-col divide-y divide-border overflow-y-auto bg-surface"
       >
-      {checkoutView?.checkout ? (
+      {checkoutView && checkout ? (
         <>
-          <div className="px-3 py-2">
-            <div className="relative flex">
-              <OptionPicker
-                id="git-diff-mode"
-                name="Show"
-                icon={GitCompare}
-                options={DIFF_MODES}
-                value={checkoutView.mode}
-                onChoose={(mode) => setCheckoutDiffMode(ticketId, mode as DiffMode)}
-              />
-            </div>
+          <div className="shrink-0 px-3">
+            <Tabs
+              label="Sidebar"
+              idPrefix={tabsId}
+              value={tab}
+              onChange={setTab}
+              items={[
+                { id: 'git', label: 'Git' },
+                { id: 'files', label: 'Files' },
+              ]}
+            />
           </div>
-          <GitPanel key={checkoutView.checkout.id} projectId={projectId} ticketId={ticketId} projectName={projectName}
-            view={checkoutView} narrow={width < 310} onSelectFile={onSelectFile} />
+          <TabPanel idPrefix={tabsId} tabId="files" active={tab === 'files'} className="flex min-h-0 flex-1 flex-col">
+            {checkout.missing ? (
+              <p className="p-3 text-ui text-muted-foreground">The folder of this checkout is gone.</p>
+            ) : (
+              <Suspense fallback={<p className="p-3 text-ui text-muted-foreground">Loading files…</p>}>
+                <LazyFileExplorer key={checkout.id} projectId={projectId} checkoutId={checkout.id} onOpenFile={(path) => onOpenFile(path, checkout.id)} />
+              </Suspense>
+            )}
+          </TabPanel>
+          <TabPanel idPrefix={tabsId} tabId="git" active={tab === 'git'} className="flex min-h-0 flex-1 flex-col divide-y divide-border">
+            <div className="px-3 py-2">
+              <div className="relative flex">
+                <OptionPicker
+                  id="git-diff-mode"
+                  name="Show"
+                  icon={GitCompare}
+                  options={DIFF_MODES}
+                  value={checkoutView.mode}
+                  onChoose={(mode) => setCheckoutDiffMode(ticketId, mode as DiffMode)}
+                />
+              </div>
+            </div>
+            <GitPanel key={checkout.id} projectId={projectId} ticketId={ticketId} projectName={projectName}
+              view={checkoutView} narrow={width < 310} onSelectFile={onSelectFile} onOpenPullRequest={onOpenPullRequest} />
+          </TabPanel>
         </>
       ) : (
       <>

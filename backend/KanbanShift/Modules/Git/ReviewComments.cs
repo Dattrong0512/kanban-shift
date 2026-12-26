@@ -19,12 +19,14 @@ internal sealed record ReviewCommentDto(
     string Snippet,
     string Body,
     string Source,
-    string? Author,
+    string Author,
     string State,
-    string? ExternalId,
-    string? Url,
     long CreatedAt,
-    long? SentAt);
+    long? SentAt,
+    RemoteThreadDto? Remote);
+
+/// <summary>The review thread on GitHub or GitLab that a comment stands for.</summary>
+internal sealed record RemoteThreadDto(string ThreadId, string? Url);
 
 internal sealed class ReviewComments(
     ReviewCommentStore store,
@@ -344,8 +346,9 @@ internal sealed class ReviewComments(
     private static ReviewCommentDto ToDto(ReviewCommentRecord comment, AnchorResult anchor) =>
         new(
             comment.Id, comment.Path, comment.Side, comment.Line, comment.EndLine, anchor.Line, anchor.Outdated,
-            comment.Snippet, comment.Body, comment.Source, comment.Author, comment.State, comment.ExternalId,
-            comment.Url, comment.CreatedAt, comment.SentAt);
+            comment.Snippet, comment.Body, comment.Source, comment.Author ?? (comment.Source == "ai" ? "AI review" : "You"),
+            comment.State, comment.CreatedAt, comment.SentAt,
+            comment is { Source: "remote", ExternalId: { } thread } ? new RemoteThreadDto(thread, comment.Url) : null);
 
     private static string NormalizeBody(string? body)
     {

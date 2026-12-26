@@ -1,159 +1,155 @@
-import { createEvent, fireEvent, render, screen } from '@testing-library/react'
+import { createEvent, fireEvent, render, screen, within } from '@testing-library/react'
 import { useState } from 'react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { PaneLayout } from './PaneLayout'
 import {
-  WORKSPACE_PANES_STORAGE_KEY,
   activateTab,
+  builtinTab,
   closeGroup,
   closeTab,
-  defaultPaneLayout,
+  defaultPanes,
+  diffTab,
+  fileTab,
+  findTab,
   listGroups,
-  loadTicketPanes,
   moveTabToGroup,
-  parsePaneLayout,
-  resetPaneStoreForTests,
+  moveTabToOtherPane,
+  openTab,
+  parsePanes,
   resizeSplit,
-  saveTicketPanes,
   splitGroupWithTab,
-  syncTicketStep,
+  withoutTabs,
+  WORKSPACE_TABS,
   type PaneNode,
-} from './paneStore'
+  type PaneTab,
+} from './paneTree'
 
-afterEach(() => {
-  resetPaneStoreForTests()
-})
+const kinds = (panes: PaneNode) => listGroups(panes).map((group) => group.tabs.map((tab) => tab.kind))
+const actives = (panes: PaneNode) => listGroups(panes).map((group) => group.active)
 
-describe('paneStore', () => {
-  it('builds default layout with chat left and step tab right', () => {
-    const layout = defaultPaneLayout('plan')
-    const groups = listGroups(layout)
-    expect(groups).toHaveLength(2)
-    expect(groups[0]?.tabs[0]?.kind).toBe('chat')
-    expect(groups[1]?.tabs[0]?.kind).toBe('plan')
+describe('paneTree', () => {
+  it('starts with the chat on the left and the tab of the step on the right', () => {
+    expect(kinds(defaultPanes('implement'))).toEqual([['chat'], [...WORKSPACE_TABS]])
+    expect(actives(defaultPanes('implement'))).toEqual(['chat', 'changes'])
   })
 
-  it('falls back to default for broken JSON or unknown tab kinds', () => {
-    localStorage.setItem(WORKSPACE_PANES_STORAGE_KEY, '{not-json')
-    expect(listGroups(loadTicketPanes('t-1', 'testing'))[1]?.tabs[0]?.kind).toBe('test')
-
-    const unknown = parsePaneLayout(
-      { type: 'group', id: 'g', tabs: [{ id: 'x', kind: 'unknown' }], active: 'x' },
-      'implement',
-    )
-    expect(listGroups(unknown)[1]?.tabs[0]?.kind).toBe('changes')
+  it('reads a saved layout, and nothing that is broken or has no chat', () => {
+    const panes = openTab(defaultPanes('plan'), fileTab('c1', 'src/a.ts'))
+    expect(parsePanes(JSON.parse(JSON.stringify(panes)))).toEqual(panes)
+    expect(parsePanes({ type: 'group', id: 'g', tabs: [{ id: 'x', kind: 'unknown' }], active: 'x' })).toBeNull()
+    expect(parsePanes({ type: 'group', id: 'g', tabs: [builtinTab('plan')], active: 'plan' })).toBeNull()
+    expect(parsePanes('{')).toBeNull()
   })
 
-  it('supports activate, move, split right/down, resize, close tab, close group, and syncTicketStep', () => {
-    let tree: PaneNode = {
-      type: 'group',
-      id: 'g1',
-      tabs: [
-        { id: 'chat', kind: 'chat' },
-        { id: 'plan', kind: 'plan' },
-        { id: 'ticket', kind: 'ticket' },
-      ],
-      active: 'chat',
-    }
+  it('opens a file beside the work, once, and gives it its own tab per version', () => {
+    let panes = openTab(defaultPanes('plan'), fileTab('c1', 'src/a.ts'))
+    panes = openTab(panes, diffTab('c1', 'src/a.ts', 'head'))
+    panes = openTab(panes, fileTab('c1', 'src/a.ts'))
+    expect(kinds(panes)).toEqual([['chat'], [...WORKSPACE_TABS, 'file', 'diff']])
+    expect(findTab(panes, 'file:c1:src/a.ts')?.group.active).toBe('file:c1:src/a.ts')
+  })
 
-    tree = activateTab(tree, 'g1', 'plan')
-    expect(listGroups(tree)[0]?.active).toBe('plan')
+  it('splits, resizes, moves and closes without losing a tab', () => {
+    let panes = activateTab(defaultPanes('plan'), 'right', 'terminal')
+    panes = splitGroupWithTab(panes, 'right', 'terminal', 'right', 'bottom')
+    expect(kinds(panes)).toEqual([['chat'], ['plan', 'changes', 'test', 'ticket'], ['terminal']])
 
-    tree = splitGroupWithTab(tree, 'g1', 'ticket', 'g1', 'right')
-    expect(tree.type).toBe('split')
-    expect(listGroups(tree)).toHaveLength(2)
-    expect(tree.type === 'split' && tree.direction).toBe('row')
+    const [chat, work, terminal] = listGroups(panes)
+    const split = panes.type === 'split' ? panes.children[1]! : panes
+    panes = resizeSplit(panes, work!.id, terminal!.id, 0.7)
+    const resized = panes.type === 'split' ? panes.children[1]! : panes
+    expect(resized.id).toBe(split.id)
+    expect(resized.type === 'split' && resized.sizes.map(Math.round)).toEqual([70, 30])
 
-    const [left, right] = listGroups(tree)
-    tree = splitGroupWithTab(tree, left!.id, 'plan', right!.id, 'bottom')
-    expect(listGroups(tree)).toHaveLength(3)
+    panes = moveTabToGroup(panes, work!.id, 'plan', chat!.id)
+    expect(kinds(panes)).toEqual([['chat', 'plan'], ['changes', 'test', 'ticket'], ['terminal']])
+    panes = moveTabToOtherPane(panes, chat!.id, 'plan')
+    expect(findTab(panes, 'plan')?.group.id).not.toBe(chat!.id)
 
-    if (tree.type === 'split') {
-      tree = resizeSplit(tree, tree.id, 0, 70)
-      expect(tree.type === 'split' && Math.round(tree.sizes[0]!)).toBe(70)
-    }
+    panes = closeTab(panes, terminal!.id, 'terminal')
+    expect(findTab(panes, 'terminal')).toBeNull()
+    expect(listGroups(panes)).toHaveLength(2)
+  })
 
-    const [gA, gB] = listGroups(tree)
-    tree = moveTabToGroup(tree, gB!.id, 'ticket', gA!.id)
-    expect(listGroups(tree)).toHaveLength(2)
-
-    tree = closeTab(tree, gA!.id, 'ticket')
-    expect(listGroups(tree)[0]?.tabs.some((t) => t.id === 'ticket')).toBe(false)
-
-    tree = closeGroup(tree, listGroups(tree)[1]!.id)
-    expect(listGroups(tree)).toHaveLength(1)
-
-    tree = syncTicketStep(tree, 'testing')
-    expect(listGroups(tree)[0]?.tabs.some((t) => t.kind === 'test')).toBe(true)
-
-    saveTicketPanes('t-2', tree)
-    expect(listGroups(loadTicketPanes('t-2'))[0]?.active).toBe('test')
+  it('opens a closed work tab next to the chat when no other pane is left', () => {
+    const chatOnly = closeGroup(defaultPanes('plan'), 'right')
+    const panes = openTab(withoutTabs(chatOnly, (tab) => tab.kind !== 'chat')!, builtinTab('test'))
+    expect(findTab(panes, 'chat')?.group.active).toBe('chat')
+    expect(findTab(panes, 'test')?.group.active).toBe('test')
   })
 })
 
-function Harness({ initial }: { initial: PaneNode }) {
+const tabs = (...kindsOf: ('chat' | 'plan' | 'terminal')[]): PaneNode => ({ type: 'group', id: 'main', tabs: kindsOf.map(builtinTab), active: kindsOf[0]! })
+const panes = () => [...document.querySelectorAll<HTMLElement>('[data-pane-group]')]
+
+function Harness({ initial, closedTabs }: { initial: PaneNode; closedTabs?: PaneTab[] }) {
   const [root, setRoot] = useState(initial)
   return (
     <PaneLayout
       root={root}
-      onChange={setRoot}
+      onChange={(change) => setRoot(change)}
       keepMounted={(tab) => tab.kind === 'terminal'}
+      closedTabs={closedTabs}
       renderTab={(tab) => <div data-testid={`content-${tab.id}`}>Content {tab.kind}</div>}
     />
   )
 }
 
+const menu = (pane: HTMLElement, item: string) => {
+  fireEvent.click(within(pane).getByRole('button', { name: 'Pane actions' }))
+  fireEvent.click(within(pane).getByRole('menuitem', { name: item }))
+}
+
 describe('PaneLayout', () => {
-  it('supports arrow keys, Delete, keepMounted, tab menu splits, and drag-drop right edge split', () => {
-    render(
-      <Harness
-        initial={{
-          type: 'group',
-          id: 'main',
-          tabs: [
-            { id: 'chat', kind: 'chat' },
-            { id: 'terminal', kind: 'terminal' },
-            { id: 'plan', kind: 'plan' },
-          ],
-          active: 'chat',
-        }}
-      />,
-    )
-
-    // Hidden terminal tab stays mounted.
-    expect(screen.getByTestId('content-terminal')).toBeInTheDocument()
+  it('moves between tabs with the arrow keys and keeps a hidden terminal mounted', () => {
+    render(<Harness initial={tabs('chat', 'terminal', 'plan')} />)
     expect(screen.getByTestId('content-terminal').parentElement).toHaveAttribute('hidden')
+    expect(screen.queryByTestId('content-plan')).toBeNull()
 
-    const chatTab = screen.getByRole('tab', { name: 'Chat' })
-    fireEvent.keyDown(chatTab, { key: 'ArrowRight' })
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'Chat' }), { key: 'ArrowRight' })
     expect(screen.getByRole('tab', { name: 'Terminal' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'Terminal' })).toHaveFocus()
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'Terminal' }), { key: 'End' })
+    expect(screen.getByTestId('content-plan')).toBeVisible()
+  })
 
-    // Menu Split right splits tab into a new group.
-    fireEvent.click(screen.getByRole('button', { name: 'Actions for Plan' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Split right' }))
-    expect(screen.getAllByRole('region')).toHaveLength(2)
+  it('splits a pane from its menu and hides the tab bar of a chat that is alone', () => {
+    render(<Harness initial={tabs('plan', 'chat')} />)
+    menu(panes()[0]!, 'Split Plan right')
+    expect(panes()).toHaveLength(2)
+    expect(screen.queryByRole('tab', { name: 'Chat' })).toBeNull()
+    expect(screen.getByRole('tab', { name: 'Plan' })).toBeInTheDocument()
+  })
 
-    // Drag Terminal onto the right edge of the second pane body.
-    const terminalTabWrap = screen.getByRole('tab', { name: 'Terminal' }).parentElement!
-    const secondPane = screen.getAllByRole('region')[1]!
-    const body = secondPane.querySelector('[data-pane-body]')!
+  it('opens a closed tab again in the pane whose menu was used', () => {
+    render(<Harness initial={tabs('plan', 'chat')} closedTabs={[builtinTab('ticket')]} />)
+    menu(panes()[0]!, 'Open Ticket')
+    expect(screen.getByRole('tab', { name: 'Ticket' })).toHaveAttribute('aria-selected', 'true')
+  })
 
-    Object.defineProperty(body, 'getBoundingClientRect', {
-      value: () => ({ left: 0, top: 0, width: 400, height: 300, right: 400, bottom: 300, x: 0, y: 0, toJSON: () => ({}) }),
-    })
+  it('closes a file with Delete, but never a tab of the ticket', () => {
+    render(<Harness initial={openTab(defaultPanes('plan'), fileTab('c1', 'src/a.ts'))} />)
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'a.ts' }), { key: 'Delete' })
+    expect(screen.queryByRole('tab', { name: 'a.ts' })).toBeNull()
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'Plan' }), { key: 'Delete' })
+    expect(screen.getByRole('tab', { name: 'Plan' })).toBeInTheDocument()
+  })
 
-    fireEvent.dragStart(terminalTabWrap)
+  it('drops a tab on the edge of a pane as a new pane', () => {
+    render(<Harness initial={defaultPanes('plan')} />)
+    const body = panes()[0]!.querySelector<HTMLElement>('[data-pane-body]')!
+    body.getBoundingClientRect = () => ({ left: 0, top: 0, width: 400, height: 300, right: 400, bottom: 300, x: 0, y: 0, toJSON: () => ({}) })
+
+    fireEvent.dragStart(screen.getByRole('tab', { name: 'Terminal' }).parentElement!)
+
     // jsdom has no DragEvent, so its drag events lose the pointer position.
     for (const type of ['dragOver', 'drop'] as const) {
       const event = createEvent[type](body)
-      Object.defineProperties(event, { clientX: { value: 380 }, clientY: { value: 150 } })
+      Object.defineProperties(event, { clientX: { value: 200 }, clientY: { value: 280 } })
       fireEvent(body, event)
     }
-    expect(screen.getAllByRole('region')).toHaveLength(3)
 
-    // Delete closes the active tab.
-    const activePlan = screen.getByRole('tab', { name: 'Plan' })
-    fireEvent.keyDown(activePlan, { key: 'Delete' })
-    expect(screen.queryByRole('tab', { name: 'Plan' })).toBeNull()
+    expect(panes()).toHaveLength(3)
+    expect(within(panes()[1]!).getByTestId('content-terminal')).toBeInTheDocument()
   })
 })

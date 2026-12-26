@@ -1,10 +1,8 @@
-import { PullRequestStatus } from './PullRequestStatus'
-import { PullRequestModal, PullRequestPage } from './PullRequestPage'
-import { Tabs } from '../../shared/ui/Tabs'
-import { memo, useCallback, useEffect, useId, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { lazy, memo, Suspense, useCallback, useEffect, useId, useState, type KeyboardEvent, type ReactNode } from 'react'
 import {
   AlertTriangle,
   ArrowDown,
+  ArrowDownToLine,
   ArrowRight,
   ArrowUp,
   CheckCircle2,
@@ -12,6 +10,7 @@ import {
   CloudDownload,
   FolderMinus,
   FolderX,
+  GitBranch,
   GitCommitHorizontal,
   GitMerge,
   GitPullRequestArrow,
@@ -24,6 +23,7 @@ import {
   RefreshCw,
   RotateCw,
   Sparkles,
+  Unlink,
   type LucideIcon,
 } from 'lucide-react'
 import { Button } from '../../shared/ui/Button'
@@ -39,12 +39,14 @@ import {
   fetchCheckout,
   finishResolution,
   openMain,
+  changeUpstream,
+  previewPublish,
   previewPush,
   previewSync,
   pullCheckout,
   pushCheckout,
-  refreshPullRequest,
   removeCheckout,
+  stopTracking,
   syncCheckout,
   trackBranch,
   updateFromBase,
@@ -74,26 +76,35 @@ import {
   type CheckoutWork,
   type UndoRequest,
 } from './checkoutStore'
+import { CheckpointsMenu } from './CheckpointsMenu'
 import { useActiveFileInView, useWorkspaceChanges } from './diffStore'
-import { HistoryDialog, OpenMainDialog, PushDialog, RemoveLockDialog, RemoveWorktreeDialog, SyncDialog, TrackDialog, UndoDialog } from './GitDialogs'
+import { HistoryDialog, OpenMainDialog, PushDialog, RemoveLockDialog, RemoveWorktreeDialog, StopTrackingDialog, SyncDialog, TrackDialog, UndoDialog } from './GitDialogs'
 import { LocalMerge, PullRequest } from './DeliveryDialogs'
 import { workflowAction } from '../workflow/workflowApi'
 import { BranchPicker, CheckoutPicker, Stashes } from './CheckoutTools'
 import { GitFileList } from './GitFileList'
+import { PullRequestStatus } from './PullRequestStatus'
+import { nextGitAction, type SmartAction } from './smartAction'
+import { usePullRequest } from './usePullRequest'
 import { shortcut } from '../../lib/platform'
 import { GitMenu, type GitMenuItem } from './GitMenu'
 import { PICKER_BUTTON_CLASS } from '../../shared/ui/OptionPicker'
-import { changedPaths, gitGenerateCommitMessage, gitRevertCommit, type CommitInfo, type DiffMode, type PublishPreview } from './gitApi'
+import { changedPaths, gitGenerateCommitMessage, gitRevertCommit, type CommitInfo, type DiffMode, type PublishPreview, type WorkspaceChangesDto } from './gitApi'
+
+const BringToLocalDialog = lazy(() => import('../workspace/BringToLocalDialog').then((m) => ({ default: m.BringToLocalDialog })))
+const CheckpointChangesDialog = lazy(() => import('./CheckpointChangesDialog').then((m) => ({ default: m.CheckpointChangesDialog })))
 
 type CommitScope = 'staged' | 'all'
 
 type OpenDialog =
   | { kind: 'push'; preview: PublishPreview; scope: CommitScope | null }
   | { kind: 'sync'; preview: SyncPreview }
-  | { kind: 'merge' | 'pr' | 'prModal' }
+  | { kind: 'merge' | 'pr' | 'stopTracking' | 'bringToLocal' }
+  | { kind: 'checkpoint'; id: string; changes: WorkspaceChangesDto }
+  | { kind: 'track'; current: string | null }
   | { kind: 'undo'; request: UndoRequest }
   | { kind: 'removeLock'; age: string }
-  | { kind: 'openMain' | 'track' | 'removeWorktree' | 'history' }
+  | { kind: 'openMain' | 'removeWorktree' | 'history' }
 
 const WORKING_TEXT: Record<CheckoutWork, string> = {
   branch: 'Switching branches…',
@@ -134,16 +145,18 @@ export interface GitPanelProps {
   /** Moves the less used toolbar buttons into More. */
   narrow: boolean
   onSelectFile: (path: string, mode: DiffMode) => void
+  /** Opens the pull request of this checkout in its own tab. */
+  onOpenPullRequest: (create: boolean) => void
 }
 
 /** Git Changes: one checkout with its branch, remote, commit box and changed files. Nothing here runs without a click (D26). */
-export const GitPanel = memo(function GitPanel({ projectId, projectName, ticketId, view, narrow, onSelectFile }: GitPanelProps) {
+export const GitPanel = memo(function GitPanel({ projectId, projectName, ticketId, view, narrow, onSelectFile, onOpenPullRequest }: GitPanelProps) {
   const { list, error } = useCheckoutList(projectId)
   const { checkout } = view
 
   return (
     <section aria-label="Git changes" className="flex min-h-full flex-col">
-      <header className="flex h-9 shrink-0 items-center gap-2 border-b border-border px-3">
+      <header className="relative flex h-9 shrink-0 items-center gap-2 border-b border-border px-3">
         <h2 className="shrink-0 text-ui font-semibold text-foreground">Git changes</h2>
         <span className="ml-auto min-w-0 truncate text-meta text-muted-foreground" title={projectName ?? undefined}>
           {projectName}
@@ -170,6 +183,7 @@ export const GitPanel = memo(function GitPanel({ projectId, projectName, ticketI
           view={view}
           narrow={narrow}
           onSelectFile={onSelectFile}
+          onOpenPullRequest={onOpenPullRequest}
         />
       )}
     </section>
@@ -191,7 +205,7 @@ interface CheckoutPanelProps extends Omit<GitPanelProps, 'projectName'> {
 }
 
 /** Everything about one checkout. It is mounted per checkout, so an answer for another one cannot open a dialog here. */
-function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSelectFile }: CheckoutPanelProps) {
+function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSelectFile, onOpenPullRequest }: CheckoutPanelProps) {
   const { state, loadError, working, notice, failure } = useCheckoutEntry(projectId, checkout.id)
   const draft = useCommitDraft(projectId, checkout.id)
   const activePath = useActiveFileInView(view.diffKey)
@@ -200,10 +214,8 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
   /** The last button that could not run. Its reason goes away when the checkout changes. */
   const [blocked, setBlocked] = useState<{ action: ActionState; at: CheckoutState | null } | null>(null)
   const messageId = useId()
-  const gitTabsId = useId()
   const [amendHead, setAmendHead] = useState<string | undefined>()
-  const [gitSection, setGitSection] = useState<'changes' | 'pr'>('changes')
-  const [startPrCreate, setStartPrCreate] = useState(false)
+  const pullRequest = usePullRequest(projectId, checkout.missing ? null : checkout.ticketId, checkout.branch, checkout.id)
 
   useEffect(() => {
     void refreshCheckout(projectId, checkout.id)
@@ -245,12 +257,19 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
       setDialog({ kind: 'push', preview: await previewPush(projectId, checkout.id), scope })
     })
 
+  const pushTarget = (preview: PublishPreview) => (preview.hasUpstream && destination ? destination : `${preview.remote}/${preview.branch}`)
+
   const push = (preview: PublishPreview, acknowledgeSecrets: boolean) =>
     change(
       'push',
       'The push failed.',
-      () => pushCheckout(projectId, checkout.id, { acknowledgeSecrets, previewToken: preview.previewToken ?? null }),
-      `Pushed to ${destination ?? `${preview.remote}/${preview.branch}`}.`,
+      () =>
+        pushCheckout(projectId, checkout.id, {
+          acknowledgeSecrets,
+          previewToken: preview.previewToken ?? null,
+          ...(!preview.hasUpstream && { remote: preview.remote }),
+        }),
+      `Pushed to ${pushTarget(preview)}.`,
     )
 
   const commit = (scope: CommitScope, pushWith: { acknowledgeSecrets: boolean; previewToken: string | null } | null) =>
@@ -375,7 +394,9 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
 
   const starts: Record<CheckoutAction, () => unknown> = {
     openMain: () => setDialog({ kind: 'openMain' }),
-    track: () => setDialog({ kind: 'track' }),
+    track: () => setDialog({ kind: 'track', current: null }),
+    'change-upstream': () => setDialog({ kind: 'track', current: state?.upstream?.name ?? null }),
+    'stop-tracking': () => setDialog({ kind: 'stopTracking' }),
     fetch: () => change('fetch', 'The fetch failed.', () => fetchCheckout(projectId, checkout.id), 'Fetched.'),
     pull: () => change('pull', 'The pull failed.', () => pullCheckout(projectId, checkout.id), `Pulled from ${state?.upstream?.name}.`),
     push: () => startPush(null),
@@ -400,6 +421,8 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
   const fixLabels: Record<CheckoutAction, string> = {
     openMain: `Open ${base ?? 'main'}`,
     track: 'Track a branch',
+    'change-upstream': 'Change upstream',
+    'stop-tracking': 'Stop tracking',
     fetch: 'Fetch',
     pull: 'Pull',
     push: state?.upstream && !state.upstream.gone ? 'Push' : 'Publish',
@@ -435,9 +458,45 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
     (a, index, all) => a.reason !== checkout.busy && all.findIndex((b) => b.reason === a.reason) === index,
   )
 
-  const openPrSection = (create = false) => {
-    setStartPrCreate(create)
-    setGitSection('pr')
+  const openPullRequest = (create: boolean) => (checkout.ticketId ? onOpenPullRequest(create) : setDialog({ kind: 'pr' }))
+  const conflicted = files.filter((f) => f.kind === 'conflicted')
+
+  const continueMerge = () =>
+    change('merge', 'Could not continue the merge.', () => finishResolution(projectId, checkout.id, state!.pendingMergeHead!, false), 'Merge completed.')
+
+  const request = pullRequest.snapshot
+  const smart: SmartAction | null = state && status && !checkout.missing
+    ? nextGitAction({
+        conflicts: new Set(conflicted.map((f) => f.path)).size,
+        changes: allCount,
+        merging: Boolean(state.pendingMergeHead),
+        branch: checkout.branch,
+        isBase: checkout.holdsBase,
+        upstream: state.upstream,
+        remoteBranch: state.remoteBranch ?? null,
+        hasRemote: status.hasRemote !== false,
+        upstreamAhead: status.ahead,
+        upstreamBehind: status.behind,
+        baseAhead: state.baseAhead ?? 0,
+        baseBehind: state.baseBehind ?? 0,
+        baseName: base,
+        pullRequest: request?.number ? { number: request.number, state: request.state ?? 'Open' } : null,
+        provider: request?.provider === 'gitlab' ? 'gitlab' : status.hasRemote !== false && checkout.ticketId ? 'github' : null,
+        busy: working ? 'Wait for the running action.' : checkout.busy,
+      })
+    : null
+
+  const smartStarts: Record<Exclude<SmartAction['kind'], 'none' | 'commit'>, () => unknown> = {
+    resolveConflicts: () => onSelectFile(conflicted[0]!.path, 'current'),
+    continueMerge,
+    publish: () => start('push'),
+    track: () => start('track'),
+    sync: () => start('sync'),
+    push: () => start('push'),
+    pull: () => start('pull'),
+    updateFromBase: () => start('updateFromBase'),
+    createPullRequest: () => openPullRequest(true),
+    viewPullRequest: () => openPullRequest(false),
   }
 
   const more: GitMenuItem[] = [
@@ -445,7 +504,7 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
       id: 'pr',
       label: 'Create pull request…',
       icon: GitPullRequestArrow,
-      onSelect: () => (checkout.ticketId ? openPrSection(true) : setDialog({ kind: 'pr' })),
+      onSelect: () => openPullRequest(true),
       reason: checkout.ticketId
         ? working || !checkout.branch
           ? 'Check out a branch first.'
@@ -454,10 +513,15 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
           ? 'Commit and sync your published branch first.'
           : null,
     },
-    menuItem('track', 'Track a remote branch', Link2),
+    ...(state?.upstream
+      ? [menuItem('change-upstream', 'Change upstream…', Link2), menuItem('stop-tracking', 'Stop tracking…', Unlink)]
+      : [menuItem('track', 'Track a remote branch…', Link2)]),
     ...(checkout.holdsBase ? [] : [menuItem('updateFromBase', `Update from ${base ?? 'the base branch'}`, GitPullRequestArrow)]),
     ...(hasTextRoutes && !checkout.missing
       ? [{ id: 'history', label: 'History and revert', icon: History, onSelect: () => setDialog({ kind: 'history' }) }]
+      : []),
+    ...(checkout.ticketId && !checkout.primary && !checkout.missing
+      ? [{ id: 'local', label: 'Bring to local…', icon: ArrowDownToLine, onSelect: () => setDialog({ kind: 'bringToLocal' }) }]
       : []),
     menuItem('removeWorktree', 'Remove worktree', FolderMinus),
   ]
@@ -473,45 +537,9 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
   const openMainState = stateOf('openMain')
   const mainBlocked = !main && !openMainState.enabled
 
-  const canShowPrTab = Boolean(checkout.ticketId && checkout.branch && !checkout.missing)
 
   return (
     <>
-      {canShowPrTab && (
-        <div className="shrink-0 bg-background px-3">
-          <Tabs
-            label="Git sections"
-            idPrefix={gitTabsId}
-            value={gitSection}
-            onChange={(next) => {
-              setStartPrCreate(false)
-              setGitSection(next)
-            }}
-            items={[
-              { id: 'changes', label: 'Local changes' },
-              { id: 'pr', label: 'Pull request' },
-            ]}
-          />
-        </div>
-      )}
-
-      {canShowPrTab && gitSection === 'pr' ? (
-        <div className="min-h-32 flex-1 overflow-y-auto">
-          <PullRequestPage
-            key={`${checkout.id}-${startPrCreate ? 'create' : 'view'}`}
-            projectId={projectId}
-            ticketId={checkout.ticketId!}
-            checkout={checkout}
-            startCreating={startPrCreate}
-            onExpand={() => setDialog({ kind: 'prModal' })}
-            onPull={() => start('pull')}
-            onSync={() => start('sync')}
-            onUpdateFromBase={() => start('updateFromBase')}
-            onOpenMerge={() => start('merge')}
-          />
-        </div>
-      ) : (
-        <>
       <div className="flex flex-col gap-2 border-b border-border p-3">
         <div className="relative flex items-center gap-1.5">
           <CheckoutPicker list={list} checkout={checkout} onChoose={(id) => selectCheckout(ticketId, id)} />
@@ -547,15 +575,14 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
             }}
           />
           {state && <Remote state={state} />}
-          {checkout.ticketId && checkout.branch && !checkout.missing && (
-            <PullRequestStatus
-              key={checkout.id}
-              project={projectId}
-              ticket={checkout.ticketId}
-              branch={checkout.branch}
-              checkout={checkout.id}
-              onOpenPullRequest={(create) => openPrSection(Boolean(create))}
-            />
+          {checkout.ticketId && checkout.branch && !checkout.missing && <PullRequestStatus pullRequest={pullRequest} onOpen={onOpenPullRequest} />}
+          {state && base && !checkout.holdsBase && !state.merged && Boolean(state.baseAhead || state.baseBehind) && (
+            <p className="flex items-center gap-1.5" title={`Commits compared with ${base}. Update from ${base} brings in the new ones.`}>
+              <GitBranch aria-hidden="true" className="size-3.5 shrink-0" />
+              <span className="min-w-0 truncate">
+                {state.baseAhead ?? 0} ahead, {state.baseBehind ?? 0} behind <span className="font-mono text-code">{base}</span>
+              </span>
+            </p>
           )}
           {state?.merged && !checkout.holdsBase && (
             <p className="flex items-center gap-1.5">
@@ -580,6 +607,18 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
               <ToolButton label="Sync" icon={RefreshCw} action={stateOf('sync')} onClick={() => start('sync')} />
             </div>
           </div>
+        )}
+
+        {smart && smart.kind !== 'none' && smart.kind !== 'commit' && (
+          <Button
+            variant="primary"
+            disabled={smart.disabledReason !== null}
+            title={smart.disabledReason ?? smart.detail ?? undefined}
+            onClick={() => void smartStarts[smart.kind as keyof typeof smartStarts]()}
+            className="h-8 w-full px-3"
+          >
+            <span className="truncate">{smart.label}</span>
+          </Button>
         )}
 
         {checkout.busy && (
@@ -731,7 +770,7 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
                 report('AI resolution requested. Review progress in the ticket.')
               })}>Retry AI</Button>}
             <Button variant="secondary" disabled={!!working || !!checkout.busy || files.some((f) => f.kind === 'conflicted')}
-              onClick={() => void change('merge', 'Could not continue the merge.', () => finishResolution(projectId, checkout.id, state.pendingMergeHead!, false), 'Merge completed.')}>Continue merge</Button>
+              onClick={() => void continueMerge()}>Continue merge</Button>
             <Button variant="secondary" disabled={!!working || !!checkout.busy}
               onClick={() => {
                 if (window.confirm('Abort this merge in ' + checkout.branch + '? Git will undo the merge and its conflict resolutions.')) {
@@ -755,6 +794,16 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
             <span className="truncate">Merge into {checkout.branch}…</span>
           </Button>
         )}
+        {checkout.ticketId && !checkout.missing && (
+          <CheckpointsMenu
+            ticketId={checkout.ticketId}
+            onViewChanges={(id, changes) => setDialog({ kind: 'checkpoint', id, changes })}
+            onRestored={() => {
+              void refreshCheckout(projectId, checkout.id)
+              refreshCheckoutDiffs(projectId, checkout)
+            }}
+          />
+        )}
         <GitMenu
           label="More Git actions"
           items={more}
@@ -765,13 +814,18 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
           More
         </GitMenu>
       </div>
-        </>
-      )}
 
       {dialog?.kind === 'push' && (
         <PushDialog
           preview={dialog.preview}
-          destination={destination ?? `${dialog.preview.remote}/${dialog.preview.branch}`}
+          destination={pushTarget(dialog.preview)}
+          remotes={dialog.scope ? undefined : state?.remotes}
+          onRemote={(remote) => {
+            closeDialog()
+            void run('preview', 'Could not prepare the push.', async () => {
+              setDialog({ kind: 'push', preview: await previewPublish(projectId, checkout.id, remote), scope: null })
+            })
+          }}
           committing={dialog.scope && { scope: dialog.scope, files: dialog.scope === 'staged' ? stagedCount : allCount }}
           onClose={closeDialog}
           onConfirm={(acknowledgeSecrets) => {
@@ -791,7 +845,7 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
             void change(
               'sync',
               'The sync failed.',
-              () => syncCheckout(projectId, checkout.id, dialog.preview.token),
+              () => syncCheckout(projectId, checkout.id, dialog.preview.token, dialog.preview.diverged),
               `Synced with ${dialog.preview.upstream}.`,
             )
           }}
@@ -810,36 +864,7 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
           }} />
       )}
       {dialog?.kind === 'pr' && (
-        <PullRequest key={checkout.id} project={projectId} checkout={checkout} onClose={closeDialog} onCreated={() => {
-          if (checkout.ticketId) {
-            refreshPullRequest(checkout.ticketId, checkout.id).catch(() => undefined)
-          }
-        }} />
-      )}
-      {dialog?.kind === 'prModal' && checkout.ticketId && (
-        <PullRequestModal
-          projectId={projectId}
-          ticketId={checkout.ticketId}
-          checkout={checkout}
-          startCreating={startPrCreate}
-          onClose={closeDialog}
-          onPull={() => {
-            closeDialog()
-            start('pull')
-          }}
-          onSync={() => {
-            closeDialog()
-            start('sync')
-          }}
-          onUpdateFromBase={() => {
-            closeDialog()
-            start('updateFromBase')
-          }}
-          onOpenMerge={() => {
-            closeDialog()
-            start('merge')
-          }}
-        />
+        <PullRequest key={checkout.id} project={projectId} checkout={checkout} onClose={closeDialog} onCreated={() => void pullRequest.refresh()} />
       )}
       {dialog?.kind === 'undo' && <UndoDialog projectId={projectId} checkout={checkout} request={dialog.request} onClose={closeDialog} />}
       {dialog?.kind === 'removeLock' && (
@@ -867,19 +892,40 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
       {dialog?.kind === 'track' && (
         <TrackDialog
           projectId={projectId}
-          branch={checkout.branch}
-          suggestion={state?.publishTo ?? null}
+          checkout={checkout}
+          suggestion={state?.remoteBranch ?? state?.publishTo ?? null}
+          current={dialog.current}
           onClose={closeDialog}
-          onConfirm={(remoteBranch) => {
+          onConfirm={({ remoteBranch, token }) => {
             closeDialog()
             void change(
               'track',
               'Could not set the upstream.',
-              () => trackBranch(projectId, checkout.id, remoteBranch),
+              () => (dialog.current ? changeUpstream(projectId, checkout.id, remoteBranch, token) : trackBranch(projectId, checkout.id, remoteBranch)),
               `Tracking ${remoteBranch}.`,
             )
           }}
         />
+      )}
+      {dialog?.kind === 'stopTracking' && (
+        <StopTrackingDialog
+          branch={checkout.branch}
+          upstream={state?.upstream?.name ?? ''}
+          onClose={closeDialog}
+          onConfirm={() => {
+            closeDialog()
+            void change('track', 'Could not stop tracking.', () => stopTracking(projectId, checkout.id), 'This branch follows no remote branch now.')
+          }}
+        />
+      )}
+      {(dialog?.kind === 'bringToLocal' || dialog?.kind === 'checkpoint') && checkout.ticketId && (
+        <Suspense fallback={null}>
+          {dialog.kind === 'checkpoint' ? (
+            <CheckpointChangesDialog id={dialog.id} changes={dialog.changes} onClose={closeDialog} />
+          ) : (
+            <BringToLocalDialog ticketId={checkout.ticketId} onClose={closeDialog} onDone={() => void refreshCheckoutList(projectId)} />
+          )}
+        </Suspense>
       )}
       {dialog?.kind === 'removeWorktree' && (
         <RemoveWorktreeDialog

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import {
   Bookmark,
   CheckCircle2,
@@ -76,6 +76,8 @@ export function CheckpointsMenu({
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
+  const panelRef = useRef<HTMLElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
   const [restoreTarget, setRestoreTarget] = useState<CheckpointEntry | null>(null)
 
   const reload = useCallback(async () => {
@@ -114,6 +116,35 @@ export function CheckpointsMenu({
 
     return () => controller.abort()
   }, [open, ticketId])
+
+  useEffect(() => {
+    if (!open || restoreTarget) {
+      return undefined
+    }
+
+    const onMouseDown = (event: MouseEvent) => {
+      const target = event.target as Node
+
+      if (!panelRef.current?.contains(target) && !triggerRef.current?.contains(target)) {
+        setOpen(false)
+      }
+    }
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setOpen(false)
+        triggerRef.current?.focus()
+      }
+    }
+
+    window.addEventListener('mousedown', onMouseDown)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      window.removeEventListener('mousedown', onMouseDown)
+      window.removeEventListener('keydown', onKeyDown, true)
+    }
+  }, [open, restoreTarget])
 
   const handleCreate = async () => {
     setBusy(true)
@@ -168,8 +199,9 @@ export function CheckpointsMenu({
   }
 
   return (
-    <div className={`relative inline-flex ${className ?? ''}`}>
+    <div className={`inline-flex ${className ?? ''}`}>
       <Button
+        ref={triggerRef}
         variant="secondary"
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -182,10 +214,12 @@ export function CheckpointsMenu({
       </Button>
 
       {open && (
+        // As wide as the row it is in, so it also fits the narrowest sidebar.
         <section
+          ref={panelRef}
           role="dialog"
           aria-label="Checkpoints"
-          className="absolute right-0 top-full z-30 mt-1 flex w-80 flex-col gap-2 rounded-card border border-border bg-card p-3 shadow-card-drag"
+          className="absolute inset-x-3 bottom-full z-30 mb-1 flex flex-col gap-2 rounded-card border border-border bg-card p-3 shadow-card-drag"
         >
           <header className="flex items-center justify-between gap-2">
             <h3 className="text-ui font-semibold text-foreground">Checkpoints</h3>
@@ -234,7 +268,8 @@ export function CheckpointsMenu({
                     <p className="font-medium text-foreground">{cp.label}</p>
                     <div className="flex items-center justify-between gap-2 text-muted-foreground">
                       <span>
-                        {cp.files} {cp.files === 1 ? 'file' : 'files'}
+                        {new Date(cp.createdAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })} · {cp.files}{' '}
+                        {cp.files === 1 ? 'file' : 'files'}
                       </span>
                       <div className="flex items-center gap-1">
                         {onViewChanges && (

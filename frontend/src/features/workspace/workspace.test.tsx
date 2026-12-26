@@ -7,7 +7,9 @@ import { TerminalSession } from '../agents/terminalSession'
 import { TerminalSurface } from '../agents/TerminalSurface'
 import { refreshWorkflowCards } from '../board/useWorkflowCards'
 import {
+  getTicketLayout,
   getWorkspaceLayoutState,
+  mainModeOf,
   promoteTerminal,
   resetWorkspaceLayoutForTests,
   RightSidebarGitCard,
@@ -163,7 +165,7 @@ describe('4-Zone Workspace modules', () => {
   })
 
   it('opens the tab that fits the step, keeps the tab the user picked until the step group changes, and never takes a terminal away', () => {
-    const tab = () => getWorkspaceLayoutState().byTicket['t1']?.rightMainMode
+    const tab = () => mainModeOf(getTicketLayout(getWorkspaceLayoutState(), 't1'))
     syncTicketStep('t1', 'explain')
     expect(tab()).toBe('ticket')
     syncTicketStep('t1', 'plan')
@@ -188,7 +190,6 @@ describe('4-Zone Workspace modules', () => {
     const state = getWorkspaceLayoutState()
     expect(state.leftSidebarOpen).toBe(false)
     expect(state.rightSidebarOpen).toBe(true)
-    expect(state.chatSplitPercent).toBe(50)
     expect(state.rightSidebarWidth).toBe(300)
     expect(state.rightSectionsExpanded).toEqual({ files: true, git: true })
 
@@ -207,11 +208,11 @@ describe('4-Zone Workspace modules', () => {
   it('reads the v1 layout once there is no v2 layout', async () => {
     localStorage.setItem(
       'kanbanshift.workspaceLayout.v1',
-      JSON.stringify({ chatSplitPercent: 40, rightSectionsExpanded: { changes: false, git: true, terminal: true, ticket: true } }),
+      JSON.stringify({ rightSidebarWidth: 320, rightSectionsExpanded: { changes: false, git: true, terminal: true, ticket: true } }),
     )
     vi.resetModules()
     const fresh = await import('./workspaceLayoutStore')
-    expect(fresh.getWorkspaceLayoutState()).toMatchObject({ chatSplitPercent: 40, rightSectionsExpanded: { files: false, git: true } })
+    expect(fresh.getWorkspaceLayoutState()).toMatchObject({ rightSidebarWidth: 320, rightSectionsExpanded: { files: false, git: true } })
   })
 
   it('renders WorkspaceNavbar with theme toggle, contextual diff controls (including Wrap toggle) only in changes mode, single-line title, 4 pane toggles, and overflow actions', () => {
@@ -469,6 +470,8 @@ describe('4-Zone Workspace modules', () => {
         onWidthChange={vi.fn()}
         onToggleSection={vi.fn()}
         onSelectFile={vi.fn()}
+        onOpenFile={vi.fn()}
+        onOpenPullRequest={vi.fn()}
       />,
     )
 
@@ -596,6 +599,8 @@ describe('4-Zone Workspace modules', () => {
         onWidthChange={vi.fn()}
         onToggleSection={vi.fn()}
         onSelectFile={vi.fn()}
+        onOpenFile={vi.fn()}
+        onOpenPullRequest={vi.fn()}
       />,
     )
 
@@ -636,6 +641,8 @@ describe('4-Zone Workspace modules', () => {
         onWidthChange={vi.fn()}
         onToggleSection={vi.fn()}
         onSelectFile={vi.fn()}
+        onOpenFile={vi.fn()}
+        onOpenPullRequest={vi.fn()}
       />,
     )
 

@@ -5,7 +5,8 @@ export interface SmartActionInput {
   branch: string | null
   isBase: boolean
   upstream: { name: string; gone: boolean } | null
-  remoteBranchExists: boolean
+  /** A remote branch with the name of this one. */
+  remoteBranch: string | null
   hasRemote: boolean
   upstreamAhead: number
   upstreamBehind: number
@@ -14,7 +15,7 @@ export interface SmartActionInput {
   baseName: string | null
   pullRequest: {
     number: number
-    state: 'open' | 'draft' | 'merged' | 'closed'
+    state: string
   } | null
   provider: 'github' | 'gitlab' | null
   busy: string | null
@@ -80,8 +81,8 @@ export function nextGitAction(input: SmartActionInput): SmartAction {
   if (input.upstream === null || input.upstream.gone) {
     const disabledReason = input.hasRemote ? null : 'Add a remote first.'
 
-    if (input.upstream === null && input.remoteBranchExists) {
-      return action('track', `Track origin/${input.branch}`, null, disabledReason)
+    if (input.upstream === null && input.remoteBranch) {
+      return action('track', `Track ${input.remoteBranch}`, null, disabledReason)
     }
 
     return action('publish', 'Publish branch', null, disabledReason)
@@ -113,7 +114,7 @@ export function nextGitAction(input: SmartActionInput): SmartAction {
 
   const requestName = input.provider === 'gitlab' ? 'merge request' : 'pull request'
   const request = input.pullRequest
-  const hasOpenRequest = request?.state === 'open' || request?.state === 'draft'
+  const hasOpenRequest = request !== null && !['merged', 'closed'].includes(request.state.toLowerCase())
 
   if (input.baseAhead > 0 && !input.isBase && input.provider !== null && !hasOpenRequest) {
     return action('createPullRequest', `Create ${requestName}`)

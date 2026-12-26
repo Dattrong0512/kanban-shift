@@ -1,9 +1,7 @@
-import { useCallback } from 'react'
-import { createStore, useStore } from '../../lib/store'
-import { defaultTabFor, type WorkspaceTab } from '../workspace/workspaceLayoutStore'
-import { normalizeColumn, type Column } from '../workflow/workflowApi'
+import { defaultTabFor, type WorkspaceTab } from '../workspace/workspaceTabs'
 
-export type BuiltinPaneTabKind = 'chat' | 'plan' | 'changes' | 'test' | 'ticket' | 'terminal' | 'pullRequest'
+/** The panes of a ticket workspace as a tree: groups of tabs, side by side or below each other. Every function returns a new tree. */
+export type BuiltinPaneTabKind = 'chat' | WorkspaceTab | 'pullRequest'
 
 export type PaneTab =
   | { id: string; kind: BuiltinPaneTabKind }
@@ -29,33 +27,41 @@ export type PaneNode = PaneGroup | PaneSplit
 
 export type DropZone = 'center' | 'left' | 'right' | 'top' | 'bottom'
 
-export const WORKSPACE_PANES_STORAGE_KEY = 'kanbanshift.workspacePanes.v1'
-
-const BUILTIN_KINDS = new Set<string>(['chat', 'plan', 'changes', 'test', 'ticket', 'terminal', 'pullRequest'])
+export const WORKSPACE_TABS: readonly WorkspaceTab[] = ['plan', 'changes', 'test', 'ticket', 'terminal']
+const BUILTIN_KINDS = new Set<string>(['chat', ...WORKSPACE_TABS, 'pullRequest'])
 const MIN_SPLIT_SIZE = 15
 
-let idCounter = 0
+/** A saved layout keeps its ids, so a counter alone could give one twice. */
+function newId(root: PaneNode, prefix: string): string {
+  const used = new Set<string>()
+  const collect = (node: PaneNode) => {
+    used.add(node.id)
 
-function nextId(prefix: string): string {
-  idCounter += 1
-  return `${prefix}-${idCounter}`
+    if (node.type === 'split') {
+      node.children.forEach(collect)
+    }
+  }
+  collect(root)
+  let number = 1
+
+  while (used.has(`${prefix}-${number}`)) {
+    number += 1
+  }
+
+  return `${prefix}-${number}`
 }
 
-export function paneTabIdForBuiltin(kind: BuiltinPaneTabKind): string {
-  return kind
-}
+export const builtinTab = (kind: BuiltinPaneTabKind): PaneTab => ({ id: kind, kind })
 
-export function paneTabIdForFile(checkoutId: string, path: string): string {
-  return `file:${checkoutId}:${path}`
-}
+export const fileTab = (checkoutId: string, path: string): PaneTab => ({ id: `file:${checkoutId}:${path}`, kind: 'file', path, checkoutId })
 
-export function paneTabIdForDiff(checkoutId: string, path: string, against: 'head' | 'base'): string {
-  return `diff:${checkoutId}:${against}:${path}`
-}
-
-export function workspaceTabToPaneKind(tab: WorkspaceTab): BuiltinPaneTabKind {
-  return tab
-}
+export const diffTab = (checkoutId: string, path: string, against: 'head' | 'base'): PaneTab => ({
+  id: `diff:${checkoutId}:${against}:${path}`,
+  kind: 'diff',
+  path,
+  checkoutId,
+  against,
+})
 
 export function paneTabLabel(tab: PaneTab): string {
   switch (tab.kind) {
@@ -79,31 +85,21 @@ export function paneTabLabel(tab: PaneTab): string {
     }
     case 'diff': {
       const name = tab.path.split('/').pop()
-      return `${name && name.length > 0 ? name : tab.path} (${tab.against})`
+      return `${name && name.length > 0 ? name : tab.path} (diff)`
     }
   }
 }
 
-export function defaultPaneLayout(step?: Column | string | null): PaneNode {
-  const rightKind = workspaceTabToPaneKind(defaultTabFor(step ?? null))
+/** Chat on the left, everything about the work on the right. */
+export function defaultPanes(step: string | null = null): PaneNode {
   return {
     type: 'split',
     id: 'root',
     direction: 'row',
     sizes: [50, 50],
     children: [
-      {
-        type: 'group',
-        id: 'left',
-        tabs: [{ id: 'chat', kind: 'chat' }],
-        active: 'chat',
-      },
-      {
-        type: 'group',
-        id: 'right',
-        tabs: [{ id: rightKind, kind: rightKind }],
-        active: rightKind,
-      },
+      { type: 'group', id: 'left', tabs: [builtinTab('chat')], active: 'chat' },
+      { type: 'group', id: 'right', tabs: WORKSPACE_TABS.map(builtinTab), active: defaultTabFor(step) },
     ],
   }
 }
@@ -255,18 +251,31 @@ export function normalizePaneTree(node: PaneNode): PaneNode {
   }
 }
 
-export function parsePaneLayout(raw: unknown, step?: Column | string | null): PaneNode {
+/** Null for anything that is not a complete layout with a chat. */
+export function parsePanes(raw: unknown): PaneNode | null {
   if (!isValidPaneNode(raw)) {
-    return defaultPaneLayout(step)
+    return null
   }
 
-  const normalized = normalizePaneTree(raw)
+  const root = normalizePaneTree(raw)
+  return findTab(root, 'chat') ? root : null
+}
 
-  if (normalized.type === 'group' && normalized.tabs.length === 0) {
-    return defaultPaneLayout(step)
-  }
+/** The same tree without some tabs, for what is hidden now. Null when nothing is left. */
+export function withoutTabs(root: PaneNode, hidden: (tab: PaneTab) => boolean): PaneNode | null {
+  const next = normalizePaneTree(
+    mapGroups(root, (group) => {
+      const tabs = group.tabs.filter((tab) => !hidden(tab))
+      return tabs.length === group.tabs.length ? group : { ...group, tabs }
+    }),
+  )
+  return next.type === 'group' && next.tabs.length === 0 ? null : next
+}
 
-  return normalized
+/** Where a tab about the work opens: the pane that has the most of them, never the pane of the chat alone. */
+export function mainGroup(root: PaneNode): PaneGroup | null {
+  const count = (group: PaneGroup) => group.tabs.filter((tab) => tab.kind !== 'chat').length
+  return listGroups(root).reduce<PaneGroup | null>((best, group) => (count(group) > (best ? count(best) : 0) ? group : best), null)
 }
 
 export function listGroups(root: PaneNode): PaneGroup[] {
@@ -310,14 +319,6 @@ export function findTab(root: PaneNode, tabId: string): { group: PaneGroup; tab:
   return null
 }
 
-export function firstGroupId(root: PaneNode): string {
-  if (root.type === 'group') {
-    return root.id
-  }
-
-  return firstGroupId(root.children[0]!)
-}
-
 function mapGroups(root: PaneNode, fn: (group: PaneGroup) => PaneGroup): PaneNode {
   if (root.type === 'group') {
     return fn(root)
@@ -358,25 +359,22 @@ export function activateTab(root: PaneNode, groupId: string, tabId: string): Pan
   })
 }
 
-export function openTab(root: PaneNode, tab: PaneTab, targetGroupId?: string): PaneNode {
+/** Shows a tab. A closed one opens in the main pane, or beside the chat when there is none. */
+export function openTab(root: PaneNode, tab: PaneTab): PaneNode {
   const existing = findTab(root, tab.id)
 
   if (existing) {
     return activateTab(root, existing.group.id, existing.tab.id)
   }
 
-  const desiredGroupId = targetGroupId && findGroup(root, targetGroupId) ? targetGroupId : firstGroupId(root)
-  return mapGroups(root, (group) => {
-    if (group.id !== desiredGroupId) {
-      return group
-    }
+  const target = mainGroup(root)
 
-    return {
-      ...group,
-      tabs: [...group.tabs, tab],
-      active: tab.id,
-    }
-  })
+  if (target) {
+    return mapGroups(root, (group) => (group.id === target.id ? { ...group, tabs: [...group.tabs, tab], active: tab.id } : group))
+  }
+
+  const group: PaneGroup = { type: 'group', id: newId(root, 'group'), tabs: [tab], active: tab.id }
+  return { type: 'split', id: newId(root, 'split'), direction: 'row', sizes: [50, 50], children: [root, group] }
 }
 
 export function closeTab(root: PaneNode, groupId: string, tabId: string): PaneNode {
@@ -504,7 +502,7 @@ export function splitGroupWithTab(
 
   const newGroup: PaneGroup = {
     type: 'group',
-    id: nextId('group'),
+    id: newId(root, 'group'),
     tabs: [tab],
     active: tab.id,
   }
@@ -513,7 +511,7 @@ export function splitGroupWithTab(
   const before = zone === 'left' || zone === 'top'
   const splitNode: PaneSplit = {
     type: 'split',
-    id: nextId('split'),
+    id: newId(root, 'split'),
     direction,
     sizes: [50, 50],
     children: before ? [newGroup, currentTarget] : [currentTarget, newGroup],
@@ -533,36 +531,25 @@ export function moveTabToOtherPane(root: PaneNode, fromGroupId: string, tabId: s
   return splitGroupWithTab(root, fromGroupId, tabId, fromGroupId, 'right')
 }
 
-export function resizeSplit(root: PaneNode, splitId: string, dividerIndex: number, firstSizePercent: number): PaneNode {
+/** Moves the border between two neighbors. `share` is the part of their space that the first one gets, from 0 to 1. */
+export function resizeSplit(root: PaneNode, firstId: string, secondId: string, share: number): PaneNode {
   if (root.type === 'group') {
     return root
   }
 
-  if (root.id === splitId) {
-    if (dividerIndex < 0 || dividerIndex >= root.children.length - 1) {
-      return root
-    }
+  const first = root.children.findIndex((child) => child.id === firstId)
+  const second = root.children.findIndex((child) => child.id === secondId)
 
-    const sizes = [...root.sizes]
-    const a = sizes[dividerIndex] ?? 0
-    const b = sizes[dividerIndex + 1] ?? 0
-    const combined = a + b
-
-    if (combined <= 0) {
-      return root
-    }
-
-    const minSize = Math.min(MIN_SPLIT_SIZE, combined / 2)
-    const clampedFirst = Math.max(minSize, Math.min(combined - minSize, firstSizePercent))
-    sizes[dividerIndex] = clampedFirst
-    sizes[dividerIndex + 1] = combined - clampedFirst
-    return { ...root, sizes: normalizeSizes(sizes) }
+  if (first < 0 || second < 0) {
+    return { ...root, children: root.children.map((child) => resizeSplit(child, firstId, secondId, share)) }
   }
 
-  return {
-    ...root,
-    children: root.children.map((child) => resizeSplit(child, splitId, dividerIndex, firstSizePercent)),
-  }
+  const sizes = [...root.sizes]
+  const both = sizes[first]! + sizes[second]!
+  const smallest = Math.min(MIN_SPLIT_SIZE, both / 2)
+  sizes[first] = Math.max(smallest, Math.min(both - smallest, both * share))
+  sizes[second] = both - sizes[first]
+  return { ...root, sizes }
 }
 
 export function closeGroup(root: PaneNode, groupId: string): PaneNode {
@@ -576,112 +563,4 @@ export function closeGroup(root: PaneNode, groupId: string): PaneNode {
     group.id === groupId ? { ...group, tabs: [], active: null } : group,
   )
   return normalizePaneTree(emptied)
-}
-
-/**
- * Opens the tab that matches the ticket's new workflow step if that tab is currently closed.
- * Existing tabs and splits are kept.
- */
-export function syncTicketStep(root: PaneNode, step: Column | string): PaneNode {
-  const normalized = normalizeColumn(step)
-  const kind = workspaceTabToPaneKind(defaultTabFor(normalized))
-  const existing = findTab(root, kind)
-
-  if (existing) {
-    return activateTab(root, existing.group.id, existing.tab.id)
-  }
-
-  const groups = listGroups(root)
-  const target = groups[groups.length - 1]
-  const tab: PaneTab = { id: kind, kind }
-
-  if (!target) {
-    return defaultPaneLayout(normalized)
-  }
-
-  return openTab(root, tab, target.id)
-}
-
-type PersistedPanes = Record<string, PaneNode>
-
-function readAllPersisted(): PersistedPanes {
-  try {
-    const raw = localStorage.getItem(WORKSPACE_PANES_STORAGE_KEY)
-
-    if (!raw) {
-      return {}
-    }
-
-    const parsed: unknown = JSON.parse(raw)
-
-    if (!isPlainObject(parsed)) {
-      return {}
-    }
-
-    return parsed as PersistedPanes
-  } catch {
-    return {}
-  }
-}
-
-function writeAllPersisted(map: PersistedPanes): void {
-  try {
-    localStorage.setItem(WORKSPACE_PANES_STORAGE_KEY, JSON.stringify(map))
-  } catch {
-    // Storage unavailable.
-  }
-}
-
-interface PaneStoreState {
-  byTicket: Record<string, PaneNode>
-}
-
-const paneStore = createStore<PaneStoreState>({ byTicket: readAllPersisted() })
-
-export function loadTicketPanes(ticketId: string, step?: Column | string | null): PaneNode {
-  const state = paneStore.getState()
-  const raw = state.byTicket[ticketId]
-  return parsePaneLayout(raw, step)
-}
-
-export function saveTicketPanes(ticketId: string, node: PaneNode): void {
-  const normalized = normalizePaneTree(node)
-  paneStore.setState((prev) => {
-    const nextMap = { ...prev.byTicket, [ticketId]: normalized }
-    writeAllPersisted(nextMap)
-    return { byTicket: nextMap }
-  })
-}
-
-export function updateTicketPanes(
-  ticketId: string,
-  updater: (current: PaneNode) => PaneNode,
-  step?: Column | string | null,
-): void {
-  const current = loadTicketPanes(ticketId, step)
-  const next = updater(current)
-
-  if (!Object.is(next, current)) {
-    saveTicketPanes(ticketId, next)
-  }
-}
-
-export function useTicketPanes(ticketId: string, step?: Column | string | null): PaneNode {
-  const select = useCallback(
-    (state: PaneStoreState) => parsePaneLayout(state.byTicket[ticketId], step),
-    [ticketId, step],
-  )
-  return useStore(paneStore, select)
-}
-
-export function resetPaneStoreForTests(): void {
-  idCounter = 0
-
-  try {
-    localStorage.removeItem(WORKSPACE_PANES_STORAGE_KEY)
-  } catch {
-    // Ignore storage failures in test teardown.
-  }
-
-  paneStore.setState({ byTicket: {} })
 }

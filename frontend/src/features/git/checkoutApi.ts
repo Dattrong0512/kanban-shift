@@ -23,7 +23,7 @@ export interface GitCheckout {
 }
 
 export type CheckoutAction =
-  | 'openMain' | 'track' | 'fetch' | 'pull' | 'push' | 'sync' | 'commit' | 'merge' | 'updateFromBase' | 'removeWorktree'
+  | 'openMain' | 'track' | 'fetch' | 'pull' | 'push' | 'sync' | 'commit' | 'merge' | 'updateFromBase' | 'removeWorktree' | 'change-upstream' | 'stop-tracking'
 
 export interface ActionState {
   enabled: boolean
@@ -43,6 +43,12 @@ export interface CheckoutState {
   base: string | null
   /** The branch is already contained in the base, with or without a push. */
   merged: boolean
+  /** Commits only here, and only on the base. Not the numbers of the upstream, which are in `status`. */
+  baseAhead?: number
+  baseBehind?: number
+  /** A remote branch with the name of this one. */
+  remoteBranch?: string | null
+  remotes?: string[]
   actions: Record<CheckoutAction, ActionState>
 }
 
@@ -52,6 +58,15 @@ export interface SyncPreview {
   incoming: number
   outgoing: number
   diverged: boolean
+  token: string
+}
+
+/** What following another remote branch would mean. The token is refused once a side moved. */
+export interface TrackPreview {
+  remoteBranch: string
+  current: string | null
+  ahead: number
+  behind: number
   token: string
 }
 
@@ -117,17 +132,32 @@ export const commitCheckout = (
 
 export const previewPush = (projectId: string, checkoutId: string) => api<PublishPreview>(`${base(projectId, checkoutId)}/push/preview`)
 
-export const pushCheckout = (projectId: string, checkoutId: string, body: { acknowledgeSecrets: boolean; previewToken: string | null }) =>
+/** The first push of a branch to a remote the user picked. */
+export const previewPublish = (projectId: string, checkoutId: string, remote: string) =>
+  post<PublishPreview>(projectId, checkoutId, 'publish-preview', { remote })
+
+export const pushCheckout = (projectId: string, checkoutId: string, body: { acknowledgeSecrets: boolean; previewToken: string | null; remote?: string }) =>
   post<CheckoutState>(projectId, checkoutId, 'push', body)
 
 export const previewSync = (projectId: string, checkoutId: string) => api<SyncPreview>(`${base(projectId, checkoutId)}/sync/preview`)
 
-export const syncCheckout = (projectId: string, checkoutId: string, token: string) =>
-  post<CheckoutState>(projectId, checkoutId, 'sync', { token })
+/** With commits on both sides, `allowMergeCommit` merges the upstream before the push. A conflict undoes the merge and pushes nothing. */
+export const syncCheckout = (projectId: string, checkoutId: string, token: string, allowMergeCommit: boolean) =>
+  post<CheckoutState>(projectId, checkoutId, 'sync', { token, allowMergeCommit })
 
 /** remoteBranch: an existing remote branch such as "origin/feature/123". Nothing is pushed. */
 export const trackBranch = (projectId: string, checkoutId: string, remoteBranch: string) =>
   post<CheckoutState>(projectId, checkoutId, 'track', { remoteBranch })
+
+/** Fetches, then counts the commits. Nothing is changed. */
+export const previewTrack = (projectId: string, checkoutId: string, remoteBranch: string) =>
+  post<TrackPreview>(projectId, checkoutId, 'track-preview', { remoteBranch })
+
+export const changeUpstream = (projectId: string, checkoutId: string, remoteBranch: string, token: string) =>
+  post<CheckoutState>(projectId, checkoutId, 'change-upstream', { remoteBranch, token })
+
+/** The branch keeps its commits and follows no remote branch any more. The remote is not touched. */
+export const stopTracking = (projectId: string, checkoutId: string) => post<CheckoutState>(projectId, checkoutId, 'stop-tracking')
 
 export const updateFromBase = (projectId: string, checkoutId: string) => post<CheckoutState>(projectId, checkoutId, 'update-from-base')
 

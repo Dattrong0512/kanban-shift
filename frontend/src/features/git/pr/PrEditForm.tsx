@@ -4,7 +4,7 @@ import { apiErrorMessage } from '../../../lib/api'
 import { Button } from '../../../shared/ui/Button'
 import { CalmError } from '../../../shared/ui/CalmError'
 import { FIELD_INPUT_CLASS, Field } from '../../../shared/ui/Field'
-import { editPullRequest } from './prApi'
+import { editPullRequest, type EditPullRequestBody } from './prApi'
 
 export interface PrEditFormProps {
   ticketId: string
@@ -54,18 +54,26 @@ export function PrEditForm({
       .map((name) => name.trim())
       .filter((name) => name.length > 0)
 
+    // Only what the user changed is sent, so an edit somebody made on the web meanwhile stays.
+    const edit: EditPullRequestBody = {
+      ...(trimmedTitle !== initialTitle && { title: trimmedTitle }),
+      ...(body !== initialBody && { body }),
+      ...(reviewers.join() !== initialReviewers.join() && { reviewers }),
+      ...(draft !== initialDraft && { draft }),
+      ...(state !== initialState && { state }),
+    }
+
+    if (Object.keys(edit).length === 0) {
+      onCancel?.()
+      return
+    }
+
     setSaving(true)
     setTitleError(null)
     setError(null)
 
     try {
-      await editPullRequest(ticketId, checkoutId, {
-        title: trimmedTitle,
-        body,
-        reviewers,
-        draft,
-        state,
-      })
+      await editPullRequest(ticketId, checkoutId, edit)
       onSaved?.()
     } catch (err: unknown) {
       setError(apiErrorMessage(err, 'Could not save pull request changes.'))

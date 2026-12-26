@@ -6,8 +6,7 @@ export type CommentState = 'open' | 'sent' | 'resolved'
 
 export interface RemoteCommentRef {
   threadId: string
-  url: string
-  canResolve: boolean
+  url: string | null
 }
 
 export interface ReviewComment {
@@ -25,7 +24,7 @@ export interface ReviewComment {
   currentLine: number | null
   createdAt: number
   sentAt: number | null
-  remote?: RemoteCommentRef
+  remote?: RemoteCommentRef | null
 }
 
 export interface CreateCommentRequest {

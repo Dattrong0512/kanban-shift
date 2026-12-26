@@ -8,12 +8,15 @@ import {
   RefreshCw,
   RotateCcw,
   Send,
+  Sparkles,
 } from 'lucide-react'
 import { apiErrorMessage } from '../../../lib/api'
 import { Button } from '../../../shared/ui/Button'
 import { CalmError } from '../../../shared/ui/CalmError'
 import { Chip } from '../../../shared/ui/Chip'
 import { Markdown } from '../../../shared/ui/Markdown'
+import { listComments, sendComments, updateComment } from '../../comments/commentsApi'
+import { reloadComments } from '../../comments/useComments'
 import { listPrThreads, replyPrThread, resolvePrThread, type PrThread } from './prApi'
 
 function isSafeHttpsUrl(raw: string | null): raw is string {
@@ -31,15 +34,19 @@ function isSafeHttpsUrl(raw: string | null): raw is string {
 export interface PrThreadsProps {
   ticketId: string
   checkoutId: string
+  /** Opens the file a thread is about. */
+  onOpenFile?: (path: string) => void
   className?: string
 }
 
-export function PrThreads({ ticketId, checkoutId, className }: PrThreadsProps) {
+export function PrThreads({ ticketId, checkoutId, onOpenFile, className }: PrThreadsProps) {
   const [threads, setThreads] = useState<PrThread[]>([])
   const [resolvedKey, setResolvedKey] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({})
   const [busyThreadId, setBusyThreadId] = useState<string | null>(null)
+
+  const [notice, setNotice] = useState<string | null>(null)
 
   const key = `${ticketId}:${checkoutId}`
 
@@ -64,6 +71,8 @@ export function PrThreads({ ticketId, checkoutId, className }: PrThreadsProps) {
           setThreads(response.threads)
           setError(null)
           setResolvedKey(key)
+          // The server put the threads into the comments of the ticket.
+          void reloadComments(ticketId)
         }
       })
       .catch((err: unknown) => {
@@ -111,6 +120,34 @@ export function PrThreads({ ticketId, checkoutId, className }: PrThreadsProps) {
     }
   }
 
+  const handleFix = async (threadId: string) => {
+    setBusyThreadId(threadId)
+    setError(null)
+    setNotice(null)
+
+    try {
+      const { comments } = await listComments(ticketId)
+      const comment = comments.find((one) => one.remote?.threadId === threadId)
+
+      if (!comment) {
+        setError('This thread is not in the comments of the ticket yet. Refresh the threads.')
+        return
+      }
+
+      if (comment.state === 'sent') {
+        await updateComment(ticketId, comment.id, { state: 'open' })
+      }
+
+      const { outcome } = await sendComments(ticketId, { ids: [comment.id] })
+      setNotice(outcome === 'sent' ? 'Sent to the agent.' : outcome === 'queued' ? 'Queued for the agent.' : 'Choose in the chat how to go on.')
+      void reloadComments(ticketId)
+    } catch (err: unknown) {
+      setError(apiErrorMessage(err, 'Could not send the thread to the agent.'))
+    } finally {
+      setBusyThreadId(null)
+    }
+  }
+
   const loading = resolvedKey !== key
 
   return (
@@ -135,6 +172,8 @@ export function PrThreads({ ticketId, checkoutId, className }: PrThreadsProps) {
         />
       )}
 
+      {notice && <p role="status" className="text-meta text-success">{notice}</p>}
+
       {loading ? (
         <div role="status" className="flex items-center gap-2 rounded-card border border-border bg-surface p-4 text-ui text-muted-foreground">
           <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
@@ -155,9 +194,19 @@ export function PrThreads({ ticketId, checkoutId, className }: PrThreadsProps) {
               <article key={thread.id} className="flex flex-col gap-2 rounded-card border border-border bg-card p-3">
                 <header className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
-                    <code className="font-mono text-code text-foreground">
-                      {thread.path}:{thread.line}
-                    </code>
+                    {onOpenFile && !thread.outdated ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenFile(thread.path)}
+                        className="cursor-pointer font-mono text-code text-link hover:underline"
+                      >
+                        {thread.path}:{thread.line}
+                      </button>
+                    ) : (
+                      <code className="font-mono text-code text-foreground">
+                        {thread.path}:{thread.line}
+                      </code>
+                    )}
                     {thread.resolved && (
                       <Chip tone="success" icon={CheckCircle2}>
                         Resolved
@@ -171,6 +220,12 @@ export function PrThreads({ ticketId, checkoutId, className }: PrThreadsProps) {
                   </div>
 
                   <div className="flex items-center gap-2">
+                    {!thread.resolved && (
+                      <Button variant="ghost" disabled={busy} onClick={() => void handleFix(thread.id)} className="h-7 px-2 text-meta">
+                        <Sparkles aria-hidden="true" className="size-3.5 text-primary" />
+                        <span>Fix with AI</span>
+                      </Button>
+                    )}
                     <Button
                       variant="ghost"
                       disabled={busy}

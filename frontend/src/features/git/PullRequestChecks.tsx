@@ -15,6 +15,7 @@ import {
 import { Button } from '../../shared/ui/Button'
 import { Chip, type ChipTone } from '../../shared/ui/Chip'
 import type { PullCheckRun } from './checkoutApi'
+import { CheckLog } from './pr/CheckLog'
 
 const CHECK_ORDER: readonly string[] = ['Failed', 'Cancelled', 'Running', 'Pending', 'Unknown', 'Passed']
 const CHAT_DRAFT_PREFIX = 'kanbanshift.chatDraft.'
@@ -158,8 +159,15 @@ export function sendChecksToTicketChat(ticketId: string, failed: readonly PullCh
   return text
 }
 
+/** The job number of GitHub Actions or GitLab CI from the address of a check. Other services have no log here. */
+export function checkIdOf(url: string | null | undefined): string | null {
+  return url?.match(/\/jobs?\/(\d+)(?:[/?#]|$)/)?.[1] ?? null
+}
+
 interface PullRequestChecksProps {
   ticketId: string
+  /** Lets the user read the log of a job here. */
+  checkoutId?: string
   provider: 'github' | 'gitlab' | string
   host?: string | null
   overallStatus: string
@@ -172,6 +180,7 @@ interface PullRequestChecksProps {
 
 export function PullRequestChecks({
   ticketId,
+  checkoutId,
   provider,
   host,
   overallStatus,
@@ -249,7 +258,7 @@ export function PullRequestChecks({
               </header>
               <ul className="flex flex-col divide-y divide-border/70">
                 {stage.jobs.map((job, idx) => (
-                  <CheckRow key={`${stage.stage}-${job.name}-${idx}`} run={job} host={host} hideWorkflow />
+                  <CheckRow key={`${stage.stage}-${job.name}-${idx}`} run={job} host={host} hideWorkflow ticketId={ticketId} checkoutId={checkoutId} />
                 ))}
               </ul>
             </section>
@@ -259,7 +268,7 @@ export function PullRequestChecks({
     ) : (
       <ul aria-label="Check runs" className="flex flex-col divide-y divide-border rounded-card border border-border bg-card">
         {sorted.map((run, idx) => (
-          <CheckRow key={`${run.name}-${idx}`} run={run} host={host} />
+          <CheckRow key={`${run.name}-${idx}`} run={run} host={host} ticketId={ticketId} checkoutId={checkoutId} />
         ))}
       </ul>
     )
@@ -322,7 +331,15 @@ export function PullRequestChecks({
   )
 }
 
-function CheckRow({ run, host, hideWorkflow = false }: { run: PullCheckRun; host?: string | null; hideWorkflow?: boolean }) {
+function CheckRow({ run, host, hideWorkflow = false, ticketId, checkoutId }: {
+  run: PullCheckRun
+  host?: string | null
+  hideWorkflow?: boolean
+  ticketId: string
+  checkoutId?: string
+}) {
+  const [logOpen, setLogOpen] = useState(false)
+  const checkId = run.status === 'Failed' ? checkIdOf(run.url) : null
   const meta = checkStatusMeta(run.status)
   const Icon = meta.icon
   const duration = formatCheckDuration(run.startedAt, run.completedAt)
@@ -357,6 +374,17 @@ function CheckRow({ run, host, hideWorkflow = false }: { run: PullCheckRun; host
       <div className="flex shrink-0 items-center gap-2.5 text-meta text-muted-foreground">
         <span>{meta.label}</span>
         {duration && <span className="font-mono text-code">{duration}</span>}
+        {checkoutId && checkId && (
+          <button
+            type="button"
+            aria-expanded={logOpen}
+            aria-label={`Show log of ${run.name}`}
+            onClick={() => setLogOpen((prev) => !prev)}
+            className="cursor-pointer font-medium text-link underline underline-offset-2"
+          >
+            {logOpen ? 'Hide log' : 'Show log'}
+          </button>
+        )}
         {safeUrl && (
           <a
             href={safeUrl}
@@ -370,6 +398,7 @@ function CheckRow({ run, host, hideWorkflow = false }: { run: PullCheckRun; host
           </a>
         )}
       </div>
+      {logOpen && checkoutId && checkId && <CheckLog ticketId={ticketId} checkoutId={checkoutId} checkId={checkId} className="w-full" />}
     </li>
   )
 }

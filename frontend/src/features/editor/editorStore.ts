@@ -373,6 +373,11 @@ export function useEditorFile(projectId: string, checkoutId: string, path: strin
   return useStore(editorStore, select)
 }
 
+/** Every open file by `editorFileKey`, for the marks on the tabs. */
+export function useEditorFiles(): Record<string, OpenEditorFile> {
+  return useStore(editorStore, (state) => state.files)
+}
+
 export function resetEditorStoreForTests(): void {
   editorStore.setState({ files: {} })
 }

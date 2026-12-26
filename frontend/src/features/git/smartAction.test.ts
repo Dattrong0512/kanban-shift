@@ -9,7 +9,7 @@ const cleanBranch: SmartActionInput = {
   branch: 'x',
   isBase: false,
   upstream: { name: 'origin/x', gone: false },
-  remoteBranchExists: true,
+  remoteBranch: 'origin/x',
   hasRemote: true,
   upstreamAhead: 0,
   upstreamBehind: 0,
@@ -42,13 +42,13 @@ const cases: {
     label: 'Continue merge',
   },
   {
-    input: { changes: 5, upstream: null, remoteBranchExists: false },
+    input: { changes: 5, upstream: null, remoteBranch: null },
     kind: 'commit',
     label: 'Commit 5 files',
   },
   { input: { changes: 1 }, kind: 'commit', label: 'Commit 1 file' },
   {
-    input: { upstream: null, remoteBranchExists: false, baseBehind: 4 },
+    input: { upstream: null, remoteBranch: null, baseBehind: 4 },
     kind: 'publish',
     label: 'Publish branch',
   },
@@ -144,7 +144,7 @@ test('disables publishing when no remote is configured', () => {
   expect(nextGitAction({
     ...cleanBranch,
     upstream: null,
-    remoteBranchExists: false,
+    remoteBranch: null,
     hasRemote: false,
   })).toMatchObject({
     kind: 'publish',

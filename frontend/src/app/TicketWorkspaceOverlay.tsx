@@ -17,8 +17,8 @@ import { apiErrorMessage } from '../lib/api'
 import type { Realtime } from '../lib/realtime'
 import type { Theme } from '../lib/theme'
 import { Button } from '../shared/ui/Button'
-import { ResizeHandle } from '../shared/ui/ResizeHandle'
-import { TabPanel, Tabs } from '../shared/ui/Tabs'
+import { PaneLayout } from '../features/panes/PaneLayout'
+import { builtinTab, diffTab, fileTab, findTab, WORKSPACE_TABS, type PaneNode, type PaneTab } from '../features/panes/paneTree'
 import { isTerminalActive, type StartTerminalRequest } from '../features/agents/terminalApi'
 import {
   openWorkspaceShellTerminal,
@@ -57,14 +57,15 @@ import { pathsOf } from '../features/git/GitFileList'
 import type { DiffMode, TicketDiffStats, WorkspaceFileChangeDto } from '../features/git/gitApi'
 import { useTicketDiffStats } from '../features/git/useGitStatus'
 import {
+  changePanes,
   defaultTabFor,
   getTicketLayout,
   getWorkspaceLayoutState,
   LEFT_SIDEBAR_AUTO_COLLAPSE_WIDTH,
-  MAX_CHAT_SPLIT_PERCENT,
-  MIN_CHAT_SPLIT_PERCENT,
+  isChatVisible,
+  mainModeOf,
+  openPaneTab,
   promoteTerminal,
-  setChatSplitPercent,
   setDiffViewMode as setLayoutDiffViewMode,
   setLeftSidebarOpen,
   setRequestingChanges,
@@ -78,7 +79,6 @@ import {
   toggleRightMain,
   toggleRightSection,
   toggleRightSidebar,
-  useChatSplitPercent,
   useDiffViewControls,
   useLeftSidebarOpen,
   useRightSectionsExpanded,
@@ -86,6 +86,7 @@ import {
   useRightSidebarWidth,
   useTicketWorkspaceLayout,
   useWorkspaceShortcuts,
+  visiblePanes,
   WorkspaceLeftSidebar,
   WorkspaceNavbar,
   WorkspaceRightSidebar,
@@ -96,7 +97,9 @@ import {
 import { ChangesSummary } from '../features/workflow/ChangesSummary'
 import { PlanWorkspace } from '../features/workflow/PlanWorkspace'
 import type { Column } from '../features/workflow/workflowApi'
-import { ChangesScreen, TestScreen } from './ticketScreens'
+import { editorFileKey, useEditorFiles } from '../features/editor/editorStore'
+import { ReviewCommentsPanel } from './ReviewCommentsPanel'
+import { ChangesScreen, FileTab, PullRequestTab, TestScreen } from './ticketScreens'
 
 const TicketAgentsDialog = lazy(() =>
   import('../features/workflow/TicketAgentsDialog').then((m) => ({ default: m.TicketAgentsDialog })),
@@ -170,9 +173,8 @@ function findCardTrigger(ticketId: string): HTMLElement | null {
  * Full-viewport (`fixed inset-0 z-40`) 4-zone Ticket Workspace:
  * - Zone 0: `WorkspaceNavbar` (← Board, key, status, branch, diff controls, 4 pane toggles, theme, `⋯`)
  * - Zone 1: Collapsible `WorkspaceLeftSidebar` (260px Workspaces list)
- * - Zone 2: Center-Left Claude Chat (`TicketChatPane` on pure `#FFFFFF`)
- * - Zone 3: Main pane with the Plan, Changes, Terminal and Ticket tabs. The tab follows the workflow step.
- * - Zone 4: Collapsible, resizable `WorkspaceRightSidebar` (Files, Git)
+ * - Zone 2 and 3: `PaneLayout` with the chat, the tabs about the work (one follows the workflow step) and open files
+ * - Zone 4: Collapsible, resizable `WorkspaceRightSidebar` (Git, Files)
  */
 export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
   open,
@@ -202,10 +204,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
   agentsOpenRequest = 0,
 }: TicketWorkspaceOverlayProps) {
   const titleId = useId()
-  const tabsId = useId()
   const dialogRef = useRef<HTMLDivElement>(null)
-  const centerSplitRef = useRef<HTMLDivElement>(null)
-  const chatPaneRef = useRef<HTMLDivElement>(null)
   const backButtonRef = useRef<HTMLButtonElement>(null)
   const openerRef = useRef<HTMLElement | null>(null)
   const wasOpenRef = useRef(false)
@@ -251,11 +250,12 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
   const leftSidebarOpen = useLeftSidebarOpen()
   const rightSidebarOpen = useRightSidebarOpen()
   const rightSidebarWidth = useRightSidebarWidth()
-  const chatSplitPercent = useChatSplitPercent()
   const rightSectionsExpanded = useRightSectionsExpanded()
   const { diffViewMode, allDiffsCollapsed: layoutAllDiffsCollapsed } = useDiffViewControls()
   const diffViewPrefs = useDiffViewPrefs()
   const ticketLayout = useTicketWorkspaceLayout(ticketId)
+  const mainMode = mainModeOf(ticketLayout)
+  const panes = useMemo(() => visiblePanes(ticketLayout), [ticketLayout])
 
   const [selectedFileState, setSelectedFileState] = useState<{ ticketId: string | null; path: string | null }>({
     ticketId: null,
@@ -266,7 +266,6 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
     ticketId: null,
     message: null,
   })
-  const [centerWidth, setCenterWidth] = useState(1000)
   const shellInFlightTicketsRef = useRef<Set<string>>(new Set())
 
   const launchingShell = ticketId !== null && launchingShellTicketId === ticketId
@@ -315,21 +314,21 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
       return
     }
 
-    if (getTicketLayout(getWorkspaceLayoutState(), ticketId).rightMainMode === defaultTabFor(step)) {
+    if (mainModeOf(getTicketLayout(getWorkspaceLayoutState(), ticketId)) === defaultTabFor(step)) {
       setRightMainMode(ticketId, 'plan')
     }
   }, [ticketId, step])
 
   // Preload diffStore for the RightSidebar FileTree while another tab is open.
   useEffect(() => {
-    if (!activeDiffTicketId || ticketLayout.rightMainMode === 'changes') {
+    if (!activeDiffTicketId || mainMode === 'changes') {
       return
     }
 
     if (workspaceChanges.changes === null && !workspaceChanges.loading) {
       void loadTicketChanges(activeDiffTicketId)
     }
-  }, [activeDiffTicketId, ticketLayout.rightMainMode, workspaceChanges.changes, workspaceChanges.loading])
+  }, [activeDiffTicketId, mainMode, workspaceChanges.changes, workspaceChanges.loading])
 
   const storeJiraUrl = (storeTicket as { jiraUrl?: string | null } | undefined)?.jiraUrl
   const resolvedJiraUrl =
@@ -395,36 +394,6 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
 
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
-  }, [isOpen])
-
-  useEffect(() => {
-    if (!isOpen) {
-      return undefined
-    }
-
-    const el = centerSplitRef.current
-
-    if (!el) {
-      return undefined
-    }
-
-    const updateWidth = () => {
-      const measured = Math.round(el.clientWidth)
-
-      if (measured > 0) {
-        setCenterWidth((prev) => (prev === measured ? prev : measured))
-      }
-    }
-
-    updateWidth()
-
-    if (typeof ResizeObserver === 'undefined') {
-      return undefined
-    }
-
-    const observer = new ResizeObserver(updateWidth)
-    observer.observe(el)
-    return () => observer.disconnect()
   }, [isOpen])
 
   useEffect(() => {
@@ -702,57 +671,64 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
     setUndo(request)
   }, [])
 
-  const handleSplitDragStart = useCallback(() => {
-    if (centerSplitRef.current) {
-      centerSplitRef.current.dataset.dockResizing = 'true'
-    }
-  }, [])
+  const handlePanesChange = useCallback(
+    (change: (panes: PaneNode) => PaneNode) => {
+      if (!ticketId) {
+        return
+      }
 
-  const handleSplitDrag = useCallback((nextRightWidthPx: number) => {
-    const total = centerSplitRef.current?.clientWidth ?? 1000
+      const before = mainModeOf(getTicketLayout(getWorkspaceLayoutState(), ticketId))
+      changePanes(ticketId, change)
 
-    if (total <= 0 || !chatPaneRef.current) {
-      return
-    }
+      // A tab the user picks stays until the next step.
+      if (step && mainModeOf(getTicketLayout(getWorkspaceLayoutState(), ticketId)) !== before) {
+        pickedTabStepRef.current.set(ticketId, step)
+      }
+    },
+    [ticketId, step],
+  )
 
-    // Direct DOM mutation during drag: zero React re-renders per pointermove frame!
-    const nextChatPct = Math.max(
-      MIN_CHAT_SPLIT_PERCENT,
-      Math.min(MAX_CHAT_SPLIT_PERCENT, Math.round(((total - nextRightWidthPx) / total) * 100)),
-    )
-    chatPaneRef.current.style.flexBasis = `${nextChatPct}%`
-  }, [])
+  const openFiles = useEditorFiles()
+  const isDirty = useCallback(
+    (tab: PaneTab) => (tab.kind === 'file' || tab.kind === 'diff') && Boolean(projectId && openFiles[editorFileKey(projectId, tab.checkoutId, tab.path)]?.dirty),
+    [openFiles, projectId],
+  )
 
-  const handleSplitDragEnd = useCallback(() => {
-    if (centerSplitRef.current) {
-      delete centerSplitRef.current.dataset.dockResizing
-    }
+  const checkoutId = shownCheckout?.id ?? null
+  const handleOpenFile = useCallback(
+    (path: string, id: string) => {
+      if (ticketId) {
+        openPaneTab(ticketId, fileTab(id, path))
+      }
+    },
+    [ticketId],
+  )
 
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new Event('kanbanshift:dock-resize-end'))
-    }
-  }, [])
+  const checkoutMode = checkoutView.mode
+  const handleReviewFile = useCallback(
+    (path: string) => {
+      if (ticketId && checkoutId) {
+        openPaneTab(ticketId, diffTab(checkoutId, path, checkoutMode === 'base' ? 'base' : 'head'))
+      }
+    },
+    [ticketId, checkoutId, checkoutMode],
+  )
 
-  const handleSplitCommit = useCallback((nextRightWidthPx: number) => {
-    const total = centerSplitRef.current?.clientWidth ?? 1000
-
-    if (total <= 0) {
-      return
-    }
-
-    const nextChatPct = Math.round(((total - nextRightWidthPx) / total) * 100)
-    setChatSplitPercent(nextChatPct)
-  }, [])
+  /** The ticket whose pull request tab starts with the form for a new one. */
+  const [creatingPullRequest, setCreatingPullRequest] = useState<string | null>(null)
+  const handleOpenPullRequest = useCallback(
+    (create: boolean) => {
+      if (ticketId) {
+        setCreatingPullRequest(create ? ticketId : null)
+        openPaneTab(ticketId, builtinTab('pullRequest'))
+      }
+    },
+    [ticketId],
+  )
 
   if (!isOpen || !projectId || !ticketId) {
     return null
   }
-
-  const showChat = ticketLayout.isChatVisible
-  const mode = ticketLayout.rightMainMode ?? 'ticket'
-  const showRightMain = ticketLayout.rightMainMode !== null
-  const showSplitHandle = showChat && showRightMain
-  const currentRightWidthPx = Math.round(((100 - chatSplitPercent) / 100) * centerWidth)
 
   const resolvedChatPane = renderChatPane
     ? renderChatPane({
@@ -788,6 +764,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
               : undefined}
             onStash={checkoutView.checkout && checkoutView.mode === 'current' ? () => stashChanges(projectId, checkoutView.checkout!) : undefined}
             onOpenWith={checkoutView.checkout ? (path, app) => openFile(projectId, checkoutView.checkout!.id, path, app) : undefined}
+            onReviewFile={shownCheckout ? handleReviewFile : undefined}
             onUndo={checkoutView.checkout && checkoutView.mode === 'current' ? handleUndo : undefined}
             onSaveFile={checkoutView.checkout && checkoutView.mode === 'current'
               ? (path, expected, content) => saveEditedFile(projectId, checkoutView.checkout!, path, expected, content)
@@ -810,6 +787,100 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
         </div>
       ))
 
+  const hasPullRequestTab = Boolean(shownCheckout?.ticketId && shownCheckout.branch && !shownCheckout.missing)
+  const closedTabs = [...WORKSPACE_TABS, ...(hasPullRequestTab ? (['pullRequest'] as const) : [])]
+    .filter((kind) => !findTab(ticketLayout.panes, kind))
+    .map((kind) => builtinTab(kind))
+
+  const badge = (tab: PaneTab) => {
+    const count = tab.kind === 'changes' ? diffStats.filesChanged : tab.kind === 'terminal' ? activeTerminalCount : 0
+    return count > 0 ? count : undefined
+  }
+
+  const renderTab = (tab: PaneTab): ReactNode => {
+    switch (tab.kind) {
+      case 'chat':
+        return resolvedChatPane
+      case 'plan':
+        return (
+          <PlanWorkspace
+            key={ticketId}
+            projectId={projectId}
+            ticketId={ticketId}
+            realtime={realtime}
+            requestingChanges={ticketLayout.requestingChanges === 'plan'}
+            onRequestingChangesChange={handleRequestPlanChanges}
+            onExplainReady={handleExplainReady}
+            onResumeSessionInTerminal={onResumeSessionInTerminal ? handleResumeSession : undefined}
+          />
+        )
+      case 'changes':
+        return (
+          <>
+            {hasWorkspace && (
+              <ChangesSummary
+                key={ticketId}
+                projectId={projectId}
+                ticketId={ticketId}
+                realtime={realtime}
+                requestingChanges={ticketLayout.requestingChanges === 'changes'}
+                onRequestingChangesChange={handleRequestCodeChanges}
+                onResumeSessionInTerminal={onResumeSessionInTerminal ? handleResumeSession : undefined}
+              />
+            )}
+            <section aria-label="Workspace changes" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-surface">
+              {resolvedChangesPane}
+            </section>
+            {shownCheckout?.ticketId && <ReviewCommentsPanel ticketId={shownCheckout.ticketId} onJumpToLine={(comment) => handleReviewFile(comment.path)} />}
+            {undo && shownCheckout && (
+              <UndoDialog projectId={projectId} checkout={shownCheckout} request={undo} onClose={() => setUndo(null)} />
+            )}
+          </>
+        )
+      case 'test':
+        return (
+          <Suspense fallback={<p className="p-4 text-ui text-muted-foreground">Loading tests…</p>}>
+            <TestScreen
+              key={ticketId}
+              projectId={projectId}
+              ticketId={ticketId}
+              realtime={realtime ?? null}
+              onOpenQaSettings={onOpenQaSettings}
+              onOpenVerificationSettings={onOpenVerificationSettings}
+            />
+          </Suspense>
+        )
+      case 'terminal':
+        return (
+          <WorkspaceTerminalPanel
+            key={ticketId}
+            projectId={projectId}
+            ticketId={ticketId}
+            realtime={realtime}
+            canLaunchShell={canLaunchShell}
+            launchingShell={launchingShell}
+            launchError={shellError}
+            onLaunchShell={handleLaunchShell}
+            onOpenAgentCli={handleOpenAgentCli}
+          />
+        )
+      case 'ticket':
+        return infoPanel
+      case 'pullRequest':
+        return (
+          <PullRequestTab
+            projectId={projectId}
+            checkout={shownCheckout}
+            startCreating={creatingPullRequest === ticketId}
+            onOpenFile={handleReviewFile}
+          />
+        )
+      case 'file':
+      case 'diff':
+        return <FileTab key={tab.id} tab={tab} projectId={projectId} />
+    }
+  }
+
   return (
     <div
       ref={dialogRef}
@@ -831,8 +902,8 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
         onThemeChange={onThemeChange}
         leftSidebarOpen={leftSidebarOpen}
         rightSidebarOpen={rightSidebarOpen}
-        isChatVisible={ticketLayout.isChatVisible}
-        rightMainMode={ticketLayout.rightMainMode}
+        isChatVisible={isChatVisible(ticketLayout)}
+        rightMainMode={mainMode}
         diffViewMode={diffViewMode}
         wrapDiffLines={diffViewPrefs.wrapText}
         allDiffsCollapsed={allDiffsCollapsed}
@@ -873,7 +944,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
         </div>
       )}
 
-      {/* 4-Zone Workspace Body: Left Sidebar | Chat | Main pane (Plan / Changes / Test / Ticket / Terminal) | Right Sidebar */}
+      {/* Workspace body: left sidebar | panes | right sidebar */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Zone 1: Collapsible Workspaces Left Sidebar */}
         {leftSidebarOpen && (
@@ -886,127 +957,17 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
           />
         )}
 
-        {/* Center Split: Zone 2 (Chat) + ResizeHandle + Zone 3 (Right Main) */}
-        <div ref={centerSplitRef} className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-          {showChat && (
-            <div
-              ref={chatPaneRef}
-              style={showSplitHandle ? { flexBasis: `${chatSplitPercent}%` } : undefined}
-              className={
-                showSplitHandle
-                  ? 'flex min-h-0 min-w-0 flex-none flex-col bg-background'
-                  : 'flex min-h-0 min-w-0 flex-1 flex-col bg-background'
-              }
-            >
-              {resolvedChatPane}
-            </div>
-          )}
-
-          {showSplitHandle && (
-            <ResizeHandle
-              orientation="vertical"
-              label="Resize chat and workspace panes"
-              value={currentRightWidthPx}
-              min={Math.round(centerWidth * ((100 - MAX_CHAT_SPLIT_PERCENT) / 100))}
-              max={Math.round(centerWidth * ((100 - MIN_CHAT_SPLIT_PERCENT) / 100))}
-              onDragStart={handleSplitDragStart}
-              onDrag={handleSplitDrag}
-              onDragEnd={handleSplitDragEnd}
-              onChange={handleSplitCommit}
-            />
-          )}
-
-          {showRightMain && (
-            <div
-              className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface"
-            >
-              <Tabs
-                label="Ticket workspace"
-                idPrefix={tabsId}
-                className="shrink-0 bg-background px-4"
-                value={mode}
-                onChange={(next) => handleOpenTab(next)}
-                items={[
-                  { id: 'plan', label: 'Plan' },
-                  { id: 'changes', label: 'Changes', badge: diffStats.filesChanged > 0 ? diffStats.filesChanged : undefined },
-                  { id: 'test', label: 'Verification' },
-                  { id: 'ticket', label: 'Ticket' },
-                  { id: 'terminal', label: 'Terminal', badge: activeTerminalCount > 0 ? activeTerminalCount : undefined },
-                ]}
-              />
-
-              {/* Stays mounted, so a half-written request or plan edit survives a look at another tab. */}
-              <div
-                role="tabpanel"
-                id={`${tabsId}-panel-plan`}
-                aria-labelledby={`${tabsId}-tab-plan`}
-                className={mode === 'plan' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}
-              >
-                <PlanWorkspace
-                  key={ticketId}
-                  projectId={projectId}
-                  ticketId={ticketId}
-                  realtime={realtime}
-                  requestingChanges={ticketLayout.requestingChanges === 'plan'}
-                  onRequestingChangesChange={handleRequestPlanChanges}
-                  onExplainReady={handleExplainReady}
-                  onResumeSessionInTerminal={onResumeSessionInTerminal ? handleResumeSession : undefined}
-                />
-              </div>
-
-              <TabPanel idPrefix={tabsId} tabId="changes" active={mode === 'changes'} className="flex min-h-0 flex-1 flex-col">
-                {hasWorkspace && (
-                  <ChangesSummary
-                    key={ticketId}
-                    projectId={projectId}
-                    ticketId={ticketId}
-                    realtime={realtime}
-                    requestingChanges={ticketLayout.requestingChanges === 'changes'}
-                    onRequestingChangesChange={handleRequestCodeChanges}
-                    onResumeSessionInTerminal={onResumeSessionInTerminal ? handleResumeSession : undefined}
-                  />
-                )}
-                <section aria-label="Workspace changes" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-surface">
-                  {resolvedChangesPane}
-                </section>
-                {undo && shownCheckout && (
-                  <UndoDialog projectId={projectId} checkout={shownCheckout} request={undo} onClose={() => setUndo(null)} />
-                )}
-              </TabPanel>
-
-              <TabPanel idPrefix={tabsId} tabId="test" active={mode === 'test'} className="flex min-h-0 flex-1 flex-col">
-                <Suspense fallback={<p className="p-4 text-ui text-muted-foreground">Loading tests…</p>}>
-                  <TestScreen
-                    key={ticketId}
-                    projectId={projectId}
-                    ticketId={ticketId}
-                    realtime={realtime ?? null}
-                    onOpenQaSettings={onOpenQaSettings}
-                    onOpenVerificationSettings={onOpenVerificationSettings}
-                  />
-                </Suspense>
-              </TabPanel>
-
-              <TabPanel idPrefix={tabsId} tabId="terminal" active={mode === 'terminal'} className="flex min-h-0 flex-1 flex-col">
-                <WorkspaceTerminalPanel
-                  key={ticketId}
-                  projectId={projectId}
-                  ticketId={ticketId}
-                  realtime={realtime}
-                  canLaunchShell={canLaunchShell}
-                  launchingShell={launchingShell}
-                  launchError={shellError}
-                  onLaunchShell={handleLaunchShell}
-                  onOpenAgentCli={handleOpenAgentCli}
-                />
-              </TabPanel>
-
-              <TabPanel idPrefix={tabsId} tabId="ticket" active={mode === 'ticket'} className="flex min-h-0 flex-1 flex-col">
-                {infoPanel}
-              </TabPanel>
-            </div>
-          )}
-        </div>
+        {/* The panes: chat, the work, open files. The user splits and moves them. */}
+        <PaneLayout
+          root={panes}
+          onChange={handlePanesChange}
+          renderTab={renderTab}
+          // A half-written request, plan edit or file survives a look at another tab.
+          keepMounted={(tab) => tab.kind === 'chat' || tab.kind === 'plan'}
+          badge={badge}
+          isDirty={isDirty}
+          closedTabs={closedTabs}
+        />
 
         {/* Zone 4: Collapsible Right Sidebar (Files | Git) */}
         {rightSidebarOpen && (
@@ -1023,6 +984,8 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
             onWidthChange={setRightSidebarWidth}
             onToggleSection={toggleRightSection}
             onSelectFile={handleSelectFileFromTree}
+            onOpenFile={handleOpenFile}
+            onOpenPullRequest={handleOpenPullRequest}
           />
         )}
       </div>

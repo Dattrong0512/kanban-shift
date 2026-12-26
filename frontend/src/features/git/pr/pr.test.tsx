@@ -133,7 +133,7 @@ describe('CheckLog', () => {
 })
 
 describe('PrEditForm', () => {
-  it('submits updated PR fields', async () => {
+  it('sends only the fields that changed', async () => {
     const onSaved = vi.fn()
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(null, { status: 204 }))
 
@@ -157,10 +157,8 @@ describe('PrEditForm', () => {
     const init = fetchMock.mock.calls[0]?.[1]
     expect(JSON.parse(String(init?.body))).toEqual({
       title: 'New title',
-      body: 'Old body',
       reviewers: ['alice', 'bob'],
       draft: true,
-      state: 'open',
     })
   })
 })

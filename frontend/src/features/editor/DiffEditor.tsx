@@ -28,7 +28,8 @@ export interface DiffEditorProps {
   projectId: string
   checkoutId: string
   path: string
-  originalContent: string
+  /** The older version. Null when the file has no changes: both sides then show the file. */
+  originalContent: string | null
   readOnly?: boolean
   comments?: readonly ReviewComment[]
   onStartComment?: (target: { path: string; side: 'old' | 'new'; line: number }) => void
@@ -111,7 +112,7 @@ export function DiffEditor({
         }
 
         const language = languageForPath(path)
-        originalModel = monaco.editor.createModel(originalContent, language)
+        originalModel = monaco.editor.createModel(originalContent ?? file.content, language)
         modifiedModel = monaco.editor.createModel(file.draft, language)
 
         diffEditor = monaco.editor.createDiffEditor(containerRef.current, {
@@ -166,7 +167,7 @@ export function DiffEditor({
               event.target.type === monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN ||
               event.target.type === monaco.editor.MouseTargetType.GUTTER_LINE_NUMBERS
             ) {
-              const existing = commentsRef.current.find((c) => c.path === path && c.side === side && c.line === line)
+              const existing = commentsRef.current.find((c) => c.path === path && c.side === side && (c.currentLine ?? c.line) === line)
 
               if (existing && onSelectCommentRef.current) {
                 onSelectCommentRef.current(existing)
@@ -229,9 +230,9 @@ export function DiffEditor({
 
     const toDecoration = (comment: ReviewComment): Monaco.editor.IModelDeltaDecoration => ({
       range: {
-        startLineNumber: comment.line,
+        startLineNumber: comment.currentLine ?? comment.line,
         startColumn: 1,
-        endLineNumber: comment.line,
+        endLineNumber: comment.currentLine ?? comment.line,
         endColumn: 1,
       },
       options: {
@@ -375,7 +376,7 @@ export function DiffEditor({
         </div>
       )}
 
-      {onStartComment && comments.filter((c) => c.path === path).length === 0 && !hoveredLine && (
+      {onStartComment && commentLineCount === 0 && !hoveredLine && (
         <div className="flex items-center justify-between border-b border-border bg-surface/60 px-3 py-1 text-meta text-muted-foreground">
           <span>Click a line number margin to add a comment.</span>
           <button

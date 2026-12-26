@@ -1,11 +1,11 @@
 import { useEffect, useId, useState, type ReactNode } from 'react'
-import { AlertTriangle, ArrowUp, FolderMinus, GitBranch, History, Link2, Loader2, LockOpen, RefreshCw, Undo2, type LucideIcon } from 'lucide-react'
+import { AlertTriangle, ArrowUp, FolderMinus, GitBranch, History, Link2, Loader2, LockOpen, RefreshCw, Undo2, Unlink, type LucideIcon } from 'lucide-react'
 import { apiErrorMessage } from '../../lib/api'
 import { Button } from '../../shared/ui/Button'
 import { CalmError } from '../../shared/ui/CalmError'
 import { FIELD_INPUT_CLASS, Field } from '../../shared/ui/Field'
 import { useModalFocus } from '../../shared/ui/useModalFocus'
-import type { GitCheckout, SyncPreview } from './checkoutApi'
+import { previewTrack, type GitCheckout, type SyncPreview, type TrackPreview } from './checkoutApi'
 import { undoChanges, useCheckoutEntry, type UndoRequest } from './checkoutStore'
 import { gitBranches, gitListCommits, type CommitInfo, type PublishPreview, type RemoteBranchInfo } from './gitApi'
 import { recycleBin } from '../../lib/platform'
@@ -88,11 +88,16 @@ export function PushDialog({
   preview,
   destination,
   committing,
+  remotes,
+  onRemote,
   onConfirm,
   onClose,
 }: {
   preview: PublishPreview
   destination: string
+  /** The remotes a first push can go to. */
+  remotes?: readonly string[]
+  onRemote?: (remote: string) => void
   committing: { scope: 'staged' | 'all'; files: number } | null
   onConfirm: (acknowledgeSecrets: boolean) => void
   onClose: () => void
@@ -122,6 +127,15 @@ export function PushDialog({
           : `Pushes ${count(preview.commitsToPush, 'commit')}.`}{' '}
         Never forced.
       </p>
+      {!preview.hasUpstream && onRemote && remotes && remotes.length > 1 && (
+        <Field label="Remote">
+          <select value={preview.remote} onChange={(e) => onRemote(e.target.value)} className={FIELD_INPUT_CLASS}>
+            {remotes.map((remote) => (
+              <option key={remote}>{remote}</option>
+            ))}
+          </select>
+        </Field>
+      )}
       {hasWarnings && (
         <Warning>
           <p className="font-semibold">
@@ -141,12 +155,12 @@ export function PushDialog({
 export function SyncDialog({ preview, onConfirm, onClose }: { preview: SyncPreview; onConfirm: () => void; onClose: () => void }) {
   if (preview.diverged) {
     return (
-      <GitDialog title="Both sides changed" icon={RefreshCw} onClose={onClose}>
+      <GitDialog title="Both sides changed" icon={RefreshCw} confirmLabel="Merge and push" onConfirm={onConfirm} onClose={onClose}>
         <p>
           This branch has {count(preview.outgoing, 'commit')} that <Code>{preview.upstream}</Code> does not have, and it has{' '}
-          {count(preview.incoming, 'commit')} missing here. Nothing was changed.
+          {count(preview.incoming, 'commit')} missing here.
         </p>
-        <p>Merge or rebase them in a terminal, then sync again.</p>
+        <p>Sync merges them here, then pushes. With a conflict, the merge is undone and nothing is pushed.</p>
       </GitDialog>
     )
   }
@@ -192,24 +206,30 @@ export function OpenMainDialog({
   )
 }
 
+/** Picks the remote branch to follow, and shows what that means before anything changes. */
 export function TrackDialog({
   projectId,
-  branch,
+  checkout,
   suggestion,
+  current,
   onConfirm,
   onClose,
 }: {
   projectId: string
-  branch: string | null
+  checkout: GitCheckout
   suggestion: string | null
-  onConfirm: (remoteBranch: string) => void
+  /** The upstream now, when this changes it. */
+  current: string | null
+  onConfirm: (preview: TrackPreview) => void
   onClose: () => void
 }) {
   const [remotes, setRemotes] = useState<RemoteBranchInfo[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [picked, setPicked] = useState('')
-  const suggested = remotes?.find((r) => r.name === suggestion) ?? remotes?.find((r) => r.shortName === branch)
-  const value = picked || (suggested?.name ?? '')
+  const [preview, setPreview] = useState<TrackPreview | null>(null)
+  const suggested = remotes?.find((r) => r.name === suggestion) ?? remotes?.find((r) => r.shortName === checkout.branch)
+  const value = picked || (suggested && suggested.name !== current ? suggested.name : '')
+  const shown = preview?.remoteBranch === value ? preview : null
 
   useEffect(() => {
     let closed = false
@@ -231,25 +251,61 @@ export function TrackDialog({
     }
   }, [projectId])
 
+  useEffect(() => {
+    if (!value) {
+      return undefined
+    }
+
+    let closed = false
+
+    previewTrack(projectId, checkout.id, value)
+      .then((next) => {
+        if (!closed) {
+          setPreview(next)
+          setError(null)
+        }
+      })
+      .catch((e: unknown) => {
+        if (!closed) {
+          setError(apiErrorMessage(e, 'Could not compare the branches.'))
+        }
+      })
+
+    return () => {
+      closed = true
+    }
+  }, [projectId, checkout.id, value])
+
   return (
     <GitDialog
-      title="Track a remote branch"
+      title={current ? 'Change the upstream' : 'Track a remote branch'}
       icon={Link2}
-      confirmLabel="Track"
-      confirmDisabled={!value}
-      onConfirm={() => onConfirm(value)}
+      confirmLabel={current ? 'Change upstream' : 'Track'}
+      confirmDisabled={!shown || value === current}
+      onConfirm={() => shown && onConfirm(shown)}
       onClose={onClose}
     >
       <p>
-        <Code>{branch}</Code> pulls from and pushes to the branch you pick. Nothing is pushed now.
+        <Code>{checkout.branch}</Code> pulls from and pushes to the branch you pick. No file changes, and nothing is pushed now.
       </p>
-      {error ? (
-        <CalmError message={error} />
-      ) : remotes?.length === 0 ? (
+      {current && (
+        <p>
+          Now: <Code>{current}</Code>
+        </p>
+      )}
+      {remotes?.length === 0 ? (
         <p>There are no remote branches yet. Fetch first, or publish this branch.</p>
       ) : (
         <Field label="Remote branch">
-          <select value={value} disabled={!remotes} onChange={(e) => setPicked(e.target.value)} className={`${FIELD_INPUT_CLASS} font-mono text-code`}>
+          <select
+            value={value}
+            disabled={!remotes}
+            onChange={(e) => {
+              setError(null)
+              setPicked(e.target.value)
+            }}
+            className={`${FIELD_INPUT_CLASS} font-mono text-code`}
+          >
             <option value="">{remotes ? 'Choose a branch' : 'Loading…'}</option>
             {remotes?.map((r) => (
               <option key={r.name} value={r.name}>
@@ -259,6 +315,30 @@ export function TrackDialog({
           </select>
         </Field>
       )}
+      {error ? (
+        <CalmError message={error} />
+      ) : (
+        value && (
+          <p role="status">
+            {shown ? `${count(shown.ahead, 'commit')} to push, ${count(shown.behind, 'commit')} to pull.` : 'Comparing…'}
+          </p>
+        )
+      )}
+    </GitDialog>
+  )
+}
+
+export function StopTrackingDialog({ branch, upstream, onConfirm, onClose }: {
+  branch: string | null
+  upstream: string
+  onConfirm: () => void
+  onClose: () => void
+}) {
+  return (
+    <GitDialog title="Stop tracking the remote branch?" icon={Unlink} confirmLabel="Stop tracking" onConfirm={onConfirm} onClose={onClose}>
+      <p>
+        <Code>{branch}</Code> no longer follows <Code>{upstream}</Code>. Both keep all their commits.
+      </p>
     </GitDialog>
   )
 }
