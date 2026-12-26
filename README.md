@@ -6,6 +6,12 @@
 
 **Shift Jira tickets into verified code, with the AI agent you already use.**
 
+[![CI](https://img.shields.io/github/actions/workflow/status/Dattrong0512/kanban-shift/ci.yml?branch=main&style=flat-square&label=CI&logo=githubactions&logoColor=white)](https://github.com/Dattrong0512/kanban-shift/actions/workflows/ci.yml?query=branch%3Amain)
+[![Release](https://img.shields.io/github/v/release/Dattrong0512/kanban-shift?style=flat-square&label=release)](https://github.com/Dattrong0512/kanban-shift/releases/latest)
+[![License](https://img.shields.io/github/license/Dattrong0512/kanban-shift?style=flat-square)](LICENSE)
+
+[![30 seconds with KanbanShift: a Jira ticket goes from Backlog to a commit](docs/media/demo.webp)](docs/media/demo.mp4)
+
 [![Download for Windows](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0A84D8?style=for-the-badge&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0iI2ZmZiIgZD0iTTMgM2g4LjV2OC41SDN6TTEyLjUgM0gyMXY4LjVoLTguNXpNMyAxMi41aDguNVYyMUgzek0xMi41IDEyLjVIMjFWMjFoLTguNXoiLz48L3N2Zz4%3D)](https://github.com/Dattrong0512/kanban-shift/releases/latest)
 [![Download for macOS](https://img.shields.io/badge/macOS-15%2B%20Apple%20silicon%20%26%20Intel-111111?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/Dattrong0512/kanban-shift/releases/latest)
 
@@ -14,11 +20,9 @@
 <kbd><img src="docs/media/agents/antigravity.svg" alt="" width="16" height="16" /> Antigravity</kbd> &nbsp;
 <kbd><img src="docs/media/agents/gemini-cli.svg" alt="" width="16" height="16" /> Gemini CLI</kbd>
 
-**[Download](https://github.com/Dattrong0512/kanban-shift/releases/latest) · [Try the demo](https://dattrong0512.github.io/kanban-shift/demo.html) · [Install guide](docs/release/INSTALL.md)**
+**[Download](https://github.com/Dattrong0512/kanban-shift/releases/latest) · [Install guide](docs/release/INSTALL.md)**
 
 </div>
-
-[![The workspace of a ticket: chat with the agent, a side-by-side diff and the Git panel](docs/media/workspace.png)](https://dattrong0512.github.io/kanban-shift/demo.html)
 
 ## Features
 
@@ -32,21 +36,13 @@
 - **Review like a pull request.** Comment on lines and send everything to the agent at once.
 - **Git, pull requests and CI.** Publish, sync, fix failed checks with AI and merge on GitHub or GitLab. Nothing is pushed or merged without your click.
 - **Evidence you can check.** Test results, screenshots, videos and traces, and Browser QA of your running app.
-- **Yours.** Your own CLI sign-in, data in SQLite on your computer, no KanbanShift account.
-
-| | |
-|---|---|
-| ![The board with seven columns from Backlog to Done](docs/media/board.png) | ![What needs you and what the agents did](docs/media/agents.png) |
-| **Board** | **Agents** |
-| ![Tests, acceptance criteria and evidence of a ticket](docs/media/verification.png) | ![Tokens, cost and limits of your subscriptions](docs/media/usage.png) |
-| **Verification** | **Usage** |
 
 [All features](FEATURES.md)
 
 ## Install
 
 1. Download the installer from [GitHub Releases](https://github.com/Dattrong0512/kanban-shift/releases/latest): `.exe` for Windows, `.dmg` for macOS.
-2. You also need Git and one signed-in agent CLI. KanbanShift checks both at the start.
+2. You also need Git and one signed-in agent CLI. KanbanShift checks both at the start. Playwright, Z3 and Node.js are in the installer.
 3. Connect Jira, import a ticket and press **Start ticket**.
 
 The installers are not signed yet, so Windows and macOS ask once. The [install guide](docs/release/INSTALL.md) shows how to check the download. Updates come from the app: **Settings → Updates**.
@@ -57,6 +53,22 @@ The installers are not signed yet, so Windows and macOS ask once. The [install g
 
 "Verified" means that these checks passed on this exact code. Tests can miss a case and the reviewer is an AI, so read the diff before you merge.
 
+## Architecture
+
+[![The desktop window, the local backend and the terminal daemon, with Jira, the agent CLIs, Git and SQLite](docs/media/architecture-preview.png)](https://dattrong0512.github.io/kanban-shift/guide.html#architecture)
+
+Three programs in one installer: the window, the backend that runs your workflows, and the daemon that keeps the terminals. The window and the backend can restart while the agents in the terminals go on.
+
+## Privacy & Security
+
+- **Local-first.** The backend listens only on `127.0.0.1`. Tickets, plans, chats and results stay in SQLite on your computer.
+- **No KanbanShift account, server or telemetry.** What an agent reads goes to its provider, with your own sign-in.
+- **Jira is read-only.** KanbanShift never comments, edits or moves an issue.
+- **Secrets stay in the system.** Jira and provider keys are in Windows Credential Manager or the macOS Keychain, never in the database, and are removed from logs.
+- **You decide what leaves.** No commit, push or merge without your click. Workflow agents are blocked from doing it.
+
+[Security policy](SECURITY.md) · [Local API](docs/decisions/D12-local-api-security-and-single.md) · [Agent permissions](docs/decisions/D15-two-layer-agent-permission-policy.md)
+
 ## More
 
-[Jira setup](docs/jira.md) · [CLI versions](docs/cli-compatibility.md) · [Automation](docs/automation.md) · [Architecture](https://dattrong0512.github.io/kanban-shift/guide.html#architecture) · [Decisions](docs/decisions.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Apache-2.0](LICENSE)
+[Jira setup](docs/jira.md) · [CLI versions](docs/cli-compatibility.md) · [Automation](docs/automation.md) · [Decisions](docs/decisions.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Apache-2.0](LICENSE)

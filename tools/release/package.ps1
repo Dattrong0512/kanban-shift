@@ -95,7 +95,9 @@ foreach ($target in $Arch)
 
     $program = if ($Node[$target]) { $Node[$target] } else { (Get-Command node -CommandType Application | Select-Object -First 1).Source }
     Invoke-In 'terminal-daemon' 'node' @('build.mjs', '--arch', $target, '--out', $daemon, '--version', $Version)
-    Invoke-In 'desktop' 'node' @('scripts/prepare-resources.mjs', '--arch', $target, '--backend', $publish, '--daemon', $daemon, '--node', $program)
+    $tools = Join-Path $artifacts "tools/$rid"
+    Invoke-In 'desktop' 'node' @('scripts/prepare-tools.mjs', '--arch', $target, '--out', $tools)
+    Invoke-In 'desktop' 'node' @('scripts/prepare-resources.mjs', '--arch', $target, '--backend', $publish, '--daemon', $daemon, '--tools', $tools, '--node', $program)
 }
 
 Clear-Folder $dist

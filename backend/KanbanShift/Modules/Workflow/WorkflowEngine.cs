@@ -70,6 +70,7 @@ internal sealed partial class WorkflowEngine(
     AgentChoices agentChoices,
     SharedContext sharedContext,
     ProcessLauncher launcher,
+    BundledTools bundledTools,
     SecretRedactor redactor,
     WorkflowOptions options,
     TimeProvider time,

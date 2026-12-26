@@ -21,7 +21,8 @@ internal static class FakePlaywright
         "<!doctype html><title>App</title><label>Name <input></label><label>Color <select><option>Red</option><option>Blue</option></select></label>"
         + "<label>Agree <input type=checkbox></label><button onclick=\"document.title = confirm('Sure?') ? 'Saved' : 'Kept'\">Save</button>";
 
-    public static bool IsActive => Environment.GetEnvironmentVariable("PLAYWRIGHT_CLI_SESSION") is { Length: > 0 };
+    public static bool IsActive => Environment.GetEnvironmentVariable("PLAYWRIGHT_CLI_SESSION") is { Length: > 0 }
+        || Environment.GetCommandLineArgs().Contains("install-browser");
 
     private static string ConfigFile => Path.Combine(FakeIo.Dir, $"fake-browser-{Environment.GetEnvironmentVariable("PLAYWRIGHT_CLI_SESSION")}.json");
 
@@ -33,6 +34,11 @@ internal static class FakePlaywright
         var rest = args.SkipWhile(a => a != command).Skip(1).ToArray();
         switch (command)
         {
+            case "install-browser":
+                var browser = Path.Combine(Environment.GetEnvironmentVariable("PLAYWRIGHT_BROWSERS_PATH")!, "chromium_headless_shell-1");
+                Directory.CreateDirectory(browser);
+                File.WriteAllText(Path.Combine(browser, "INSTALLATION_COMPLETE"), "");
+                return 0;
             case "open":
                 return Open(rest);
             case "goto":

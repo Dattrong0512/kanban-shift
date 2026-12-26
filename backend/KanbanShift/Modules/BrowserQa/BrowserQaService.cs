@@ -26,6 +26,7 @@ internal sealed class BrowserQaService(
     QaEvidence evidence,
     QaApplications applications,
     PlaywrightLocator locator,
+    QaBrowserInstaller browsers,
     PlaywrightInstaller installer,
     BrowserQaOptions options,
     ProcessLauncher launcher,
@@ -93,7 +94,6 @@ internal sealed class BrowserQaService(
             throw PlaywrightInstaller.NodeMissing();
         }
 
-        var channel = locator.Browser() ?? throw new BrowserQaException("browser_missing", "Install Microsoft Edge or Google Chrome.");
         var state = await workflow.GetAsync(ticketId, ct).ConfigureAwait(false);
         if (state?.WorkspacePath is not { } workspace || state.Column == Column.Backlog || !Directory.Exists(workspace))
         {
@@ -142,7 +142,7 @@ internal sealed class BrowserQaService(
             }
         }
 
-        run.Work = Task.Run(() => RunAsync(run, ticket, plan, workspace, channel), CancellationToken.None);
+        run.Work = Task.Run(() => RunAsync(run, ticket, plan, workspace), CancellationToken.None);
         return await GetAsync(ticketId, ct).ConfigureAwait(false);
     }
 
@@ -271,7 +271,7 @@ internal sealed class BrowserQaService(
 
     private sealed record Outcome(string Status, string? Code, string? Detail);
 
-    private async Task RunAsync(ActiveQaRun run, TicketDetailDto ticket, RunPlan plan, string workspace, string channel)
+    private async Task RunAsync(ActiveQaRun run, TicketDetailDto ticket, RunPlan plan, string workspace)
     {
         var folder = Path.Combine(ScratchRoot, run.RunId);
         var apps = new List<(Server Server, QaApp App)>();
@@ -284,7 +284,7 @@ internal sealed class BrowserQaService(
         {
             redactor.RegisterScope(Scope(run), [.. plan.Secrets]);
             before = await FingerprintAsync(workspace, ct).ConfigureAwait(false);
-            var cli = await InstalledCliAsync(run, ct).ConfigureAwait(false);
+            var (cli, channel) = await InstalledAsync(run, ct).ConfigureAwait(false);
             await StartAppsAsync(plan.Servers, apps, ct).ConfigureAwait(false);
             await store.SetPhaseAsync(run, "openingBrowser").ConfigureAwait(false);
             run.SwitchAsync = (window, token) => SwitchAsync(run, window, cli, channel, folder, token);
@@ -326,16 +326,16 @@ internal sealed class BrowserQaService(
 
     private static string Scope(ActiveQaRun run) => "qa:" + run.RunId;
 
-    /// <summary>The first run on a computer installs the CLI.</summary>
-    private async Task<PlaywrightCommand> InstalledCliAsync(ActiveQaRun run, CancellationToken ct)
+    /// <summary>The installer brings the CLI. What is still missing, such as a browser on a new Mac, the first run downloads.</summary>
+    private async Task<(PlaywrightCommand Cli, string Channel)> InstalledAsync(ActiveQaRun run, CancellationToken ct)
     {
-        if (locator.Find() is { } found)
+        if (locator.Find() is { } found && locator.Browser() is { } browser)
         {
-            return found;
+            return (found, browser);
         }
 
         await store.SetPhaseAsync(run, "installing").ConfigureAwait(false);
-        var installed = await installer.EnsureAsync(ct).ConfigureAwait(false);
+        var installed = (await installer.EnsureAsync(ct).ConfigureAwait(false), await browsers.EnsureAsync(ct).ConfigureAwait(false));
         await store.SetPhaseAsync(run, "startingApp").ConfigureAwait(false);
         return installed;
     }
@@ -370,7 +370,7 @@ internal sealed class BrowserQaService(
                     [window.PasswordName] = password,
                 }
                 : new Dictionary<string, string>();
-            window.Browser = new PlaywrightBrowser(launcher, cli, channel, window.Url, applications.AllowedAddresses(window.App), secrets,
+            window.Browser = new PlaywrightBrowser(launcher, cli, channel, locator.BrowserEnvironment, window.Url, applications.AllowedAddresses(window.App), secrets,
                 Path.Combine(folder, window.Id), $"ks-{run.RunId[^12..]}-{window.Id}".ToLowerInvariant(), options.CommandTimeout);
             try
             {

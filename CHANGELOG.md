@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.0
 
 - **KanbanShift Desktop** for Windows and macOS. One installer with everything inside. `npx kanban-shift` and the portable program end here: install the desktop app, and your tickets are there.
 - **Work goes on when you close the window.** Workflows keep running, and terminal agents even outlive a crash or an update of KanbanShift.
@@ -37,8 +37,8 @@
 - **Test a provider** in Settings with one short request. An expired or revoked sign-in says so within seconds and shows how to fix it.
 - **Changes toolbar:** show one file or all, **Stage all**, **Stash**, **Undo all**, and open a file with your editor. Stronger colors for changes, functions and components.
 - **Clearer Usage page.** Limits left first, one table of models, and failures grouped by reason. New data no longer sends you back to page 1.
-- **Playwright CLI and Z3 install themselves** at the first start when they are missing.
-- **New demo.** It is the real app with a recording of sample data.
+- **Playwright CLI and Z3 are part of the installer.** Browser QA and formal verification need no Node.js and no download. Only a computer without Edge and Chrome downloads a browser once, by itself. When the Playwright tests of your project miss their browser, KanbanShift installs it and runs them again.
+- **New demo and a 30 second video** of the real app with sample data.
 - **Fixed:** the file name in a diff stays visible in a narrow window.
 - **New diffs, drawn by [@pierre/diffs](https://diffs.com).** Visual Studio colors, exact words marked, and every change shown, also in whitespace. Lines between changes open where you need them.
 - **Edit files in the diff.** Double-click a line or press **Edit**, then **Save** or `Ctrl+S`. If the file changed on disk meanwhile, nothing is overwritten and your text stays.

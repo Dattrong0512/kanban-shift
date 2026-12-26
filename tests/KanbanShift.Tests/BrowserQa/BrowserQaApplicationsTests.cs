@@ -2,11 +2,13 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
 using Dapper;
+using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Processes;
 using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Modules.BrowserQa;
 using KanbanShift.Modules.BrowserQa.Contracts;
+using KanbanShift.Modules.Providers.Contracts;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -309,6 +311,50 @@ public sealed partial class BrowserQaTests
             "SELECT project_id, name, working_directory, start_command, url, time_limit_minutes, approved_at FROM qa_applications"));
     }
 
+    [Fact]
+    public void The_cli_and_node_of_the_installer_need_nothing_on_the_computer()
+    {
+        using var temp = new TempDir();
+        var node = Put(Path.Combine("terminal-daemon", TestOs.Exe("node")), "");
+        var script = Put(Path.Combine("tools", "playwright-cli", PlaywrightLocator.Version, "node_modules", "@playwright", "cli", "playwright-cli.js"), "");
+        Put(Path.Combine("tools", "playwright-cli", PlaywrightLocator.Version, "node_modules", "@playwright", "cli", "package.json"), "{\"version\":\"0.1.27\"}");
+        var locator = new PlaywrightLocator(new BrowserQaOptions
+        {
+            PathVariableOverride = Path.Combine(temp.Path, "nothing"),
+        }, temp.AppPaths, new BundledTools(temp.Path));
+
+        var found = locator.Find();
+
+        Assert.NotNull(found);
+        Assert.Equal((node, script, "0.1.27"), (found.FileName, Assert.Single(found.Prefix), found.Version));
+
+        string Put(string file, string text)
+        {
+            var path = Path.Combine(temp.Path, file);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, text);
+            return path;
+        }
+    }
+
+    [Fact]
+    public async Task A_computer_without_a_browser_gets_one()
+    {
+        using var playwright = FakeAgent.Create(ProviderKind.ClaudeCode, new { });
+        await using var env = await SessionsTests.SetupAsync(configure: s => s.AddSingleton(new BrowserQaOptions
+        {
+            CliPath = playwright.Exe,
+            BrowserChannel = PlaywrightLocator.Chromium,
+        }));
+        var installer = env.Ctx.F.App.Services.GetRequiredService<QaBrowserInstaller>();
+        Assert.False(installer.IsInstalled);
+
+        await installer.InstallAsync(CancellationToken.None);
+
+        Assert.True(installer.IsInstalled);
+        Assert.Equal(PlaywrightLocator.Chromium, await installer.EnsureAsync(CancellationToken.None));
+    }
+
     /// <summary>npm here is a small script, so the test needs no network.</summary>
     [Fact]
     public async Task The_playwright_cli_is_installed_once_into_the_apps_own_folder()
@@ -323,7 +369,7 @@ public sealed partial class BrowserQaTests
         {
             PathVariableOverride = bin,
         };
-        var locator = new PlaywrightLocator(options, temp.AppPaths);
+        var locator = new PlaywrightLocator(options, temp.AppPaths, new BundledTools(null));
         using var installer = new PlaywrightInstaller(locator, options, env.Ctx.F.App.Services.GetRequiredService<ProcessLauncher>(), new SecretRedactor(),
             NullLogger<PlaywrightInstaller>.Instance);
         Assert.Equal("node_missing", (await Assert.ThrowsAsync<BrowserQaException>(() => installer.EnsureAsync(CancellationToken.None))).Code);

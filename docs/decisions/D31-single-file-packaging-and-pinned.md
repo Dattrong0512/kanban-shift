@@ -6,6 +6,6 @@ The backend is one self-contained program per platform, `kanban-shift.exe` for W
 
 **Start time.** Compiling about 220 endpoints at run time took 2.7 s of every start. The Request Delegate Generator and ReadyToRun move that work to the build: 3.3 s became 1.5 s for 22 MB more. A composite image starts in 0.9 s but adds 68 MB, so it is off.
 
-**Tools.** The Playwright CLI and Z3 are not in the release. KanbanShift installs the pinned versions into its `tools` folder after the first start, in the background, when they are missing. Without a network it tries again when a feature needs them.
+**Tools.** The installer brings Z3 and the Playwright CLI, so nobody installs them and both work without a network and without Node.js on the computer. `desktop/tools` pins both by version and hash, `desktop/scripts/prepare-tools.mjs` collects them, and a test compares the versions with the backend. Together they add 40 MB. A browser is not in the installer, because Windows always has Edge: only a computer without Edge and Chrome downloads the Chromium of the Playwright CLI after the first start. A development build has no installer and downloads all of them into the `tools` folder of its data.
 
 **Signing.** Without a certificate the Windows installer is not signed and SmartScreen asks once. The Mac app is then signed ad hoc and not notarized, and macOS asks to allow it in System Settings. With certificates in the release secrets, electron-builder signs and notarizes both.

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { after, before, test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { Terminal } from '@xterm/headless'
 import { MAX_UNSENT_BYTES } from '../src/client'
 import { KEPT_BYTES } from '../src/session'
@@ -47,10 +48,12 @@ test('when old bytes are gone, the snapshot and the rest give the same screen as
 test('a slow client stops the program, and then gets everything', async () => {
   const total = 200_000
   const watcher = await daemon.connect()
-  await client.startScript('slow', 'count.mjs', [String(total), '100'], { kind: 'process' })
+  await client.startScript('slow', 'count.mjs', [String(total), '100', '0', 'wait'], { kind: 'process' })
   const slow = await daemon.connect()
+  // From the first byte on: without a client nothing holds the program back.
   await slow.attach('slow')
   slow.socket.pause()
+  client.input('slow', 'go\n')
   const endOffset = async () => (await watcher.request('list')).sessions.find((each: { sessionId: string }) => each.sessionId === 'slow').endOffset as number
   await until('the limit of unsent data', async () => (await endOffset()) >= MAX_UNSENT_BYTES)
   let last = -1
@@ -68,6 +71,7 @@ test('a slow client stops the program, and then gets everything', async () => {
   assert.ok(last < 2 * MAX_UNSENT_BYTES, `stopped at ${last}`)
   slow.socket.resume()
   const exit = await slow.waitForExit('slow')
+  assert.equal(exit.exitCode, 0, slow.of('slow').text().slice(-1000))
   assert.equal(exit.endOffset, total * 101)
   assert.equal(slow.of('slow').bytes, total * 101)
 })
@@ -113,9 +117,11 @@ test('a terminal that ends while its client is slow loses nothing', async () => 
   client.input('tail', 'one\r')
   await until('the last output before the stop', async () => (await tail()).endOffset > before)
   client.input('tail', 'quit\r')
-  // macOS ends a program only when its last output was read.
+  // macOS can hold the program until its last output was read, so there the exit may not come yet.
   if (WINDOWS) {
     await until('the exit', async () => (await tail()).exited)
+  } else {
+    await delay(700)
   }
 
   slow.socket.resume()

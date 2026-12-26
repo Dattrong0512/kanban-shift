@@ -199,6 +199,46 @@ public sealed class TestTriageWorkflowTests
         Assert.Contains("runTests", w.GetProperty("allowedActions").EnumerateArray().Select(a => a.GetString()));
     }
 
+    /// <summary>D34: the user never has to install the browsers of the project's own Playwright.</summary>
+    [Theory]
+    [InlineData("node_modules/playwright-core/cli.js", 0, "done/idle")]
+    [InlineData("web/node_modules/@playwright/test/cli.js", 0, "done/idle")]
+    [InlineData("node_modules/playwright-core/cli.js", 1, "testing/blocked")]
+    public async Task Missing_Playwright_browsers_are_installed_and_the_tests_run_again(string cli, int installExit, string state)
+    {
+        using var temp = new TempDir();
+        string At(string name) => JsonSerializer.Serialize(Path.Combine(temp.Path, name));
+        var (env, _) = await SetupAsync("node check.js");
+        await using var owned = env;
+        env.Repo.Write("check.js", $$"""
+            const fs = require('fs')
+            fs.appendFileSync({{At("runs")}}, 'x')
+            if (!fs.existsSync({{At("browser")}})) {
+              console.log("browserType.launch: Executable doesn't exist at /x/ms-playwright/chromium_headless_shell-1200/shell")
+              console.log("Looks like Playwright was just installed or updated.")
+              process.exit(1)
+            }
+            """);
+        env.Repo.Write(cli, $$"""
+            const fs = require('fs')
+            fs.appendFileSync({{At("installs")}}, process.argv.slice(2).join(' ') + ';')
+            if ({{installExit}} === 0) fs.writeFileSync({{At("browser")}}, '')
+            process.exit({{installExit}})
+            """);
+        await env.Repo.GitAsync("add", "-A", "-f");
+        await env.Repo.GitAsync("commit", "-q", "-m", "playwright");
+        await env.Repo.GitAsync("push", "-q");
+        Answers(env, Implement("Current step: Implement."));
+        await StartToTestsAsync(env);
+        var w = await WaitAsync(env, state);
+        Assert.Equal("install chromium;", await File.ReadAllTextAsync(Path.Combine(temp.Path, "installs"), TestContext.Current.CancellationToken));
+        Assert.Equal(installExit == 0 ? "xx" : "x", await File.ReadAllTextAsync(Path.Combine(temp.Path, "runs"), TestContext.Current.CancellationToken));
+        if (installExit != 0)
+        {
+            Assert.Contains("could not be downloaded", Text(w, "detail"), StringComparison.Ordinal);
+        }
+    }
+
     [Fact]
     public async Task A_weakened_test_stops_before_the_tests_run_until_the_user_approves_exactly_that_change()
     {

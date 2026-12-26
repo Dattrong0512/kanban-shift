@@ -20,6 +20,7 @@ beforeEach(() => {
   put(join(source, 'backend', `kanban-shift${EXE}`), 'program one')
   put(join(source, 'terminal-daemon', 'daemon.cjs'), 'daemon')
   put(join(source, 'terminal-daemon', 'node_modules', 'node-pty', 'lib', 'index.js'), 'pty')
+  put(join(source, 'tools', 'z3', '1.0', `z3${EXE}`), 'solver')
 })
 afterEach(() => rmSync(folder, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }))
 
@@ -28,10 +29,11 @@ function put(file: string, text: string): void {
   writeFileSync(file, text, { mode: 0o755 })
 }
 
-test('the first start copies both parts, the next one copies nothing', async () => {
+test('the first start copies all parts, the next one copies nothing', async () => {
   const target = await prepareRuntime({ source, root, version: '1.0.0' })
   assert.equal(target, join(root, '1.0.0'))
   assert.equal(readFileSync(join(target, 'terminal-daemon', 'node_modules', 'node-pty', 'lib', 'index.js'), 'utf8'), 'pty')
+  assert.equal(readFileSync(join(target, 'tools', 'z3', '1.0', `z3${EXE}`), 'utf8'), 'solver')
   assert.deepEqual(readdirSync(root), ['1.0.0'])
   const before = statSync(target).birthtimeMs
   await prepareRuntime({ source, root, version: '1.0.0' })

@@ -15,7 +15,7 @@ own data folder, instance name and native-extraction folder, so it never touches
 
 | Measure | Budget | What it means |
 |---|---|---|
-| Installer size | ≤ 205 MB | Electron, backend, terminal daemon and Node, compressed (D41) |
+| Installer size | ≤ 205 MB | Electron, backend, terminal daemon, Node, Playwright CLI and Z3, compressed (D31, D41). 0.13.0: 198 MB |
 | Backend size | ≤ 170 MB | Single-file, uncompressed, ReadyToRun (D31) |
 | Cold start | ≤ 5 s | First start: native SQLite unpacked to a fresh folder, empty database, all migrations applied |
 | Warm start | ≤ 2 s | Median of later starts, until the server is listening on `127.0.0.1` |

@@ -75,7 +75,7 @@ What KanbanShift does today. The [changelog](CHANGELOG.md) lists what changed in
 - Desktop app for Windows and macOS with everything inside: window, backend, terminals and Node. Or use the same page in your browser.
 - Closing the window stops nothing. The icon next to the clock opens it again or stops KanbanShift.
 - Updates from GitHub Releases: check only, install when you quit, or off. An update waits until it interrupts no work.
-- Installs the Playwright CLI and Z3 at the first start when they are missing.
+- Brings the Playwright CLI and Z3 with the installer. A computer without Edge and Chrome gets a browser for QA by itself.
 - Skills, hooks, MCP servers and rules per project in [`.kanbanshift/`](docs/automation.md).
 - Everything stays on your machine: SQLite for data, Windows Credential Manager or the macOS Keychain for secrets, `127.0.0.1` only.
 

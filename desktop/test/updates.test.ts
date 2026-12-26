@@ -310,6 +310,20 @@ test('a release names the protocol of its terminal daemon', () => {
   assert.match(backend, new RegExp(`const int Protocol = ${PROTOCOL_VERSION};`))
 })
 
+test('the installer brings the tools that the backend looks for', () => {
+  const root = join(import.meta.dirname, '..')
+  const read = (...path: string[]) => readFileSync(join(root, ...path), 'utf8')
+  const modules = join('..', 'backend', 'KanbanShift', 'Modules')
+  const cli = JSON.parse(read('tools', 'package.json')).dependencies['@playwright/cli']
+  assert.match(read(modules, 'BrowserQa', 'PlaywrightLocator.cs'), new RegExp(`const string Version = "${cli}";`))
+  const z3 = JSON.parse(read('tools', 'z3.json')) as { version: string; assets: Record<string, { name: string; sha256: string }> }
+  const backend = read(modules, 'FormalVerification', 'Z3.cs')
+  assert.match(backend, new RegExp(`const string Version = "${z3.version}";`))
+  for (const { name, sha256 } of Object.values(z3.assets)) {
+    assert.ok(backend.includes(`("${name}", "${sha256}")`), name)
+  }
+})
+
 test('only the signature of a known developer counts', () => {
   assert.equal(hasDeveloper('Executable=/Applications/x\nAuthority=Developer ID Application: Someone (ABC)\nTeamIdentifier=ABC'), true)
   assert.equal(hasDeveloper('Signature=adhoc\nTeamIdentifier=not set'), false)

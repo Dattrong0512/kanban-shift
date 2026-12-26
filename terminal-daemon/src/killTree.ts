@@ -1,9 +1,12 @@
 import { execFile } from 'node:child_process'
 import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 
 const COMMAND_TIMEOUT_MS = 10_000
+const END_LIMIT_MS = 2_000
+const END_CHECK_MS = 10
 
-// Ends a process and everything it started. Resolves when that was asked for; the exit itself comes from the program.
+// Ends a process and everything it started. Resolves when its children are gone; the exit of the process itself comes from the program.
 export async function killTree(pid: number): Promise<void> {
   if (process.platform === 'win32') {
     await run(windowsTool('taskkill.exe'), ['/pid', String(pid), '/t', '/f'])
@@ -12,11 +15,18 @@ export async function killTree(pid: number): Promise<void> {
 
   // An interactive shell gives each job its own process group, so the group of the shell alone is not enough.
   const table = await run('/bin/ps', ['-A', '-o', 'pid=,ppid='])
-  for (const child of [...descendants(table, pid), pid]) {
-    signal(child)
+  const children = descendants(table, pid)
+  for (const target of [...children, pid]) {
+    signal(target)
   }
 
   signal(-pid)
+
+  // The system ends and removes them a moment later. Until then they could still write in the workspace.
+  const deadline = Date.now() + END_LIMIT_MS
+  while (children.some(exists) && Date.now() < deadline) {
+    await delay(END_CHECK_MS)
+  }
 }
 
 export function windowsTool(name: string): string {
@@ -65,5 +75,14 @@ function signal(target: number): void {
     process.kill(target, 'SIGKILL')
   } catch {
     // Already gone.
+  }
+}
+
+function exists(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
   }
 }

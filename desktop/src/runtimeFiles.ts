@@ -6,7 +6,7 @@ import { join, sep } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Problem } from './problem'
 
-const PARTS = ['backend', 'terminal-daemon']
+const PARTS = ['backend', 'terminal-daemon', 'tools']
 const RENAME_TRIES = 40
 const RENAME_WAIT_MS = 100
 // Folders with this end are never started: a copy that is not finished, or an old one on its way out.

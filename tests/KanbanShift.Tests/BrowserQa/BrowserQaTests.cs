@@ -8,12 +8,14 @@ using System.Text.RegularExpressions;
 using Dapper;
 using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Processes;
+using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Modules.BrowserQa;
 using KanbanShift.Modules.McpProxy.Contracts;
 using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Workflow.Contracts;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace KanbanShift.Tests;
 
@@ -530,9 +532,14 @@ public sealed partial class BrowserQaTests
     private static string RefOf(string snapshot, string role) =>
         Regex.Match(snapshot, role + @".*\[ref=([a-z0-9]+)\]").Groups[1].Value;
 
-    /// <summary>Opt in with KANBANSHIFT_PLAYWRIGHT_CLI = the path of an installed playwright-cli.js. No agent and no network outside loopback.</summary>
-    [Fact]
-    public async Task The_real_playwright_cli_stays_on_the_app_and_dies_with_the_run()
+    /// <summary>
+    /// Opt in with KANBANSHIFT_PLAYWRIGHT_CLI = the path of an installed playwright-cli.js. No agent and no network outside loopback, except for
+    /// the download of Chromium.
+    /// </summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData(PlaywrightLocator.Chromium)]
+    public async Task The_real_playwright_cli_stays_on_the_app_and_dies_with_the_run(string? channel)
     {
         var script = Environment.GetEnvironmentVariable("KANBANSHIFT_PLAYWRIGHT_CLI");
         if (string.IsNullOrEmpty(script))
@@ -547,12 +554,18 @@ public sealed partial class BrowserQaTests
         var launcher = env.Ctx.F.App.Services.GetRequiredService<ProcessLauncher>();
         await using var server = await QaApp.StartAsync(launcher, $"\"{app.Exe}\" --serve {url.Port}", temp.Path, new Dictionary<string, string>(), CancellationToken.None);
         await server.WaitUntilReadyAsync(url, TimeSpan.FromSeconds(20), CancellationToken.None);
-        var locator = new PlaywrightLocator(new BrowserQaOptions
+        var options = new BrowserQaOptions
         {
             CliPath = script,
-        }, temp.AppPaths);
+            BrowserChannel = channel,
+        };
+        var locator = new PlaywrightLocator(options, temp.AppPaths, new BundledTools(null));
+        using var cli = new PlaywrightInstaller(locator, options, launcher, new SecretRedactor(), NullLogger<PlaywrightInstaller>.Instance);
+        using var browsers = new QaBrowserInstaller(locator, cli, options, launcher, new SecretRedactor(), temp.AppPaths);
+        var name = await browsers.EnsureAsync(CancellationToken.None);
+        Assert.Equal(channel ?? name, name);
         var folder = Path.Combine(temp.Path, "qa");
-        var browser = new PlaywrightBrowser(launcher, locator.Find()!, locator.Browser()!, url, [url], new Dictionary<string, string>
+        var browser = new PlaywrightBrowser(launcher, locator.Find()!, name, locator.BrowserEnvironment, url, [url], new Dictionary<string, string>
         {
             ["PASSWORD_1"] = "correct horse battery",
         }, folder, "ks-live", TimeSpan.FromSeconds(60));

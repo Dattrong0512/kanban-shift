@@ -15,4 +15,4 @@
 
 **Safety.** The agent has read-only tools. Its text reaches Z3 only as declarations, definitions and assertions, because other SMT-LIB commands can write files. KanbanShift adds all other commands. Z3 runs in a Job Object (D9) with limits for time and memory.
 
-**Solver.** The official Z3 release is downloaded after the first start into KanbanShift's own `tools` folder, pinned by version and SHA-256. It is not part of the release (D31).
+**Solver.** The official Z3 release comes with the installer, pinned by version and SHA-256 (D31).

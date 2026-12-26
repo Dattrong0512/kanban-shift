@@ -1,6 +1,10 @@
+import type { Socket } from 'node:net'
 import * as pty from 'node-pty'
 import type { ConsoleHosts } from './consoleHosts'
 import { LAST_OUTPUT_MS, toExitCode, type Program, type ProgramEvents, type ProgramSpec } from './program'
+
+// macOS: the output counts as complete when nothing came for this long after the exit.
+const QUIET_MS = 200
 
 // The parts of node-pty 1.1.0 on Windows that have no public way. The version is pinned and the tests cover each use.
 interface WindowsAgent {
@@ -31,6 +35,8 @@ export function startPty(spec: ProgramSpec, events: ProgramEvents, hosts: Consol
   const agent = (terminal as unknown as { _agent?: WindowsAgent })._agent
   if (agent) {
     watchWindowsExit(agent, () => events.ending())
+  } else {
+    keepLastOutput((terminal as unknown as { _socket: Socket })._socket, () => events.ending())
   }
 
   // On Windows node-pty always gives whole UTF-8 characters as text, on macOS the raw bytes.
@@ -77,6 +83,35 @@ function watchWindowsExit(agent: WindowsAgent, ending: () => void): void {
     ending()
     original.call(agent, code)
     setTimeout(() => agent._cleanUpProcess?.(), LAST_OUTPUT_MS).unref()
+  }
+}
+
+// On macOS node-pty destroys the output 200 ms after the exit. A paused terminal would lose what it had not given out yet.
+function keepLastOutput(socket: Socket, ending: () => void): void {
+  const destroy = socket.destroy.bind(socket)
+  let waiting = false
+  socket.destroy = (error) => {
+    if (error || socket.readableEnded) {
+      return destroy(error)
+    }
+
+    if (!waiting) {
+      waiting = true
+      let quiet = setTimeout(destroy, QUIET_MS)
+      // A background program that goes on writing must not hide the exit for ever.
+      const limit = setTimeout(destroy, LAST_OUTPUT_MS)
+      socket.on('data', () => {
+        clearTimeout(quiet)
+        quiet = setTimeout(destroy, QUIET_MS)
+      })
+      socket.once('close', () => {
+        clearTimeout(quiet)
+        clearTimeout(limit)
+      })
+      ending()
+    }
+
+    return socket
   }
 }
 

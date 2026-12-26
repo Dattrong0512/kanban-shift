@@ -1,0 +1,7 @@
+{
+  "name": "kanbanshift-playwright-cli",
+  "private": true,
+  "dependencies": {
+    "@playwright/cli": "0.1.27"
+  }
+}

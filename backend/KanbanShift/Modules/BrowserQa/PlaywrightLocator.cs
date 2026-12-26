@@ -9,12 +9,14 @@ namespace KanbanShift.Modules.BrowserQa;
 internal sealed record PlaywrightCommand(string FileName, IReadOnlyList<string> Prefix, string? Version);
 
 /// <summary>
-/// Finds the Playwright CLI: the one KanbanShift installed (<see cref="PlaywrightInstaller"/>), or else the user's own. The npm shim is a .cmd file, and cmd.exe would interpret text typed into the page, so the shim is
+/// Finds the Playwright CLI: the one of the installer, or else the one KanbanShift installed (<see cref="PlaywrightInstaller"/>) or the user's own. The npm shim is a .cmd file, and cmd.exe would interpret text typed into the page, so the shim is
 /// resolved to node.exe and the script beside it.
 /// </summary>
-internal sealed class PlaywrightLocator(BrowserQaOptions options, AppPaths paths)
+internal sealed class PlaywrightLocator(BrowserQaOptions options, AppPaths paths, BundledTools bundled)
 {
     public const string Version = "0.1.27";
+    /// <summary>The browser that <see cref="QaBrowserInstaller"/> downloads. It is no channel of an installed browser.</summary>
+    public const string Chromium = "chromium";
     public const string Package = "@playwright/cli@" + Version;
     private static readonly string Script = Path.Combine("node_modules", "@playwright", "cli", "playwright-cli.js");
 
@@ -23,12 +25,20 @@ internal sealed class PlaywrightLocator(BrowserQaOptions options, AppPaths paths
 
     public string? Npm() => Node() is null ? null : CommandProbe.Find("npm", options.PathVariableOverride);
 
-    private string? Node() => CommandProbe.Find("node", options.PathVariableOverride);
+    /// <summary>Where the downloaded browser lives. Each version of the CLI needs its own.</summary>
+    public IReadOnlyDictionary<string, string> BrowserEnvironment => new Dictionary<string, string>
+    {
+        ["PLAYWRIGHT_BROWSERS_PATH"] = BrowserFolder,
+    };
+
+    private string BrowserFolder => Path.Combine(paths.Tools, "browsers", Version);
+
+    private string? Node() => bundled.Node ?? CommandProbe.Find("node", options.PathVariableOverride);
 
     public PlaywrightCommand? Find()
     {
         var installed = Path.Combine(InstallFolder, Script);
-        var found = options.CliPath ?? (File.Exists(installed) ? installed : CommandProbe.Find("playwright-cli", options.PathVariableOverride));
+        var found = options.CliPath ?? bundled.Tool("playwright-cli", Version, Script) ?? (File.Exists(installed) ? installed : CommandProbe.Find("playwright-cli", options.PathVariableOverride));
         if (found is null || !File.Exists(found))
         {
             return null;
@@ -52,8 +62,14 @@ internal sealed class PlaywrightLocator(BrowserQaOptions options, AppPaths paths
         return node is null || !File.Exists(script) ? null : new PlaywrightCommand(node, [script], VersionBeside(script));
     }
 
-    /// <summary>The installed browser Playwright drives by channel name, so nothing has to be downloaded.</summary>
-    public string? Browser()
+    /// <summary>The installed browser that Playwright drives by its channel name, or else the downloaded one.</summary>
+    public string? Browser() => InstalledChannel() is { } channel and not Chromium ? channel : IsDownloaded() ? Chromium : null;
+
+    /// <summary>Playwright writes the marker after the last file.</summary>
+    private bool IsDownloaded() => Directory.Exists(BrowserFolder)
+        && Directory.EnumerateDirectories(BrowserFolder, "chromium_headless_shell-*").Any(folder => File.Exists(Path.Combine(folder, "INSTALLATION_COMPLETE")));
+
+    private string? InstalledChannel()
     {
         if (options.BrowserChannel is { } channel)
         {
