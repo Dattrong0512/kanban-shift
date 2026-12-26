@@ -164,6 +164,7 @@ public sealed class FormalGateTests
     {
         await using var s = await SetupAsync(Rules("never", 1, Rule("sat unsat")), Rules(null, null, Rule("sat unsat")));
         await WaitAsync(s.Env, "codeReview/idle");
+        await TeamScript.WaitForTurnsAsync(s.Env, "formal");
         var again = s with { Env = await s.Env.RestartAsync() };
         var stopped = await WaitAsync(again.Env, "codeReview/awaitingUser");
         Assert.Equal("formalDecision", stopped.GetProperty("reason").GetString());
