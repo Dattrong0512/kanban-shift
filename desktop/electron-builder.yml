@@ -58,9 +58,5 @@ mac:
   gatekeeperAssess: false
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
-  target:
-    - target: dmg
-      arch: [arm64, x64]
-    # electron-updater needs the zip.
-    - target: zip
-      arch: [arm64, x64]
+  # electron-updater needs the zip. package.ps1 names the processors: a list here would build all of them, also without their files.
+  target: [dmg, zip]
