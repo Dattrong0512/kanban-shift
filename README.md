@@ -41,11 +41,22 @@
 
 ## Install
 
-1. Download the installer from [GitHub Releases](https://github.com/Dattrong0512/kanban-shift/releases/latest): `.exe` for Windows, `.dmg` for macOS.
-2. You also need Git and one signed-in agent CLI. KanbanShift checks both at the start. Playwright, Z3 and Node.js are in the installer.
+1. Download the file for your computer from [the latest release](https://github.com/Dattrong0512/kanban-shift/releases/latest):
+
+   | Computer | File ends with | Size |
+   |---|---|---|
+   | Windows 10 or 11, x64 | `win-x64.exe` | 198 MB |
+   | Mac with Apple silicon, macOS 15+ | `mac-arm64.dmg` | 234 MB |
+   | Mac with Intel, macOS 15+ | `mac-x64.dmg` | 249 MB |
+
+2. Have Git and one signed-in agent CLI ready. KanbanShift checks both at the start. Everything else is in the installer, also Playwright, Z3 and Node.js.
 3. Connect Jira, import a ticket and press **Start ticket**.
 
-The installers are not signed yet, so Windows and macOS ask once. The [install guide](docs/release/INSTALL.md) shows how to check the download. Updates come from the app: **Settings → Updates**.
+**First start:** the installers are not signed yet, so Windows and macOS ask once. The [install guide](docs/release/INSTALL.md#2-install) shows what to click and how to check the download.
+
+**Updates:** **Settings → Updates** tells you about a new version. On Windows it also installs it. On a Mac you download it yourself until the app is signed.
+
+**From `npx kanban-shift` or the portable program:** stop it, then install the desktop app. Your tickets are there. Version 0.13 is the first one that comes only as this app: see [what is new](CHANGELOG.md#0130).
 
 ## How it works
 
