@@ -68,6 +68,7 @@ internal sealed partial class SessionManager
                 var redactedInput = RedactJson(e.Input);
                 var actionType = ToolActionClassifier.Classify(e.ToolName, redactedInput);
                 live.ActiveToolActions[toolKey] = actionType;
+                live.ToolLabels[toolKey] = ToolLabel(e.ToolName, redactedInput?.ToJsonString());
                 if (live.Agent?.Capabilities.ApprovalRequests == false
                     || (live.Kind == ProviderKind.GeminiCli && live.ApprovalMode == ApprovalMode.ReadOnly))
                 {
@@ -373,6 +374,13 @@ internal sealed partial class SessionManager
     private async Task OnApprovalRequestedAsync(Live live, AgentEvent e)
     {
         var requestId = e.RequestId ?? Ulid.NewUlid(time.GetUtcNow());
+        if (live.Pausing)
+        {
+            live.HeldApprovals.Add(e);
+            live.AskedCalls[requestId] = e.CallId;
+            return;
+        }
+
         var input = RedactJson(e.Input);
         var context = await PolicyContextAsync(live, default).ConfigureAwait(false);
         var policy = PermissionPolicy.Evaluate(e.ToolName, e.Input, context);
@@ -388,6 +396,7 @@ internal sealed partial class SessionManager
         var canRemember = rememberPatterns.Count > 0 && rememberPatterns.All(p => PermissionRules.CanStore(rememberKind, p, context.DisabledBuiltInRules));
         var redactedDescription = e.Description is null ? null : redactor.Redact(e.Description);
         var redactedReason = redactor.Redact(policy.Reason);
+        live.AskedCalls[requestId] = e.CallId;
         live.PendingApproval = new PendingApprovalDto(
             requestId,
             e.ToolName,
@@ -871,6 +880,7 @@ internal sealed partial class SessionManager
         live.ResetTurnTelemetry(Now());
         _lastAssistantText.Remove(live);
         await SetLiveStatusAsync(live, SessionStatus.Running, null, null, ct).ConfigureAwait(false);
+        await SaveCheckpointAsync(live).ConfigureAwait(false);
         try
         {
             await agent.SendAsync(string.Join("\n\n", next.Select(m => m.Content)), ct).ConfigureAwait(false);
@@ -1109,6 +1119,8 @@ internal sealed partial class SessionManager
                         id = row.Id,
                         active = ActiveStatuses,
                         stepGroup = row.Step_Group,
+                        step = row.Workflow_Step,
+                        role = row.Agent_Role,
                     }, tx, cancellationToken: ct)).ConfigureAwait(false);
                 if (busy is not null)
                 {

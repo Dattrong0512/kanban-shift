@@ -40,6 +40,14 @@ internal sealed class TicketWorkspaceLookup(SqliteDatabase db, SharedContext con
             new { ticketId }, cancellationToken: ct)).ConfigureAwait(false);
     }
 
+    public async Task<bool> IsStepRunningAsync(string ticketId, CancellationToken ct)
+    {
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        return await c.ExecuteScalarAsync<bool>(new CommandDefinition(
+            "SELECT EXISTS(SELECT 1 FROM ticket_workflow WHERE ticket_id = @ticketId AND substate = 'running')",
+            new { ticketId }, cancellationToken: ct)).ConfigureAwait(false);
+    }
+
     public async Task<bool> IsTeamWorkingAsync(string ticketId, CancellationToken ct)
     {
         await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);

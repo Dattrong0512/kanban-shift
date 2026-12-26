@@ -141,6 +141,7 @@ internal sealed partial class SessionManager
             return;
         }
 
+        live.AskedCalls.Remove(requestId);
         if (live.PendingApproval?.RequestId == requestId)
         {
             live.PendingApproval = null;
@@ -186,6 +187,7 @@ internal sealed partial class SessionManager
         var content = redactor.Redact(text);
         await db.WriteAsync((c, tx) => InsertMessageAsync(c, tx, id, live.Id, live.Seq + 1, "user", content, "complete", Now(), default)).ConfigureAwait(false);
         live.LastDispatchedMessageId = id;
+        await SaveCheckpointAsync(live).ConfigureAwait(false);
         await EmitAsync(live, "userMessage", new
         {
             messageId = id,

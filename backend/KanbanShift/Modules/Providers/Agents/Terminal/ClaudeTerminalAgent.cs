@@ -99,7 +99,7 @@ internal sealed class ClaudeTerminalAgent : IAgentSession
         string privateFolder, TimeProvider time, ILogger log, CancellationToken ct)
     {
         var chat = spec.Chat ?? throw new InvalidOperationException("Only a chat runs in a terminal.");
-        var cliSessionId = spec.ResumeCliSessionId ?? Guid.NewGuid().ToString();
+        var cliSessionId = ClaudeCodeAgent.NewSessionId(spec);
         if (spec.McpToken is not null)
         {
             redactor.RegisterScope("mcp:" + spec.SessionId, spec.McpToken);
@@ -237,10 +237,9 @@ internal sealed class ClaudeTerminalAgent : IAgentSession
 
     internal static List<string> Arguments(AgentSessionSpec spec, string cliSessionId, string mcpConfigPath, string settingsPath)
     {
-        var args = new List<string>
-        {
-            spec.ResumeCliSessionId is null ? "--session-id" : "--resume",
-            cliSessionId,
+        List<string> args =
+        [
+            .. ClaudeCodeAgent.ConversationArguments(spec, cliSessionId),
             "--setting-sources",
             "",
             "--strict-mcp-config",
@@ -248,7 +247,7 @@ internal sealed class ClaudeTerminalAgent : IAgentSession
             mcpConfigPath,
             "--settings",
             settingsPath,
-        };
+        ];
         if (!string.IsNullOrWhiteSpace(spec.Model))
         {
             args.AddRange(["--model", spec.Model]);
@@ -571,7 +570,7 @@ internal sealed class ClaudeTerminalAgent : IAgentSession
         if (Str(hook["transcript_path"]) is { } path && path != _transcript)
         {
             // The first hook, or a new conversation after /clear.
-            Follow(path, _transcript is null && _spec.ResumeCliSessionId is not null && File.Exists(path) ? new FileInfo(path).Length : 0);
+            Follow(path, _transcript is null && _spec is { ResumeCliSessionId: not null, Fork: false } && File.Exists(path) ? new FileInfo(path).Length : 0);
         }
 
         if (Str(hook["session_id"]) is { } id && id != CliSessionId)

@@ -18,7 +18,10 @@ namespace KanbanShift.Modules.Providers.Agents;
 internal sealed class CodexAgent : IAgentSession
 {
     public static readonly AgentCapabilities Caps = new(SteeringMode.Inject, Resume: true, Interrupt: true, NativeStructuredOutput: true,
-        ApprovalRequests: true);
+        ApprovalRequests: true)
+    {
+        Fork = true,
+    };
 
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(60);
 
@@ -65,6 +68,8 @@ internal sealed class CodexAgent : IAgentSession
     /// <summary>A command goes on in the background after the turn. Its end is reported whenever it comes.</summary>
     public bool HasBackgroundWork => !_running.IsEmpty;
 
+    public bool IsWorkingBeside(IReadOnlyCollection<string> waitingCalls) => _running.Keys.Any(call => !waitingCalls.Contains(call));
+
     internal string? TurnId => _turnId;
 
     /// <summary>How many finished messages and tools of the current turn were reported. Their ids change when Codex reads them again.</summary>
@@ -103,7 +108,7 @@ internal sealed class CodexAgent : IAgentSession
                 parameters["threadId"] = spec.ResumeCliSessionId;
                 try
                 {
-                    started = await rpc.RequestAsync("thread/resume", parameters, rpcTimeout, ct).ConfigureAwait(false);
+                    started = await rpc.RequestAsync(spec.Fork ? "thread/fork" : "thread/resume", parameters, rpcTimeout, ct).ConfigureAwait(false);
                 }
                 catch (CodexRpcException ex) when (ex.Code != -1)
                 {

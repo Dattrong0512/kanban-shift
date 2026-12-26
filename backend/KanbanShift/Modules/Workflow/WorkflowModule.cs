@@ -51,6 +51,10 @@ public sealed class WorkflowModule : IAppModule
         services.AddSingleton<IEventHandler>(sp => sp.GetRequiredService<WorkflowEngine>());
         services.AddSingleton<ITicketRemovalHook>(sp => sp.GetRequiredService<WorkflowEngine>());
         services.AddHostedService(sp => sp.GetRequiredService<WorkflowEngine>());
+        services.AddSingleton<WorkspaceWriter>();
+        services.AddSingleton<ITicketChat>(sp => sp.GetRequiredService<WorkspaceWriter>());
+        services.AddSingleton<IEventHandler>(sp => sp.GetRequiredService<WorkspaceWriter>());
+        services.AddHostedService(sp => sp.GetRequiredService<WorkspaceWriter>());
         services.AddSingleton<TicketWatcher>();
         services.AddSingleton<IEventHandler>(sp => sp.GetRequiredService<TicketWatcher>());
         services.AddSingleton<ITicketRemovalHook>(sp => sp.GetRequiredService<TicketWatcher>());
@@ -67,6 +71,7 @@ public sealed class WorkflowModule : IAppModule
     public void MapEndpoints(IEndpointRouteBuilder api)
     {
         api.MapEvidence();
+        api.MapWriter();
 
         // D10: verification commands are project settings; detected ones stay proposed until the user approves them.
         var v = api.MapGroup("/projects/{projectId}/verification");

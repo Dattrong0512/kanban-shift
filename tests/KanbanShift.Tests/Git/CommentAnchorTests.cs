@@ -28,11 +28,11 @@ public sealed class CommentAnchorTests
     [Fact]
     public void MatchingContextBreaksADistanceTie()
     {
-        const string text = "near\nsnippet\nother\nold\nfar \t\r\nnear\r\nsnippet\r\nafter  ";
+        const string text = "near\nsnippet\nother\nold\nolder\nfar \t\r\nnear\r\nsnippet\r\nafter  ";
 
-        var result = CommentAnchor.Find("snippet", 4, "far\nnear", "after", text);
+        var result = CommentAnchor.Find("snippet", 5, "far\nnear", "after", text);
 
-        Assert.Equal(new AnchorResult(7, false), result);
+        Assert.Equal(new AnchorResult(8, false), result);
     }
 
     [Fact]

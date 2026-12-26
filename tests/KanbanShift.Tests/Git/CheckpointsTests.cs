@@ -228,6 +228,7 @@ public sealed class CheckpointsTests
             }, ct);
 
             await GitAsync(["init", "--initial-branch=main"], ct);
+            await GitAsync(["config", "core.autocrlf", "false"], ct);
             Write(".gitignore", "*.ignored\n");
             Write("staged.txt", "original staged\n");
             Write("unstaged.txt", "original unstaged\n");
@@ -303,6 +304,13 @@ public sealed class CheckpointsTests
         {
             _fingerprints.Dispose();
             await _database.DisposeAsync();
+
+            // Git marks its object files read-only.
+            foreach (var file in Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories))
+            {
+                File.SetAttributes(file, FileAttributes.Normal);
+            }
+
             Directory.Delete(_root, recursive: true);
         }
     }

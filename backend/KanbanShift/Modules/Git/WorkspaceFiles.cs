@@ -358,14 +358,14 @@ internal sealed class WorkspaceFiles(GitService git)
         return Task.CompletedTask;
     }
 
-    public Task DeleteAsync(string folder, IReadOnlyList<string>? paths, CancellationToken ct)
+    public async Task DeleteAsync(string folder, IReadOnlyList<string>? paths, CancellationToken ct)
     {
         if (paths is null || paths.Count == 0)
         {
             throw new GitOperationException("invalid_paths", "Choose at least one workspace path.");
         }
 
-        var targets = paths.Select(path => Path.Combine(folder, NormalizeWrite(folder, path)))
+        var targets = paths.Select(path => Path.GetFullPath(Path.Combine(folder, NormalizeWrite(folder, path))))
             .Distinct(StringComparer.Ordinal)
             .ToArray();
         var existing = new List<string>();
@@ -389,14 +389,14 @@ internal sealed class WorkspaceFiles(GitService git)
 
         if (existing.Count == 0)
         {
-            return Task.CompletedTask;
+            return;
         }
 
         string? failure = null;
 
         try
         {
-            git.Recycle(existing);
+            await git.Recycle(existing).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or Win32Exception)
         {
@@ -415,8 +415,6 @@ internal sealed class WorkspaceFiles(GitService git)
         {
             throw new GitOperationException("delete_failed", $"Could not recycle {string.Join(", ", remaining)}.", failure);
         }
-
-        return Task.CompletedTask;
     }
 
     public async Task<WorkspaceFileHashes> HashesAsync(string folder, IReadOnlyList<string>? paths, CancellationToken ct)
@@ -626,7 +624,6 @@ internal sealed class WorkspaceFiles(GitService git)
         }
 
         start.Environment["GIT_OPTIONAL_LOCKS"] = "0";
-        start.ArgumentList.Add("--literal-pathspecs");
         start.ArgumentList.Add("check-ignore");
         start.ArgumentList.Add("-z");
         start.ArgumentList.Add("--stdin");
@@ -659,7 +656,7 @@ internal sealed class WorkspaceFiles(GitService git)
             }
 
             return (await stdout.ConfigureAwait(false)).Split('\0', StringSplitOptions.RemoveEmptyEntries)
-                .Select(path => path.TrimEnd('/'))
+                .Select(path => path[2..].TrimEnd('/'))
                 .ToHashSet(StringComparer.Ordinal);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -686,7 +683,8 @@ internal sealed class WorkspaceFiles(GitService git)
     {
         try
         {
-            await input.WriteAsync((string.Join('\0', paths) + '\0').AsMemory(), ct).ConfigureAwait(false);
+            // This command refuses --literal-pathspecs. After "./" a name cannot be read as a pattern.
+            await input.WriteAsync((string.Concat(paths.Select(path => "./" + path + '\0'))).AsMemory(), ct).ConfigureAwait(false);
             await input.FlushAsync(ct).ConfigureAwait(false);
         }
         catch (IOException)

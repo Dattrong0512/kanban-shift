@@ -236,6 +236,9 @@ internal sealed partial class SessionManager
                 DisabledBuiltInRules = disabledBuiltInRules,
                 AutoCompactAtTokens = autoCompact,
                 AllowedMcpTools = access.StepTools,
+
+                // Its first start copies the conversation it was given. Later starts go on in the copy.
+                Fork = row is { Agent_Role: AgentRoles.Reader, Cli_Session_Id: not null, Started_At: null },
                 Chat = row is { Workflow_Step: null, Ticket_Id: { } ticketId } && await appSettings.UsesTerminalChatsAsync(ct).ConfigureAwait(false)
                     ? new ChatPlace(row.Project_Id, ticketId)
                     : null,
@@ -510,7 +513,11 @@ internal sealed partial class SessionManager
 
         try
         {
-            await leases.ReleaseAsync(live.Id).ConfigureAwait(false);
+            if (live.LeaseHeir is not { } heir
+                || !await leases.TransferAsync(live.Workspace, live.Id, heir, live.TicketId).ConfigureAwait(false))
+            {
+                await leases.ReleaseAsync(live.Id).ConfigureAwait(false);
+            }
         }
         catch (SqliteException ex)
         {

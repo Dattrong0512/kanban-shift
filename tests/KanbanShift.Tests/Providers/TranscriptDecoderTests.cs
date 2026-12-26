@@ -96,9 +96,7 @@ public sealed class TranscriptDecoderTests
         Assert.Empty(decoder.Decode("""{"type":"user","message":{"content":"run it"}}"""));
 
         object content = useBlocks ? new[] { new { type = "text", text = marker } } : marker;
-        Assert.Empty(decoder.Decode(JsonSerializer.Serialize(new { type = "user", message = new { content } })));
-
-        var turn = Assert.Single(decoder.Decode("""{"type":"system","subtype":"turn_duration"}"""));
+        var turn = Assert.Single(decoder.Decode(JsonSerializer.Serialize(new { type = "user", message = new { content } })));
         Assert.Equal(AgentEventKind.TurnCompleted, turn.Kind);
         Assert.Equal("interrupted", turn.Status);
         Assert.Equal("run it", Assert.Single(prompts));

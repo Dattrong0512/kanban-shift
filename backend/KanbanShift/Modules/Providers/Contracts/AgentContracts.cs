@@ -51,6 +51,9 @@ public sealed record AgentCapabilities(SteeringMode LiveSteering, bool Resume, b
     public static readonly IReadOnlyList<ApprovalMode> ReadOnlyApprovalModes =
         [ApprovalMode.ReadOnly];
 
+    /// <summary>D43: the CLI can copy a conversation, so a reader starts with everything the ticket's agent knows.</summary>
+    public bool Fork { get; init; }
+
     public bool SupportsStructuredOutput => NativeStructuredOutput || StructuredOutputFallback;
 
     public IReadOnlyList<ApprovalMode> SupportedApprovalModes =>
@@ -99,6 +102,9 @@ public sealed record AgentSessionSpec(
     /// KanbanShift MCP tools a read-only session may call besides reading files. Claude Code denies every tool it is not told to allow.
     /// </summary>
     public IReadOnlyList<string> AllowedMcpTools { get; init; } = [];
+
+    /// <summary>D43: copies the conversation in <see cref="ResumeCliSessionId"/> instead of going on in it, so two agents never write to one.</summary>
+    public bool Fork { get; init; }
 
     /// <summary>D42: the ticket of a chat. Chats run in a terminal when the terminal service is there; workflow steps never do.</summary>
     public ChatPlace? Chat { get; init; }
@@ -210,6 +216,9 @@ public interface IAgentSession : IAsyncDisposable
 
     /// <summary>D42: something still runs for this agent although its turn ended, such as a command in the background. Unknown counts as busy.</summary>
     bool HasBackgroundWork => false;
+
+    /// <summary>D43: like <see cref="HasBackgroundWork"/>, but without the tools that still wait for an answer to their approval.</summary>
+    bool IsWorkingBeside(IReadOnlyCollection<string> waitingCalls) => HasBackgroundWork;
 
     /// <summary>D42: lets a turn that the user typed in the terminal start, or refuses it with a reason.</summary>
     Task AnswerTurnAsync(string? refusal, CancellationToken ct = default) => Task.CompletedTask;

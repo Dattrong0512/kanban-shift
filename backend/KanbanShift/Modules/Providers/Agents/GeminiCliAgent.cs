@@ -66,6 +66,8 @@ internal sealed partial class GeminiCliAgent : IAgentSession
     private int _disposedState;
     private int? _lastExitCode;
 
+    public bool HasBackgroundWork => _rpc?.Background.Any() ?? _activeProcess is not null;
+
     private bool IsDisposed => Volatile.Read(ref _disposedState) != 0;
 
     private GeminiCliAgent(
@@ -787,6 +789,7 @@ internal sealed partial class GeminiCliAgent : IAgentSession
 
             _turnInterrupted = false;
             ResetTurnText();
+            _rpc.Background.Observe();
             Volatile.Write(ref _acpTurnActive, 1);
             Volatile.Write(ref _activeAcpTurn, Task.Run(() => RunAcpPromptAsync(_rpc, CliSessionId, text), CancellationToken.None));
         }

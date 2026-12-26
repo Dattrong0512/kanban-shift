@@ -20,7 +20,10 @@ namespace KanbanShift.Modules.Providers.Agents;
 internal sealed class ClaudeCodeAgent : IAgentSession
 {
     public static readonly AgentCapabilities Caps = new(SteeringMode.Queued, Resume: true, Interrupt: true, NativeStructuredOutput: true,
-        ApprovalRequests: true);
+        ApprovalRequests: true)
+    {
+        Fork = true,
+    };
 
     /// <summary>D15 always-denied Git and credential commands mapped to their switchable built-in rule ID.</summary>
     internal static readonly (string RuleId, string Command)[] AlwaysDeniedCommandEntries =
@@ -142,6 +145,7 @@ internal sealed class ClaudeCodeAgent : IAgentSession
     private bool _turnRateLimitRejected;
     private volatile bool _interruptRequested;
     private int _controlId;
+    private readonly BackgroundProcesses _background;
     private readonly string? _mcpConfigPath;
     private readonly string? _settingsPath;
 
@@ -149,6 +153,7 @@ internal sealed class ClaudeCodeAgent : IAgentSession
         SecretRedactor redactor, ILogger log)
     {
         _process = process;
+        _background = new BackgroundProcesses(process);
         _mcpConfigPath = mcpConfigPath;
         _settingsPath = settingsPath;
         _spec = spec;
@@ -165,10 +170,12 @@ internal sealed class ClaudeCodeAgent : IAgentSession
 
     public ChannelReader<AgentEvent> Events => _events.Reader;
 
+    public bool HasBackgroundWork => _background.Any();
+
     public static async Task<ClaudeCodeAgent> StartAsync(ProcessLauncher launcher, AgentSessionSpec spec, SecretRedactor redactor, string mcpConfigDirectory,
         ILogger log, CancellationToken ct)
     {
-        var cliSessionId = spec.ResumeCliSessionId ?? Guid.NewGuid().ToString();
+        var cliSessionId = NewSessionId(spec);
 
         // The bearer token goes in a user-only file, never on the command line (visible to every process of the user).
         var mcpConfigPath = PrivateFile.Write(mcpConfigDirectory, "claude-" + spec.SessionId, McpConfig(spec).ToJsonString());
@@ -299,6 +306,17 @@ internal sealed class ClaudeCodeAgent : IAgentSession
         _ => throw new AgentStartException("unsupported_approval_mode", $"Approval mode '{mode}' is not valid for a Claude Code write session."),
     };
 
+    /// <summary>The id of the conversation that this run writes to.</summary>
+    internal static string NewSessionId(AgentSessionSpec spec) =>
+        spec is { ResumeCliSessionId: { } resumed, Fork: false } ? resumed : Guid.NewGuid().ToString();
+
+    internal static string[] ConversationArguments(AgentSessionSpec spec, string cliSessionId) => spec switch
+    {
+        { ResumeCliSessionId: null } => ["--session-id", cliSessionId],
+        { Fork: true } => ["--resume", spec.ResumeCliSessionId, "--fork-session", "--session-id", cliSessionId],
+        _ => ["--resume", cliSessionId],
+    };
+
     internal static List<string> BuildArguments(AgentSessionSpec spec, string cliSessionId, string mcpConfigPath, string? settingsPath = null)
     {
         var args = new List<string>
@@ -313,15 +331,7 @@ internal sealed class ClaudeCodeAgent : IAgentSession
             "--setting-sources",
             "",
         };
-        if (spec.ResumeCliSessionId is not null)
-        {
-            args.AddRange(["--resume", cliSessionId]);
-        }
-        else
-        {
-            args.AddRange(["--session-id", cliSessionId]);
-        }
-
+        args.AddRange(ConversationArguments(spec, cliSessionId));
         if (!string.IsNullOrWhiteSpace(spec.Model))
         {
             args.AddRange(["--model", spec.Model]);
@@ -386,6 +396,7 @@ internal sealed class ClaudeCodeAgent : IAgentSession
 
     public Task SendAsync(string text, CancellationToken ct = default)
     {
+        _background.Observe();
         _interruptRequested = false;
         _turnResultSeen = false;
         _turnAssistantError = null;
@@ -973,6 +984,7 @@ internal sealed class ClaudeCodeAgent : IAgentSession
 
         foreach (var tool in parts.OfType<JsonObject>().Where(p => Str(p["type"]) == "tool_use"))
         {
+            _background.Observe();
             Emit(new AgentEvent(AgentEventKind.ToolStarted)
             {
                 CallId = Str(tool["id"]),

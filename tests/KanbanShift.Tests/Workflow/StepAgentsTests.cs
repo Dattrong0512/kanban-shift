@@ -5,6 +5,7 @@ using Dapper;
 using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Modules.Providers.Contracts;
+using KanbanShift.Modules.Sessions.Contracts;
 using KanbanShift.Modules.Workflow;
 using KanbanShift.Modules.Workflow.Contracts;
 using KanbanShift.Modules.Workflow.Team;
@@ -174,14 +175,17 @@ public sealed class StepAgentsTests
             VALUES ('run-1', @ticketId, 'implement', 1, 1, 1, 'running', 1, 'workers');
             """, new { ticketId, projectId = env.ProjectId }, tx));
 
-        foreach (var mode in new[] { "ask", "write" })
-        {
-            var refused = await env.Ctx.JsonAsync(HttpMethod.Post, chats, new { provider = "claudeCode", mode, text = "Hi" }, HttpStatusCode.Conflict);
-            Assert.Equal("ticket_busy", refused.GetProperty("code").GetString());
-        }
+        var refused = await env.Ctx.JsonAsync(HttpMethod.Post, chats, new { provider = "claudeCode", mode = "write", text = "Hi" }, HttpStatusCode.Conflict);
+        Assert.Equal("ticket_busy", refused.GetProperty("code").GetString());
 
-        var again = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{chatId}/messages", new { text = "One more thing" }, HttpStatusCode.Conflict);
-        Assert.Equal("ticket_busy", again.GetProperty("code").GetString());
+        // D43: a chat that only reads runs beside the team, and the team's next session does not wait for it.
+        var reader = await env.Ctx.JsonAsync(HttpMethod.Post, chats, new { provider = "claudeCode", mode = "ask", text = "Hi" });
+        Assert.Equal("reader", reader.GetProperty("agentRole").GetString());
+        var sessions = env.Ctx.F.App.Services.GetRequiredService<ISessions>();
+        var next = await sessions.StartAsync(new StartSessionRequest(ticketId, ProviderKind.ClaudeCode, AgentMode.Ask, "Go on") { WorkflowStep = "implement" });
+        Assert.Contains(await sessions.ListForTicketAsync(ticketId), s => s.Id == next.Id);
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{next.Id}/stop");
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{reader.GetProperty("id").GetString()}/stop");
 
         await db.WriteAsync((c, tx) => c.ExecuteAsync("UPDATE step_runs SET status = 'interrupted'", transaction: tx));
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{chatId}/messages", new { text = "One more thing" });

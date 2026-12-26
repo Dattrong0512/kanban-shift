@@ -131,7 +131,9 @@ internal sealed partial class WorkflowEngine
                                 failedDetail ?? "The provider sign-in expired. Sign in again from Settings → Providers, then click Retry.")
                             : new StepOutcome(OutcomeKind.Failed, WorkflowReasons.ProviderUnavailable,
                                 failedDetail ?? failedCode ?? "The agent session failed.")
-                        : new StepOutcome(OutcomeKind.Interrupted, WorkflowReasons.Cancelled, "The agent session ended before the step finished.");
+                        : status == "interrupted" && StringProp(p, "code") == SessionStopCodes.PausedForChat
+                            ? PausedOutcome
+                            : new StepOutcome(OutcomeKind.Interrupted, WorkflowReasons.Cancelled, "The agent session ended before the step finished.");
 
                     // Re-check the sign-in before closing the run, and retry in-place (staying Running) on a transient auth flake
                     // so Activity and the UI never flash Blocked twice.
@@ -801,7 +803,8 @@ internal sealed partial class WorkflowEngine
                         : string.Equals(runId, activeRunId, StringComparison.Ordinal);
                 }
 
-                if (isCurrentAttempt)
+                // A paused step did not end, so nothing that follows a step runs.
+                if (isCurrentAttempt && outcome.Code != WorkflowReasons.PausedForChat)
                 {
                     var context = new AutomationContext(active.Project_Id, ticketId, workspace, active.Col);
                     if (runId is not null)

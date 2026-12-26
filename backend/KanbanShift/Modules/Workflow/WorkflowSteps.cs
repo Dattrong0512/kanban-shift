@@ -126,7 +126,8 @@ internal sealed partial class WorkflowEngine : IEventHandler
 
         foreach (var s in ticketSessions)
         {
-            if (handled.Contains(s.Id) || runningStepIds.Contains(s.Id))
+            // D43: a reader does not write, so it goes on beside the step.
+            if (handled.Contains(s.Id) || runningStepIds.Contains(s.Id) || (s.AgentRole == AgentRoles.Reader && s.WorkflowStep is null))
             {
                 continue;
             }
@@ -244,6 +245,11 @@ internal sealed partial class WorkflowEngine : IEventHandler
             return; // Superseded before it started.
         }
 
+        if (!await WaitForChatAsync(ticketId, revision, step).ConfigureAwait(false))
+        {
+            return;
+        }
+
         if (step == Column.Testing)
         {
             await RunVerificationAsync(ticketId, revision, row).ConfigureAwait(false);
@@ -261,7 +267,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
             return;
         }
 
-        // A stopped step's session or an idle/active Ask chat session may still hold the ticket slot (D17): end it first.
+        // A stopped step's session or an idle chat session may still hold the ticket slot (D17): end it first.
         await EndStepSessionsAsync(ticketId, endNonStepSessions: true).ConfigureAwait(false);
         var ticket = await tickets.GetAsync(ticketId).ConfigureAwait(false);
         if (ticket is null || row.Workspace_Path is null || KindOf(row.Code_Provider) is not { } codeProvider)

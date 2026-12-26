@@ -122,6 +122,8 @@ public sealed class WorkspaceFilesTests
                     File.Delete(path);
                 }
             }
+
+            return Task.FromResult<IReadOnlyList<string>>([.. paths.Where(Path.Exists)]);
         };
 
         await files.CreateAsync(repo.Path, "docs/report.txt", false, ct);

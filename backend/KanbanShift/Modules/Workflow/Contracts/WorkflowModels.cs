@@ -78,6 +78,9 @@ public static class WorkflowReasons
     public const string BranchChanged = "branch_changed";
     public const string Cancelled = "cancelled";
     public const string AppRestarted = "appRestarted";
+
+    /// <summary>D43: the user took over in the chat. The step starts again when the user resumes the workflow.</summary>
+    public const string PausedForChat = "pausedForChat";
 }
 
 public sealed record RetryBudgetDto(int TestingUsed, int CodeReviewUsed, int ImplementationUsed, RetryLimits Limits);
@@ -400,6 +403,9 @@ public static class WorkflowWaiting
     public const string WorkspaceBusy = "workspaceBusy";
     public const string SubscriptionLimit = "subscriptionLimit";
     public const string AgentSlot = "agentSlot";
+
+    /// <summary>D43: a chat works in the workspace. The step starts when it is done.</summary>
+    public const string Chat = "chat";
 
     /// <summary>D8: the agent is still answering the user's question about the plan; the step starts right after.</summary>
     public const string UserQuestion = "userQuestion";
