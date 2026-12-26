@@ -151,7 +151,7 @@ try {
   await workspace.getByRole('heading', { name: 'Remember me on the sign-in form' }).locator('xpath=following-sibling::span').filter({ hasText: /^Done$/ }).waitFor({ timeout: 120000 })
   await pause(2000)
   await eachTab(workspace)
-  await workspace.getByRole('tab', { name: 'Changes' }).click()
+  await workspace.getByRole('tab', { name: /^Changes/ }).click()
   await workspace.getByPlaceholder(/^Commit message/).fill('SHOP-21: Remember me on the sign-in form')
   await workspace.getByRole('button', { name: 'Commit All' }).click()
   await pause(2500)

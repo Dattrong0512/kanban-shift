@@ -761,6 +761,16 @@ export function useTicketChat(
     }
   }, [workflowCardKey, workflowCard?.branch, loadWorkflow, loadSessionsAndApprovals])
 
+  // Start ticket saves a permission level while this chat is already open.
+  const startedBranch = workflowCard?.branch ?? null
+
+  useEffect(() => {
+    if (startedBranch) {
+      loadApprovalDefaults()
+      void loadTicketApprovalMode()
+    }
+  }, [startedBranch, loadApprovalDefaults, loadTicketApprovalMode])
+
   const handleSessionChanged = useCallback(
     (batch?: EventEnvelope[]) => {
       if (!batch || batch.some((ev) => !ev.ticketId || ev.ticketId === ticketId)) {

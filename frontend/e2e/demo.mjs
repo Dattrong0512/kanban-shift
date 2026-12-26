@@ -56,7 +56,7 @@ try {
   await shot('implement')
   await workspace.getByRole('region', { name: 'Code Review: Passed' }).waitFor({ timeout: 60000 })
   await workspace.getByRole('heading', { name: 'Remember me on the sign-in form' }).locator('xpath=following-sibling::span').filter({ hasText: /^Done$/ }).waitFor()
-  await workspace.getByRole('tab', { name: 'Changes' }).click()
+  await workspace.getByRole('tab', { name: /^Changes/ }).click()
   await workspace.getByRole('region', { name: /^Diff of/ }).getByText('remember').first().waitFor()
   await shot('changes')
   await workspace.getByPlaceholder(/^Commit message/).fill('SHOP-21: Remember me on the sign-in form')

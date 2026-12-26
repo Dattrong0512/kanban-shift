@@ -1758,6 +1758,7 @@ describe('TicketChatPane integration', () => {
     let startingStatus: Session['status'] = 'starting'
     const startingSession = () => makeSession({ id: 'sess-start', status: startingStatus })
 
+    let savedLevel: string | null = null
     vi.stubGlobal(
       'fetch',
       vi.fn((input: string | URL | Request, init?: RequestInit) => {
@@ -1801,6 +1802,10 @@ describe('TicketChatPane integration', () => {
           interruptedCount += 1
           startingStatus = 'idle'
           return Promise.resolve(new Response(null, { status: 204 }))
+        }
+
+        if (url.endsWith('/tickets/t-backlog/approval-mode')) {
+          return Promise.resolve(Response.json({ approvalMode: savedLevel }))
         }
 
         if (url.endsWith('/tickets/t-backlog')) {
@@ -1888,8 +1893,12 @@ describe('TicketChatPane integration', () => {
     fireEvent.click(startBtn)
     expect(onRequestStart).toHaveBeenCalledWith('t-backlog')
 
+    // The Start dialog saves its permission level while the chat is open.
+    expect(screen.getByRole('button', { name: /Permission mode: Manual/ })).toBeInTheDocument()
+    savedLevel = 'fullAccess'
     refreshWorkflowCards('p-backlog')
     await waitFor(() => expect(backlogInput).toBeEnabled())
+    expect(await screen.findByRole('button', { name: /Permission mode: Full access/ })).toBeInTheDocument()
   })
 
   it('sends into the running step, shows what was sent, and answers its open question by switching to Full access', async () => {
