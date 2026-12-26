@@ -1,0 +1,41 @@
+name: mac release probe
+on:
+  push:
+    branches: [wip/mac-release-probe]
+permissions:
+  contents: read
+jobs:
+  macos:
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      CI: "true"
+      DOTNET_NOLOGO: "true"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.23.4
+          architecture: x64
+      - name: Keep Node for Intel
+        run: echo "NODE_X64=$(command -v node)" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/frontend
+      - uses: ./.github/actions/desktop
+      - name: sqlite-vec for Intel
+        run: |
+          set -euo pipefail
+          (cd "$RUNNER_TEMP" && npm pack --silent sqlite-vec-darwin-x64@0.1.9 && mkdir -p vec && tar -xzf sqlite-vec-darwin-x64-0.1.9.tgz -C vec)
+          cp -R "$RUNNER_TEMP/vec/package" frontend/node_modules/sqlite-vec-darwin-x64
+      - name: Installers
+        shell: pwsh
+        run: ./tools/release/package.ps1 -Version 0.13.0 -Node @{ x64 = $env:NODE_X64; arm64 = (Get-Command node).Source }
+      - name: Files
+        run: ls -la .artifacts/dist && cat .artifacts/dist/latest-mac.yml
+      - name: Open the app for Apple silicon
+        run: bash tools/ci/smoke-mac-app.sh "$PWD/.artifacts/dist/mac-arm64/KanbanShift.app"
+      - name: Open the app for Intel
+        if: always()
+        run: bash tools/ci/smoke-mac-app.sh "$PWD/.artifacts/dist/mac/KanbanShift.app"
