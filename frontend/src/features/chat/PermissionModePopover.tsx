@@ -8,6 +8,8 @@ export interface PermissionModePopoverProps {
   readOnlyReason?: string
   supportsFullAccess?: boolean
   disabled?: boolean
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
   onSelect: (mode: ApprovalMode) => void
 }
 
@@ -37,11 +39,22 @@ export function PermissionModePopover({
   readOnlyReason = 'Ask intent runs read-only without mutating files or workflow state.',
   supportsFullAccess = true,
   disabled = false,
+  open: controlledOpen,
+  onOpenChange,
   onSelect,
 }: PermissionModePopoverProps) {
-  const [open, setOpen] = useState(false)
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
+  const open = controlledOpen !== undefined ? controlledOpen : uncontrolledOpen
   const containerRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
+
+  const setOpen = (next: boolean) => {
+    if (controlledOpen === undefined) {
+      setUncontrolledOpen(next)
+    }
+
+    onOpenChange?.(next)
+  }
 
   useEffect(() => {
     if (!open) {
@@ -57,6 +70,7 @@ export function PermissionModePopover({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault()
+        event.stopPropagation()
         setOpen(false)
         triggerRef.current?.focus()
       }
@@ -68,7 +82,7 @@ export function PermissionModePopover({
       document.removeEventListener('mousedown', onMouseDown)
       document.removeEventListener('keydown', onKeyDown)
     }
-  }, [open])
+  })
 
   const label = triggerLabelFor(mode, readOnlyLocked)
 
@@ -77,7 +91,7 @@ export function PermissionModePopover({
       <span
         aria-label="Permission mode: Read-only"
         title={readOnlyReason}
-        className="inline-flex h-7 items-center gap-1 rounded-[8px] px-2 text-meta font-medium text-muted-foreground"
+        className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-meta font-medium text-muted-foreground"
       >
         <Lock aria-hidden="true" className="size-3 shrink-0" />
         <span>Read-only</span>
@@ -100,8 +114,8 @@ export function PermissionModePopover({
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={`Permission mode: ${label}`}
-        onClick={() => setOpen((prev) => !prev)}
-        className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-[8px] px-2.5 text-meta font-medium transition-colors duration-150 hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50 ${
+        onClick={() => setOpen(!open)}
+        className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-meta font-medium transition-colors duration-150 hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50 ${
           open ? 'bg-muted text-foreground' : 'text-foreground'
         }`}
       >
@@ -113,7 +127,7 @@ export function PermissionModePopover({
         <div
           role="dialog"
           aria-label="Permission mode"
-          className="absolute bottom-full left-0 z-40 mb-2 w-[304px] max-w-[calc(100vw-24px)] rounded-[16px] border border-border bg-card p-2 shadow-card-drag"
+          className="absolute bottom-full left-0 z-40 mb-2 w-[304px] max-w-[calc(100vw-24px)] rounded-2xl border border-border bg-card p-2 shadow-card-drag"
         >
           <p className="px-2.5 pt-1 pb-1.5 text-meta font-medium text-muted-foreground">Permission mode</p>
 
@@ -123,7 +137,7 @@ export function PermissionModePopover({
               role="radio"
               aria-checked={mode === 'ask'}
               onClick={() => pick('ask')}
-              className={`flex w-full cursor-pointer items-start justify-between gap-3 rounded-[10px] px-2.5 py-2 text-left transition-colors duration-150 hover:bg-muted ${
+              className={`flex w-full cursor-pointer items-start justify-between gap-3 rounded-md px-2.5 py-2 text-left transition-colors duration-150 hover:bg-muted ${
                 mode === 'ask' ? 'bg-muted' : ''
               }`}
             >
@@ -141,7 +155,7 @@ export function PermissionModePopover({
               role="radio"
               aria-checked={mode === 'autoEdits'}
               onClick={() => pick('autoEdits')}
-              className={`flex w-full cursor-pointer items-start justify-between gap-3 rounded-[10px] px-2.5 py-2 text-left transition-colors duration-150 hover:bg-muted ${
+              className={`flex w-full cursor-pointer items-start justify-between gap-3 rounded-md px-2.5 py-2 text-left transition-colors duration-150 hover:bg-muted ${
                 mode === 'autoEdits' ? 'bg-muted' : ''
               }`}
             >
@@ -161,7 +175,7 @@ export function PermissionModePopover({
                   role="radio"
                   aria-checked={mode === 'fullAccess'}
                   onClick={() => pick('fullAccess')}
-                  className={`flex w-full cursor-pointer items-start justify-between gap-3 rounded-[10px] px-2.5 py-2 text-left transition-colors duration-150 hover:bg-muted ${
+                  className={`flex w-full cursor-pointer items-start justify-between gap-3 rounded-md px-2.5 py-2 text-left transition-colors duration-150 hover:bg-muted ${
                     mode === 'fullAccess' ? 'bg-muted' : ''
                   }`}
                 >

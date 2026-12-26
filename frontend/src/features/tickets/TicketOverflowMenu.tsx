@@ -12,6 +12,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { Button } from '../../shared/ui/Button'
+import { sanitizeJiraUrl } from '../../shared/ui/OpenInJiraLink'
 import { columnLabel, type Column } from '../workflow/workflowApi'
 
 interface Props {
@@ -56,6 +57,7 @@ export function TicketOverflowMenu({
   onCustomTerminalLaunch,
 }: Props) {
   const [open, setOpen] = useState(false)
+  const safeJiraUrl = sanitizeJiraUrl(jiraUrl)
   const containerRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
@@ -157,10 +159,10 @@ export function TicketOverflowMenu({
             </button>
           )}
 
-          {jiraUrl && (
+          {safeJiraUrl && (
             <a
               role="menuitem"
-              href={jiraUrl}
+              href={safeJiraUrl}
               target="_blank"
               rel="noreferrer noopener"
               onClick={() => setOpen(false)}

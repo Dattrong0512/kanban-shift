@@ -1,4 +1,4 @@
-// The Test tab with its three kinds of test, the Browser QA settings, and dragging the board. The host has one ticket with a workspace.
+// The Verification tab with its three kinds of test, the Browser QA settings, and dragging the board. The host has one ticket with a workspace.
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
 import { mkdirSync, readFileSync } from 'node:fs'
@@ -65,16 +65,19 @@ try {
   await page.getByRole('button', { name: 'Board', exact: true }).click()
   await page.getByRole('button', { name: /^PROJ-1 / }).dblclick()
   const ticket = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Back to board' }) })
-  await ticket.getByRole('tab', { name: /^Test/ }).click()
-  const summary = ticket.getByRole('region', { name: 'Testing', exact: true })
-  await summary.getByText('Nothing has run yet.').waitFor()
-  const formal = ticket.getByRole('region', { name: 'Formal verification' })
+  await ticket.getByRole('tab', { name: /^Verification/ }).click()
+  const summary = ticket.getByRole('region', { name: 'Verification', exact: true })
+  await summary.getByText('Not started').waitFor()
+  await shot(page, 'verification-empty')
+  const formal = ticket.getByRole('region', { name: 'Formal Verification', exact: true })
+  await formal.getByRole('button', { name: /^Formal Verification/ }).click()
   await formal.getByRole('button', { name: 'Check the rules' }).click()
   await formal.getByText('1 rule can break').waitFor()
   await formal.getByText('A default user opens the export link directly.').waitFor()
-  await summary.getByText('1 kind of test found a problem.').waitFor()
+  await summary.getByRole('status').getByText('Failed').waitFor()
 
-  const qa = ticket.getByRole('region', { name: 'Browser QA' })
+  const qa = ticket.getByRole('region', { name: 'Browser QA', exact: true })
+  await qa.getByRole('button', { name: /^Browser QA/ }).first().click()
   await qa.getByText('The agent also tries the case that formal verification found.').waitFor()
   await qa.getByRole('checkbox', { name: /^Guest/ }).setChecked(false)
   await qa.getByText('2 test combinations').waitFor()
@@ -83,12 +86,14 @@ try {
   await qa.getByRole('button', { name: 'Run QA' }).click()
   await qa.getByText('1 bug found').waitFor({ timeout: 90000 })
   await qa.getByText('Customer Portal · Premium User').first().waitFor()
-  await summary.getByText('2 kinds of test found problems.').waitFor()
   await summary.scrollIntoViewIfNeeded()
   await shot(page, 'test-tab-after')
   await formal.scrollIntoViewIfNeeded()
   await shot(formal, 'formal')
   await shot(qa, 'browser-qa')
+  await page.setViewportSize({ width: 360, height: 800 })
+  await summary.scrollIntoViewIfNeeded()
+  await shot(page, 'verification-360')
   assert.deepEqual(errors, [])
 } finally {
   await browser.close()

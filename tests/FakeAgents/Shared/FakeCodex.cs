@@ -98,7 +98,7 @@ internal static class FakeCodex
                             ? customArray
                             : new JsonArray(
                                 new JsonObject { ["id"] = "gpt-6.2-sol", ["displayName"] = "GPT-6.2 Sol", ["isDefault"] = true },
-                                new JsonObject { ["id"] = "gpt-6.2-mini", ["displayName"] = "GPT-6.2 Mini", ["isDefault"] = false });
+                                new JsonObject { ["id"] = "gpt-6-luna", ["displayName"] = "GPT-6 Luna", ["isDefault"] = false });
                         Reply(id, new JsonObject
                         {
                             ["data"] = data,
@@ -196,8 +196,15 @@ internal static class FakeCodex
 
             Notify("turn/started", new JsonObject { ["threadId"] = _threadId, ["turn"] = new JsonObject { ["id"] = turnId } });
 
+            if (FakeIo.Fails(scenario, "auth"))
+            {
+                Failed(turnId, "Sign in again.", "unauthorized");
+                return;
+            }
+
             // Quota report as recorded in PoC-Codex; [rate-limited] = the 5h window is used up and the turn fails.
-            var limited = ((_developerInstructions ?? "") + prompt).Contains("[rate-limited]", StringComparison.Ordinal);
+            var limited = ((_developerInstructions ?? "") + prompt).Contains("[rate-limited]", StringComparison.Ordinal)
+                          || FakeIo.Fails(scenario, "rateLimited");
             if (limited || prompt.Contains("[quota]", StringComparison.Ordinal))
             {
                 var resets = DateTimeOffset.UtcNow.AddHours(2).ToUnixTimeSeconds();
@@ -216,37 +223,25 @@ internal static class FakeCodex
 
             if (limited)
             {
-                Notify("turn/completed", new JsonObject
-                {
-                    ["threadId"] = _threadId,
-                    ["turn"] = new JsonObject
-                    {
-                        ["id"] = turnId,
-                        ["status"] = "failed",
-                        ["error"] = new JsonObject { ["message"] = "You've hit your usage limit.", ["codexErrorInfo"] = "usageLimitExceeded" },
-                    },
-                });
+                Failed(turnId, "You've hit your usage limit.", "usageLimitExceeded");
                 return;
             }
 
-            // Scenario "delayMs": think for a while before answering, to observe running steps; steering ends the wait.
-            if (scenario?["delayMs"] is JsonValue delay && delay.TryGetValue<int>(out var ms))
+            // Think for a while before answering, to observe running steps; steering ends the wait.
+            for (var waited = 0; FakeIo.Holds(scenario, waited); waited += 100)
             {
-                for (var waited = 0; waited < ms; waited += 100)
+                await Task.Delay(100).ConfigureAwait(false);
+                var control = Control(turnId);
+                if (control == "interrupt")
                 {
-                    await Task.Delay(100).ConfigureAwait(false);
-                    var control = Control(turnId);
-                    if (control == "interrupt")
-                    {
-                        Completed(turnId, "interrupted", "");
-                        return;
-                    }
+                    Completed(turnId, "interrupted", "");
+                    return;
+                }
 
-                    if (control is not null)
-                    {
-                        FakeIo.LogEvent("codex-turn/steer", new JsonObject { ["text"] = control["steer:".Length..] });
-                        break;
-                    }
+                if (control is not null)
+                {
+                    FakeIo.LogEvent("codex-turn/steer", new JsonObject { ["text"] = control["steer:".Length..] });
+                    break;
                 }
             }
 
@@ -390,6 +385,12 @@ internal static class FakeCodex
             }
 
             FakeIo.WriteFiles(scenario);
+            if (FakeIo.Fails(scenario, "error"))
+            {
+                Failed(turnId, "The scripted turn failed.", "other");
+                return;
+            }
+
             var slow = prompt.Contains("[slow]", StringComparison.Ordinal);
             var messageId = "msg_" + Guid.NewGuid().ToString("N")[..10];
             var sent = new System.Text.StringBuilder();
@@ -581,6 +582,18 @@ internal static class FakeCodex
                 ["turn"] = new JsonObject { ["id"] = turnId, ["status"] = status, ["error"] = null },
             });
         }
+
+        private void Failed(string turnId, string message, string info) =>
+            Notify("turn/completed", new JsonObject
+            {
+                ["threadId"] = _threadId,
+                ["turn"] = new JsonObject
+                {
+                    ["id"] = turnId,
+                    ["status"] = "failed",
+                    ["error"] = new JsonObject { ["message"] = message, ["codexErrorInfo"] = info },
+                },
+            });
 
         private static void WriteInsideWorkspace(string filePath)
         {

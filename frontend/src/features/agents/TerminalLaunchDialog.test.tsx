@@ -18,8 +18,8 @@ const providers: ProviderStatus[] = [
     versionVerified: true,
     auth: { state: 'loggedIn', method: 'subscription', plan: 'Max', account: 'dev', detail: null, checkedAt: 1 },
     models: [
-      { id: 'sonnet', displayName: 'Sonnet 5.5', isDefault: true, efforts: ['low', 'medium', 'high'], defaultEffort: 'medium' },
-      { id: 'opus', displayName: 'Opus 5.5', isDefault: false, efforts: ['high', 'max'], defaultEffort: 'high' },
+      { id: 'sonnet', displayName: 'Sonnet 5.6', isDefault: true, efforts: ['low', 'medium', 'high'], defaultEffort: 'medium' },
+      { id: 'opus', displayName: 'Opus 5.6', isDefault: false, efforts: ['high', 'max'], defaultEffort: 'high' },
     ],
     profiles: [],
     loginCommand: 'claude login',

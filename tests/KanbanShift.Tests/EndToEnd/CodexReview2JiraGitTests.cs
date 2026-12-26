@@ -120,7 +120,6 @@ public sealed class CodexReview2JiraGitTests
         WorkflowTests.Script(env.Claude,
             new { match = "Current step: Explain.", structured = new { summary = "Login", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
             new { match = "Current step: Plan.", structured = WorkflowTests.Plan },
-            new { match = "Current step: PlanReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
             new { match = "Current step: Implement.", structured = new { summary = "Done", filesChanged = Array.Empty<string>() } });
 
         await WorkflowTests.StartAsync(env);

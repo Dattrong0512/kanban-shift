@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { Rocket, X } from 'lucide-react'
 import { Button } from '../../shared/ui/Button'
 import { apiErrorMessage } from '../../lib/api'
+import { saveTicketApprovalMode } from '../chat/chatApi'
 import { getTicket, refreshTicket } from '../jira/jiraApi'
 import { startTicket, type Column, type StartTicketBody, type Workflow } from './workflowApi'
 import { StartTicketForm } from './StartTicketForm'
@@ -110,6 +111,11 @@ export function StartTicketModal({
     dialogRef.current?.focus()
 
     const onKey = (e: KeyboardEvent) => {
+      // The confirmation on top of the form handles its own keys.
+      if (dialogRef.current?.querySelector('[role="alertdialog"]')) {
+        return
+      }
+
       if (e.key === 'Escape') {
         if (e.defaultPrevented) {
           return
@@ -180,6 +186,10 @@ export function StartTicketModal({
     setError(null)
 
     try {
+      if (body.approvalMode) {
+        await saveTicketApprovalMode(ticketId, body.codeProvider, body.approvalMode)
+      }
+
       const next = await startTicket(ticketId, body)
       onStarted?.(next, body)
       onClose()
@@ -209,7 +219,7 @@ export function StartTicketModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="flex max-h-[90vh] w-full flex-col overflow-y-auto rounded-dialog border border-border bg-card p-5 shadow-card-drag focus:outline-none max-w-lg gap-3.5"
+        className="flex max-h-[90vh] w-full flex-col overflow-y-auto rounded-dialog border border-border bg-card p-5 shadow-card-drag focus:outline-none max-w-xl gap-3.5"
       >
         <div className="flex items-start gap-2.5">
           <Rocket aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-primary" />

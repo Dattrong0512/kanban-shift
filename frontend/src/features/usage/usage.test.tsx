@@ -35,7 +35,7 @@ function legacyUsage(overrides: Partial<UsageResponse> = {}): UsageResponse {
       {
         day: '2026-12-19',
         provider: 'claudeCode',
-        model: 'claude-sonnet-5-5',
+        model: 'claude-sonnet-5-6',
         inputTokens: 900_000,
         outputTokens: 100_000,
         totalTokens: 1_000_000,
@@ -45,7 +45,7 @@ function legacyUsage(overrides: Partial<UsageResponse> = {}): UsageResponse {
       {
         day: '2026-12-20',
         provider: 'claudeCode',
-        model: 'claude-sonnet-5-5',
+        model: 'claude-sonnet-5-6',
         inputTokens: 800_000,
         outputTokens: 100_000,
         totalTokens: 900_000,
@@ -166,7 +166,7 @@ function richUsage(overrides: Partial<UsageResponse> = {}): UsageResponse {
     modelHealth: [
       {
         provider: 'claudeCode',
-        model: 'claude-sonnet-5-5',
+        model: 'claude-sonnet-5-6',
         successRate: 99,
         buckets: [
           { bucketStartMs: GENERATED_AT - 3 * 3_600_000, okCount: 14, errorCount: 0, rateLimitCount: 0 },
@@ -188,7 +188,7 @@ function richUsage(overrides: Partial<UsageResponse> = {}): UsageResponse {
     byModel: [
       {
         provider: 'claudeCode',
-        model: 'claude-sonnet-5-5',
+        model: 'claude-sonnet-5-6',
         requests: 200,
         successCount: 198,
         errorCount: 2,
@@ -238,7 +238,7 @@ function richUsage(overrides: Partial<UsageResponse> = {}): UsageResponse {
         id: 'turn-1',
         atMs: GENERATED_AT - 120_000,
         provider: 'claudeCode',
-        model: 'claude-sonnet-5-5',
+        model: 'claude-sonnet-5-6',
         projectId: 'proj-1',
         ticketId: 't-1',
         ticketKey: 'SHOP-1054',
@@ -426,7 +426,7 @@ describe('usage formatters and derivations', () => {
 
     expect(heatmap).toHaveLength(14)
     expect(health).toHaveLength(2)
-    expect(byModel[0]?.model).toBe('claude-sonnet-5-5')
+    expect(byModel[0]?.model).toBe('claude-sonnet-5-6')
     expect(byModel[0]?.sharePercent).toBeCloseTo((1_900_000 / 2_200_000) * 100, 1)
   })
 })
@@ -477,7 +477,7 @@ describe('UsageView', () => {
     expect(within(overviewRegion).getByText(/API cost estimate/)).toBeInTheDocument()
     const models = screen.getByRole('region', { name: 'Models' })
     const [, sonnet, codex] = within(models).getAllByRole('row')
-    expect(sonnet).toHaveTextContent('claude-sonnet-5-5')
+    expect(sonnet).toHaveTextContent('claude-sonnet-5-6')
     expect(sonnet).toHaveTextContent('72.0%')
     expect(sonnet).toHaveTextContent('$12.50')
     expect(codex).toHaveTextContent('gpt-6.2-sol')
@@ -625,7 +625,7 @@ describe('UsageView', () => {
     fireEvent.pointerLeave(cell)
 
     // A bar of the health timeline.
-    const bar = within(screen.getByRole('list', { name: 'claude-sonnet-5-5 health buckets' })).getAllByRole('listitem')[1]!
+    const bar = within(screen.getByRole('list', { name: 'claude-sonnet-5-6 health buckets' })).getAllByRole('listitem')[1]!
     fireEvent.pointerEnter(bar)
     expect(tip()).toMatch(/^Mixed \/ rate-limited: 11 requests10 ok · 1 error · 0 rate-limited/)
     fireEvent.pointerLeave(bar)

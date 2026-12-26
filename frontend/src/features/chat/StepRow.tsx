@@ -12,7 +12,7 @@ const STEP_ICON = {
 
 const LONG_SUMMARY = 280
 
-const TAB_LABEL = { plan: 'Open Plan', changes: 'Open Changes', test: 'Open Test' } as const
+const TAB_LABEL = { plan: 'Open Plan', changes: 'Open Changes', test: 'Open Verification' } as const
 
 interface Props {
   entry: ChatStepEntry

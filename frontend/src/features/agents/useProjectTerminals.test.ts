@@ -397,7 +397,7 @@ describe('project terminals', () => {
                 terminalId: 'term-saved',
                 projectId: 'p-persist',
                 cliSessionId: 'cli-persist-1',
-                model: 'claude-opus-5-5',
+                model: 'claude-opus-5-6',
                 effort: 'high',
                 status: 'running',
               }),
@@ -443,13 +443,13 @@ describe('project terminals', () => {
     // Switching model/effort uses PR4 atomic replaceTerminalId + cliSessionId resume and persists the new active tab.
     await act(async () => {
       await restartProjectTerminal('p-persist', result.current.terminals[0]!, {
-        model: 'claude-sonnet-5-5',
+        model: 'claude-sonnet-5-6',
         effort: 'medium',
       })
     })
 
     expect(bodies[0]).toMatchObject({
-      model: 'claude-sonnet-5-5',
+      model: 'claude-sonnet-5-6',
       effort: 'medium',
       cliSessionId: 'cli-persist-1',
       replaceTerminalId: 'term-saved',

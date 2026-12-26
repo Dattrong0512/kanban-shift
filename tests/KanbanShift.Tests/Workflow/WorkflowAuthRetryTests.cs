@@ -187,6 +187,8 @@ public sealed class WorkflowAuthRetryTests
     {
         public Task<IReadOnlyList<ProviderStatusDto>> ListAsync(CancellationToken ct = default) => inner.ListAsync(ct);
 
+        public Task<AgentModelsDto> ModelsAsync(ProviderKind kind, CancellationToken ct = default) => inner.ModelsAsync(kind, ct);
+
         public Task<ProviderStatusDto> RefreshAsync(ProviderKind kind, CancellationToken ct = default) => inner.RefreshAsync(kind, ct);
 
         public Task<ResolvedProfile> ResolveAsync(ProviderKind kind, string? profileId, CancellationToken ct = default) =>
@@ -413,6 +415,7 @@ public sealed class WorkflowAuthRetryTests
                 services.AddSingleton(new WorkflowOptions
                 {
                     ClaudeProjectsRoot = claudeRoot.Path,
+                    FormalRequired = false,
                 });
             });
         await SignOutCodexAsync(env);
@@ -483,7 +486,6 @@ public sealed class WorkflowAuthRetryTests
         WorkflowTests.Script(env.Claude,
             new { match = "Current step: Explain.", structured = new { summary = "Resumed explain.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
             new { match = "Current step: Plan.", structured = WorkflowTests.Plan },
-            new { match = "Current step: PlanReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
             new { match = "Current step: Implement.", structured = new { summary = "Implemented.", filesChanged = new[] { "a.txt" } } });
 
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/retry");
@@ -514,6 +516,7 @@ public sealed class WorkflowAuthRetryTests
                 services.AddSingleton(new WorkflowOptions
                 {
                     ClaudeProjectsRoot = claudeRoot.Path,
+                    FormalRequired = false,
                 });
             });
         await SignOutCodexAsync(env);
@@ -544,7 +547,6 @@ public sealed class WorkflowAuthRetryTests
         WorkflowTests.Script(env.Claude,
             new { match = "Current step: Explain.", structured = new { summary = "Fresh explain.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
             new { match = "Current step: Plan.", structured = WorkflowTests.Plan },
-            new { match = "Current step: PlanReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
             new { match = "Current step: Implement.", structured = new { summary = "Implemented.", filesChanged = new[] { "a.txt" } } });
 
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/retry");

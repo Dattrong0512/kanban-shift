@@ -12,9 +12,15 @@ public sealed class GitModule : IAppModule
 {
     public void ConfigureServices(IServiceCollection services)
     {
-        services.AddSingleton<IGitHubCommand, GitHubCommand>();
+        services.AddSingleton<IRemoteCliCommand, RemoteCliCommand>();
         services.AddSingleton<GitHubCli>();
+        services.AddSingleton<GitLabProvider>();
+        services.AddSingleton<IPullRequestProvider>(sp => sp.GetRequiredService<GitHubCli>());
+        services.AddSingleton<IPullRequestProvider>(sp => sp.GetRequiredService<GitLabProvider>());
+        services.AddSingleton<PullRequestProviderRegistry>();
+        services.AddSingleton<PullRequestEvidence>();
         services.AddSingleton<PullRequestTracker>();
+        services.AddSingleton<PullRequestFlowService>();
         services.AddSingleton<ITicketRemovalHook>(sp => sp.GetRequiredService<PullRequestTracker>());
         services.AddSingleton<IProjectRemovalHook>(sp => sp.GetRequiredService<PullRequestTracker>());
         services.AddHostedService(sp => sp.GetRequiredService<PullRequestTracker>());
@@ -35,6 +41,7 @@ public sealed class GitModule : IAppModule
         services.AddSingleton<FingerprintService>();
         services.AddSingleton<WorktreeService>();
         services.AddSingleton<IWorkspaces, Workspaces>();
+        services.AddSingleton<ITeamWorkspaces, TeamWorkspaces>();
         services.AddSingleton<RepoWatcher>();
         services.AddHostedService(sp => sp.GetRequiredService<RepoWatcher>());
         services.AddHostedService<GitShutdown>();

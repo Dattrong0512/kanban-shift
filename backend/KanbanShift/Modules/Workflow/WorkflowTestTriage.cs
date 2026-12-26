@@ -159,6 +159,7 @@ internal sealed partial class WorkflowEngine
                     SystemPrompt = brief,
                     OutputJsonSchema = TriageContract.Schema,
                     ApprovalMode = ApprovalMode.ReadOnly,
+                    AgentRole = AgentRoles.Reviewer,
                 }, ct).ConfigureAwait(false);
             }
             catch (SessionException ex)

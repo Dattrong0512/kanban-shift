@@ -9,7 +9,8 @@ internal enum SkippedSteps
     None = 0,
     Explain = 1,
     Plan = 2,
-    PlanReview = 4,
+
+    // 4 was Plan Review. Migration 0063 turned it into Plan.
     Implement = 8,
     Testing = 16,
     CodeReview = 32,
@@ -21,7 +22,6 @@ internal static class SkippedStepsExtensions
     [
         (Column.Explain, SkippedSteps.Explain, "Explain"),
         (Column.Plan, SkippedSteps.Plan, "Plan"),
-        (Column.PlanReview, SkippedSteps.PlanReview, "Plan Review"),
         (Column.Implement, SkippedSteps.Implement, "Implement"),
         (Column.Testing, SkippedSteps.Testing, "Testing"),
         (Column.CodeReview, SkippedSteps.CodeReview, "Code Review"),

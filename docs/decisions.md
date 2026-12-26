@@ -14,7 +14,7 @@ Windows x64 and macOS from one code base; use the primitives of each system dire
 
 ## D3. UI/UX and visual identity
 
-Pure-white light default, neutral dark theme, indigo accent for actions only, Inter + JetBrains Mono in six text sizes, plan in its own pane, actions always in view, Lucide icons, status = icon + text. → [D03](decisions/D03-ui-ux-and-visual-identity.md)
+White light default with warm surfaces, warm charcoal dark theme, clay accent for actions only, Inter + JetBrains Mono in six text sizes, plan in its own pane, actions always in view, Lucide icons, status = icon + text. → [D03](decisions/D03-ui-ux-and-visual-identity.md)
 
 ## D4. Official agent CLI integration over structured stdio
 
@@ -22,7 +22,7 @@ Workflow steps spawn the official CLIs over structured stdio with a strict envir
 
 ## D5. Subscription authentication and safeguards
 
-Never store provider subscription tokens; login runs the official CLI; stop on rate limit, never fall back to paid API. → [D05](decisions/D05-subscription-authentication-and-safeguards.md)
+Never store provider subscription tokens, except a long-lived Claude token that the user pastes, in the system credential store; login runs the official CLI; stop on rate limit, never fall back to paid API. → [D05](decisions/D05-subscription-authentication-and-safeguards.md)
 
 ## D6. Workspace content fingerprint
 
@@ -34,7 +34,7 @@ A fingerprint change after Testing invalidates evidence and waits for the user; 
 
 ## D8. Explicit chat intent modes
 
-Chat uses explicit Ask / Change code / Change scope modes; Ask is read-only at the CLI layer. Switching provider always asks first. → [D08](decisions/D08-explicit-chat-intent-modes.md)
+Chat uses explicit Ask / Change code / Change scope modes; Ask is read-only at the CLI layer. The model selector changes the ticket's Lead from the next turn. → [D08](decisions/D08-explicit-chat-intent-modes.md)
 
 ## D9. Process management and crash recovery
 
@@ -46,7 +46,7 @@ Only the Verification module runs user-approved commands; agent-run tests never 
 
 ## D11. Structured review output and approval gates
 
-Reviews are read-only and return schema-validated JSON; verdicts are never inferred from free text. The user approves the plan before code changes. → [D11](decisions/D11-structured-review-output-and-approval.md)
+Reviews are read-only and return schema-validated JSON; verdicts are never inferred from free text. The host checks the plan, and the user approves it before code changes. → [D11](decisions/D11-structured-review-output-and-approval.md)
 
 ## D12. Local API security and single instance
 
@@ -150,4 +150,16 @@ The user starts it and it never blocks Done. The host drives a browser that is l
 
 ## D37. Formal verification with Z3
 
-An agent writes the rules of a ticket as logic and Z3 looks for a case that breaks one. It proves the model, not the code, and never blocks Done. → [D37](decisions/D37-formal-verification.md)
+An agent writes the rules of a ticket as logic and Z3 looks for a case that breaks one. It proves the model, not the code. Done needs it, or the user's reason why it does not apply. → [D37](decisions/D37-formal-verification.md)
+
+## D38. Agent teams for Implement and Code Review
+
+One agent by default, or a Lead with up to ten workers. Workers have their own worktree and talk only through the host, which integrates the work and decides about reviews. → [D38](decisions/D38-agent-teams.md)
+
+## D39. One Lead per ticket
+
+The same agent explains, plans, implements, chats and reworks. The user changes its provider, model and effort at any time; the app never does. → [D39](decisions/D39-one-lead-per-ticket.md)
+
+## D40. Shared context of a ticket
+
+Agents hand over structured, versioned facts in SQLite. Conversations, diffs and logs are never copied between agents. → [D40](decisions/D40-shared-context.md)

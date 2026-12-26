@@ -149,7 +149,6 @@ public sealed class CodexReviewWorkflowTests
         Script(env.Claude,
             new { match = "Current step: Explain.", structured = new { summary = "Sign in.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
             new { match = "Current step: Plan.", structured = Plan },
-            new { match = "Current step: PlanReview.", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
             new { match = "Current step: Implement.", structured = new { summary = "Done.", filesChanged = Array.Empty<string>() } },
             new { match = "Current step: CodeReview.", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) });
 
@@ -230,11 +229,6 @@ public sealed class CodexReviewWorkflowTests
             {
                 match = "Current step: Plan.",
                 structured = Plan,
-            },
-            new
-            {
-                match = "Current step: PlanReview.",
-                structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")),
             },
             new
             {
@@ -382,11 +376,6 @@ public sealed class CodexReviewWorkflowTests
             },
             new
             {
-                match = "Current step: PlanReview.",
-                structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")),
-            },
-            new
-            {
                 match = "Current step: Implement.",
                 structured = new
                 {
@@ -451,11 +440,6 @@ public sealed class CodexReviewWorkflowTests
             {
                 match = "Current step: Plan.",
                 structured = Plan,
-            },
-            new
-            {
-                match = "Current step: PlanReview.",
-                structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")),
             },
             new
             {
@@ -629,11 +613,6 @@ public sealed class CodexReviewWorkflowTests
             {
                 match = "Current step: Plan.",
                 structured = Plan,
-            },
-            new
-            {
-                match = "Current step: PlanReview.",
-                structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")),
             },
         ];
 

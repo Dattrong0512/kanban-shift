@@ -5,13 +5,14 @@ import { FullAccessConfirmDialog } from '../../shared/ui/FullAccessConfirmDialog
 import { isTerminalActive, type StartTerminalRequest, type TerminalDescriptor } from '../agents/terminalApi'
 import { useAgentSummary } from '../board/useAgentSummaries'
 import type { TicketDiffStats } from '../git/gitApi'
+import type { ChangedFile } from './ChangedFilesCard'
 import { SessionStatsTrigger } from '../usage/SessionStatsPopover'
 import type { Column } from '../workflow/workflowApi'
+import type { SlashCommand, SlashCommandAppAction } from './chatApi'
 import { ChatComposer, type SessionStatsSlotProps } from './ChatComposer'
 import { ChatDock } from './ChatDock'
 import { ChatStream } from './ChatStream'
 import { withWorkflowMilestones } from './chatStreamModel'
-import { SwitchAgentDialog } from './SwitchAgentDialog'
 import { useTicketChat } from './useTicketChat'
 
 const DRAFT_STORAGE_PREFIX = 'kanbanshift.chatDraft.'
@@ -45,6 +46,9 @@ export interface TicketChatPaneProps {
   ticketId: string
   realtime: Realtime | null
   diffStats: TicketDiffStats
+  changedFiles?: readonly ChangedFile[]
+  /** Shows the file in the Changes tab. */
+  onOpenFile?: (path: string) => void
   activeTerminal: TerminalDescriptor | null
   onFocusChanges: () => void
   onFocusTerminal: () => void
@@ -68,6 +72,8 @@ export const TicketChatPane = memo(function TicketChatPane({
   ticketId,
   realtime,
   diffStats,
+  changedFiles,
+  onOpenFile,
   activeTerminal,
   onFocusChanges,
   onFocusTerminal,
@@ -138,48 +144,70 @@ export const TicketChatPane = memo(function TicketChatPane({
   const chat = useTicketChat(projectId, ticketId, realtime, handleStepStarted)
 
   const { workflow, setIntent, intent, sendMessage } = chat
-  const planning = workflow?.column === 'plan' || workflow?.column === 'planReview'
+  const planning = workflow?.column === 'plan'
   const [pending, setPending] = useState<{ ticketId: string; revision: number; text: string } | null>(null)
   const sending = useRef(false)
+
   useEffect(() => {
     if (!planning) {
       return
     }
+
     const select = (event: Event) => {
       const { reviewId, question } = (event as CustomEvent).detail
+
       if (workflow?.reviews.some((r) => r.id === reviewId)) {
         setIntent('ask')
         setDraft((old) => [old, `About ${question.id}: ${question.text}\n`].filter(Boolean).join('\n'))
         composerRef.current?.querySelector('textarea')?.focus()
       }
     }
+
     window.addEventListener('kanbanshift:ask-plan', select)
     return () => window.removeEventListener('kanbanshift:ask-plan', select)
   }, [planning, workflow, setIntent, setDraft])
 
   useEffect(() => {
+    const add = (event: Event) => {
+      const { ticketId: target, text } = (event as CustomEvent<{ ticketId: string; text: string }>).detail
+
+      if (target === ticketId) {
+        setDraft((old) => [old.trimEnd(), text].filter(Boolean).join('\n\n'))
+        composerRef.current?.querySelector('textarea')?.focus()
+      }
+    }
+
+    window.addEventListener('kanbanshift:chat-draft', add)
+    return () => window.removeEventListener('kanbanshift:chat-draft', add)
+  }, [ticketId, setDraft])
+
+  useEffect(() => {
     if (!pending || sending.current || pending.ticketId !== ticketId || !workflow || workflow.substate === 'running') {
       return
     }
+
     const restore = () => setDraft((old) => [pending.text, old].filter(Boolean).join('\n'))
+
     if (!planning || intent !== 'ask' || pending.revision !== workflow.revision) {
       restore()
       setPending(null)
       return
     }
+
     sending.current = true
     void sendMessage(pending.text).then((accepted) => {
       if (!accepted) {
         restore()
       }
+
       setPending(null)
       sending.current = false
     })
   }, [pending, ticketId, planning, intent, workflow, sendMessage, setDraft])
 
   const timeline = useMemo(
-    () => withWorkflowMilestones(chat.timeline, chat.workflow, chat.stepMessages),
-    [chat.timeline, chat.workflow, chat.stepMessages],
+    () => withWorkflowMilestones(chat.timeline, chat.workflow, chat.stepMessages, chat.providers),
+    [chat.timeline, chat.workflow, chat.stepMessages, chat.providers],
   )
 
   const hasActiveTerminal = Boolean(
@@ -246,6 +274,34 @@ export const TicketChatPane = memo(function TicketChatPane({
     onFocusTerminal()
   }, [chat.session, onResumeSessionInTerminal, ticketId, onPromoteTerminal, onFocusTerminal])
 
+  const handleSlashAppAction = useCallback(
+    (action: SlashCommandAppAction) => {
+      if (action === 'plan') {
+        onOpenTab?.('plan')
+        return
+      }
+
+      if (action === 'compact') {
+        chat.requestCompact()
+        return
+      }
+
+      if (action === 'clear') {
+        void chat.startNewConversation()
+      }
+    },
+    [onOpenTab, chat],
+  )
+
+  const handleSlashTerminalCommand = useCallback(
+    (command: SlashCommand) => {
+      const hint = command.argumentHint ? ` ${command.argumentHint}` : ''
+      chat.showNotice(`Run /${command.name}${hint} in the terminal.`)
+      handleOpenChatInTerminal()
+    },
+    [chat, handleOpenChatInTerminal],
+  )
+
   const handlePromoteAskToCode = useCallback(
     (assistantText: string) => {
       chat.setIntent('changeCode')
@@ -281,6 +337,7 @@ export const TicketChatPane = memo(function TicketChatPane({
         fallbackModel={chat.model}
         fallbackProvider={chat.provider}
         contextPercent={slot.contextPercent}
+        align="left"
         compactNext={chat.compactNext}
         onCompact={chat.session?.status === 'idle' && !chat.session.workflowStep && !chat.busy ? chat.toggleCompact : undefined}
       />
@@ -302,9 +359,11 @@ export const TicketChatPane = memo(function TicketChatPane({
         composerRef={composerRef}
         onStartTicket={onRequestStart ? () => onRequestStart(ticketId) : undefined}
         onOpenTab={onOpenTab}
+        changedFiles={changedFiles}
+        onOpenFile={onOpenFile}
         onRetryPrompt={(prompt) => void chat.sendMessage(prompt)}
         onOpenInTerminal={handleOpenChatInTerminal}
-        onPromoteAskToCode={chat.workflow?.column === 'plan' || chat.workflow?.column === 'planReview' ? undefined : handlePromoteAskToCode}
+        onPromoteAskToCode={chat.workflow?.column === 'plan' ? undefined : handlePromoteAskToCode}
         onQuickPrompt={(prompt) => {
           setDraft(prompt)
           composerRef.current?.querySelector('textarea')?.focus()
@@ -320,25 +379,32 @@ export const TicketChatPane = memo(function TicketChatPane({
         failure={chat.failure}
         busy={chat.busy}
         error={chat.streamError ?? resumeError}
-        notice={chat.autoSwitchNotice}
+        notice={chat.notice}
         onResolveApproval={chat.resolvePendingApproval}
         onStopStep={() => void chat.stopStep()}
         onRunAction={(action) => void chat.runAction(action)}
         onOpenTab={(tab, requestChanges) => onOpenTab?.(tab, requestChanges)}
-        onDismissNotice={chat.dismissAutoSwitchNotice}
+        onDismissNotice={chat.dismissNotice}
         onRetryFailed={() => void chat.retryFailed()}
-        onSwitchAfterFailure={chat.switchAfterFailure}
+        onSwitchAfterFailure={() => void chat.switchAfterFailure()}
       />
 
       {pending?.ticketId === ticketId && (
         <div className="flex items-center justify-between gap-2 px-3 text-meta" role="status">
           <span>Question queued until planning pauses</span>
-          <button type="button" className="text-link" onClick={() => {
-            setDraft((old) => [pending.text, old].filter(Boolean).join('\n'))
-            setPending(null)
-          }}>Cancel</button>
+          <button
+            type="button"
+            className="text-link"
+            onClick={() => {
+              setDraft((old) => [pending.text, old].filter(Boolean).join('\n'))
+              setPending(null)
+            }}
+          >
+            Cancel
+          </button>
         </div>
       )}
+
       <ChatComposer
         planning={planning}
         messageStep={chat.messageStep}
@@ -349,6 +415,9 @@ export const TicketChatPane = memo(function TicketChatPane({
         approvalDefaults={chat.approvalDefaults}
         model={chat.model}
         effort={chat.effort}
+        pendingNext={chat.pendingNext}
+        slashCommandProvider={chat.slashCommandProvider}
+        slashCommands={chat.slashCommands}
         approvalMode={chat.approvalMode}
         intent={chat.intent}
         diffStats={diffStats}
@@ -366,11 +435,17 @@ export const TicketChatPane = memo(function TicketChatPane({
         onDraftChange={setDraft}
         onSend={async (text) => {
           const submittedTicketId = ticketId
+
           // The step is between two agents, so nothing can take the question yet.
           if (planning && chat.intent === 'ask' && chat.workflow?.substate === 'running' && !chat.messageStep) {
-            setPending((old) => ({ ticketId, revision: chat.workflow?.revision ?? 0, text: [old?.ticketId === ticketId ? old.text : '', text].filter(Boolean).join('\n') }))
+            setPending((old) => ({
+              ticketId,
+              revision: chat.workflow?.revision ?? 0,
+              text: [old?.ticketId === ticketId ? old.text : '', text].filter(Boolean).join('\n'),
+            }))
             return true
           }
+
           const accepted = await chat.sendMessage(text)
 
           if (accepted) {
@@ -392,19 +467,10 @@ export const TicketChatPane = memo(function TicketChatPane({
         onApprovalModeChange={(next) => void chat.requestApprovalMode(next)}
         onFocusChanges={onFocusChanges}
         onFocusTerminal={onFocusTerminal}
+        onSlashAppAction={handleSlashAppAction}
+        onSlashTerminalCommand={handleSlashTerminalCommand}
         renderStatsTrigger={renderStatsTrigger ?? defaultRenderStatsTrigger}
       />
-
-      {chat.pendingSwitch && (
-        <SwitchAgentDialog
-          key={`${ticketId}:${chat.pendingSwitch.provider}`}
-          pending={chat.pendingSwitch}
-          workflowProvider={chat.workflow?.codeProvider ?? null}
-          busy={chat.busy}
-          onCancel={chat.cancelSwitch}
-          onConfirm={(includeSummary) => void chat.confirmSwitch(includeSummary)}
-        />
-      )}
 
       <FullAccessConfirmDialog
         open={chat.fullAccessDialogOpen}

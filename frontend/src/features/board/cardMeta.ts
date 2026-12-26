@@ -37,6 +37,7 @@ const REASON_LABEL: Record<WorkflowReason, string> = {
   testsFailed: 'Tests failed',
   testEvidenceStale: 'Tests out of date',
   reviewInvalid: 'Review invalid',
+  reviewerFailed: 'Reviewer failed',
   reviewQuestion: 'Question for you',
   ticketChanged: 'Requirement changed',
   cancelled: 'Stopped',
@@ -45,6 +46,8 @@ const REASON_LABEL: Record<WorkflowReason, string> = {
   testOutdated: 'Test outdated',
   testCauseUnknown: 'Test cause unclear',
   testEnvironment: 'Test setup problem',
+  formalRunning: 'Checking rules',
+  formalDecision: 'Formal verification',
 }
 
 const DELIVERY_STATUS: Record<DeliveryStatus, CardStatus> = {
@@ -145,6 +148,10 @@ export function resolveCardStatus(
     }
 
     return workflow?.delivery ? DELIVERY_STATUS[workflow.delivery] : null
+  }
+
+  if (column === 'codeReview' && substate === 'idle' && workflow?.reason === 'formalRunning') {
+    return { tone: 'running', label: reasonLabel ?? 'Checking rules', live: true }
   }
 
   if (reasonLabel) {

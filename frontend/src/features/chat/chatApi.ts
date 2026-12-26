@@ -68,8 +68,40 @@ export interface QueuedFollowUpMessage {
   createdAt: number
 }
 
+export type SlashCommandSource = 'builtIn' | 'project' | 'user' | 'skill'
+export type SlashCommandAction = 'send' | 'app' | 'terminal'
+export type SlashCommandAppAction = 'model' | 'permissions' | 'compact' | 'clear' | 'stats' | 'diff' | 'plan'
+
+export interface SlashCommand {
+  name: string
+  description: string
+  argumentHint?: string | null
+  source: SlashCommandSource
+  action: SlashCommandAction
+  appAction?: SlashCommandAppAction | null
+}
+
 export { getSession, listTicketSessions, resolveApproval }
 export type { AgentMode, ApprovalChoice, ApprovalMode, Session, SessionDetail, SessionEvent }
+
+export async function listSlashCommands(
+  projectId: string,
+  provider: ProviderKind,
+  ticketId?: string | null,
+  signal?: AbortSignal,
+): Promise<SlashCommand[]> {
+  const params = new URLSearchParams({ provider })
+
+  if (ticketId) {
+    params.set('ticketId', ticketId)
+  }
+
+  const raw = await api<unknown>(
+    `/api/projects/${encodeURIComponent(projectId)}/slash-commands?${params.toString()}`,
+    { signal },
+  )
+  return Array.isArray(raw) ? (raw as SlashCommand[]) : []
+}
 
 export function startChatSession(ticketId: string, body: StartChatSessionRequest): Promise<Session> {
   return api<Session>(`/api/tickets/${encodeURIComponent(ticketId)}/sessions`, {

@@ -90,9 +90,11 @@ internal sealed partial class GitService
     internal static async Task<bool> HasUnreachableCommitsAsync(string repo, string headSha, CancellationToken ct = default)
     {
         var containing = await GitRunner
-            .RunAsync(repo, ["for-each-ref", "--count=1", "--contains", headSha, "--format=%(refname)"], readOnly: true, ct: ct)
+            .RunAsync(repo, ["for-each-ref", "--contains", headSha, "--format=%(refname)"], readOnly: true, ct: ct)
             .ConfigureAwait(false);
-        return !containing.Ok || string.IsNullOrWhiteSpace(containing.Stdout);
+        // The hidden refs of an agent team go away with its run, so they keep nothing for the user.
+        return !containing.Ok || !containing.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Any(name => !name.StartsWith(TeamGitNames.RefPrefix, StringComparison.Ordinal));
     }
 
     internal static async Task<string?> TreeOfAsync(string repo, string commit, CancellationToken ct = default)

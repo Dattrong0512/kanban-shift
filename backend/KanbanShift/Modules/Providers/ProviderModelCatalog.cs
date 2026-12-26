@@ -8,13 +8,14 @@ namespace KanbanShift.Modules.Providers;
 
 /// <summary>
 /// Turns what each CLI reports into the model list of the pickers. Names, reasoning levels and defaults come from the CLI and are
-/// never guessed. Generations are read from the reported ids, so no version number is written here.
+/// never guessed. Generations are read from the reported ids, so no version number is written here (see <see cref="ModelReleases"/>).
 /// </summary>
 internal static partial class ProviderModelCatalog
 {
     /// <summary>Claude Code resolves these names to its newest models by itself; used only when it did not report a list.</summary>
     internal static IReadOnlyList<ModelDto> ClaudeAliases() =>
     [
+        new ModelDto("fable", "Fable (latest)", false, []),
         new ModelDto("opus", "Opus (latest)", false, []),
         new ModelDto("sonnet", "Sonnet (latest)", false, []),
         new ModelDto("haiku", "Haiku (latest)", false, []),
@@ -97,12 +98,17 @@ internal static partial class ProviderModelCatalog
     }
 
     /// <summary>
-    /// Gives the list one default and puts every model that has a newer generation of the same family behind the others.
-    /// The CLI's own default is never older: the CLI itself still recommends it.
+    /// Gives the list one default and puts every model that has a newer generation of the same family, or that its provider replaced,
+    /// behind the others. An older default moves to the newest model of its family, so the default never starts an old model.
     /// </summary>
     internal static List<ModelDto> Finish(List<ModelDto> models)
     {
-        if (models.Count > 0 && !models.Any(m => m.IsDefault))
+        if (models.Count == 0)
+        {
+            return models;
+        }
+
+        if (!models.Any(m => m.IsDefault))
         {
             SetDefault(models, 0);
         }
@@ -111,11 +117,33 @@ internal static partial class ProviderModelCatalog
         var newest = generations.OfType<ModelGeneration>()
             .GroupBy(g => g.Family, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.Max()!, StringComparer.OrdinalIgnoreCase);
-        var marked = models.Select((m, i) => m with
+        var older = models.Select((m, i) => ModelReleases.IsReplaced(m.ResolvedId ?? m.Id)
+            || (generations[i] is { } own && own.CompareTo(newest[own.Family]) < 0)).ToList();
+
+        // An automatic choice such as "auto" is as old as the oldest model it names.
+        var oldIds = models.Where((_, i) => older[i]).Select(m => m.Id).ToList();
+        for (var i = 0; i < models.Count; i++)
         {
-            Older = !m.IsDefault && generations[i] is { } own && own.CompareTo(newest[own.Family]) < 0,
-        });
-        return [.. marked.OrderBy(m => m.Older)];
+            older[i] |= generations[i] is null && models[i].Description is { } text
+                && oldIds.Exists(id => text.Contains(id, StringComparison.OrdinalIgnoreCase));
+        }
+
+        var current = models.FindIndex(m => m.IsDefault);
+        if (older.TrueForAll(o => o))
+        {
+            older[current] = false;
+        }
+        else if (older[current])
+        {
+            var family = generations[current]?.Family;
+            var next = older.Select((o, i) => (Old: o, Index: i)).Where(x => !x.Old)
+                .OrderByDescending(x => family is not null && string.Equals(generations[x.Index]?.Family, family, StringComparison.OrdinalIgnoreCase))
+                .First().Index;
+            models = models.ConvertAll(m => m with { IsDefault = false });
+            SetDefault(models, next);
+        }
+
+        return [.. models.Select((m, i) => m with { Older = older[i] }).OrderBy(m => m.Older)];
     }
 
     private static void SetDefault(List<ModelDto> models, int index)

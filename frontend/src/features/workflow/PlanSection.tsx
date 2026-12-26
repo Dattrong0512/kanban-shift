@@ -173,7 +173,7 @@ export function PlanSection({ ticketId, plan, canEdit, busy, confirmExport: cont
             rows={10}
             className="min-h-72 w-full resize-y [field-sizing:content] rounded-input border border-input bg-card px-2.5 py-2 font-mono text-code text-foreground"
           />
-          <p className="text-meta text-muted-foreground">Saving creates plan v{plan.version + 1} and runs Plan Review.</p>
+          <p className="text-meta text-muted-foreground">Saving creates plan v{plan.version + 1}.</p>
           <div className="sticky bottom-0 flex gap-2 bg-background py-2">
             <Button
               variant="primary"

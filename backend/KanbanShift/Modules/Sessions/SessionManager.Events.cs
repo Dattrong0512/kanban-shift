@@ -38,7 +38,19 @@ internal sealed partial class SessionManager
                 {
                     model = e.Model,
                 }, persist: true, default).ConfigureAwait(false);
+                if (e.SlashCommands is { Count: > 0 })
+                {
+                    observedSlashCommands?.Record(live.Kind, live.ProjectId, e.SlashCommands);
+                }
+
                 summaryTracker.OnStarted(live.Id, live.ProjectId, live.TicketId, live.Kind, live.Model, live.Effort, live.Mode, live.WorkflowStep);
+                break;
+            case AgentEventKind.AvailableCommands:
+                if (e.SlashCommands is not null)
+                {
+                    observedSlashCommands?.Record(live.Kind, live.ProjectId, e.SlashCommands);
+                }
+
                 break;
             case AgentEventKind.MessageDelta:
                 await OnDeltaAsync(live, e.Text ?? string.Empty).ConfigureAwait(false);
@@ -703,7 +715,8 @@ internal sealed partial class SessionManager
             code = e.Code,
             message = redactedErrorMessage,
             structured = redactedStructured,
-            assistantText,
+            // Each agent of a team knows only its part of the story, so none of them becomes project memory.
+            assistantText = live.InTeam ? null : assistantText,
             workflowStep,
             startedAtMs = telemetry?.StartedAtMs,
             firstTokenAtMs = telemetry?.FirstTokenAtMs,
@@ -1075,11 +1088,12 @@ internal sealed partial class SessionManager
             if (row.Ticket_Id is not null)
             {
                 var busy = await c.ExecuteScalarAsync<string?>(new CommandDefinition(
-                    "SELECT id FROM agent_sessions WHERE ticket_id = @ticket AND id <> @id AND status IN @active LIMIT 1", new
+                    $"SELECT id FROM agent_sessions WHERE {BusyFilter} AND id <> @id LIMIT 1", new
                     {
                         ticket = row.Ticket_Id,
                         id = row.Id,
                         active = ActiveStatuses,
+                        stepGroup = row.Step_Group,
                     }, tx, cancellationToken: ct)).ConfigureAwait(false);
                 if (busy is not null)
                 {

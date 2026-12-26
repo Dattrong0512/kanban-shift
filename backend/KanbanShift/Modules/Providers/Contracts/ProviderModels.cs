@@ -42,7 +42,7 @@ public static class EffortLevels
 /// <summary>
 /// A model the CLI offers, with the reasoning effort levels it accepts (empty = no effort choice), default level, and optional description.
 /// <see cref="ResolvedId"/> is the full id behind an alias such as <c>opus</c>. <see cref="Older"/> means the same list has a newer
-/// generation of this family: pickers show it only where it is already in use.
+/// generation of this family, or the provider replaced the model: pickers do not offer it.
 /// </summary>
 public sealed record ModelDto(
     string Id,
@@ -73,7 +73,14 @@ public sealed record ProviderStatusDto(
     string? SandboxStatus,
     long? DetectedAt,
     ProviderQuotaDto? Quota = null,
-    IReadOnlyList<ApprovalMode>? SupportedApprovalModes = null);
+    IReadOnlyList<ApprovalMode>? SupportedApprovalModes = null)
+{
+    /// <summary>What to do when the installed CLI is too old for the newest models. Null when it has them.</summary>
+    public string? ModelNotice { get; init; }
+}
+
+/// <summary>An agent and the models that its CLI lists, for every provider. A CLI that lists nothing has no models here.</summary>
+public sealed record AgentModelsDto(ProviderKind Kind, string Name, IReadOnlyList<ModelDto> Models);
 
 /// <summary>One usage window of a subscription (e.g. 5h, 7d); <see cref="ResetsAt"/> in Unix ms.</summary>
 public sealed record QuotaWindowDto(string Name, double UsedPercent, long? ResetsAt, bool Limited);
@@ -83,6 +90,12 @@ public sealed record QuotaWindowDto(string Name, double UsedPercent, long? Reset
 /// <see cref="Limited"/> = the provider is refusing requests until <see cref="ResetsAt"/>.
 /// </summary>
 public sealed record ProviderQuotaDto(IReadOnlyList<QuotaWindowDto> Windows, bool Limited, long? ResetsAt, bool UsingOverage, string? Plan, long UpdatedAt);
+
+public static class ProviderEnvironment
+{
+    /// <summary>The variable in which Claude Code expects the token from <c>claude setup-token</c>.</summary>
+    public const string ClaudeLongLivedToken = "CLAUDE_CODE_OAUTH_TOKEN";
+}
 
 /// <summary>Everything a session needs to spawn a provider with a profile (the API key never leaves the backend).</summary>
 public sealed record ResolvedProfile(
@@ -95,7 +108,7 @@ public sealed record ResolvedProfile(
     string? CodexHome,
     string? ProviderHome = null)
 {
-    /// <summary>D5: the sign-in from the user's own CLI settings, as variables for the CLI process. Holds a token: never log or store it.</summary>
+    /// <summary>D5: the sign-in from the user's own CLI settings or the long-lived one, as variables for the CLI process. Holds a token: never log it or write it to the database.</summary>
     public IReadOnlyDictionary<string, string>? SignInEnvironment { get; init; }
 }
 
@@ -103,6 +116,9 @@ public sealed record ResolvedProfile(
 public interface IProviderRegistry
 {
     Task<IReadOnlyList<ProviderStatusDto>> ListAsync(CancellationToken ct = default);
+
+    /// <summary>The models of the agent, also for Gemini, which has no <see cref="ProviderStatusDto"/>.</summary>
+    Task<AgentModelsDto> ModelsAsync(ProviderKind kind, CancellationToken ct = default);
 
     Task<ProviderStatusDto> RefreshAsync(ProviderKind kind, CancellationToken ct = default);
 

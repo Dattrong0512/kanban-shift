@@ -42,7 +42,7 @@ const workflow = (over: Partial<Workflow> = {}): Workflow => ({
   reason: null,
   detail: null,
   revision: 1,
-  budget: { planReviewUsed: 0, testingUsed: 0, codeReviewUsed: 0, implementationUsed: 0, limits: { planReview: 3, testing: 3, codeReview: 3, implementation: 5 } },
+  budget: { testingUsed: 0, codeReviewUsed: 0, implementationUsed: 0, limits: { testing: 3, codeReview: 3, implementation: 5 } },
   workspacePath: null,
   workspaceMode: null,
   branch: null,
@@ -98,7 +98,7 @@ describe('resolvePrimaryAction', () => {
     expect(resolvePrimaryAction({ ...base, column: 'backlog', substate: 'idle', startFormVisible: true })).toBeNull()
 
     const awaiting = (actions: Workflow['allowedActions']) =>
-      resolvePrimaryAction({ ...base, column: 'planReview', substate: 'awaitingUser', workflow: workflow({ allowedActions: actions }) })?.label
+      resolvePrimaryAction({ ...base, column: 'plan', substate: 'awaitingUser', workflow: workflow({ allowedActions: actions }) })?.label
     expect(awaiting(['confirmAc'])).toBe('Confirm AC')
     expect(awaiting(['approveImplementation', 'changeScope'])).toBe('Approve')
     expect(awaiting(['answer', 'runTests'])).toBe('Go to questions')
@@ -131,13 +131,12 @@ describe('resolvePrimaryAction', () => {
 })
 
 describe('StepProgressBar', () => {
-  it('lists the seven steps and marks the current one', () => {
+  it('lists the six workflow steps and marks the current one', () => {
     render(<StepProgressBar column="implement" substate="running" />)
     const nav = screen.getByRole('navigation', { name: 'Workflow progress' })
     expect(within(nav).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
       'Explain',
       'Plan',
-      'Plan Review',
       'Implement',
       'Testing',
       'Code Review',
@@ -148,7 +147,7 @@ describe('StepProgressBar', () => {
 })
 
 describe('Board', () => {
-  it('places cards in their workflow column with the substate as icon + text', () => {
+  it('places cards in their workflow column and maps legacy planReview to Plan', () => {
     render(
       <Board
         tickets={[
@@ -170,7 +169,7 @@ describe('Board', () => {
         ]}
       />,
     )
-    const column = screen.getByRole('region', { name: 'Plan Review' })
+    const column = screen.getByRole('region', { name: 'Plan' })
     expect(column).toHaveTextContent('PROJ-1')
     expect(column).toHaveTextContent('Blocked')
   })
@@ -218,8 +217,8 @@ describe('Board', () => {
                 supportedApprovalModes: ['ask', 'autoEdits', 'fullAccess'],
                 models: [
                   {
-                    id: 'gemini-2.5-pro',
-                    displayName: 'Gemini 2.5 Pro',
+                    id: 'gemini-4-neon',
+                    displayName: 'Gemini 4 Neon',
                     description: 'Best for complex tasks',
                     isDefault: true,
                     efforts: [],
@@ -256,21 +255,22 @@ describe('Board', () => {
 
     const form = await screen.findByRole('form', { name: 'Start ticket' })
     fireEvent.click(within(form).getByRole('button', { name: /Agent & options/ }))
-    const codeSelect = within(form).getByLabelText('Code agent')
-    const reviewSelect = within(form).getByLabelText('Review agent')
+    const codeSelect = within(form).getByLabelText('Code agent provider')
+    const reviewSelect = within(form).getByLabelText('Reviewer provider')
     await waitFor(() => expect(within(codeSelect).getByRole('option', { name: 'Gemini CLI' })).toBeInTheDocument())
     expect(within(reviewSelect).getByRole('option', { name: 'Gemini CLI' })).toBeInTheDocument()
 
     fireEvent.change(codeSelect, { target: { value: 'geminiCli' } })
     fireEvent.change(reviewSelect, { target: { value: 'geminiCli' } })
-    expect(within(form).getAllByRole('option', { name: 'Set by Gemini CLI' }).length).toBeGreaterThan(0)
+    const codeReasoning = within(form).getByRole('radiogroup', { name: 'Code agent reasoning' })
+    expect(within(codeReasoning).getByRole('radio', { name: 'Default' })).toBeChecked()
     await waitFor(() => expect(startButton()).not.toBeDisabled())
     fireEvent.click(startButton())
 
     await waitFor(() => expect(bodies['/api/tickets/t1/workflow/start']).toMatchObject({ codeProvider: 'geminiCli', reviewProvider: 'geminiCli' }))
   })
 
-  it('supports independent Review model/effort when Review is Same as code agent and explicit CLI permission mode defaults', async () => {
+  it('supports independent Review model/effort, Medium preselection, Full access default in Advanced options, and sends team', async () => {
     const bodies: Record<string, unknown> = {}
     const current = workflow()
     vi.stubGlobal(
@@ -288,8 +288,32 @@ describe('Board', () => {
           return Promise.resolve(json([]))
         }
 
+        if (url.endsWith('/workflow-team')) {
+          return Promise.resolve(
+            json({
+              implementation: { mode: 'single', selection: 'auto', maxWorkers: 2, workers: [] },
+              codeReview: { mode: 'single', selection: 'auto', maxWorkers: 2, workers: [] },
+            }),
+          )
+        }
+
         if (url.endsWith('/start/preview')) {
           return Promise.resolve(json(startPreview()))
+        }
+
+        if (url.endsWith('/approval-modes')) {
+          const supportedModes = ['ask', 'autoEdits', 'fullAccess']
+          return Promise.resolve(
+            json({
+              projectId: 'p1',
+              fullAccessConfirmed: true,
+              fullAccessConfirmedAt: 1,
+              providers: [
+                { provider: 'claudeCode', approvalMode: 'ask', supportedModes, updatedAt: null },
+                { provider: 'codex', approvalMode: 'ask', supportedModes, updatedAt: 1 },
+              ],
+            }),
+          )
         }
 
         if (url.includes('/git/branches')) {
@@ -314,31 +338,35 @@ describe('Board', () => {
 
     const form = await screen.findByRole('form', { name: 'Start ticket' })
     fireEvent.click(within(form).getByRole('button', { name: /Agent & options/ }))
-    const codeSelect = within(form).getByLabelText('Code agent') as HTMLSelectElement
-    const reviewSelect = within(form).getByLabelText('Review agent') as HTMLSelectElement
-    const permissionSelect = (await within(form).findByLabelText('CLI permission mode')) as HTMLSelectElement
+    const codeSelect = within(form).getByLabelText('Code agent provider') as HTMLSelectElement
+    const reviewSelect = within(form).getByLabelText('Reviewer provider') as HTMLSelectElement
+    await waitFor(() => expect(codeSelect.value).toBe('claudeCode'))
+    expect(reviewSelect.value).toBe('claudeCode')
 
-    // Claude Code defaults to Accept edits; Codex defaults to Default.
-    expect(codeSelect.value).toBe('claudeCode')
-    expect(reviewSelect.value).toBe('')
-    expect(permissionSelect.value).toBe('acceptEdits')
+    // Collapsed Advanced options holds the permissions of Implementation: Full access, or what the project saved for the provider.
+    expect(within(form).queryByLabelText('Implementation permissions')).not.toBeInTheDocument()
+    fireEvent.click(within(form).getByRole('button', { name: 'Advanced options' }))
+    const permissionSelect = within(form).getByLabelText('Implementation permissions') as HTMLSelectElement
+    expect(permissionSelect.value).toBe('fullAccess')
 
     fireEvent.change(codeSelect, { target: { value: 'codex' } })
-    expect(permissionSelect.value).toBe('default')
+    expect(permissionSelect.value).toBe('ask')
 
     fireEvent.change(codeSelect, { target: { value: 'claudeCode' } })
-    expect(permissionSelect.value).toBe('acceptEdits')
-    fireEvent.change(permissionSelect, { target: { value: 'bypassPermissions' } })
+    expect(permissionSelect.value).toBe('fullAccess')
 
-    const modelSelects = within(form).getAllByLabelText('Model') as HTMLSelectElement[]
-    const effortSelects = within(form).getAllByLabelText('Reasoning') as HTMLSelectElement[]
-    expect(modelSelects).toHaveLength(2)
-    expect(effortSelects).toHaveLength(2)
+    const codeModelSelect = within(form).getByLabelText('Code agent model') as HTMLSelectElement
+    const reviewModelSelect = within(form).getByLabelText('Reviewer model') as HTMLSelectElement
+    const codeReasoning = within(form).getByRole('radiogroup', { name: 'Code agent reasoning' })
+    expect(within(codeReasoning).getByRole('radio', { name: 'Medium' })).toBeChecked()
+    expect(within(codeReasoning).queryByRole('radio', { name: 'Default' })).not.toBeInTheDocument()
 
-    fireEvent.change(modelSelects[0]!, { target: { value: 'sonnet' } })
-    fireEvent.change(effortSelects[0]!, { target: { value: 'low' } })
-    fireEvent.change(modelSelects[1]!, { target: { value: 'opus' } })
-    fireEvent.change(effortSelects[1]!, { target: { value: 'max' } })
+    fireEvent.change(codeModelSelect, { target: { value: 'sonnet' } })
+    fireEvent.click(within(codeReasoning).getByRole('radio', { name: 'Low' }))
+
+    fireEvent.change(reviewModelSelect, { target: { value: 'opus' } })
+    const reviewReasoning = within(form).getByRole('radiogroup', { name: 'Reviewer reasoning' })
+    fireEvent.click(within(reviewReasoning).getByRole('radio', { name: 'Max' }))
 
     await waitFor(() => expect(startButton()).toBeEnabled())
     fireEvent.click(startButton())
@@ -351,6 +379,11 @@ describe('Board', () => {
         reviewModel: 'opus',
         reviewEffort: 'max',
         permissionMode: 'bypassPermissions',
+        approvalMode: 'fullAccess',
+        team: {
+          implementation: { mode: 'single', selection: 'auto', maxWorkers: 2, workers: [] },
+          codeReview: { mode: 'single', selection: 'auto', maxWorkers: 2, workers: [] },
+        },
       }),
     )
     expect((bodies['/api/tickets/t1/workflow/start'] as Record<string, unknown>).reviewProvider).toBeUndefined()

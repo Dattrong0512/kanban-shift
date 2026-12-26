@@ -4,19 +4,18 @@ using static KanbanShift.Tests.WorkflowTests;
 
 namespace KanbanShift.Tests;
 
-/// <summary>D11: the user approves every reviewed plan before code changes, unless the project turned that off.</summary>
+/// <summary>D11: the user approves every plan before code changes, unless the project turned that off.</summary>
 public sealed class PlanApprovalTests
 {
     private static void ScriptHappyPath(SessionsTests.Env env) => Script(env.Claude,
         new { match = "Current step: Explain.", structured = new { summary = "Login", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
         new { match = "Current step: Plan.", structured = Plan },
-        new { match = "Current step: PlanReview.", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
         new { match = "Current step: Implement.", structured = new { summary = "Done", filesChanged = Array.Empty<string>() } });
 
     private static string[] Actions(JsonElement w) => [.. w.GetProperty("allowedActions").EnumerateArray().Select(a => a.GetString()!)];
 
     [Fact]
-    public async Task Reviewed_plan_stops_until_the_user_approves_it()
+    public async Task Finished_plan_stops_until_the_user_approves_it()
     {
         await using var env = await SessionsTests.SetupAsync(description: WithAc);
         ScriptHappyPath(env);
@@ -24,7 +23,7 @@ public sealed class PlanApprovalTests
         await StartAsync(env);
         await MoveToPlanAfterExplainAsync(env);
 
-        var ready = await WaitAsync(env, "planReview/awaitingUser");
+        var ready = await WaitAsync(env, "plan/awaitingUser");
         Assert.Equal("approveImplementation", ready.GetProperty("reason").GetString());
         Assert.Contains("approveImplementation", Actions(ready));
         Assert.DoesNotContain("changeCode", Actions(ready));

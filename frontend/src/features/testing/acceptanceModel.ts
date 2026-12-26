@@ -1,5 +1,7 @@
 import type { AcceptanceState, TestCase, Workflow } from '../workflow/workflowApi'
 
+export type AcceptanceStatus = 'verified' | 'failed' | 'unclear' | 'unverified' | 'outdated'
+
 export interface AcceptanceRow {
   id: string
   text: string
@@ -9,6 +11,7 @@ export interface AcceptanceRow {
   testState: 'passed' | 'failed' | 'none' | 'outdated'
   review: { status: 'met' | 'not_met' | 'unclear'; evidence: string } | null
   confirmation: 'current' | 'outdated' | 'none'
+  status: AcceptanceStatus
 }
 
 /** Test titles write the same criterion as AC-3, AC-03 or ac3. */
@@ -29,6 +32,32 @@ function testState(tests: TestCase[], outdated: boolean): AcceptanceRow['testSta
   return outdated ? 'outdated' : 'passed'
 }
 
+/** Derives one clear verification status from the criterion's test, review and confirmation state. */
+export function acceptanceStatus(row: Pick<AcceptanceRow, 'testState' | 'review' | 'confirmation'>): AcceptanceStatus {
+  if (row.testState === 'failed' || row.review?.status === 'not_met') {
+    return 'failed'
+  }
+
+  if (row.testState === 'passed' || row.confirmation === 'current') {
+    return 'verified'
+  }
+
+  if (row.testState === 'outdated' || row.confirmation === 'outdated') {
+    return 'outdated'
+  }
+
+  if (row.review?.status === 'unclear') {
+    return 'unclear'
+  }
+
+  return 'unverified'
+}
+
+export function acceptanceCounts(rows: readonly AcceptanceRow[]): { verified: number; total: number } {
+  const verified = rows.filter((row) => row.status === 'verified').length
+  return { verified, total: rows.length }
+}
+
 /** One row for each criterion of the ticket, from the latest finished run and the latest code review. */
 export function acceptanceRows(workflow: Workflow, state: AcceptanceState | null): AcceptanceRow[] {
   const run = workflow.tests.find((test) => test.status !== 'running')
@@ -40,14 +69,19 @@ export function acceptanceRows(workflow: Workflow, state: AcceptanceState | null
     const tests = (run?.cases ?? []).filter((test) => test.criterionIds.some((id) => criterionKey(id) === key))
     const confirmation = state?.confirmations.find((c) => criterionKey(c.criterionId) === key)
     const reviewed = review?.acceptanceCriteria.find((c) => criterionKey(c.criterionId) === key)
+    const resolvedTestState = testState(tests, outdated)
+    const resolvedReview = reviewed ? { status: reviewed.status, evidence: reviewed.evidence } : null
+    const resolvedConfirmation: AcceptanceRow['confirmation'] = !confirmation ? 'none' : confirmation.current ? 'current' : 'outdated'
+
     return {
       id: item.key,
       text: item.text,
       approach: workflow.plan?.acMapping.find((m) => criterionKey(m.criterionId) === key)?.approach ?? null,
       tests,
-      testState: testState(tests, outdated),
-      review: reviewed ? { status: reviewed.status, evidence: reviewed.evidence } : null,
-      confirmation: !confirmation ? 'none' : confirmation.current ? 'current' : 'outdated',
+      testState: resolvedTestState,
+      review: resolvedReview,
+      confirmation: resolvedConfirmation,
+      status: acceptanceStatus({ testState: resolvedTestState, review: resolvedReview, confirmation: resolvedConfirmation }),
     }
   })
 }

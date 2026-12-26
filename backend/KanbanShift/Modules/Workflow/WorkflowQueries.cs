@@ -52,7 +52,10 @@ internal sealed partial class WorkflowEngine
 
             var fresh = WorkflowState.New;
             return new WorkflowDto(ticketId, ticket.ProjectId, fresh.Column, fresh.Substate, null, null, fresh.Revision, Budget(fresh), null, null, null,
-                null, null, [], null, null, [], WorkflowDecider.AllowedActions(fresh));
+                null, null, [], null, null, [], WorkflowDecider.AllowedActions(fresh))
+            {
+                Team = await GetProjectTeamAsync(ticket.ProjectId, ct).ConfigureAwait(false),
+            };
         }
 
         var state = row.State;
@@ -63,7 +66,7 @@ internal sealed partial class WorkflowEngine
                 """
                 SELECT id, step, attempt, revision, ticket_version, plan_version, status, session_id, note, outcome_code, outcome_detail, started_at, ended_at,
                     open_findings_json, finding_responses_json
-                FROM step_runs WHERE rowid IN (SELECT MAX(rowid) FROM step_runs WHERE ticket_id = @ticketId GROUP BY step)
+                FROM step_runs WHERE rowid IN (SELECT MAX(rowid) FROM step_runs WHERE ticket_id = @ticketId AND step <> 'planReview' GROUP BY step)
                 ORDER BY started_at DESC, rowid DESC
                 """, new
                 {
@@ -76,7 +79,7 @@ internal sealed partial class WorkflowEngine
                 SELECT s.id, t.cause, s.note, s.started_at FROM step_runs s
                 JOIN workflow_transitions t ON t.ticket_id = s.ticket_id AND t.revision = s.revision AND t.to_col = s.step
                 WHERE s.ticket_id = @ticketId AND s.attempt = 1 AND s.note IS NOT NULL AND t.actor = 'user'
-                    AND t.cause IN ('changeCode', 'changeScope', 'drag')
+                    AND s.step <> 'planReview' AND t.cause IN ('changeCode', 'changeScope', 'drag')
                 ORDER BY s.rowid DESC LIMIT 30
                 """, new
                 {
@@ -168,6 +171,9 @@ internal sealed partial class WorkflowEngine
             CodeEffort = row.Code_Effort,
             ReviewModel = row.Review_Model,
             ReviewEffort = row.Review_Effort,
+            Team = IsPersistedConfigured(row) ? row.Team : await GetProjectTeamAsync(row.Project_Id, ct).ConfigureAwait(false),
+            Lead = await ReadLeadAsync(c, row, ct).ConfigureAwait(false),
+            TeamRun = await ReadTeamRunAsync(c, ticketId, state.Revision, ct).ConfigureAwait(false),
         };
     }
 
@@ -262,7 +268,7 @@ internal sealed partial class WorkflowEngine
     }
 
     private RetryBudgetDto Budget(WorkflowState s) =>
-        new(s.Used.PlanReview, s.Used.Testing, s.Used.CodeReview, s.Used.Implementation, options.Limits);
+        new(s.Used.Testing, s.Used.CodeReview, s.Used.Implementation, options.Limits);
 
     /// <summary>The AC of the requested (or latest) ticket version (confirmed, or proposed when <paramref name="confirmedOnly"/> is false).</summary>
     internal async Task<WorkflowAcDto?> ReadAcAsync(string ticketId, bool confirmedOnly, int? ticketVersion = null, CancellationToken ct = default)

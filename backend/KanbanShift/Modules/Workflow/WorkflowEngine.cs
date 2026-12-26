@@ -13,7 +13,9 @@ using KanbanShift.Modules.Projects.Contracts;
 using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions.Contracts;
 using KanbanShift.Modules.Tickets.Contracts;
+using KanbanShift.Modules.Workflow.Context;
 using KanbanShift.Modules.Workflow.Contracts;
+using KanbanShift.Modules.Workflow.Team;
 using KanbanShift.Modules.Workflow.TestRuns;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Hosting;
@@ -30,6 +32,9 @@ public sealed class WorkflowOptions
 
     /// <summary>D35: how long the agent that classifies failed tests may run. After that the cause is unknown.</summary>
     public TimeSpan TriageTimeout { get; set; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>D37: a passed code review leads to Done only with a formal verification, or with the user's reason why it does not apply.</summary>
+    public bool FormalRequired { get; set; } = true;
 
     /// <summary>How often a waiting verification run checks the workspace lease again.</summary>
     public TimeSpan LeasePollInterval { get; set; } = TimeSpan.FromMilliseconds(250);
@@ -61,6 +66,9 @@ internal sealed partial class WorkflowEngine(
     ITestRunCollector testCollector,
     ITestFailureTriage testTriage,
     EvidencePaths evidencePaths,
+    StepAgents stepAgents,
+    AgentChoices agentChoices,
+    SharedContext sharedContext,
     ProcessLauncher launcher,
     SecretRedactor redactor,
     WorkflowOptions options,
@@ -75,10 +83,10 @@ internal sealed partial class WorkflowEngine(
     private long _backgroundSeq;
 
     private const string Columns = """
-        ticket_id, project_id, col, substate, reason, detail, revision, used_plan_review, used_testing, used_code_review, used_implementation,
+        ticket_id, project_id, col, substate, reason, detail, revision, used_testing, used_code_review, used_implementation,
         invalid_retries, workspace_path, workspace_mode, branch, code_provider, code_profile_id, review_provider, review_profile_id, started_at, updated_at,
         pending_ticket_version, auto_version, code_model, code_effort, review_model, review_effort, base_branch, base_sha,
-        implement_source, implement_ticket_version, implement_revision, skipped_steps
+        implement_source, implement_ticket_version, implement_revision, skipped_steps, team_json, reviewer_changed_at
         """;
 
     internal sealed record Row(
@@ -89,7 +97,6 @@ internal sealed partial class WorkflowEngine(
         string? Reason,
         string? Detail,
         long Revision,
-        long Used_Plan_Review,
         long Used_Testing,
         long Used_Code_Review,
         long Used_Implementation,
@@ -113,14 +120,19 @@ internal sealed partial class WorkflowEngine(
         string? Implement_Source = null,
         long? Implement_Ticket_Version = null,
         long? Implement_Revision = null,
-        long Skipped_Steps = 0)
+        long Skipped_Steps = 0,
+        string? Team_Json = null,
+        long? Reviewer_Changed_At = null)
     {
         public WorkflowState State => new(ColumnOf(Col), SubstateOf(Substate), Reason, Detail, (int)Revision,
-            new Budget((int)Used_Plan_Review, (int)Used_Testing, (int)Used_Code_Review, (int)Used_Implementation), (int)Invalid_Retries,
+            new Budget((int)Used_Testing, (int)Used_Code_Review, (int)Used_Implementation), (int)Invalid_Retries,
             (int?)Pending_Ticket_Version, (int?)Auto_Version,
             Implement_Source is { } source && Implement_Ticket_Version is { } version && Implement_Revision is { } revision
                 ? new ImplementPermission(source, (int)version, (int)revision)
                 : null, (SkippedSteps)Skipped_Steps);
+
+        /// <summary>D38: the agents of the ticket besides its Lead and its reviewer.</summary>
+        public TeamDto Team => TeamSettings.Parse(Team_Json);
     }
 
     // ================================================================ hosted service: crash recovery (D9)
@@ -136,6 +148,8 @@ internal sealed partial class WorkflowEngine(
                 {
                     now,
                 }, tx, cancellationToken: cancellationToken)).ConfigureAwait(false);
+            await StepAgents.CloseOrphansAsync(c, tx, null, StepAgentStatus.Interrupted, "KanbanShift was closed while this agent worked.", now,
+                cancellationToken).ConfigureAwait(false);
             await c.ExecuteAsync(new CommandDefinition(
                 "UPDATE test_results SET status = 'aborted', detail = 'KanbanShift was closed while the tests ran.', ended_at = @now WHERE status = 'running'",
                 new
@@ -152,6 +166,15 @@ internal sealed partial class WorkflowEngine(
                         "KanbanShift was closed while this step was running. Retry it when you are ready.")
                     : WorkflowDecider.Hold(state).State;
                 await SaveAsync(c, tx, row, state, next, "appRestarted", "system", cancellationToken).ConfigureAwait(false);
+            }
+
+            foreach (var row in await c.QueryAsync<Row>(new CommandDefinition(
+                $"SELECT {Columns} FROM ticket_workflow WHERE substate = 'idle' AND reason = '{WorkflowReasons.FormalRunning}'",
+                transaction: tx, cancellationToken: cancellationToken)).ConfigureAwait(false))
+            {
+                await SaveAsync(c, tx, row, row.State, row.State.To(Column.CodeReview, Contracts.Substate.AwaitingUser, WorkflowReasons.FormalDecision,
+                    "KanbanShift was closed before the rules were checked. Run the formal verification again."), "appRestarted", "system", cancellationToken)
+                    .ConfigureAwait(false);
             }
 
             return rows.Count;
@@ -173,6 +196,8 @@ internal sealed partial class WorkflowEngine(
                 EnsureWorkspaceWatched(item.ProjectId, item.TicketId, item.WorkspacePath);
             }
         }
+
+        await RecoverTeamsAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public async Task StopAsync(CancellationToken cancellationToken)
@@ -284,6 +309,7 @@ internal sealed partial class WorkflowEngine(
         var ticket = await tickets.GetAsync(ticketId, ct).ConfigureAwait(false) ?? throw new WorkflowException("not_found", "Ticket not found.");
         var project = await projects.GetAsync(ticket.ProjectId, ct).ConfigureAwait(false)
                       ?? throw new WorkflowException("not_found", "The ticket's project no longer exists.");
+        var team = await TeamForStartAsync(request.Team, project.Id, ct).ConfigureAwait(false);
         var existing = await ReadRowAsync(ticketId, ct).ConfigureAwait(false);
         if (existing is not null && existing.Col != "backlog")
         {
@@ -360,7 +386,7 @@ internal sealed partial class WorkflowEngine(
                 UPDATE ticket_workflow SET workspace_path = @path, workspace_mode = @mode, branch = @branch, code_provider = @code,
                     code_profile_id = @codeProfile, review_provider = @review, review_profile_id = @reviewProfile, started_at = @now,
                     code_model = @codeModel, code_effort = @codeEffort, review_model = @reviewModel, review_effort = @reviewEffort,
-                    base_branch = @baseBranch, base_sha = @baseSha
+                    base_branch = @baseBranch, base_sha = @baseSha, team_json = @team
                 WHERE ticket_id = @ticketId
                 """, new
                     {
@@ -379,6 +405,7 @@ internal sealed partial class WorkflowEngine(
                         reviewEffort = AgentEffort(request.ReviewEffort),
                         baseBranch = workspace.BaseBranch,
                         baseSha = workspace.BaseSha,
+                        team = TeamSettings.ToJson(team),
                     }, tx, cancellationToken: ct)).ConfigureAwait(false);
                 if (jiraAc.Count > 0)
                 {
@@ -388,7 +415,7 @@ internal sealed partial class WorkflowEngine(
             }, ct, ensureRow: (ticket.ProjectId, ticket.Version),
                 afterCommit: () => EnsureWorkspaceWatched(project.Id, ticketId, workspace.Path)).ConfigureAwait(false);
 
-            await SaveProjectDefaultsAsync(project.Id, request, ct).ConfigureAwait(false);
+            await RememberProvidersAsync(project.Id, request, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -496,7 +523,6 @@ internal sealed partial class WorkflowEngine(
             {
                 CancelVerification(ticketId);
                 ReleaseWorkspaceWatch(ticketId);
-                ResetAllModelFallbacksForTicket(ticketId);
                 var now = Now();
                 await db.WriteAsync(async (c, tx) =>
                 {
@@ -519,6 +545,7 @@ internal sealed partial class WorkflowEngine(
                             ticketId,
                             now,
                         }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                    await StepAgents.CloseOrphansAsync(c, tx, ticketId, StepAgentStatus.Cancelled, "The ticket was removed.", now, ct).ConfigureAwait(false);
                     await c.ExecuteAsync(new CommandDefinition(
                         """
                         UPDATE test_results SET status = 'aborted', detail = 'The ticket was removed.', ended_at = @now
@@ -542,6 +569,7 @@ internal sealed partial class WorkflowEngine(
                         }, tx, cancellationToken: ct)).ConfigureAwait(false);
                 }, ct).ConfigureAwait(false);
                 await EndStepSessionsAsync(ticketId, endNonStepSessions: true).ConfigureAwait(false);
+                await TeamStoppedAsync(ticketId).ConfigureAwait(false);
             }
             finally
             {
@@ -578,36 +606,9 @@ internal sealed partial class WorkflowEngine(
     public Task RunIdleStepAsync(string ticketId, CancellationToken ct = default) =>
         ExecuteAsync(ticketId, new RunStepCommand(HandBack: true), "handBack", "user", null, ct);
 
-    internal sealed record ResumeFloor(long CodeRowId, long ReviewRowId);
-
     private static string ProjectDefaultsKey(string projectId) => "project_defaults:" + projectId;
 
     private static string WorkflowSettingsKey(string projectId) => "project_workflow_settings:" + projectId;
-
-    private static string ResumeFloorKey(string ticketId) => "wf_resume_floor:" + ticketId;
-
-    internal async Task<ResumeFloor> ReadResumeFloorAsync(string ticketId, CancellationToken ct = default)
-    {
-        if (appSettings is null)
-        {
-            return new ResumeFloor(0, 0);
-        }
-
-        var raw = await appSettings.GetValueAsync(ResumeFloorKey(ticketId), ct).ConfigureAwait(false);
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            return new ResumeFloor(0, 0);
-        }
-
-        try
-        {
-            return JsonSerializer.Deserialize<ResumeFloor>(raw, EventEnvelope.Json) ?? new ResumeFloor(0, 0);
-        }
-        catch (JsonException)
-        {
-            return new ResumeFloor(0, 0);
-        }
-    }
 
     private sealed record ProjectDefaultsRow(
         string? Code_Provider,
@@ -697,9 +698,9 @@ internal sealed partial class WorkflowEngine(
         return settings;
     }
 
-    private async Task SaveProjectDefaultsAsync(string projectId, StartTicketRequest request, CancellationToken ct)
+    private async Task RememberProvidersAsync(string projectId, StartTicketRequest request, CancellationToken ct)
     {
-        if (appSettings is null)
+        if (appSettings is null || await GetProjectDefaultsAsync(projectId, ct).ConfigureAwait(false) is { Saved: true })
         {
             return;
         }
@@ -719,131 +720,6 @@ internal sealed partial class WorkflowEngine(
         && !string.IsNullOrWhiteSpace(row.Code_Provider)
         && !string.IsNullOrWhiteSpace(row.Workspace_Path)
         && !string.IsNullOrWhiteSpace(row.Branch);
-
-    private static string? ValidateModelOverride(string? model)
-    {
-        if (string.IsNullOrWhiteSpace(model))
-        {
-            return null;
-        }
-
-        return AgentModel(model) ?? throw new WorkflowException("invalid", "Model identifier is invalid.");
-    }
-
-    private static string? ValidateEffortOverride(string? effort)
-    {
-        if (string.IsNullOrWhiteSpace(effort))
-        {
-            return null;
-        }
-
-        return AgentEffort(effort) ?? throw new WorkflowException("invalid", "Reasoning effort level is invalid.");
-    }
-
-    /// <summary>
-    /// Saves or resets per-ticket coding/review model and effort overrides for future structured steps.
-    /// No-op when values are unchanged. Never restarts a live PTY or alters approvals.
-    /// </summary>
-    public async Task<WorkflowDto> UpdateModelsAsync(string ticketId, UpdateTicketModelsRequest request, CancellationToken ct = default)
-    {
-        var codeModel = ValidateModelOverride(request.CodeModel);
-        var codeEffort = ValidateEffortOverride(request.CodeEffort);
-        var reviewModel = ValidateModelOverride(request.ReviewModel);
-        var reviewEffort = ValidateEffortOverride(request.ReviewEffort);
-
-        using var gateReference = _locks.Rent(ticketId);
-        var gate = gateReference.Value;
-        await RequestTiming.WaitForLockAsync(gate, ct).ConfigureAwait(false);
-        try
-        {
-            var now = Now();
-            var result = await db.WriteAsync(async (c, tx) =>
-            {
-                var row = await c.QueryFirstOrDefaultAsync<Row>(new CommandDefinition(
-                    $"SELECT {Columns} FROM ticket_workflow WHERE ticket_id = @ticketId", new
-                    {
-                        ticketId,
-                    }, tx, cancellationToken: ct)).ConfigureAwait(false);
-                if (!IsPersistedConfigured(row))
-                {
-                    throw new WorkflowException("not_started", "Set up this ticket before customizing its model.");
-                }
-
-                if (string.Equals(row.Code_Model, codeModel, StringComparison.Ordinal)
-                    && string.Equals(row.Code_Effort, codeEffort, StringComparison.Ordinal)
-                    && string.Equals(row.Review_Model, reviewModel, StringComparison.Ordinal)
-                    && string.Equals(row.Review_Effort, reviewEffort, StringComparison.Ordinal))
-                {
-                    return (Updated: false, CodeChanged: false, ReviewChanged: false, MaxStepRunRowId: 0L);
-                }
-
-                var prevReviewSeparate = row.Review_Provider is not null || row.Review_Model is not null;
-                var nextReviewSeparate = row.Review_Provider is not null || reviewModel is not null;
-                var prevReviewModel = prevReviewSeparate ? row.Review_Model : row.Code_Model;
-                var prevReviewEffort = prevReviewSeparate ? row.Review_Effort : (row.Review_Effort ?? row.Code_Effort);
-                var nextReviewModel = nextReviewSeparate ? reviewModel : codeModel;
-                var nextReviewEffort = nextReviewSeparate ? reviewEffort : (reviewEffort ?? codeEffort);
-
-                var codeChanged = !string.Equals(row.Code_Model, codeModel, StringComparison.Ordinal)
-                                  || !string.Equals(row.Code_Effort, codeEffort, StringComparison.Ordinal);
-                var reviewChanged = !string.Equals(prevReviewModel, nextReviewModel, StringComparison.Ordinal)
-                                    || !string.Equals(prevReviewEffort, nextReviewEffort, StringComparison.Ordinal);
-
-                var maxStepRunRowId = await c.ExecuteScalarAsync<long>(new CommandDefinition(
-                    "SELECT COALESCE(MAX(rowid), 0) FROM step_runs WHERE ticket_id = @ticketId", new
-                    {
-                        ticketId,
-                    }, tx, cancellationToken: ct)).ConfigureAwait(false);
-
-                await c.ExecuteAsync(new CommandDefinition(
-                    """
-                    UPDATE ticket_workflow SET code_model = @codeModel, code_effort = @codeEffort,
-                        review_model = @reviewModel, review_effort = @reviewEffort, updated_at = @now
-                    WHERE ticket_id = @ticketId
-                    """, new
-                    {
-                        ticketId,
-                        codeModel,
-                        codeEffort,
-                        reviewModel,
-                        reviewEffort,
-                        now,
-                    }, tx, cancellationToken: ct)).ConfigureAwait(false);
-
-                await EventStore.AppendAsync(c, tx, EventEnvelope.Create(WorkflowEvents.Changed, new
-                {
-                    ticketId = row.Ticket_Id,
-                    column = row.Col,
-                    substate = row.Substate,
-                    reason = row.Reason,
-                    revision = (int)row.Revision,
-                }, row.Project_Id, row.Ticket_Id, at: time.GetUtcNow()), ct).ConfigureAwait(false);
-                return (Updated: true, CodeChanged: codeChanged, ReviewChanged: reviewChanged, MaxStepRunRowId: maxStepRunRowId);
-            }, ct).ConfigureAwait(false);
-
-            if (result.Updated)
-            {
-                if (appSettings is not null && (result.CodeChanged || result.ReviewChanged))
-                {
-                    var currentFloor = await ReadResumeFloorAsync(ticketId, ct).ConfigureAwait(false);
-                    var nextFloor = new ResumeFloor(
-                        result.CodeChanged ? Math.Max(currentFloor.CodeRowId, result.MaxStepRunRowId) : currentFloor.CodeRowId,
-                        result.ReviewChanged ? Math.Max(currentFloor.ReviewRowId, result.MaxStepRunRowId) : currentFloor.ReviewRowId);
-                    await appSettings.SetValueAsync(ResumeFloorKey(ticketId), JsonSerializer.Serialize(nextFloor, EventEnvelope.Json), ct)
-                        .ConfigureAwait(false);
-                }
-
-                ResetAllModelFallbacksForTicket(ticketId);
-                outbox.Notify();
-            }
-        }
-        finally
-        {
-            gate.Release();
-        }
-
-        return (await GetAsync(ticketId, ct).ConfigureAwait(false))!;
-    }
 
     public async Task<WorkflowDto> CommandAsync(string ticketId, string action, string? text, Column? target, bool skip = false, CancellationToken ct = default)
     {
@@ -870,7 +746,7 @@ internal sealed partial class WorkflowEngine(
             }
         }
 
-        // D23: a plan from an automatic update also needs the workspace its review saw.
+        // D23: a plan from an automatic update also needs the workspace it was written for.
         if (command is ApproveImplementationCommand && await ReadRowAsync(ticketId, ct).ConfigureAwait(false) is { Auto_Version: not null } row)
         {
             var ticket = await tickets.GetAsync(ticketId, ct).ConfigureAwait(false);
@@ -889,7 +765,7 @@ internal sealed partial class WorkflowEngine(
                     """, new { ticketId, revision = current.Revision, version = plan.Version, ticketVersion = ticket.Version }, tx, cancellationToken: ct)).ConfigureAwait(false);
                 if (current.Revision != row.Revision || fingerprint is null || fingerprint != (await workspaces.FingerprintAsync(path, ct).ConfigureAwait(false)).Tree)
                 {
-                    throw new WorkflowException("stale_plan", "The workspace changed after plan review.");
+                    throw new WorkflowException("stale_plan", "The workspace changed after the plan was written.");
                 }
             };
         }
@@ -1032,7 +908,7 @@ internal sealed partial class WorkflowEngine(
             var allowZeroAc = ticket is not null && AllowsZeroAc(ticket);
             var projectId = ensureRow?.ProjectId ?? ticket?.ProjectId;
             var requirePlanApproval = projectId is null || (await GetWorkflowSettingsAsync(projectId, ct).ConfigureAwait(false)).RequirePlanApproval;
-            var autoWriteProblem = command is StepCompletedCommand { Step: Column.PlanReview, Outcome.Kind: OutcomeKind.Passed }
+            var autoWriteProblem = command is StepCompletedCommand { Step: Column.Plan, Outcome.Kind: OutcomeKind.Passed }
                 ? await AutoWriteProblemAsync(ticketId, ct).ConfigureAwait(false)
                 : null;
             try
@@ -1123,6 +999,8 @@ internal sealed partial class WorkflowEngine(
                                         status = stop.Status,
                                         now = Now(),
                                     }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                                await StepAgents.CloseOrphansAsync(c, tx, ticketId, StepAgentStatus.Cancelled, "The step was stopped.", Now(), ct)
+                                    .ConfigureAwait(false);
                                 break;
                             case InvalidateResultsEffect:
                                 await c.ExecuteAsync(new CommandDefinition(
@@ -1160,7 +1038,6 @@ internal sealed partial class WorkflowEngine(
             if ((loadedState is not null && decision.State.Revision != loadedState.Revision)
                 || command is RetryCommand or RunStepCommand)
             {
-                ResetAllModelFallbacksForTicket(ticketId);
             }
 
             afterCommit?.Invoke();
@@ -1184,7 +1061,7 @@ internal sealed partial class WorkflowEngine(
         await c.ExecuteAsync(new CommandDefinition(
             """
             UPDATE ticket_workflow SET col = @col, substate = @substate, reason = @reason, detail = @detail, revision = @revision,
-                used_plan_review = @pr, used_testing = @te, used_code_review = @cr, used_implementation = @im, invalid_retries = @inv,
+                used_testing = @te, used_code_review = @cr, used_implementation = @im, invalid_retries = @inv,
                 pending_ticket_version = @pending, auto_version = @automatic, waiting = NULL, waiting_detail = NULL, updated_at = @now,
                 implement_source = @implementSource, implement_ticket_version = @implementVersion, implement_revision = @implementRevision,
                 skipped_steps = @skipped
@@ -1197,7 +1074,6 @@ internal sealed partial class WorkflowEngine(
                 reason = to.Reason,
                 detail = to.Detail,
                 revision = to.Revision,
-                pr = to.Used.PlanReview,
                 te = to.Used.Testing,
                 cr = to.Used.CodeReview,
                 im = to.Used.Implementation,
@@ -1302,13 +1178,14 @@ internal sealed partial class WorkflowEngine(
         }, tx, cancellationToken: ct)).ConfigureAwait(false) > 0;
     }
 
-    /// <summary>When the user approved the latest reviewed plan, or null (an approval of an older version does not count).</summary>
+    /// <summary>When the user approved the latest plan, or null (an approval of an older version does not count).</summary>
     internal static Task<long?> UserApprovedPlanAtAsync(SqliteConnection c, SqliteTransaction? tx, string ticketId, CancellationToken ct) =>
         c.ExecuteScalarAsync<long?>(new CommandDefinition(
             """
             SELECT MAX(at) FROM workflow_transitions
             WHERE ticket_id = @ticketId AND cause = 'approveImplementation' AND actor = 'user'
                 AND at >= (SELECT MAX(approved_at) FROM plans WHERE ticket_id = @ticketId AND status = 'approved')
+                AND rowid > COALESCE((SELECT MAX(rowid) FROM workflow_transitions WHERE ticket_id = @ticketId AND cause = 'planEdited'), 0)
             """, new
             {
                 ticketId,

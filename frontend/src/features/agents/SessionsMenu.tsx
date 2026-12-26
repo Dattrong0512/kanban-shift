@@ -29,7 +29,6 @@ const SESSION_REFRESH_EVENTS = ['ProviderChanged', 'TerminalChanged', 'TerminalD
 const WORKFLOW_STEP_LABEL: Record<string, string> = {
   explain: 'Explain',
   plan: 'Plan',
-  planReview: 'Plan Review',
   implement: 'Implement',
   testing: 'Testing',
   codeReview: 'Code Review',
@@ -90,7 +89,6 @@ function sessionRoleText(item: ResumableSession): string {
 function buildResumeRequest(item: ResumableSession): StartTerminalRequest {
   const isReview =
     item.role.toLowerCase() === 'review' ||
-    item.workflowStep === 'planReview' ||
     item.workflowStep === 'codeReview'
 
   return {
@@ -338,7 +336,7 @@ export function SessionsMenu({
         aria-label={ticketKey ? `Sessions for ${ticketKey}` : 'Sessions'}
         title={ticketKey ? `Previous sessions for ${ticketKey}` : 'Select a ticket to view previous sessions'}
         onClick={handleToggle}
-        className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-pill px-2 text-meta font-medium text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+        className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-control px-2 text-meta font-medium text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
       >
         <History aria-hidden="true" className="size-3.5 shrink-0" />
         <span>Sessions</span>

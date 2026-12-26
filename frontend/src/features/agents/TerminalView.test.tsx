@@ -311,7 +311,7 @@ describe('readTerminalTheme', () => {
     expect(light.red).toBe('#B4382F')
     expect(light.yellow).toBe('#8C5810')
     expect(light.cyan).toBe('#1F6F86')
-    expect(light.blue).toBe('#4B4FC0')
+    expect(light.blue).toBe('#1F5BBF')
 
     document.documentElement.classList.add('dark')
     const dark = readTerminalTheme()
@@ -321,7 +321,7 @@ describe('readTerminalTheme', () => {
     expect(dark.red).toBe('#F08A80')
     expect(dark.yellow).toBe('#E3B25C')
     expect(dark.cyan).toBe('#6CC3D9')
-    expect(dark.blue).toBe('#8E92F0')
+    expect(dark.blue).toBe('#7FB0F5')
   })
 
   it('creates a Document proxy stamping the server CSP nonce onto dynamically created style elements', () => {

@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using Dapper;
 using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Sqlite;
+using KanbanShift.Modules.Git.Contracts;
 using KanbanShift.Modules.Tickets.Contracts;
 using KanbanShift.Modules.Workflow.Contracts;
 using Microsoft.Extensions.Hosting;
@@ -292,7 +293,7 @@ internal sealed class ManualChangeWatcher(SqliteDatabase db, WorkflowEngine engi
     internal static bool IsRefChange(string gitDir, string fullPath)
     {
         var relative = System.IO.Path.GetRelativePath(gitDir, fullPath).Replace('/', '\\');
-        if (relative.EndsWith(".lock", StringComparison.OrdinalIgnoreCase))
+        if (relative.EndsWith(".lock", StringComparison.OrdinalIgnoreCase) || TeamGitNames.IsInternalPath(relative))
         {
             return false;
         }

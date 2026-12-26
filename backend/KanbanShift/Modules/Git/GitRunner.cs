@@ -113,10 +113,24 @@ internal static class GitRunner
     }
 
     /// <summary>Only a real program: a batch file would read special characters of a title or branch name as commands.</summary>
+    internal static string? TryFindGitHubCli() =>
+        CommandProbe.Find("gh") is { } path && ExecutableFile.IsProgram(path) ? path : null;
+
     internal static string FindGitHubCli() =>
-        CommandProbe.Find("gh") is { } path && ExecutableFile.IsProgram(path)
-            ? path
-            : throw new GitOperationException("gh_missing", "Install GitHub CLI and run gh auth login.");
+        TryFindGitHubCli()
+        ?? throw new GitOperationException("gh_missing", "Install GitHub CLI and run gh auth login.");
+
+    internal static string? TryFindGitLabCli() =>
+        CommandProbe.Find("glab") is { } path && ExecutableFile.IsProgram(path) ? path : null;
+
+    internal static string FindGitLabCli(string? host = null)
+    {
+        var login = string.IsNullOrWhiteSpace(host)
+            ? "glab auth login"
+            : $"glab auth login --hostname {host}";
+        return TryFindGitLabCli()
+            ?? throw new GitOperationException("glab_missing", $"Install GitLab CLI and run {login}.");
+    }
 
     public static async Task<GitResult> RunAsync(
         string workingDirectory,
@@ -126,13 +140,14 @@ internal static class GitRunner
         bool readOnly = false,
         bool literalPathspecs = false,
         bool github = false,
+        bool writesFiles = false,
         CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
 
-        // A private index (D6) belongs to one run, so that run may be stopped like a read.
+        // A private index (D6) belongs to one run, so that run may be stopped like a read, unless it changes the user's files.
         var ownIndex = environment?.ContainsKey("GIT_INDEX_FILE") == true;
-        var isWrite = !readOnly && !ownIndex;
+        var isWrite = !readOnly && (!ownIndex || writesFiles);
         var git = github
             ? FindGitHubCli()
             : (readOnly ? ReadOnlyGitPath : GitPath).Value

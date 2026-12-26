@@ -21,7 +21,6 @@ public sealed class BrowserWorkflowTest
         Script(env.Claude,
             new { match = "Current step: Explain.", structured = new { summary = "Login", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
             new { match = "Current step: Plan.", structured = Plan },
-            new { match = "Current step: PlanReview.", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
             new
             {
                 match = "Current step: Implement.",
@@ -258,7 +257,7 @@ public sealed class BrowserWorkflowTest
         var errors = await RunNodeAsync("e2e/readme.mjs", new
         {
             origin = env.Ctx.F.Origin,
-            tokens = Enumerable.Range(0, 3).Select(_ => env.Ctx.F.IssueToken()).ToArray(),
+            tokens = Enumerable.Range(0, 4).Select(_ => env.Ctx.F.IssueToken()).ToArray(),
             output,
         });
         Assert.True(errors is null, errors);
@@ -281,13 +280,6 @@ public sealed class BrowserWorkflowTest
                 delayMs = Math.Min(implementDelayMs, 1_500),
                 text = "## Plan\n1. Add `src/login.ts` with the form handler\n2. Show an error banner on HTTP 401",
                 structured = Plan,
-            },
-            new
-            {
-                match = "Current step: PlanReview.",
-                delayMs = Math.Min(implementDelayMs, 1_500),
-                text = "The plan covers AC-1 and AC-2. Approved.",
-                structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")),
             },
             new
             {
@@ -320,7 +312,7 @@ public sealed class BrowserWorkflowTest
 
     private static async Task ApprovePlanAsync(SessionsTests.Env env, string ticketId)
     {
-        await WaitTicketAsync(env, ticketId, w => State(w) == "planReview/awaitingUser");
+        await WaitTicketAsync(env, ticketId, w => State(w) == "plan/awaitingUser");
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{ticketId}/workflow/approveImplementation");
     }
 

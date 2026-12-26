@@ -49,7 +49,7 @@ export function ReviewQuestions({ review, busy, formId, primarySubmit = true, on
   return (
     <form id={formId} onSubmit={(e) => void submit(e)} aria-label="Review questions" className="flex flex-col gap-2.5">
       <p className="text-ui font-medium text-foreground">
-        {review.kind === 'plan' ? 'Plan review' : 'Code review'} needs your answer
+        {review.kind === 'plan' ? 'The plan' : 'Code review'} needs your answer
       </p>
       {review.questions.map((q) => {
         const options = q.options ?? []

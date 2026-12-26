@@ -17,10 +17,10 @@ public sealed record TestHistoryDto(string CaseId, string ResultId, int RunNumbe
 /// <summary>Everything about one test. <paramref name="History"/> is newest first and includes the shown run.</summary>
 public sealed record TestCaseDetailDto(TestCaseDto Case, IReadOnlyList<TestEvidenceDto> Evidence, IReadOnlyList<TestHistoryDto> History);
 
-/// <summary>Read side of the Test tab. Everything is scoped to a ticket, so an id of another ticket is never served.</summary>
+/// <summary>Read side of the Verification tab. Everything is scoped to a ticket, so an id of another ticket is never served.</summary>
 internal static class TestReportQueries
 {
-    /// <summary>How many tests the workflow payload carries. The Test tab loads the rest when it needs them.</summary>
+    /// <summary>How many tests the workflow payload carries. The Verification tab loads the rest when it needs them.</summary>
     internal const int MaxPayloadCases = 200;
     private const int PayloadText = 500;
     private const int HistoryRuns = 10;

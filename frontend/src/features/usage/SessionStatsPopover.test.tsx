@@ -188,14 +188,14 @@ describe('SessionStatsTrigger and SessionStatsPopover', () => {
     }
 
     const { rerender } = render(
-      <SessionStatsTrigger fallbackTokenUsage={fallback} fallbackModel="claude-sonnet-5-5" />,
+      <SessionStatsTrigger fallbackTokenUsage={fallback} fallbackModel="claude-sonnet-5-6" />,
     )
 
     expect(screen.getByTestId('session-stats-trigger')).toHaveTextContent('18k · 39%')
     expect(fetchMock).not.toHaveBeenCalled()
 
     rerender(
-      <SessionStatsTrigger fallbackTokenUsage={fallback} fallbackModel="claude-sonnet-5-5" compact />,
+      <SessionStatsTrigger fallbackTokenUsage={fallback} fallbackModel="claude-sonnet-5-6" compact />,
     )
     expect(screen.getByTestId('session-stats-trigger')).toHaveTextContent('18k')
     expect(screen.getByTestId('session-stats-trigger')).not.toHaveTextContent('39%')
@@ -203,7 +203,7 @@ describe('SessionStatsTrigger and SessionStatsPopover', () => {
     fireEvent.click(screen.getByTestId('session-stats-trigger'))
     const dialog = screen.getByRole('dialog', { name: 'Session statistics' })
     fireEvent.click(within(dialog).getByRole('button', { name: 'More statistics' }))
-    expect(within(dialog).getByText('claude-sonnet-5-5')).toBeInTheDocument()
+    expect(within(dialog).getByText('claude-sonnet-5-6')).toBeInTheDocument()
     expect(within(dialog).getByText('$0.12')).toBeInTheDocument()
   })
 

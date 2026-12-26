@@ -86,6 +86,7 @@ public sealed class ProvidersModule : IAppModule
         services.TryAddSingleton<ITerminalLauncher, TerminalLauncher>();
         services.AddSingleton<ISignInFiles, SignInFiles>();
         services.AddSingleton<ClaudeSettingsReader>();
+        services.AddSingleton<ClaudeLongLivedSignIn>();
         services.AddSingleton<ProviderService>();
         services.AddSingleton<IProviderRegistry>(sp => sp.GetRequiredService<ProviderService>());
         services.AddSingleton<IProviderQuotaReader>(sp => sp.GetRequiredService<ProviderService>());
@@ -122,6 +123,17 @@ public sealed class ProvidersModule : IAppModule
                 opened = true,
             };
         }));
+        g.MapPost("/claudeCode/long-lived/open", (ProviderService s, CancellationToken ct) => Run(async () =>
+        {
+            await s.OpenLongLivedLoginAsync(ct).ConfigureAwait(false);
+            return new
+            {
+                opened = true,
+            };
+        }));
+        g.MapPut("/claudeCode/long-lived", (LongLivedSignInRequest body, ProviderService s, CancellationToken ct) =>
+            Run(() => s.SaveLongLivedAsync(body.Token, ct)));
+        g.MapDelete("/claudeCode/long-lived", (ProviderService s, CancellationToken ct) => Run(() => s.RemoveLongLivedAsync(ct)));
         g.MapPost("/{kind}/profiles", (string kind, AddProfileRequest body, ProviderService s, CancellationToken ct) =>
             WithKind(kind, k => s.AddProfileAsync(k, body.Name, body.AuthMode ?? ProfileAuthMode.Subscription, body.ApiKey, body.DefaultModel, ct)));
 

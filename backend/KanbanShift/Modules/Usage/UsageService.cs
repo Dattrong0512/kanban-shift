@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text.RegularExpressions;
 using Dapper;
 using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Modules.Projects.Contracts;
@@ -448,6 +447,184 @@ internal sealed partial class UsageService(
         var fallbackModel = fallbackSession?.Model ?? fallbackTerminal?.Model;
 
         return ComputeSessionStats(mainTurns, subagentTurns, fallbackProvider, fallbackModel, streamMode);
+    }
+
+    public async Task<IReadOnlyDictionary<string, SessionUsageSummaryDto>> ListTicketSessionUsageAsync(
+        string ticketId,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(ticketId))
+        {
+            return new Dictionary<string, SessionUsageSummaryDto>(StringComparer.Ordinal);
+        }
+
+        var ticketSessions = await sessions.ListForTicketAsync(ticketId, ct).ConfigureAwait(false);
+        if (ticketSessions.Count == 0)
+        {
+            return new Dictionary<string, SessionUsageSummaryDto>(StringComparer.Ordinal);
+        }
+
+        var earliestCreatedAt = ticketSessions.Min(s => s.CreatedAt);
+        var sinceMs = Math.Max(0L, earliestCreatedAt - 60_000L);
+        await indexer.SyncAsync(sinceMs, ct).ConfigureAwait(false);
+
+        List<UsageTurnRow> rows;
+        await using (var c = await db.OpenReadAsync(ct).ConfigureAwait(false))
+        {
+            rows = [.. await c.QueryAsync<UsageTurnRow>(new CommandDefinition(
+                """
+                SELECT id, source_kind, session_id, terminal_id, project_id, ticket_id, ticket_key,
+                       cli_session_id, workflow_step, is_subagent, subagent_id, provider, model,
+                       started_at, first_token_at, ended_at, model_ms, tool_ms, status, error_code,
+                       input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                       context_used_tokens, context_window, reported_cost_usd, estimated_cost_usd, tool_calls
+                FROM usage_turns
+                WHERE ticket_id = @ticketId AND is_active = 1 AND is_subagent = 0 AND session_id IS NOT NULL
+                ORDER BY started_at ASC, id ASC
+                """,
+                new
+                {
+                    ticketId,
+                },
+                cancellationToken: ct)).ConfigureAwait(false)];
+        }
+
+        var sessionById = ticketSessions.ToDictionary(s => s.Id, StringComparer.Ordinal);
+        var result = new Dictionary<string, SessionUsageSummaryDto>(StringComparer.Ordinal);
+
+        foreach (var group in rows.GroupBy(r => r.Session_Id!, StringComparer.Ordinal))
+        {
+            var sessionId = group.Key;
+            sessionById.TryGetValue(sessionId, out var sessionDto);
+
+            long inputTokens = 0;
+            long outputTokens = 0;
+            long cacheReadTokens = 0;
+            long cacheCreationTokens = 0;
+            long? contextUsed = null;
+            long? contextWindow = null;
+            string? actualModel = null;
+            ProviderKind? provider = sessionDto?.Provider;
+            decimal costSum = 0m;
+            var hasCost = false;
+            var turnCount = 0;
+
+            foreach (var turn in group)
+            {
+                turnCount++;
+                provider = turn.ProviderKind;
+                if (StructuredUsageParser.NormalizeModel(turn.Model) is { Length: > 0 } name)
+                {
+                    actualModel = name;
+                }
+
+                inputTokens += turn.Input_Tokens;
+                outputTokens += turn.Output_Tokens;
+                cacheReadTokens += turn.Cache_Read_Tokens;
+                cacheCreationTokens += turn.Cache_Creation_Tokens;
+
+                if (turn.Context_Used_Tokens is > 0)
+                {
+                    contextUsed = turn.Context_Used_Tokens;
+                }
+                else if (turn.TotalTokens > 0)
+                {
+                    contextUsed = null;
+                }
+
+                if (turn.Context_Window is > 0)
+                {
+                    contextWindow = turn.Context_Window;
+                }
+
+                if (EffectiveCost(turn) is { } cost)
+                {
+                    hasCost = true;
+                    costSum += cost;
+                }
+            }
+
+            actualModel ??= StructuredUsageParser.NormalizeModel(sessionDto?.Model) is { Length: > 0 } fallback ? fallback : null;
+            if (contextWindow is null && provider is { } resolvedProvider)
+            {
+                contextWindow = ResolveDefaultContextWindow(resolvedProvider, actualModel);
+            }
+
+            int? contextPercent = contextUsed is > 0 && contextWindow is > 0
+                ? Math.Clamp((int)Math.Round(contextUsed.Value * 100.0 / contextWindow.Value, MidpointRounding.AwayFromZero), 0, 100)
+                : null;
+
+            result[sessionId] = new SessionUsageSummaryDto(
+                sessionId,
+                actualModel,
+                inputTokens,
+                outputTokens,
+                cacheReadTokens,
+                cacheCreationTokens,
+                inputTokens + outputTokens,
+                contextUsed,
+                contextWindow,
+                contextPercent,
+                hasCost ? Math.Round(costSum, 6, MidpointRounding.AwayFromZero) : null,
+                turnCount);
+        }
+
+        foreach (var live in sessionUsage.ListLiveUsageForTicket(ticketId))
+        {
+            if (result.TryGetValue(live.SessionId, out var existing))
+            {
+                if (existing.ContextPercent is null && live.ContextPercent is not null)
+                {
+                    result[live.SessionId] = existing with
+                    {
+                        ContextPercent = live.ContextPercent,
+                        ContextWindow = existing.ContextWindow ?? live.TokenUsage?.ContextWindow,
+                    };
+                }
+
+                continue;
+            }
+
+            if (live.TokenUsage is null && live.ContextPercent is null)
+            {
+                continue;
+            }
+
+            var tok = live.TokenUsage;
+            var rawInput = tok?.InputTokens ?? 0;
+            var output = tok?.OutputTokens ?? 0;
+            var cacheRead = tok?.CacheReadInputTokens ?? 0;
+            var cacheCreate = tok?.CacheCreationInputTokens ?? 0;
+            var billedInput = live.Provider == ProviderKind.ClaudeCode
+                ? rawInput + cacheRead + cacheCreate
+                : rawInput;
+            var total = billedInput + output;
+            var window = tok?.ContextWindow ?? ResolveDefaultContextWindow(live.Provider, live.Model);
+            long? contextUsed = tok?.TotalTokens is > 0 ? tok.TotalTokens : (total > 0 ? total : null);
+            var percent = live.ContextPercent ?? (contextUsed is > 0 && window is > 0
+                ? Math.Clamp((int)Math.Round(contextUsed.Value * 100.0 / window.Value, MidpointRounding.AwayFromZero), 0, 100)
+                : null);
+
+            decimal? liveCost = live.Provider == ProviderKind.ClaudeCode && tok?.ReportedCostUsd is { } rc
+                ? Math.Round(rc, 6, MidpointRounding.AwayFromZero)
+                : ModelPricing.EstimateCostUsd(live.Model, new(billedInput, output, cacheRead, cacheCreate), time.GetUtcNow(), contextUsed ?? 0);
+
+            result[live.SessionId] = new SessionUsageSummaryDto(
+                live.SessionId,
+                StructuredUsageParser.NormalizeModel(live.Model) is { Length: > 0 } liveModel ? liveModel : null,
+                billedInput,
+                output,
+                cacheRead,
+                cacheCreate,
+                total,
+                contextUsed,
+                window,
+                percent,
+                liveCost,
+                0);
+        }
+
+        return result;
     }
 
     private static (int ClampedDays, long PeriodStartMs, long PeriodEndMs, long? PeriodResetsAtMs, DateTime DailyStartDate) ResolvePeriod(
@@ -1297,43 +1474,11 @@ internal sealed partial class UsageService(
 
         return provider switch
         {
-            ProviderKind.ClaudeCode => DefaultClaudeContextWindow(normalized),
+            ProviderKind.ClaudeCode => ClaudeContextWindow.Default(normalized),
             ProviderKind.GeminiCli => 1_000_000,
             _ => null,
         };
     }
-
-    /// <summary>
-    /// Used until the CLI reports the window itself. Fable, Opus 4.7, Sonnet 5, Haiku 5.5 and later run with 1M by default, and so do the
-    /// aliases without a version (https://code.claude.com/docs/en/model-config#extended-context).
-    /// </summary>
-    internal static long? DefaultClaudeContextWindow(string model)
-    {
-        var match = ClaudeModelPattern().Match(model);
-        if (!match.Success)
-        {
-            return null;
-        }
-
-        if (!match.Groups["major"].Success)
-        {
-            return 1_000_000;
-        }
-
-        var major = int.Parse(match.Groups["major"].Value, CultureInfo.InvariantCulture);
-        var minor = match.Groups["minor"].Success ? int.Parse(match.Groups["minor"].Value, CultureInfo.InvariantCulture) : 0;
-        var native = match.Groups["family"].Value switch
-        {
-            "opus" => (4, 7),
-            "sonnet" => (5, 0),
-            "haiku" => (5, 5),
-            _ => (0, 0),
-        };
-        return (major, minor).CompareTo(native) >= 0 ? 1_000_000 : 200_000;
-    }
-
-    [GeneratedRegex(@"^(?:claude-)?(?<family>opus|sonnet|haiku|fable|mythos)(?:-(?<major>\d{1,2})(?:-(?<minor>\d{1,2})(?!\d))?(?:-\d{8})?)?$")]
-    private static partial Regex ClaudeModelPattern();
 
     private static (HeatmapAccum[] Buckets, long BucketMs, long AlignedStartMs) CreateHeatmapBuckets(
         int days,

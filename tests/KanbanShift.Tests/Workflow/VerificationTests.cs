@@ -16,8 +16,6 @@ public sealed class VerificationTests
 
     private static object PlanStep => new { match = "Current step: Plan.", structured = Plan };
 
-    private static object PlanReview => new { match = "Current step: PlanReview.", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) };
-
     private static object Implement => new
     {
         match = "Current step: Implement.",
@@ -98,7 +96,7 @@ public sealed class VerificationTests
 
         // No verification command is configured, so Testing cannot pass here.
         var blocked = await WaitAsync(env, "testing/blocked");
-        Assert.Equal(["explain", "plan", "planReview"], blocked.GetProperty("skippedSteps").EnumerateArray().Select(s => s.GetString()));
+        Assert.Equal(["explain", "plan"], blocked.GetProperty("skippedSteps").EnumerateArray().Select(s => s.GetString()));
 
         var refused = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/drag", new
         {
@@ -112,7 +110,7 @@ public sealed class VerificationTests
         });
 
         var done = await WaitAsync(env, "done/idle");
-        Assert.Equal(["explain", "plan", "planReview", "testing"], done.GetProperty("skippedSteps").EnumerateArray().Select(s => s.GetString()));
+        Assert.Equal(["explain", "plan", "testing"], done.GetProperty("skippedSteps").EnumerateArray().Select(s => s.GetString()));
         Assert.DoesNotContain(done.GetProperty("tests").EnumerateArray(), t => t.GetProperty("status").GetString() == "passed");
     }
 
@@ -132,7 +130,6 @@ public sealed class VerificationTests
             },
             Explain,
             PlanStep,
-            PlanReview,
             new
             {
                 match = "missing login.txt",
@@ -165,9 +162,9 @@ public sealed class VerificationTests
         Assert.Contains("missing login.txt", implementNotes[0], StringComparison.Ordinal);
         Assert.Equal(1, w.GetProperty("budget").GetProperty("testingUsed").GetInt32());
         var steps = (await StepRunsAsync(env)).Reverse().Select(s => (s.GetProperty("step").GetString(), s.GetProperty("status").GetString())).ToList();
-        Assert.Equal(("testing", "rejected"), steps[4]);
-        Assert.Equal(("testing", "succeeded"), steps[6]);
-        Assert.Equal(("codeReview", "succeeded"), steps[7]);
+        Assert.Equal(("testing", "rejected"), steps[3]);
+        Assert.Equal(("testing", "succeeded"), steps[5]);
+        Assert.Equal(("codeReview", "succeeded"), steps[6]);
 
         // UI guidelines: the board gets every card's workflow summary in one call.
         var cards = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{env.ProjectId}/workflows");
@@ -212,7 +209,7 @@ public sealed class VerificationTests
             delayMs = 3_000,
             structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")),
         };
-        Script(env.Claude, Explain, PlanStep, PlanReview, Implement, review);
+        Script(env.Claude, Explain, PlanStep, Implement, review);
 
         // The verification config changes while the code review runs: the approval does not count (D27).
         await StartAsync(env);
@@ -261,7 +258,7 @@ public sealed class VerificationTests
     public async Task No_commands_or_a_timeout_blocks_and_cancel_stops_the_running_command()
     {
         await using var env = await SessionsTests.SetupAsync(description: WithAc);
-        Script(env.Claude, Explain, PlanStep, PlanReview, Implement);
+        Script(env.Claude, Explain, PlanStep, Implement);
         await StartAsync(env);
         await MoveToPlanAfterExplainAsync(env);
         var w = await WaitAsync(env, "testing/blocked");
@@ -295,7 +292,7 @@ public sealed class VerificationTests
     public async Task Test_run_waits_for_the_workspace_writer_lease()
     {
         await using var env = await SessionsTests.SetupAsync(description: WithAc);
-        Script(env.Claude, Explain, PlanStep, PlanReview, Implement);
+        Script(env.Claude, Explain, PlanStep, Implement);
         await StartAsync(env);
         await MoveToPlanAfterExplainAsync(env);
         var w = await WaitAsync(env, "testing/blocked");
@@ -335,7 +332,7 @@ public sealed class VerificationTests
     {
         await using var env = await SessionsTests.SetupAsync(description: WithAc);
         await AddCommandAsync(env, "long", "ping -n 120 127.0.0.1 >nul");
-        Script(env.Claude, Explain, PlanStep, PlanReview, Implement);
+        Script(env.Claude, Explain, PlanStep, Implement);
         await StartAsync(env);
         await MoveToPlanAfterExplainAsync(env);
         await WaitForTestAsync(env, "running");

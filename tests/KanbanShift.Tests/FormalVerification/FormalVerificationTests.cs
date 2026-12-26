@@ -225,7 +225,6 @@ public sealed class FormalVerificationTests
         WorkflowTests.Script(env.Claude,
             new { match = "Current step: Explain.", structured = new { summary = "Sign-in form.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
             new { match = "Current step: Plan.", structured = WorkflowTests.Plan },
-            new { match = "Current step: PlanReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
             new
             {
                 match = "Current step: Implement.",

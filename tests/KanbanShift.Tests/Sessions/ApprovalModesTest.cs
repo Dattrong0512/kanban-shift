@@ -653,7 +653,6 @@ public sealed class ApprovalModesTest
         Script(env.Claude,
             new { match = "Current step: Explain.", structured = new { summary = "Login", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
             new { match = "Current step: Plan.", structured = Plan },
-            new { match = "Current step: PlanReview.", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
             new
             {
                 match = "Current step: Implement.",
@@ -670,7 +669,7 @@ public sealed class ApprovalModesTest
             reviewProvider = "claudeCode",
         });
         await WorkflowTests.MoveToPlanAfterExplainAsync(env);
-        await WorkflowTests.WaitAsync(env, "planReview/awaitingUser");
+        await WorkflowTests.WaitAsync(env, "plan/awaitingUser");
         await WorkflowTests.ApprovePlanAsync(env);
 
         var deadline = DateTime.UtcNow + WaitLimit;

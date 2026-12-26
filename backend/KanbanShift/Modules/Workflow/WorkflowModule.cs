@@ -3,8 +3,10 @@ using KanbanShift.Infrastructure.Hosting;
 using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions.Contracts;
 using KanbanShift.Modules.Tickets.Contracts;
+using KanbanShift.Modules.Workflow.Context;
 using KanbanShift.Modules.Workflow.Contracts;
 using KanbanShift.Modules.Workflow.Evidence;
+using KanbanShift.Modules.Workflow.Team;
 using KanbanShift.Modules.Workflow.TestRuns;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -20,7 +22,6 @@ public sealed record WorkflowActionRequest(string? Text, Column? Column, bool Sk
 
 public sealed record EditPlanRequest(string? Markdown, int? BaseVersion = null);
 
-public sealed record UpdateTicketModelsRequest(string? CodeModel, string? CodeEffort, string? ReviewModel, string? ReviewEffort);
 
 /// <summary>Workflow engine (M5): state machine, steps, gates and the ticket workflow REST surface.</summary>
 public sealed class WorkflowModule : IAppModule
@@ -36,6 +37,14 @@ public sealed class WorkflowModule : IAppModule
         services.AddSingleton<IVerificationManifestStore>(sp => sp.GetRequiredService<VerificationCommands>());
         services.AddSingleton<IApprovedCommandSource, ApprovedVerificationCommands>();
         services.AddSingleton<ITicketWorkspaceLookup, TicketWorkspaceLookup>();
+        services.AddSingleton<StepAgents>();
+        services.AddSingleton<AgentChoices>();
+        services.AddSingleton<SharedContext>();
+        services.AddSingleton<TeamSessions>();
+        services.AddSingleton<TeamServices>();
+        services.AddSingleton<TeamImplement>();
+        services.AddSingleton<KanbanShift.Modules.Projects.Contracts.IProjectRemovalHook, TeamRemoval>();
+        services.AddSingleton<TeamReview>();
         services.AddSingleton<WorkflowEngine>();
         services.AddSingleton<Git.Contracts.ICheckoutTickets>(sp => sp.GetRequiredService<WorkflowEngine>());
         services.AddSingleton<IWorkflow>(sp => sp.GetRequiredService<WorkflowEngine>());
@@ -52,6 +61,7 @@ public sealed class WorkflowModule : IAppModule
         services.AddHostedService(sp => sp.GetRequiredService<ManualChangeWatcher>());
         services.AddEvidence();
         services.AddSingleton<IStepRunHistory, StepRunHistory>();
+        services.AddSingleton<TicketAgentsQuery>();
     }
 
     public void MapEndpoints(IEndpointRouteBuilder api)
@@ -97,13 +107,23 @@ public sealed class WorkflowModule : IAppModule
                 ? Results.Text("null", "application/json; charset=utf-8")
                 : Results.Ok(defaults);
         });
+        api.MapPut("/projects/{projectId}/workflow-defaults", (string projectId, ProjectWorkflowDefaultsDto body, WorkflowEngine engine, CancellationToken ct) =>
+            Run(() => engine.SaveProjectDefaultsAsync(projectId, body, ct)));
 
         api.MapGet("/projects/{projectId}/workflow-settings", async (string projectId, WorkflowEngine engine, CancellationToken ct) =>
             Results.Ok(await engine.GetWorkflowSettingsAsync(projectId, ct).ConfigureAwait(false)));
         api.MapPut("/projects/{projectId}/workflow-settings", (string projectId, ProjectWorkflowSettingsDto body, WorkflowEngine engine, CancellationToken ct) =>
             Run(() => engine.SaveWorkflowSettingsAsync(projectId, body, ct)));
 
+        // D38: the team that new tickets of the project start with.
+        api.MapGet("/projects/{projectId}/workflow-team", async (string projectId, WorkflowEngine engine, CancellationToken ct) =>
+            Results.Ok(await engine.GetProjectTeamAsync(projectId, ct).ConfigureAwait(false)));
+        api.MapPut("/projects/{projectId}/workflow-team", (string projectId, TeamDto body, WorkflowEngine engine, CancellationToken ct) =>
+            Run(() => engine.SaveProjectTeamAsync(projectId, body, ct)));
+
         api.MapTestReportEndpoints();
+        api.MapGet("/tickets/{ticketId}/agents", async (string ticketId, TicketAgentsQuery query, CancellationToken ct) =>
+            await query.GetAsync(ticketId, ct).ConfigureAwait(false) is { } dto ? Results.Ok(dto) : NotFound());
         var g = api.MapGroup("/tickets/{ticketId}/workflow");
         g.MapGet("", async (string ticketId, WorkflowEngine engine, CancellationToken ct) =>
             await engine.GetAsync(ticketId, ct).ConfigureAwait(false) is { } dto ? Results.Ok(dto) : NotFound());
@@ -195,8 +215,16 @@ public sealed class WorkflowModule : IAppModule
             Run(() => engine.WorkspaceDiffAsync(ticketId, path ?? "", mode, @base, force == true, ct)));
         g.MapPut("/plan", (string ticketId, EditPlanRequest body, WorkflowEngine engine, CancellationToken ct) =>
             Run(() => engine.EditPlanAsync(ticketId, body.Markdown ?? "", body.BaseVersion, ct)));
-        g.MapPut("/models", (string ticketId, UpdateTicketModelsRequest body, WorkflowEngine engine, CancellationToken ct) =>
-            Run(() => engine.UpdateModelsAsync(ticketId, body, ct)));
+        g.MapPut("/team", (string ticketId, TeamDto body, WorkflowEngine engine, CancellationToken ct) =>
+            Run(() => engine.UpdateTeamAsync(ticketId, body, ct)));
+        g.MapPut("/lead", (string ticketId, AgentChoiceDto body, WorkflowEngine engine, CancellationToken ct) =>
+            Run(() => engine.SwitchLeadAsync(ticketId, body, ct)));
+        g.MapPut("/reviewer", (string ticketId, AgentChoiceDto body, WorkflowEngine engine, CancellationToken ct) =>
+            Run(() => engine.ChangeReviewerAsync(ticketId, body, ct)));
+        g.MapPost("/waiveFormal", (string ticketId, WaiveFormalRequest body, WorkflowEngine engine, CancellationToken ct) =>
+            Run(() => engine.WaiveFormalAsync(ticketId, body.Reason, ct)));
+        g.MapGet("/context", async (string ticketId, WorkflowEngine engine, CancellationToken ct) =>
+            Results.Ok(await engine.GetSharedContextAsync(ticketId, ct).ConfigureAwait(false)));
         g.MapPost("/plan/export", (string ticketId, WorkflowEngine engine, CancellationToken ct) =>
             Run(async () => new
             {
@@ -262,7 +290,7 @@ public sealed class WorkflowModule : IAppModule
             "invalid" or "invalid_ac" or "invalid_message" or "invalid_answer" or "unknown_action" or "message_required" or "message_too_long"
                 or "nothing_selected" or "nothing_staged" or "nothing_to_summarize" or "invalid_path" or "invalid_ref" or "invalid_branch"
                 or "invalid_strategy" or "workspace_invalid_branch" or "workspace_invalid_ref" or "workspace_invalid_issue_key"
-                or "forbidden_command" or "nested_repository" => StatusCodes.Status400BadRequest,
+                or "forbidden_command" or "nested_repository" or "invalid_team" => StatusCodes.Status400BadRequest,
             _ => StatusCodes.Status409Conflict,
         };
         return Results.Json(new

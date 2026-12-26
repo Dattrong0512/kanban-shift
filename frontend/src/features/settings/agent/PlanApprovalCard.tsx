@@ -3,7 +3,7 @@ import { apiErrorMessage } from '../../../lib/api'
 import { Card, CardTitle } from '../../../shared/ui'
 import { getProjectWorkflowSettings, saveProjectWorkflowSettings, type ProjectWorkflowSettings } from '../../workflow/workflowApi'
 
-/** D11: whether tickets of this project stop after Plan Review until the user approves the plan. */
+/** D11: whether tickets of this project stop after Plan until the user approves the plan. */
 export function PlanApprovalCard({ projectId }: { projectId: string }) {
   const [settings, setSettings] = useState<ProjectWorkflowSettings | null>(null)
   const [saving, setSaving] = useState(false)
@@ -59,7 +59,7 @@ export function PlanApprovalCard({ projectId }: { projectId: string }) {
           <span className="flex flex-col">
             <span className="text-foreground">Require plan approval</span>
             <span className="text-muted-foreground">
-              Stop after Plan Review until you approve the plan. When off, Implement starts as soon as the AI review passes.
+              Stop after Plan until you approve the plan. When off, Implement starts as soon as the plan is ready.
             </span>
           </span>
         </label>

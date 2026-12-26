@@ -23,6 +23,21 @@ public sealed class SessionsTests
             Codex.Dispose();
             Repo.Dispose();
         }
+
+        /// <summary>The same environment after the app was closed and started again. Dispose only the first one: both share everything.</summary>
+        public async Task<Env> RestartAsync()
+        {
+            await Ctx.F.RestartAsync();
+            var (cookie, csrf) = await Ctx.F.LoginAsync();
+            return this with
+            {
+                Ctx = Ctx with
+                {
+                    Cookie = cookie,
+                    Csrf = csrf,
+                },
+            };
+        }
     }
 
     internal static async Task<Env> SetupAsync(SessionOptions? options = null, int tickets = 1, Action<Microsoft.Extensions.DependencyInjection.IServiceCollection>? configure = null,
@@ -579,10 +594,10 @@ public sealed class SessionsTests
 
         var codexUpdated = await env.Ctx.JsonAsync(HttpMethod.Patch, $"/api/sessions/{codexId}/settings", new
         {
-            model = "gpt-6.2-mini",
+            model = "gpt-6-luna",
             effort = "high",
         });
-        Assert.Equal("gpt-6.2-mini", codexUpdated.GetProperty("model").GetString());
+        Assert.Equal("gpt-6-luna", codexUpdated.GetProperty("model").GetString());
         Assert.Equal("high", codexUpdated.GetProperty("effort").GetString());
 
         await SendAsync(env, codexId, "Second Codex turn");
@@ -689,7 +704,7 @@ public sealed class SessionsTests
         {
             events = new object[]
             {
-                new { type = "system", subtype = "init", session_id = "claude-think-1", model = "claude-sonnet-5-5", apiKeySource = "none" },
+                new { type = "system", subtype = "init", session_id = "claude-think-1", model = "claude-sonnet-5-6", apiKeySource = "none" },
                 new { type = "stream_event", @event = new { type = "message_start", message = new { id = "msg_1" } } },
                 new { type = "stream_event", @event = new { type = "content_block_delta", delta = new { type = "thinking_delta", thinking = "Inspecting files..." } } },
                 new { type = "assistant", message = new { id = "msg_1", content = new object[] { new { type = "tool_use", id = "tool_1", name = "Read", input = new { file_path = "README.md" } } } } },
@@ -712,7 +727,7 @@ public sealed class SessionsTests
         Assert.Equal(432, claudeTurn.GetProperty("modelMs").GetInt64());
         Assert.True(claudeTurn.GetProperty("toolMs").GetInt64() >= 0);
         Assert.Equal(1, claudeTurn.GetProperty("toolCalls").GetInt32());
-        Assert.Equal("claude-sonnet-5-5", claudeTurn.GetProperty("model").GetString());
+        Assert.Equal("claude-sonnet-5-6", claudeTurn.GetProperty("model").GetString());
         Assert.Equal(432, claudeTurn.GetProperty("usage").GetProperty("durationApiMs").GetInt64());
 
         // Codex replay with item/reasoning/summaryTextDelta.

@@ -14,7 +14,7 @@ internal sealed class AgentQuestions(IProviderRegistry providers, IAgentLauncher
         var id = Ulid.NewUlid(time.GetUtcNow());
         try
         {
-            var profile = await providers.ResolveAsync(question.Provider, null, ct).ConfigureAwait(false);
+            var profile = await providers.ResolveAsync(question.Provider, question.ProfileId, ct).ConfigureAwait(false);
             var slot = await slots.TryAcquireAsync(id, AgentSlotSource.Session, question.Provider, profile.AuthMode == ProfileAuthMode.Subscription, ct).ConfigureAwait(false);
             if (!slot.Acquired)
             {
@@ -23,8 +23,8 @@ internal sealed class AgentQuestions(IProviderRegistry providers, IAgentLauncher
 
             try
             {
-                return await RunAsync(question, new AgentSessionSpec(id, question.Directory, AgentMode.Review, profile, profile.Model, question.Brief,
-                    question.Schema, null, null, null, ApprovalMode.ReadOnly), ct).ConfigureAwait(false);
+                return await RunAsync(question, new AgentSessionSpec(id, question.Directory, AgentMode.Review, profile, question.Model ?? profile.Model,
+                    question.Brief, question.Schema, null, null, null, ApprovalMode.ReadOnly, question.Effort), ct).ConfigureAwait(false);
             }
             finally
             {
@@ -43,6 +43,7 @@ internal sealed class AgentQuestions(IProviderRegistry providers, IAgentLauncher
         limit.CancelAfter(question.Timeout);
         using var feed = question.Activity is { } target ? activity.Open(target) : null;
         feed?.Started(question.Provider, spec.Model);
+        AgentConversation? conversation = null;
         try
         {
             await using var agent = await launcher.StartAsync(spec, limit.Token).ConfigureAwait(false);
@@ -52,6 +53,16 @@ internal sealed class AgentQuestions(IProviderRegistry providers, IAgentLauncher
                 feed?.Report(e);
                 switch (e.Kind)
                 {
+                    case AgentEventKind.Started when question.Opened is { } opened:
+                        // Some CLIs report the same conversation again on every turn.
+                        var current = new AgentConversation(e.CliSessionId ?? agent.CliSessionId, e.Model ?? spec.Model);
+                        if (current != conversation)
+                        {
+                            conversation = current;
+                            await opened(current, limit.Token).ConfigureAwait(false);
+                        }
+
+                        break;
                     case AgentEventKind.TurnCompleted when e.Status == "completed" && e.Structured is { } answer:
                         if (question.FollowUp is null || await question.FollowUp(answer, limit.Token).ConfigureAwait(false) is not { } next)
                         {

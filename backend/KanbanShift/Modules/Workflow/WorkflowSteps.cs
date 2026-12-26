@@ -10,6 +10,7 @@ using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions.Contracts;
 using KanbanShift.Modules.Tickets.Contracts;
 using KanbanShift.Modules.Workflow.Contracts;
+using KanbanShift.Modules.Workflow.Team;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 
@@ -18,14 +19,21 @@ namespace KanbanShift.Modules.Workflow;
 /// <summary>Step execution: start an agent step for the current revision and turn its session result into a StepCompleted command.</summary>
 internal sealed partial class WorkflowEngine : IEventHandler
 {
-    private sealed record StepRow(string Id, string Ticket_Id, string Step, long Attempt, long Revision, long Ticket_Version, long? Plan_Version,
-        string Status, string? Session_Id, string? Fingerprint_Start, string Open_Findings_Json, long Started_At)
+    internal sealed record StepRow(string Id, string Ticket_Id, string Step, long Attempt, long Revision, long Ticket_Version, long? Plan_Version,
+        string Status, string? Session_Id, string? Fingerprint_Start, string Open_Findings_Json, long Started_At, string? Phase, string? Snapshot_Commit,
+        string? Team_State_Json, string? Agent_Json)
     {
+        /// <summary>What the step started with. Null for a run from before it was stored.</summary>
+        public AgentChoiceDto? Agent => Agent_Json is null ? null : JsonSerializer.Deserialize<AgentChoiceDto>(Agent_Json, EventEnvelope.Json);
+
         public List<FindingThreadDto> OpenFindings => Threads(Open_Findings_Json);
+
+        public TeamRunState TeamState => TeamRunState.Parse(Team_State_Json);
     }
 
-    private const string StepColumns =
-        "id, ticket_id, step, attempt, revision, ticket_version, plan_version, status, session_id, fingerprint_start, open_findings_json, started_at";
+    internal const string StepColumns =
+        "id, ticket_id, step, attempt, revision, ticket_version, plan_version, status, session_id, fingerprint_start, open_findings_json, started_at, " +
+        "phase, snapshot_commit, team_state_json, agent_json";
 
     private async Task RunEffectsAsync(string ticketId, int revision, IReadOnlyList<WorkflowEffect> effects)
     {
@@ -37,6 +45,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
                 {
                     case StopStepEffect:
                         await EndStepSessionsAsync(ticketId).ConfigureAwait(false);
+                        await TeamStoppedAsync(ticketId).ConfigureAwait(false);
                         break;
                     case StartStepEffect start:
                         await StartStepAsync(ticketId, revision, start.Step, start.Note).ConfigureAwait(false);
@@ -62,8 +71,18 @@ internal sealed partial class WorkflowEngine : IEventHandler
         CancelVerification(ticketId);
         List<string> ids;
         HashSet<string> runningStepIds;
+        ILookup<bool, string> teamSessions;
         await using (var c = await db.OpenReadAsync().ConfigureAwait(false))
         {
+            // D38: a team run has one session per agent, and all of them end with the run.
+            teamSessions = (await c.QueryAsync<(string SessionId, bool Running)>(new CommandDefinition(
+                """
+                SELECT a.session_id, r.status = 'running' FROM step_agents a JOIN step_runs r ON r.id = a.step_run_id
+                WHERE a.ticket_id = @ticketId AND a.session_id IS NOT NULL
+                """, new
+                {
+                    ticketId,
+                })).ConfigureAwait(false)).ToLookup(a => a.Running, a => a.SessionId);
             ids = [.. await c.QueryAsync<string>(new CommandDefinition(
                 "SELECT session_id FROM step_runs WHERE ticket_id = @ticketId AND session_id IS NOT NULL AND status IN ('cancelled', 'superseded', 'interrupted') ORDER BY started_at DESC, rowid DESC LIMIT 3",
                 new
@@ -87,12 +106,24 @@ internal sealed partial class WorkflowEngine : IEventHandler
             await EndSessionQuietlyAsync(id, SessionStatus.Cancelled, "workflow_stopped").ConfigureAwait(false);
         }
 
-        if (!endNonStepSessions)
+        if (!endNonStepSessions && !teamSessions[false].Any())
         {
             return;
         }
 
         var ticketSessions = await sessions.ListForTicketAsync(ticketId).ConfigureAwait(false);
+        runningStepIds.UnionWith(teamSessions[true]);
+        var stopped = ticketSessions.Where(s => !handled.Contains(s.Id)
+            && s.Status is SessionStatus.Queued or SessionStatus.Starting or SessionStatus.Running or SessionStatus.AwaitingApproval or SessionStatus.Idle)
+            .Select(s => s.Id).Intersect(teamSessions[false]).ToList();
+        handled.UnionWith(stopped);
+        // One CLI can take seconds to close, so the agents of a team end at the same time.
+        await Task.WhenAll(stopped.Select(id => EndSessionQuietlyAsync(id, SessionStatus.Cancelled, "workflow_stopped"))).ConfigureAwait(false);
+        if (!endNonStepSessions)
+        {
+            return;
+        }
+
         foreach (var s in ticketSessions)
         {
             if (handled.Contains(s.Id) || runningStepIds.Contains(s.Id))
@@ -111,7 +142,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
         }
     }
 
-    private async Task EndSessionQuietlyAsync(string sessionId, SessionStatus status, string code)
+    internal async Task EndSessionQuietlyAsync(string sessionId, SessionStatus status, string code)
     {
         try
         {
@@ -179,6 +210,15 @@ internal sealed partial class WorkflowEngine : IEventHandler
             : (code, profile, row.Code_Model, row.Review_Effort ?? row.Code_Effort);
     }
 
+    /// <summary>The agent of a step: the ticket's Lead (D39), or its reviewer for Code Review. Null before setup.</summary>
+    internal static AgentChoiceDto? StepAgent(Row row, Column step) =>
+        AgentFor(row, step == Column.CodeReview) is { } agent
+            ? new AgentChoiceDto(agent.Provider, agent.Profile, agent.Model, agent.Effort)
+            : null;
+
+    /// <summary>How the usage of a step's own agent is counted.</summary>
+    private static string RoleOf(Column step) => step == Column.CodeReview ? AgentRoles.Reviewer : AgentRoles.Lead;
+
     /// <summary>What the user asked for when this step started, while no run of it has succeeded: a retry must not lose it.</summary>
     private async Task<string?> UnfinishedRequestAsync(string ticketId, Column step, int revision)
     {
@@ -238,11 +278,10 @@ internal sealed partial class WorkflowEngine : IEventHandler
         var explainResult = await ReadExplainAsync(ticketId).ConfigureAwait(false);
         var plan = step switch
         {
-            Column.PlanReview => await ReadPlanAsync(ticketId, "draft").ConfigureAwait(false),
             Column.Implement or Column.CodeReview => await ReadPlanAsync(ticketId, null).ConfigureAwait(false),
             _ => null,
         };
-        if (step is Column.Plan or Column.PlanReview or Column.Implement or Column.CodeReview)
+        if (step is Column.Plan or Column.Implement or Column.CodeReview)
         {
             if (!allowZeroAc && (ac is null || ac.Items.Count == 0 || ac.TicketVersion != ticket.Version))
             {
@@ -252,7 +291,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
             }
         }
 
-        if (step is Column.Implement or Column.CodeReview && skipped.Has(SkippedSteps.PlanReview))
+        if (step is Column.Implement or Column.CodeReview && skipped.Has(SkippedSteps.Plan))
         {
             // A plan for an older ticket version would mislead the agent more than no plan.
             plan = plan?.TicketVersion == ticket.Version ? plan : null;
@@ -266,22 +305,44 @@ internal sealed partial class WorkflowEngine : IEventHandler
                 return;
             }
         }
-        var review = step is Column.PlanReview or Column.CodeReview;
-        var (provider, profile, model, effort) = AgentFor(row, review) ?? (codeProvider, row.Code_Profile_Id, row.Code_Model, row.Code_Effort);
+        var agent = StepAgent(row, step) ?? new AgentChoiceDto(codeProvider, row.Code_Profile_Id, row.Code_Model, row.Code_Effort);
         note ??= await UnfinishedRequestAsync(ticketId, step, revision).ConfigureAwait(false);
         var (openFindings, decisions) = await ReadDialogueAsync(ticketId, step, revision).ConfigureAwait(false);
-        var sections = StepContracts.BriefSections(spec, new BriefInput(ticket.IssueKey, ticket.Title, ticket.Description, ticket.Version, revision,
-            ac?.Items ?? [], ac?.Source == "jira", plan, note)
+        var start = new StepStart
         {
+            Row = row,
+            Ticket = ticket,
+            Revision = revision,
+            Spec = spec,
+            Agent = agent,
+            Team = row.Team,
+            Plan = plan,
+            Note = note,
             OpenFindings = openFindings,
-            Decisions = decisions,
-            Memory = await memory.RecallAsync(row.Project_Id, ticket.Title + " " + ticket.Description, ticketId).ConfigureAwait(false),
-            Skills = await automation.SkillCatalogAsync(row.Project_Id, row.Col, KindDb(provider)).ConfigureAwait(false),
-            Links = ticket.Links,
-            JiraUrl = ticket.JiraUrl,
-            ExplainQuestions = explainResult is not null && explainResult.TicketVersion == ticket.Version ? explainResult.Questions : [],
-        });
-        var brief = StepContracts.Join(sections);
+            Input = new BriefInput(ticket.IssueKey, ticket.Title, ticket.Description, ticket.Version, revision, ac?.Items ?? [], ac?.Source == "jira", plan, note)
+            {
+                OpenFindings = openFindings,
+                Decisions = decisions,
+                Memory = await memory.RecallAsync(row.Project_Id, ticket.Title + " " + ticket.Description, ticketId).ConfigureAwait(false),
+                Skills = await automation.SkillCatalogAsync(row.Project_Id, row.Col, KindDb(agent.Provider)).ConfigureAwait(false),
+                Links = ticket.Links,
+                JiraUrl = ticket.JiraUrl,
+                ExplainQuestions = explainResult is not null && explainResult.TicketVersion == ticket.Version ? explainResult.Questions : [],
+                SharedContext = step == Column.CodeReview ? null : await SharedSectionAsync(ticketId, ticket.Version).ConfigureAwait(false),
+            },
+        };
+        if (!await TryStartTeamAsync(start).ConfigureAwait(false))
+        {
+            await StartAgentAsync(start).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Starts the step's own agent: it continues its last session when nothing but the brief changed, else it gets a new one.</summary>
+    private async Task StartAgentAsync(StepStart start)
+    {
+        var (ticketId, row, ticket, revision, step, spec) = (start.TicketId, start.Row, start.Ticket, start.Revision, start.Step, start.Spec);
+        var (provider, profile, _, _) = start.Agent;
+        var sections = StepContracts.BriefSections(spec, start.Input);
         if (await QuotaLimitAsync(provider, profile).ConfigureAwait(false) is { } limit)
         {
             await CompleteAsync(ticketId, step, revision, null, new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.RateLimited, limit)).ConfigureAwait(false);
@@ -293,7 +354,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
             ? await approvalPreferences.GetForTicketAsync(ticketId, row.Project_Id, provider).ConfigureAwait(false)
             : ApprovalMode.ReadOnly;
 
-        var resume = await ResumableAsync(ticketId, ticket.IssueKey, row.Workspace_Path, step, revision, provider, profile, spec, sections, review, effort).ConfigureAwait(false);
+        var resume = await ResumableAsync(start, sections).ConfigureAwait(false);
 
         if (await VerifyWorkspaceBranchAsync(row).ConfigureAwait(false) is { } branchProblem)
         {
@@ -302,17 +363,36 @@ internal sealed partial class WorkflowEngine : IEventHandler
         }
 
         string? fingerprint = null;
-        if (step is Column.PlanReview or Column.CodeReview)
+        if (step == Column.CodeReview)
         {
-            fingerprint = await TryFingerprintAsync(row.Workspace_Path).ConfigureAwait(false);
+            fingerprint = await TryFingerprintAsync(start.Workspace).ConfigureAwait(false);
         }
 
-        var fallbackNote = TakePendingFallbackNote(ticketId, revision, step);
-        var stepRunNote = string.IsNullOrWhiteSpace(note) ? fallbackNote : note;
         var runId = Ulid.NewUlid(time.GetUtcNow());
+        if (!await InsertRunAsync(start, runId, sections, fingerprint, resume).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        if (resume is not null && await ResumeAsync(runId, resume, spec.Mode == AgentMode.Write ? approvalMode : null).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        await LaunchSessionAsync(start, runId, sections, approvalMode).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Stores a new run of the step together with what <paramref name="also"/> writes. False when the step was stopped or superseded, or when it
+    /// already runs: then nothing was stored and nothing may be started.
+    /// </summary>
+    internal async Task<bool> InsertRunAsync(StepStart start, string runId, IReadOnlyList<BriefSection> sections, string? fingerprint = null,
+        ResumePlan? resume = null, Func<SqliteConnection, SqliteTransaction, Task>? also = null)
+    {
+        var (ticketId, revision, step) = (start.TicketId, start.Revision, start.Step);
         try
         {
-            var started = await db.WriteAsync(async (c, tx) =>
+            return await db.WriteAsync(async (c, tx) =>
             {
                 // Preparing a brief or waiting for a lease can outlive cancellation or recovery.
                 // Check the workflow in the same writer transaction that records this attempt.
@@ -334,9 +414,9 @@ internal sealed partial class WorkflowEngine : IEventHandler
                 await c.ExecuteAsync(new CommandDefinition(
                     """
                     INSERT INTO step_runs(id, ticket_id, step, attempt, revision, ticket_version, plan_version, status, session_id, brief,
-                        brief_sections_json, brief_delta, note, fingerprint_start, open_findings_json, started_at)
+                        brief_sections_json, brief_delta, note, fingerprint_start, open_findings_json, started_at, phase, snapshot_commit, team_state_json, agent_json)
                     VALUES (@id, @ticketId, @step, @attempt, @revision, @ticketVersion, @planVersion, 'running', @session, @brief,
-                        @sections, @delta, @note, @fingerprint, @open, @now)
+                        @sections, @delta, @note, @fingerprint, @open, @now, @phase, @snapshot, @teamState, @agent)
                     """, new
                     {
                         id = runId,
@@ -344,51 +424,109 @@ internal sealed partial class WorkflowEngine : IEventHandler
                         step = ColumnDb(step),
                         attempt = attempt + 1,
                         revision,
-                        ticketVersion = ticket.Version,
-                        planVersion = plan?.Version,
+                        ticketVersion = start.Ticket.Version,
+                        planVersion = start.Plan?.Version,
                         session = resume?.SessionId,
-                        brief,
+                        brief = StepContracts.Join(sections),
                         sections = StepContracts.Json(sections),
                         delta = resume?.Delta,
-                        note = stepRunNote,
+                        note = string.IsNullOrWhiteSpace(start.Note) ? null : start.Note,
                         fingerprint,
-                        open = StepContracts.Json(openFindings),
+                        open = StepContracts.Json(start.OpenFindings),
                         now = Now(),
+                        phase = start.Phase,
+                        snapshot = start.SnapshotCommit,
+                        teamState = start.State?.ToJson(),
+                        agent = JsonSerializer.Serialize(start.Agent, EventEnvelope.Json),
                     }, tx)).ConfigureAwait(false);
+                if (also is not null || start.MovedAgents.Count > 0)
+                {
+                    try
+                    {
+                        await StepAgents.MoveAsync(c, tx, start.MovedAgents, runId).ConfigureAwait(false);
+                        await (also?.Invoke(c, tx) ?? Task.CompletedTask).ConfigureAwait(false);
+                    }
+                    catch (SqliteException ex)
+                    {
+                        // Not the unique index below: a mistake here must not look like a superseded start.
+                        throw new InvalidOperationException("The agents of a step run could not be stored.", ex);
+                    }
+                }
+
                 return true;
             }).ConfigureAwait(false);
-            if (!started)
-            {
-                return;
-            }
         }
         catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
         {
-            return; // Another run of this ticket is already running (unique index): this start was superseded.
+            return false; // Another run of this ticket is already running (unique index): this start was superseded.
         }
+    }
 
-        if (resume is not null && await ResumeAsync(runId, resume, spec.Mode == AgentMode.Write ? approvalMode : null).ConfigureAwait(false))
-        {
-            return;
-        }
+    /// <summary>
+    /// Starts the session that answers for a stored run, and ends the step when it cannot start. False when no session runs. The last turn of a
+    /// team passes its <paramref name="phase"/>: the run then also gets the brief of that turn, because a later rework compares with it.
+    /// </summary>
+    /// <param name="beforeStart">Runs when the run knows the id of its session, but before the session can write.</param>
+    internal async Task<bool> LaunchSessionAsync(StepStart start, string runId, IReadOnlyList<BriefSection> sections, ApprovalMode approvalMode,
+        string? phase = null, Func<string, Task>? beforeStart = null)
+    {
+        var (ticketId, row, revision, step, spec) = (start.TicketId, start.Row, start.Revision, start.Step, start.Spec);
+        var (provider, profile, model, effort) = start.Agent;
+        var brief = StepContracts.Join(sections);
+
+        // Everything slow comes first: from here on the ticket shows the id of a session that must exist soon.
+        var isLead = step != Column.CodeReview;
+        var current = isLead && await IsLeadConversationCurrentAsync(start, runId).ConfigureAwait(false);
 
         // F-15: pre-allocate and persist session_id BEFORE StartAsync pumps the queue so immediate launch failures are never dropped.
         var sessionId = Ulid.NewUlid(time.GetUtcNow());
-        var linked = await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
-            "UPDATE step_runs SET session_id = @session WHERE id = @id AND status = 'running'", new
+        var linked = await db.WriteAsync(async (c, tx) =>
+        {
+            if (phase is null)
             {
-                id = runId,
-                session = sessionId,
-            }, tx))).ConfigureAwait(false);
+                return await c.ExecuteAsync(new CommandDefinition(
+                    "UPDATE step_runs SET session_id = @session WHERE id = @id AND status = 'running'", new
+                    {
+                        id = runId,
+                        session = sessionId,
+                    }, tx)).ConfigureAwait(false);
+            }
+
+            var updated = await c.ExecuteAsync(new CommandDefinition(
+                """
+                UPDATE step_runs SET session_id = @session, phase = @phase, brief = @brief, brief_sections_json = @sections
+                WHERE id = @id AND status = 'running'
+                """, new
+                {
+                    id = runId,
+                    session = sessionId,
+                    phase,
+                    brief,
+                    sections = StepContracts.Json(sections),
+                }, tx)).ConfigureAwait(false);
+            if (updated == 1)
+            {
+                await StepAgents.AnnounceAsync(c, tx, ticketId, runId, time.GetUtcNow()).ConfigureAwait(false);
+            }
+
+            return updated;
+        }).ConfigureAwait(false);
         if (linked == 0)
         {
-            return;
+            return false;
         }
 
         try
         {
-            await sessions.StartAsync(new StartSessionRequest(ticketId, provider, spec.Mode, StepContracts.Opening(step, ticket.IssueKey), profile, model)
+            if (beforeStart is not null)
             {
+                await beforeStart(sessionId).ConfigureAwait(false);
+            }
+
+            await sessions.StartAsync(new StartSessionRequest(ticketId, provider, spec.Mode, StepContracts.Opening(step, start.Ticket.IssueKey), profile, model)
+            {
+                ContinueConversation = current,
+                IncludeSummary = isLead,
                 Effort = effort,
                 SessionId = sessionId,
                 WorkspacePath = row.Workspace_Path,
@@ -397,7 +535,16 @@ internal sealed partial class WorkflowEngine : IEventHandler
                 SystemPrompt = brief,
                 OutputJsonSchema = spec.Schema,
                 ApprovalMode = approvalMode,
+                AgentRole = RoleOf(step),
             }).ConfigureAwait(false);
+            if (!await WasStoppedAsync(runId).ConfigureAwait(false))
+            {
+                return true;
+            }
+
+            // The step was stopped, or the ticket removed, just before its session existed. Nobody else would stop it.
+            await sessions.EndAsync(sessionId, SessionStatus.Cancelled, "workflow_stopped").ConfigureAwait(false);
+            return false;
         }
         catch (SessionException ex)
         {
@@ -405,32 +552,25 @@ internal sealed partial class WorkflowEngine : IEventHandler
             {
                 id = runId,
             }, tx))).ConfigureAwait(false);
-            if (ex.Code != "ticket_busy"
-                && await TryAutoSwitchModelAsync(
-                    ticketId,
-                    revision,
-                    step,
-                    sessionId: null,
-                    knownProvider: provider,
-                    knownProfileId: profile,
-                    knownModel: model,
-                    failureCode: ex.Code,
-                    failureDetail: ex.Message,
-                    isSessionFailed: false).ConfigureAwait(false) is { } switched)
-            {
-                await CompleteAsync(ticketId, step, revision, runId,
-                    new StepOutcome(OutcomeKind.AuthRetry, "model_fallback", switched.Note)).ConfigureAwait(false);
-                return;
-            }
-
-            var reason = ex.Code == "ticket_busy" ? WorkflowReasons.TicketBusy : WorkflowReasons.ProviderUnavailable;
-            await CompleteAsync(ticketId, step, revision, runId, new StepOutcome(OutcomeKind.Blocked, reason, ex.Message)).ConfigureAwait(false);
-            return;
+            var busy = ex.Code == "ticket_busy";
+            var undone = busy || step == Column.CodeReview ? null : await UndoSwitchAsync(ticketId, start.Agent, ex.Message).ConfigureAwait(false);
+            await CompleteAsync(ticketId, step, revision, runId, new StepOutcome(OutcomeKind.Blocked,
+                busy ? WorkflowReasons.TicketBusy : WorkflowReasons.ProviderUnavailable, undone ?? ex.Message)).ConfigureAwait(false);
+            return false;
         }
     }
 
+    private async Task<bool> WasStoppedAsync(string runId)
+    {
+        await using var c = await db.OpenReadAsync().ConfigureAwait(false);
+        return await c.ExecuteScalarAsync<bool>("SELECT NOT EXISTS(SELECT 1 FROM step_runs WHERE id = @runId AND status NOT IN ('cancelled', 'superseded', 'interrupted'))", new
+        {
+            runId,
+        }).ConfigureAwait(false);
+    }
+
     /// <summary>Verifies the workspace belongs to the project's Git repository and still has the ticket's branch checked out.</summary>
-    private async Task<StepOutcome?> VerifyWorkspaceBranchAsync(Row row, CancellationToken ct = default)
+    internal async Task<StepOutcome?> VerifyWorkspaceBranchAsync(Row row, CancellationToken ct = default)
     {
         if (row.Workspace_Path is not { } path || string.IsNullOrEmpty(row.Branch))
         {
@@ -471,7 +611,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
     /// D5: a subscription profile whose last reported quota is used up until a known reset time does not start another step.
     /// The CLI is not spawned; the user retries after the reset. API key profiles and unknown reset times are not held back.
     /// </summary>
-    private async Task<string?> QuotaLimitAsync(ProviderKind provider, string? profileId)
+    internal async Task<string?> QuotaLimitAsync(ProviderKind provider, string? profileId)
     {
         IReadOnlyList<ProviderStatusDto> all;
         try
@@ -504,7 +644,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
     /// D17: records why the running step of <paramref name="revision"/> waits (null: it runs now) and tells the board.
     /// A state change clears it, so a stale reason never outlives its step.
     /// </summary>
-    private async Task SetWaitingAsync(string ticketId, int revision, string? waiting, string? detail)
+    internal async Task SetWaitingAsync(string ticketId, int revision, string? waiting, string? detail)
     {
         try
         {
@@ -548,7 +688,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
     }
 
     /// <summary>D17: the Sessions queue says why a step's agent session has not launched yet (its status code while queued).</summary>
-    private static (string Waiting, string Detail)? SessionWaiting(string? code, string? detail = null) => code switch
+    internal static (string Waiting, string Detail)? SessionWaiting(string? code, string? detail = null) => code switch
     {
         SessionQueueCodes.SubscriptionLimit => (WorkflowWaiting.SubscriptionLimit,
             detail ?? "Waiting for the provider's subscription: another session of this provider is running (one at a time)."),
@@ -559,9 +699,9 @@ internal sealed partial class WorkflowEngine : IEventHandler
         _ => null,
     };
 
-    private sealed record ResumePlan(string SessionId, string Delta);
+    internal sealed record ResumePlan(string SessionId, string Delta);
 
-    private sealed record PreviousRun(long RowId, string Status, string? Session_Id, string? Brief_Sections_Json);
+    private sealed record PreviousRun(string Status, string? Session_Id, string? Brief_Sections_Json, long Started_At);
 
     /// <summary>
     /// D24/B08: a rerun of the same step in the same revision continues the previous run's session when:
@@ -569,16 +709,19 @@ internal sealed partial class WorkflowEngine : IEventHandler
     ///     (sending only changed brief sections), OR
     /// (2) that session failed with <c>auth_expired</c> and its CLI transcript still exists on disk (B08), re-sending
     ///     the step's opening prompt to preserve prior context.
-    /// Editing or resetting a ticket's model/effort advances the resume floor so the next structured step starts fresh.
+    /// A step of the Lead with another model or effort gets a new session that continues the same conversation (D39).
     /// </summary>
-    private async Task<ResumePlan?> ResumableAsync(string ticketId, string issueKey, string workspacePath, Column step, int revision, ProviderKind provider, string? profile,
-        StepSpec spec, IReadOnlyList<BriefSection> sections, bool isReview, string? effort)
+    private async Task<ResumePlan?> ResumableAsync(StepStart start, IReadOnlyList<BriefSection> sections)
     {
+        var (ticketId, issueKey, workspacePath, step, revision, spec) =
+            (start.TicketId, start.Ticket.IssueKey, start.Workspace, start.Step, start.Revision, start.Spec);
+        var row = start.Row;
+        var (provider, profile, model, effort) = start.Agent;
         PreviousRun? previous;
         await using (var c = await db.OpenReadAsync().ConfigureAwait(false))
         {
             previous = await c.QueryFirstOrDefaultAsync<PreviousRun>(new CommandDefinition("""
-                SELECT rowid AS RowId, status, session_id, brief_sections_json FROM step_runs
+                SELECT status, session_id, brief_sections_json, started_at FROM step_runs
                 WHERE ticket_id = @ticketId AND step = @step AND revision = @revision
                 ORDER BY started_at DESC, rowid DESC LIMIT 1
                 """, new
@@ -587,6 +730,12 @@ internal sealed partial class WorkflowEngine : IEventHandler
                 step = ColumnDb(step),
                 revision,
             })).ConfigureAwait(false);
+            if (previous is not null && (step == Column.CodeReview
+                ? row.Reviewer_Changed_At >= previous.Started_At
+                : await LeadChangedSinceAsync(c, ticketId, previous.Started_At).ConfigureAwait(false)))
+            {
+                return null;
+            }
         }
 
         if (previous is not { Status: "succeeded" or "rejected" or "failed", Session_Id: { } sessionId })
@@ -594,15 +743,16 @@ internal sealed partial class WorkflowEngine : IEventHandler
             return null;
         }
 
-        var floor = await ReadResumeFloorAsync(ticketId).ConfigureAwait(false);
-        var minRowId = isReview ? floor.ReviewRowId : floor.CodeRowId;
-        if (previous.RowId <= minRowId)
+        var session = await sessions.GetAsync(sessionId).ConfigureAwait(false);
+        if (session is null || session.Provider != provider || session.ProfileId != profile || session.Mode != spec.Mode || session.Effort != effort)
         {
             return null;
         }
 
-        var session = await sessions.GetAsync(sessionId).ConfigureAwait(false);
-        if (session is null || session.Provider != provider || session.ProfileId != profile || session.Mode != spec.Mode || session.Effort != effort)
+        // The user may have talked with the Lead since then, with this provider or another one.
+        if (step != Column.CodeReview && session.CliSessionId is { } conversation
+            && (await sessions.FindLeadConversationAsync(ticketId, provider, profile, model, workspacePath).ConfigureAwait(false))?.CliSessionId is { } latest
+            && latest != conversation)
         {
             return null;
         }

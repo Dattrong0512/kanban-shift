@@ -78,14 +78,14 @@ internal static class FakeGemini
             Console.WriteLine("""
                 [
                   {
-                    "id": "gemini-2.5-pro",
-                    "displayName": "Gemini 2.5 Pro",
+                    "id": "gemini-4-neon",
+                    "displayName": "Gemini 4 Neon",
                     "description": "Best for complex coding and reasoning",
                     "isDefault": true
                   },
                   {
-                    "id": "gemini-2.5-flash",
-                    "displayName": "Gemini 2.5 Flash",
+                    "id": "gemini-3.8-flash",
+                    "displayName": "Gemini 3.8 Flash",
                     "description": "Fast everyday assistant"
                   }
                 ]
@@ -110,7 +110,7 @@ internal static class FakeGemini
         long nextServerId = 0;
 
         var mode = ToAcpMode(FakeIo.ArgValue(args, "--approval-mode"));
-        var model = FakeIo.ArgValue(args, "--model") ?? "gemini-2.5-pro";
+        var model = FakeIo.ArgValue(args, "--model") ?? "gemini-4-neon";
         var policyPath = FakeIo.ArgValue(args, "--policy");
         var policyText = policyPath is not null && File.Exists(policyPath) ? File.ReadAllText(policyPath) : string.Empty;
         var systemPath = Environment.GetEnvironmentVariable("GEMINI_SYSTEM_MD");
@@ -354,29 +354,29 @@ internal static class FakeGemini
             ["text"] = prompt,
         });
 
-        if (prompt.Contains("[auth-expired]", StringComparison.Ordinal))
+        if (prompt.Contains("[auth-expired]", StringComparison.Ordinal) || FakeIo.Fails(scenario, "auth"))
         {
             SendError(requestId, -32000, "OAuth credentials expired. Please login again.");
             return;
         }
 
-        if ((systemPrompt + prompt).Contains("[rate-limited]", StringComparison.Ordinal))
+        if ((systemPrompt + prompt).Contains("[rate-limited]", StringComparison.Ordinal) || FakeIo.Fails(scenario, "rateLimited"))
         {
             SendError(requestId, 429, "429 RESOURCE_EXHAUSTED: Quota exceeded for Gemini CLI.");
             return;
         }
 
-        if (scenario?["delayMs"] is JsonValue delay && delay.TryGetValue<int>(out var ms))
+        try
         {
-            try
+            for (var waited = 0; FakeIo.Holds(scenario, waited); waited += 100)
             {
-                await Task.Delay(ms, ct).ConfigureAwait(false);
+                await Task.Delay(100, ct).ConfigureAwait(false);
             }
-            catch (OperationCanceledException)
-            {
-                SendPromptCancelled(requestId);
-                return;
-            }
+        }
+        catch (OperationCanceledException)
+        {
+            SendPromptCancelled(requestId);
+            return;
         }
 
         var isPlan = string.Equals(mode, "plan", StringComparison.OrdinalIgnoreCase);
@@ -598,6 +598,12 @@ internal static class FakeGemini
                     reply = (allowed ? "wrote " : "denied ") + relPath;
                 }
             }
+        }
+
+        if (FakeIo.Fails(scenario, "error"))
+        {
+            SendError(requestId, -32603, "The scripted turn failed.");
+            return;
         }
 
         if (prompt.Contains("[tool]", StringComparison.Ordinal))
@@ -891,7 +897,7 @@ internal static class FakeGemini
         }
 
         var sessionId = FakeIo.ArgValue(args, "--resume") ?? "gem_" + Guid.NewGuid().ToString("N")[..12];
-        var model = FakeIo.ArgValue(args, "--model") ?? "gemini-2.5-pro";
+        var model = FakeIo.ArgValue(args, "--model") ?? "gemini-4-neon";
         var systemPath = Environment.GetEnvironmentVariable("GEMINI_SYSTEM_MD");
         var systemPrompt = systemPath is not null && File.Exists(systemPath) ? File.ReadAllText(systemPath) : string.Empty;
         var scenario = FakeIo.Scenario(systemPrompt + "\n" + prompt);

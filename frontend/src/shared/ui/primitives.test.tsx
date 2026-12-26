@@ -22,12 +22,12 @@ describe('Button', () => {
 
     const primary = screen.getByRole('button', { name: 'Save changes' })
     expect(primary).toHaveAttribute('type', 'button')
-    expect(primary).toHaveClass('h-9', 'rounded-pill', 'bg-primary', 'text-primary-foreground')
+    expect(primary).toHaveClass('h-9', 'rounded-control', 'bg-primary', 'text-primary-foreground')
     fireEvent.click(primary)
     expect(onClick).toHaveBeenCalledOnce()
 
     const secondary = screen.getByRole('button', { name: 'Cancel' })
-    expect(secondary).toHaveClass('h-9', 'rounded-pill', 'bg-card')
+    expect(secondary).toHaveClass('h-9', 'rounded-control', 'bg-card')
 
     const ghost = screen.getByRole('button', { name: 'Reset' })
     expect(ghost).toBeDisabled()
@@ -47,7 +47,7 @@ describe('Button', () => {
 
     const defaultTooltip = screen.getByRole('button', { name: 'Open settings' })
     expect(defaultTooltip).toHaveAttribute('title', 'Open settings')
-    expect(defaultTooltip).toHaveClass('h-9', 'w-9', 'rounded-pill')
+    expect(defaultTooltip).toHaveClass('h-9', 'w-9', 'rounded-control')
 
     const customTooltip = screen.getByRole('button', { name: 'Configure' })
     expect(customTooltip).toHaveAttribute('title', 'Configure settings')

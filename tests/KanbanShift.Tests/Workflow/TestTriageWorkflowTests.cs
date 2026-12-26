@@ -63,14 +63,13 @@ public sealed class TestTriageWorkflowTests
         .. responses,
         Step("Current step: Explain.", new { summary = "Sign-in.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() }),
         Step("Current step: Plan.", Plan),
-        Step("Current step: PlanReview.", Review("approved", ("AC-1", "met"), ("AC-2", "met"))),
         CodeReview(),
     ]);
 
     private static async Task<(SessionsTests.Env Env, FakeCollector Collector)> SetupAsync(string command, Action<WorkflowOptions>? configure = null)
     {
         var collector = new FakeCollector();
-        var options = new WorkflowOptions();
+        var options = new WorkflowOptions { FormalRequired = false };
         configure?.Invoke(options);
         var env = await SessionsTests.SetupAsync(description: WithAc, configure: s =>
         {

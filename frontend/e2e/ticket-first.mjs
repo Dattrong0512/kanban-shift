@@ -211,13 +211,16 @@ try {
   if ((await agentOptionsBtn.getAttribute('aria-expanded')) !== 'true') {
     await agentOptionsBtn.click()
   }
-  await startForm.getByRole('combobox', { name: 'Code agent' }).selectOption('claudeCode')
+  await startForm.getByRole('combobox', { name: /Code agent provider/i }).selectOption('claudeCode')
   assert.equal(await startForm.getByRole('region', { name: 'Workspace preview' }).count(), 0, 'Workspace preview block should be removed')
   assert.equal(await startForm.getByRole('button', { name: /Git commands/ }).count(), 0, 'Git commands block should be removed')
+  await startForm.getByRole('button', { name: 'Advanced options' }).click()
   const liveTerminalToggle = startForm.getByRole('checkbox', { name: /Open live interactive terminal/ })
   assert.equal(await liveTerminalToggle.isChecked(), false, 'Start/Backlog drop must not auto-check interactive terminal')
 
+  // Full access is the default for the code changes. The first ticket of a project asks for it once.
   await startForm.getByRole('button', { name: 'Start Explain', exact: true }).click()
+  await page.getByRole('alertdialog', { name: /Enable Full access/ }).getByRole('button', { name: 'Enable Full access' }).click()
   await setupDialog.waitFor({ state: 'detached' })
   await workspace.waitFor()
 
@@ -256,7 +259,7 @@ try {
     const tRes = await fetch(`/api/projects/${projects[0].id}/tickets`)
     const tickets = await tRes.json()
     const t = tickets.find((x) => x.issueKey === 'PROJ-30')
-    return t && (t.column === 'plan' || t.column === 'planReview' || t.column === 'implement')
+    return t && (t.column === 'plan' || t.column === 'implement')
   }, null, { timeout: 25000 })
   await explainedCard.waitFor({ state: 'detached' })
   await page.locator('[data-column]:not([data-column="explain"]) [data-card]').filter({ hasText: 'PROJ-30' }).first().waitFor({ state: 'visible' })
@@ -296,30 +299,32 @@ try {
   assert.equal(await page.getByRole('dialog', { name: /Open terminal/i }).count(), 0, 'Open in CLI must not open TerminalLaunchDialog')
   await ticketTerminal.getByRole('tab', { name: /PROJ-30 · (Claude Code|Codex)/ }).first().waitFor()
 
-  // 7. Model & effort selection lives in the workspace composer ModelEffortPopover and persists across reloads.
-  const modelTrigger = workspace.getByRole('button', { name: /^Model / })
-  await modelTrigger.click()
-  const modelPopover = workspace.getByRole('dialog', { name: 'Model and effort' })
-  await modelPopover.waitFor()
-  await modelPopover.getByRole('button', { name: 'More models' }).click()
-  await modelPopover.getByRole('button', { name: /Opus/ }).first().click()
-  await workspace.getByRole('button', { name: /^Model .*Opus/ }).waitFor()
+  // 7. The chat input changes the model of the ticket's agent. While a step runs the choice is pending. It survives a reload.
+  const opus = workspace.getByTestId('pending-lead-badge').filter({ hasText: /Opus/ }).or(workspace.getByRole('button', { name: /^Model .*Opus/ })).first()
+  await workspace.getByRole('button', { name: /^Model / }).click()
+  const modelPopover = workspace.getByRole('dialog', { name: 'Model and reasoning' })
+  await modelPopover.getByRole('radiogroup', { name: 'Model' }).getByRole('radio', { name: /Opus/ }).first().click()
+  await modelPopover.getByRole('button', { name: 'Apply' }).click()
+  await opus.waitFor()
 
   await page.reload()
   await openCardWorkspace('PROJ-30')
-  await workspace.getByRole('button', { name: /^Model .*Opus/ }).waitFor()
+  await opus.waitFor()
   await workspace.getByRole('button', { name: 'Back to board' }).click()
   await workspace.waitFor({ state: 'detached' })
 
-  // 8. Forward drop guard: dragging directly to an adjacent later column needs a plan first, so it shows a short actionable error.
+  // 8. Forward drop guard: dragging directly to a later column before the step passes asks to confirm skipping.
   const cardForGuard = page.locator('[data-card]').filter({ hasText: 'PROJ-30' }).first()
-  const planReviewColumn = page.locator('[data-column="planReview"]').first()
-  const guardDrag = await dragCardToColumn(cardForGuard, planReviewColumn, 'Plan Review')
+  const testingColumn = page.locator('[data-column="testing"]').first()
+  const guardDrag = await dragCardToColumn(cardForGuard, testingColumn, 'Testing')
+  const skipDialog = page.getByRole('alertdialog', { name: /Move PROJ-30 to Testing/ })
   try {
-    await page.getByRole('alert').filter({ hasText: /There is no plan to review yet/i }).waitFor({ timeout: 10000 })
+    await skipDialog.waitFor({ timeout: 10000 })
+    await skipDialog.getByRole('button', { name: 'Cancel' }).click()
+    await skipDialog.waitFor({ state: 'detached' })
   } catch (err) {
     const alerts = await page.getByRole('alert').allInnerTexts()
-    throw new Error(`Expected forward-drag guard alert after drag (${JSON.stringify(guardDrag)}), alerts=${JSON.stringify(alerts)}: ${err.message}`)
+    throw new Error(`Expected forward-drag skip dialog after drag (${JSON.stringify(guardDrag)}), alerts=${JSON.stringify(alerts)}: ${err.message}`)
   }
 
   // 9. A second Backlog ticket opens the same dialog pre-filled with saved project defaults.

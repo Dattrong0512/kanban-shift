@@ -919,12 +919,31 @@ internal sealed partial class GeminiCliAgent : IAgentSession
 
     private void HandleAcpUpdate(JsonObject? update)
     {
-        if (update is null || Volatile.Read(ref _acpTurnActive) == 0)
+        if (update is null)
         {
             return;
         }
 
-        switch (Str(update["sessionUpdate"]))
+        var kind = Str(update["sessionUpdate"]);
+        if (string.Equals(kind, "available_commands_update", StringComparison.Ordinal))
+        {
+            var commands = ParseAvailableCommands(
+                update["availableCommands"] as JsonArray
+                ?? update["available_commands"] as JsonArray
+                ?? update["commands"] as JsonArray);
+            Emit(new AgentEvent(AgentEventKind.AvailableCommands)
+            {
+                SlashCommands = commands,
+            });
+            return;
+        }
+
+        if (Volatile.Read(ref _acpTurnActive) == 0)
+        {
+            return;
+        }
+
+        switch (kind)
         {
             case "agent_message_chunk":
                 {
@@ -1015,6 +1034,43 @@ internal sealed partial class GeminiCliAgent : IAgentSession
             default:
                 break;
         }
+    }
+
+    internal static IReadOnlyList<AgentSlashCommand> ParseAvailableCommands(JsonArray? array)
+    {
+        if (array is null)
+        {
+            return [];
+        }
+
+        var result = new List<AgentSlashCommand>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in array)
+        {
+            string? rawName = null;
+            string? description = null;
+            string? argumentHint = null;
+            if (item is JsonValue value && value.TryGetValue<string>(out var str))
+            {
+                rawName = str;
+            }
+            else if (item is JsonObject obj)
+            {
+                rawName = Str(obj["name"]);
+                description = Str(obj["description"]);
+                argumentHint = Str(obj["input"]?["hint"]) ?? Str(obj["argumentHint"]) ?? Str(obj["argument_hint"]);
+            }
+
+            var name = rawName?.Trim().TrimStart('/');
+            if (string.IsNullOrWhiteSpace(name) || !seen.Add(name))
+            {
+                continue;
+            }
+
+            result.Add(new AgentSlashCommand(name, description, argumentHint));
+        }
+
+        return result;
     }
 
     private static bool IsFinished(JsonObject update) =>

@@ -12,7 +12,7 @@ internal sealed partial class WorkflowEngine
     {
         var ticket = await tickets.GetAsync(ticketId, ct).ConfigureAwait(false) ?? throw new WorkflowException("not_found", "Ticket not found.");
         var row = await ReadRowAsync(ticketId, ct).ConfigureAwait(false);
-        var fingerprint = row?.Workspace_Path is { } path && row.Reason != "ticketRemoved" ? await TryFingerprintAsync(path).ConfigureAwait(false) : null;
+        var fingerprint = row?.Workspace_Path is { } path && row.Reason != "ticketRemoved" ? await TryFingerprintAsync(path, ct).ConfigureAwait(false) : null;
         await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
         var rows = await c.QueryAsync<ConfirmationRow>(new CommandDefinition(
             "SELECT criterion_id, ticket_version, fingerprint, confirmed_at FROM criterion_confirmations WHERE ticket_id = @ticketId ORDER BY criterion_id", new

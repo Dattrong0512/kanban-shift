@@ -1,7 +1,10 @@
 import type { AgentMode, Session, SessionEvent, SessionMessage } from '../agents/sessionApi'
 import { terminalProviderLabel } from '../agents/terminalApi'
+import type { ProviderStatus } from '../providers/providerApi'
 import { columnLabel, type Column, type UserRequest, type Workflow } from '../workflow/workflowApi'
 import type { StepMessage } from './chatApi'
+import { formatLeadChoiceLabel } from './providerDisplay'
+import { activityStatus, describeActivity, describeRunning, totalLines, type LineChange } from './toolActivity'
 
 export type ToolRowStatus = 'running' | 'completed' | 'error'
 
@@ -14,8 +17,6 @@ export type NormalizedActionKind =
   | 'mcpTool'
   | 'webFetch'
   | 'other'
-
-export type AggregatableActionKind = 'fileRead' | 'search' | 'commandRun'
 
 export interface NormalizedActionType {
   kind: NormalizedActionKind
@@ -60,14 +61,16 @@ export interface ChatToolEntry {
   at: number
 }
 
+/** What the agent did between two messages, folded into one line. */
 export interface ChatToolGroupEntry {
   kind: 'toolGroup'
   id: string
   seq: number
-  actionKind: AggregatableActionKind
   label: string
   status: ToolRowStatus
-  items: ChatToolEntry[]
+  /** The lines that the edits changed; null when there were none. */
+  lines: LineChange | null
+  items: Array<ChatToolEntry | DisplayReasoning>
   at: number
 }
 
@@ -121,12 +124,14 @@ export type ChatTimelineEntry =
   | ChatNoticeEntry
   | ChatStepEntry
 
+type DisplayReasoning = ChatReasoningEntry & { isPreviousTurn: boolean }
+
 export type ChatDisplayEntry =
   | ChatUserEntry
   | ChatAssistantEntry
   | ChatToolEntry
   | ChatToolGroupEntry
-  | (ChatReasoningEntry & { isPreviousTurn: boolean })
+  | DisplayReasoning
   | ChatErrorEntry
   | ChatNoticeEntry
   | ChatStepEntry
@@ -141,8 +146,6 @@ const KNOWN_ACTION_KINDS = new Set<NormalizedActionKind>([
   'webFetch',
   'other',
 ])
-
-const AGGREGATABLE_KINDS = new Set<NormalizedActionKind>(['fileRead', 'search', 'commandRun'])
 
 function parseNormalizedActionKind(raw: unknown): NormalizedActionKind | null {
   if (typeof raw !== 'string') {
@@ -249,6 +252,7 @@ function inferActionType(name: string, data: Record<string, unknown>): Normalize
     lower === 'multiedit' ||
     lower === 'notebookedit' ||
     lower === 'apply_patch' ||
+    lower === 'filechange' ||
     lower.includes('edit') ||
     lower.includes('write') ||
     lower.includes('replace')
@@ -294,33 +298,26 @@ function inferActionType(name: string, data: Record<string, unknown>): Normalize
   return { kind: 'other' }
 }
 
-function formatGroupLabel(actionKind: AggregatableActionKind, count: number): string {
-  if (actionKind === 'fileRead') {
-    return `Read · ${count} files`
+/** Where the tool calls that start here end. Thoughts count only between two calls. */
+function endOfActivity(timeline: readonly ChatTimelineEntry[], start: number): number {
+  let end = start + 1
+
+  for (let i = start + 1; i < timeline.length; i++) {
+    const { kind } = timeline[i]!
+
+    if (kind === 'tool') {
+      end = i + 1
+    } else if (kind !== 'reasoning') {
+      break
+    }
   }
 
-  if (actionKind === 'search') {
-    return `Searched · ${count} queries`
-  }
-
-  return `Ran · ${count} commands`
-}
-
-function aggregateGroupStatus(items: readonly ChatToolEntry[]): ToolRowStatus {
-  if (items.some((item) => item.status === 'running')) {
-    return 'running'
-  }
-
-  if (items.some((item) => item.status === 'error')) {
-    return 'error'
-  }
-
-  return 'completed'
+  return end
 }
 
 /**
- * Collapses >= 2 consecutive fileRead / search / commandRun tool rows into a single expandable summary row
- * (`Read · 4 files`) and annotates reasoning rows from prior turns so older thinking stays collapsed cleanly.
+ * Folds two or more tool calls in a row, and the thoughts between them, into one line such as "Edited app.ts, ran 7 commands".
+ * Marks the thoughts of earlier turns.
  */
 export function buildDisplayTimeline(timeline: readonly ChatTimelineEntry[]): ChatDisplayEntry[] {
   const result: ChatDisplayEntry[] = []
@@ -342,34 +339,31 @@ export function buildDisplayTimeline(timeline: readonly ChatTimelineEntry[]): Ch
   while (idx < timeline.length) {
     const current = timeline[idx]!
 
-    if (current.kind === 'tool' && AGGREGATABLE_KINDS.has(current.actionType.kind)) {
-      const groupKind = current.actionType.kind as AggregatableActionKind
-      const batch: ChatToolEntry[] = [current]
-      let cursor = idx + 1
+    if (current.kind === 'tool') {
+      const end = endOfActivity(timeline, idx)
+      const batch = timeline.slice(idx, end)
+      const tools = batch.filter((item) => item.kind === 'tool')
 
-      while (cursor < timeline.length) {
-        const next = timeline[cursor]!
-
-        if (next.kind === 'tool' && next.actionType.kind === groupKind) {
-          batch.push(next)
-          cursor += 1
-        } else {
-          break
-        }
-      }
-
-      if (batch.length >= 2) {
+      if (tools.length >= 2) {
+        const status = activityStatus(tools)
+        const running = tools.findLast((item) => item.status === 'running')
         result.push({
           kind: 'toolGroup',
-          id: `tool-group-${groupKind}-${batch[0]!.id}`,
-          seq: batch[0]!.seq,
-          actionKind: groupKind,
-          label: formatGroupLabel(groupKind, batch.length),
-          status: aggregateGroupStatus(batch),
-          items: batch,
-          at: batch[0]!.at,
+          id: `tool-group-${current.id}`,
+          seq: current.seq,
+          label: running ? describeRunning(running) : describeActivity(tools),
+          status,
+          lines: totalLines(tools),
+          items: batch.flatMap<ChatToolEntry | DisplayReasoning>((item, offset) =>
+            item.kind === 'tool'
+              ? [item]
+              : item.kind === 'reasoning'
+                ? [{ ...item, isPreviousTurn: isPreviousTurnByIndex[idx + offset] ?? false }]
+                : [],
+          ),
+          at: current.at,
         })
-        idx = cursor
+        idx = end
         continue
       }
     }
@@ -881,7 +875,7 @@ export function buildChatTimeline(
     }
 
     if (event.type === 'notice') {
-      const text = readString(data.message)
+      const text = readString(data.message) ?? readString(data.text)
 
       if (text) {
         timeline.push({ kind: 'notice', id: scopeEntryId(`ev-notice-${event.seq}`, sessionId), seq: event.seq, text, at: event.at })
@@ -1076,6 +1070,7 @@ export function buildMultiSessionTimeline(
   priorSessions: readonly ChatHistorySession[],
   activeSession: ChatHistorySession | null,
   activeRunning: boolean,
+  options?: { suppressProviderSwitchNotices?: boolean },
 ): ChatTimelineEntry[] {
   const activeId = activeSession?.session.id ?? null
   const orderedPrior = priorSessions
@@ -1094,7 +1089,7 @@ export function buildMultiSessionTimeline(
         ? entries.filter((entry) => entry !== firstUser)
         : entries
 
-    if (previous && previous.provider !== session.provider && entries.length > 0) {
+    if (!options?.suppressProviderSwitchNotices && previous && previous.provider !== session.provider && entries.length > 0) {
       combined.push({
         kind: 'notice',
         id: `switch-${session.id}`,
@@ -1193,7 +1188,7 @@ const TEST_OUTCOME: Record<string, Pick<ChatStepEntry, 'outcome' | 'label'>> = {
   stale: { outcome: 'neutral', label: 'Stale' },
 }
 
-function workflowMilestones(workflow: Workflow): ChatTimelineEntry[] {
+function workflowMilestones(workflow: Workflow, providers: readonly ProviderStatus[] = []): ChatTimelineEntry[] {
   const entries: ChatTimelineEntry[] = []
 
   // The API lists the newest run first; the chat reads the other way, also when two entries share a timestamp.
@@ -1206,6 +1201,20 @@ function workflowMilestones(workflow: Workflow): ChatTimelineEntry[] {
       status: 'complete',
       caption: REQUEST_CAPTION[request.action],
       at: request.at,
+    })
+  }
+
+  for (const sw of [...(workflow.lead?.switches ?? [])].reverse()) {
+    if (sw.status !== 'applied' && sw.status !== 'pending') {
+      continue
+    }
+
+    entries.push({
+      kind: 'notice',
+      id: `lead-switch-${sw.id}`,
+      seq: 0,
+      text: `Lead changed to ${formatLeadChoiceLabel(sw.to, providers)}`,
+      at: sw.createdAt,
     })
   }
 
@@ -1225,7 +1234,7 @@ function workflowMilestones(workflow: Workflow): ChatTimelineEntry[] {
       title: columnLabel(step.step),
       ...outcome,
       summary: review?.summary ?? step.outcomeDetail,
-      tab: step.step === 'plan' || step.step === 'planReview' ? 'plan' : step.step === 'implement' || step.step === 'codeReview' ? 'changes' : null,
+      tab: step.step === 'plan' ? 'plan' : step.step === 'implement' || step.step === 'codeReview' ? 'changes' : null,
       at: step.endedAt,
     })
   }
@@ -1248,11 +1257,12 @@ function workflowMilestones(workflow: Workflow): ChatTimelineEntry[] {
   return entries
 }
 
-/** Places finished steps and what the user told the workflow between the chat messages, by time. */
+/** Places finished steps, Lead changes and what the user told the workflow between the chat messages, by time. */
 export function withWorkflowMilestones(
   timeline: readonly ChatTimelineEntry[],
   workflow: Workflow | null,
   stepMessages: readonly StepMessage[] = [],
+  providers: readonly ProviderStatus[] = [],
 ): ChatTimelineEntry[] {
   const milestones = [
     ...stepMessages.map<ChatTimelineEntry>((message) => ({
@@ -1264,7 +1274,7 @@ export function withWorkflowMilestones(
       caption: `To ${columnLabel(message.step as Column)}`,
       at: message.at,
     })),
-    ...(workflow ? workflowMilestones(workflow) : []),
+    ...(workflow ? workflowMilestones(workflow, providers) : []),
   ].sort((a, b) => a.at - b.at)
 
   if (milestones.length === 0) {

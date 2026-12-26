@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Infrastructure.Sqlite;
+using KanbanShift.Modules.FormalVerification.Contracts;
 using KanbanShift.Modules.Git.Contracts;
 using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Tickets.Contracts;
@@ -15,7 +16,7 @@ internal sealed record ReportFile(byte[] Content, string Name);
 /// The report a user shares (D34): tests, review, acceptance criteria and changed files. It holds text only. Screenshots, videos and
 /// traces can show secrets, so they stay on this computer.
 /// </summary>
-internal sealed class VerificationReport(WorkflowEngine engine, ITickets tickets, SqliteDatabase db, SecretRedactor redactor, TimeProvider time)
+internal sealed class VerificationReport(WorkflowEngine engine, ITickets tickets, IFormalVerification formal, SqliteDatabase db, SecretRedactor redactor, TimeProvider time)
 {
     private const int MaxFailures = 100;
     private const int MaxRows = 1_000;
@@ -43,6 +44,7 @@ internal sealed class VerificationReport(WorkflowEngine engine, ITickets tickets
         AddAgents(d, workflow);
         await AddTestsAsync(d, ticketId, workflow, ct).ConfigureAwait(false);
         AddReview(d, workflow);
+        AddFormal(d, await formal.GetAsync(ticketId, ct).ConfigureAwait(false));
         AddCriteria(d, workflow, withJiraText);
         await AddChangesAsync(d, ticketId, ct).ConfigureAwait(false);
 
@@ -210,6 +212,31 @@ internal sealed class VerificationReport(WorkflowEngine engine, ITickets tickets
                 f.Severity, $"{f.Title}. {f.Detail}", f.File is null ? "" : f.Line is null ? f.File : $"{f.File}:{f.Line}",
             }));
         }
+    }
+
+    /// <summary>D37: a proof is about the model that an agent wrote, and the report says so.</summary>
+    private static void AddFormal(ReportDocument d, FormalVerificationDto formal)
+    {
+        d.Heading(2, "Formal verification");
+        d.Paragraph(formal.State switch
+        {
+            FormalStates.Passed => "Result: every rule holds in the model. Z3 checks a model of the rules that an agent wrote, not the running app.",
+            FormalStates.Counterexample => "Result: a case breaks a rule in the model.",
+            FormalStates.Waived => $"Does not apply. The user's reason: {formal.Waiver?.Reason}",
+            FormalStates.NoRules => "The agent found no rule that Z3 can check.",
+            FormalStates.Running => "Still running.",
+            FormalStates.Unchecked => "Result: the rules could not be checked.",
+            _ => "The code as it is now was not checked.",
+        });
+        if (formal.Run is not { Stale: false, Checks.Count: > 0 } run)
+        {
+            return;
+        }
+
+        d.Table(["Rule", "Result", "Case that breaks it"], run.Checks.Select(c => new[]
+        {
+            c.Title, c.Result, string.Join(", ", c.Counterexample.Select(v => $"{v.Name} = {v.Value}")),
+        }));
     }
 
     private static void AddCriteria(ReportDocument d, WorkflowDto w, bool withJiraText)

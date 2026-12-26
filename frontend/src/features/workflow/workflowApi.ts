@@ -1,9 +1,10 @@
 import { api, ApiError } from '../../lib/api'
 import type { FileDiff } from '../git/gitApi'
 import type { ProviderKind } from '../providers/providerApi'
+import type { ApprovalMode } from '../agents/approvals'
 import type { TerminalPermissionMode } from '../agents/terminalApi'
 
-export type Column = 'backlog' | 'explain' | 'plan' | 'planReview' | 'implement' | 'testing' | 'codeReview' | 'done'
+export type Column = 'backlog' | 'explain' | 'plan' | 'implement' | 'testing' | 'codeReview' | 'done'
 export type Substate = 'idle' | 'running' | 'awaitingUser' | 'blocked' | 'interrupted'
 export type WorkflowReason =
   | 'confirmAc' | 'manualChanges' | 'invalidStructuredOutput' | 'retryBudgetExhausted'
@@ -11,22 +12,38 @@ export type WorkflowReason =
   | 'ticketBusy' | 'noVerificationCommands' | 'verificationError' | 'verificationStale'
   | 'testsFailed' | 'testEvidenceStale' | 'reviewInvalid' | 'reviewQuestion' | 'ticketChanged'
   | 'cancelled' | 'appRestarted' | 'approveImplementation' | 'branch_changed' | 'hookFailed'
-  | 'testProtection' | 'testOutdated' | 'testCauseUnknown' | 'testEnvironment'
+  | 'testProtection' | 'testOutdated' | 'testCauseUnknown' | 'testEnvironment' | 'reviewerFailed'
+  | 'formalRunning' | 'formalDecision'
 export type WorkspaceMode = 'worktree' | 'localBranch'
-export type WorkflowAction = 'start' | 'startPlan' | 'cancel' | 'retry' | 'approveImplementation' | 'continue' | 'confirmAc' | 'runStep' | 'runTests' | 'changeCode' | 'changeScope' | 'answer' | 'approveTestChanges' | 'fixTests'
+export type WorkflowAction = 'start' | 'startPlan' | 'cancel' | 'retry' | 'approveImplementation' | 'continue' | 'confirmAc' | 'runStep' | 'runTests' | 'changeCode' | 'changeScope' | 'answer' | 'approveTestChanges' | 'fixTests' | 'waiveFormal'
 
 export const COLUMNS: { id: Column; label: string }[] = [
   { id: 'backlog', label: 'Backlog' },
   { id: 'explain', label: 'Explain' },
   { id: 'plan', label: 'Plan' },
-  { id: 'planReview', label: 'Plan Review' },
   { id: 'implement', label: 'Implement' },
   { id: 'testing', label: 'Testing' },
   { id: 'codeReview', label: 'Code Review' },
   { id: 'done', label: 'Done' },
 ]
 
-export const columnLabel = (c: Column) => COLUMNS.find((x) => x.id === c)?.label ?? c
+/** Maps legacy saved or stale column values (such as removed `planReview`) onto a valid column. */
+export function normalizeColumn(column: string | null | undefined): Column {
+  if (column === 'planReview') {
+    return 'plan'
+  }
+
+  if (column && COLUMNS.some((entry) => entry.id === column)) {
+    return column as Column
+  }
+
+  return 'backlog'
+}
+
+export const columnLabel = (c: Column | string) => {
+  const normalized = normalizeColumn(c)
+  return COLUMNS.find((x) => x.id === normalized)?.label ?? c
+}
 
 export interface StepRun {
   id: string
@@ -173,6 +190,8 @@ export interface ReviewFinding {
   line: number | null
   title: string
   detail: string
+  /** D38: who reported it, when several reviewers reviewed the same code. */
+  reviewers?: string[] | null
 }
 
 export interface ReviewResult {
@@ -234,7 +253,7 @@ export interface TestResult {
   commands: TestCommandResult[]
   /** Missing on servers before 0.13. */
   runNumber?: number
-  /** At most 200 tests of the latest finished run, failed first, with long text cut. The Test tab loads the rest. */
+  /** At most 200 tests of the latest finished run, failed first, with long text cut. The Verification tab loads the rest. */
   cases?: TestCase[]
   evidence?: TestEvidence[]
   cause?: TestCause | null
@@ -318,11 +337,10 @@ export interface Workflow {
   detail: string | null
   revision: number
   budget: {
-    planReviewUsed: number
     testingUsed: number
     codeReviewUsed: number
     implementationUsed: number
-    limits: { planReview: number; testing: number; codeReview: number; implementation: number }
+    limits: { testing: number; codeReview: number; implementation: number }
   }
   workspacePath: string | null
   workspaceMode: WorkspaceMode | null
@@ -351,6 +369,88 @@ export interface Workflow {
   codeEffort?: string | null
   reviewModel?: string | null
   reviewEffort?: string | null
+  /** D38: the ticket's team, or the project's default team before the ticket starts. Null for a single agent. */
+  team?: Team | null
+  /** Null before the ticket is set up. */
+  lead?: Lead | null
+  /** D38: the latest run of this revision that used several agents. */
+  teamRun?: TeamRun | null
+}
+
+/** The agent of one role. A missing profile, model or effort means the default of that CLI. */
+export interface AgentChoice {
+  provider: ProviderKind
+  profileId?: string | null
+  model?: string | null
+  effort?: string | null
+}
+
+/** D38: how many agents work in one step besides its Lead. A choice that does not count now is kept, so switching back brings it back. */
+export interface StepTeam {
+  mode: 'single' | 'multi'
+  selection: 'auto' | 'manual'
+  /** 1 to 10. The most workers the Lead may use with "auto". */
+  maxWorkers: number
+  /** The workers of "manual", 1 to 10. Several may use the same model. */
+  workers: AgentChoice[]
+}
+
+/** Implement and Code Review are independent. The Lead and the lead reviewer are the ticket's code and review agents. */
+export interface Team {
+  implementation: StepTeam
+  codeReview: StepTeam
+}
+
+/** A change of the Lead's provider, model or effort. */
+export interface LeadSwitch {
+  id: string
+  from: AgentChoice
+  to: AgentChoice
+  status: 'pending' | 'applied' | 'failed' | 'replaced'
+  detail: string | null
+  createdAt: number
+  settledAt: number | null
+}
+
+/** D39: the one agent that explains, plans, implements, reworks and answers in the chat. */
+export interface Lead {
+  /** What the next turn uses. While a change is pending, a turn that runs still uses the agent it changed from. */
+  selected: AgentChoice
+  /** Newest first. */
+  switches: LeadSwitch[]
+}
+
+/** One try of one agent of a team run. */
+export interface TeamAgent {
+  id: string
+  role: 'split' | 'worker' | 'reviewer' | 'clarify'
+  position: number
+  /** 1 for the first try. */
+  attempt: number
+  label: string
+  agent: AgentChoice
+  status: 'running' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted'
+  sessionId: string | null
+  title: string | null
+  summary: string | null
+  /** Why it failed or stopped. */
+  detail: string | null
+  startedAt: number
+  endedAt: number | null
+}
+
+export interface TeamRun {
+  stepRunId: string
+  step: Column
+  phase: 'split' | 'workers' | 'integrate' | 'finish' | 'review' | 'combine' | null
+  /** Every try of every agent: the split, then workers or reviewers by position and attempt. */
+  agents: TeamAgent[]
+  /** Files in which the work of two agents conflicted. */
+  conflicts: string[]
+  /** The limit when the run started. */
+  maxWorkers: number
+  /** Why the Lead works alone. */
+  note: string | null
 }
 
 type WorkflowWaiting = 'verificationSlot' | 'workspaceBusy' | 'subscriptionLimit' | 'agentSlot'
@@ -371,9 +471,13 @@ export interface StartTicketBody {
   reviewEffort?: string
   openTerminal?: boolean
   permissionMode?: TerminalPermissionMode
+  /** D15: the approval level of the ticket. The setup dialog saves it before the first step starts. */
+  approvalMode?: ApprovalMode
   targetColumn?: Column
   /** D26: the user confirmed that the steps before targetColumn are skipped. */
   skip?: boolean
+  /** D38: missing = the project's default team. */
+  team?: Team
 }
 
 /** BeforeTicketStart preview: what Start would create and every reason it would be refused. Nothing is created. */
@@ -416,8 +520,12 @@ export const answerReview = (ticketId: string, answers: ReviewAnswer[], implemen
 
 export const confirmAc = (ticketId: string, items: string[]) => api<Workflow>(`${base(ticketId)}/confirm-ac`, { method: 'POST', body: { items } })
 
-export const workflowAction = (ticketId: string, action: Exclude<WorkflowAction, 'start' | 'answer' | 'confirmAc' | 'approveTestChanges' | 'fixTests'>, text?: string) =>
+export const workflowAction = (ticketId: string, action: Exclude<WorkflowAction, 'start' | 'answer' | 'confirmAc' | 'approveTestChanges' | 'fixTests' | 'waiveFormal'>, text?: string) =>
   api<Workflow>(`${base(ticketId)}/${action}`, { method: 'POST', body: text === undefined ? {} : { text } })
+
+/** D37: records why formal verification does not apply to this ticket's current code (1 to 1000 characters). */
+export const waiveFormal = (ticketId: string, reason: string) =>
+  api<Workflow>(`${base(ticketId)}/waiveFormal`, { method: 'POST', body: { reason } })
 
 /** An existing test, or a test runner setting, that differs from the code the ticket started from. */
 export interface TestFileChange {
@@ -496,17 +604,13 @@ export const approveVerification = (id: string) =>
 
 export const removeVerification = (id: string) => api<void>(`/api/verification-commands/${encodeURIComponent(id)}`, { method: 'DELETE' })
 
-export interface UpdateTicketModelsBody {
-  codeModel: string | null
-  codeEffort: string | null
-  reviewModel: string | null
-  reviewEffort: string | null
-}
 
 export const editPlan = (ticketId: string, markdown: string, baseVersion?: number) => api<Workflow>(`${base(ticketId)}/plan`, { method: 'PUT', body: { markdown, baseVersion } })
 
-export const updateTicketModels = (ticketId: string, body: UpdateTicketModelsBody) =>
-  api<Workflow>(`${base(ticketId)}/models`, { method: 'PUT', body, keepalive: true })
+/** Changes the Lead from its next turn on. Also while it works. */
+export const switchLead = (ticketId: string, choice: AgentChoice) => api<Workflow>(`${base(ticketId)}/lead`, { method: 'PUT', body: choice, keepalive: true })
+
+export const changeReviewer = (ticketId: string, choice: AgentChoice) => api<Workflow>(`${base(ticketId)}/reviewer`, { method: 'PUT', body: choice })
 
 export const exportPlan = (ticketId: string) => api<{ path: string }>(`${base(ticketId)}/plan/export`, { method: 'POST' })
 
@@ -526,11 +630,11 @@ export function stepsBetween(from: Column, to: Column): Column[] {
   return ids.slice(Math.max(ids.indexOf(from), 1), Math.max(ids.indexOf(to), 1))
 }
 
-/** Later columns the user may skip to. Plan Review is missing because it needs a plan, which only the Plan step writes. */
+/** Later columns the user may skip to. */
 export const skipTargets = (column: Column): Column[] =>
   COLUMNS.slice(COLUMNS.findIndex((c) => c.id === column) + 1)
     .map((c) => c.id)
-    .filter((c) => c !== 'planReview' && !(column === 'backlog' && (c === 'explain' || c === 'done')))
+    .filter((c) => !(column === 'backlog' && (c === 'explain' || c === 'done')))
 
 /** D26: Done means verified, unless the user skipped Testing or Code Review. */
 export const notVerified = (skipped: readonly Column[] | undefined) =>
@@ -611,7 +715,7 @@ export const pushDelivery = (ticketId: string, acknowledgeSecrets: boolean, prev
   })
 
 export interface ProjectWorkflowSettings {
-  /** Stop after Plan Review until the user approves the plan. */
+  /** Stop after Plan until the user approves the plan. */
   requirePlanApproval: boolean
   evidenceMode?: 'all' | 'failures'
   protectTests?: boolean
@@ -624,12 +728,31 @@ export const getProjectWorkflowSettings = (projectId: string) =>
 export const saveProjectWorkflowSettings = (projectId: string, settings: ProjectWorkflowSettings) =>
   api<ProjectWorkflowSettings>(`/api/projects/${encodeURIComponent(projectId)}/workflow-settings`, { method: 'PUT', body: settings })
 
+/** D38: the team that new tickets of a project start with. Everything is empty for a single agent. */
+export const getProjectTeam = (projectId: string) => api<Team>(`/api/projects/${encodeURIComponent(projectId)}/workflow-team`)
+
+export const saveProjectTeam = (projectId: string, team: Team) =>
+  api<Team>(`/api/projects/${encodeURIComponent(projectId)}/workflow-team`, { method: 'PUT', body: team })
+
+/** D38: changes the agents of a ticket for its next steps. 409 step_running while a step runs. */
+export const saveTicketTeam = (ticketId: string, team: Team) => api<Workflow>(`${base(ticketId)}/team`, { method: 'PUT', body: team })
+
 export interface ProjectWorkflowDefaults {
   codeProvider: ProviderKind
   codeProfileId?: string | null
   reviewProvider?: ProviderKind | null
   reviewProfileId?: string | null
+  codeModel?: string | null
+  codeEffort?: string | null
+  reviewModel?: string | null
+  reviewEffort?: string | null
 }
+
+/** The agents of new tickets. After this, the choices of a ticket no longer change them. */
+export const saveProjectWorkflowDefaults = (projectId: string, defaults: ProjectWorkflowDefaults) =>
+  api<ProjectWorkflowDefaults>(`/api/projects/${encodeURIComponent(projectId)}/workflow-defaults`, { method: 'PUT', body: defaults })
+
+const textOrNull = (value: unknown) => (typeof value === 'string' && value.length > 0 ? value : null)
 
 export async function getProjectWorkflowDefaults(projectId: string): Promise<ProjectWorkflowDefaults | null> {
   const data = await api<unknown>(`/api/projects/${encodeURIComponent(projectId)}/workflow-defaults`)
@@ -657,9 +780,13 @@ export async function getProjectWorkflowDefaults(projectId: string): Promise<Pro
 
   return {
     codeProvider: candidate.codeProvider,
-    codeProfileId: typeof candidate.codeProfileId === 'string' && candidate.codeProfileId.length > 0 ? candidate.codeProfileId : null,
+    codeProfileId: textOrNull(candidate.codeProfileId),
     reviewProvider,
-    reviewProfileId: typeof candidate.reviewProfileId === 'string' && candidate.reviewProfileId.length > 0 ? candidate.reviewProfileId : null,
+    reviewProfileId: textOrNull(candidate.reviewProfileId),
+    codeModel: textOrNull(candidate.codeModel),
+    codeEffort: textOrNull(candidate.codeEffort),
+    reviewModel: textOrNull(candidate.reviewModel),
+    reviewEffort: textOrNull(candidate.reviewEffort),
   }
 }
 

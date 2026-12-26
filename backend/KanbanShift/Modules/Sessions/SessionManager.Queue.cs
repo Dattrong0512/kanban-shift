@@ -63,14 +63,16 @@ internal sealed partial class SessionManager
                         }
 
                         // D17: read-only workflow steps never modify workspace files. Explain can run even while another
-                        // ticket holds a shared workspace; read-only Plan / PlanReview / CodeReview can run alongside the
+                        // ticket holds a shared workspace; read-only Plan / CodeReview can run alongside the
                         // same ticket's open terminal without falsely pausing the workflow, while still waiting when
                         // another ticket holds the shared workspace writer lease.
                         var isReadOnlyExplain = candidate is { Workflow_Step: "explain", Mode: "ask", Approval_Mode: "readOnly" };
-                        var isReadOnlyStep = candidate is { Approval_Mode: "readOnly", Mode: "ask" or "review", Workflow_Step: "explain" or "plan" or "planReview" or "codeReview" };
+                        var isReadOnlyStep = candidate is { Approval_Mode: "readOnly", Mode: "ask" or "review", Workflow_Step: "explain" or "plan" or "codeReview" };
+                        var hadLease = false;
                         if (!isReadOnlyExplain && (candidate.Mode == "write" || candidate.Workflow_Step is not null))
                         {
                             var existingHolder = await leases.HolderAsync(candidate.Workspace_Path).ConfigureAwait(false);
+                            hadLease = existingHolder?.HolderId == candidate.Id;
                             var sameTicketTerminal = existingHolder is not null
                                 && WorkspaceLeaseHolders.IsTerminal(existingHolder)
                                 && !string.IsNullOrEmpty(candidate.Ticket_Id)
@@ -114,7 +116,8 @@ internal sealed partial class SessionManager
                         var acquired = await slots.TryAcquireAsync(candidate.Id, AgentSlotSource.Session, kind, isSubscription).ConfigureAwait(false);
                         if (!acquired.Acquired)
                         {
-                            if (candidate.Mode == "write")
+                            // A lease that a team handed over (D38) stays, or somebody else could write before this session starts.
+                            if (candidate.Mode == "write" && !hadLease)
                             {
                                 await leases.ReleaseAsync(candidate.Id).ConfigureAwait(false);
                             }
@@ -168,6 +171,8 @@ internal sealed partial class SessionManager
                         Model = row.Model,
                         Effort = row.Effort,
                         WorkflowStep = row.Workflow_Step,
+                        IsLead = row.Agent_Role == AgentRoles.Lead,
+                        InTeam = row.Step_Group is not null,
                         ApprovalMode = approvalMode,
                         CliApprovalMode = approvalMode,
                         ReopenedConversation = row.Cli_Session_Id is not null,

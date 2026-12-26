@@ -413,7 +413,7 @@
               <div class="wf-scroll" tabindex="0" role="region" aria-label="Scrollable ticket workflow diagram">
                 <svg class="wf-svg" id="wf-svg" viewBox="0 0 620 896" role="group" aria-labelledby="wf-title" aria-describedby="wf-desc">
                   <title id="wf-title">Ticket workflow activity diagram</title>
-                  <desc id="wf-desc">From top to bottom: Backlog, Explain, Plan, Plan Review, then a plan approval decision that loops back to Plan. Implement, Testing, and a checks decision that loops back to Implement. Code Review and an approval decision that loops back to Implement. Done, then you commit, merge, push or open a pull request. A manual edit after Done sends the ticket back to Testing. Changed tests and merge conflicts wait for you.</desc>
+                  <desc id="wf-desc">From top to bottom: Backlog, Explain, Plan, then a plan approval decision that loops back to Plan. Implement, Testing, and a checks decision that loops back to Implement. Code Review and an approval decision that loops back to Implement. A check of the ticket's rules that waits for you when a rule is broken. Done, then you commit, merge, push or open a pull request. A manual edit after Done sends the ticket back to Testing. Changed tests and merge conflicts wait for you.</desc>
                   <defs>
                     <marker id="wf-m-muted" markerWidth="8" markerHeight="8" refX="6.5" refY="4" orient="auto"><path d="M 1 1 L 7 4 L 1 7" fill="none" stroke="var(--line-strong)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
                     <marker id="wf-m-accent" markerWidth="8" markerHeight="8" refX="6.5" refY="4" orient="auto"><path d="M 1 1 L 7 4 L 1 7" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
@@ -425,53 +425,57 @@
                   <path class="wf-edge" id="e-start-backlog" d="M 310 34 V 57" marker-end="url(#wf-m-muted)"/>
                   <path class="wf-edge" id="e-backlog-explain" d="M 310 104 V 127" marker-end="url(#wf-m-muted)"/>
                   <path class="wf-edge" id="e-explain-plan" d="M 310 174 V 197" marker-end="url(#wf-m-muted)"/>
-                  <path class="wf-edge" id="e-plan-plan-review" d="M 310 244 V 267" marker-end="url(#wf-m-muted)"/>
-                  <path class="wf-edge" id="e-plan-review-d-plan" d="M 310 314 V 337" marker-end="url(#wf-m-muted)"/>
-                  <path class="wf-edge" id="e-d-plan-implement" d="M 310 370 V 393" marker-end="url(#wf-m-muted)"/>
-                  <path class="wf-edge" id="e-implement-testing" d="M 310 440 V 463" marker-end="url(#wf-m-muted)"/>
-                  <path class="wf-edge" id="e-testing-d-tests" d="M 310 510 V 533" marker-end="url(#wf-m-muted)"/>
-                  <path class="wf-edge" id="e-d-tests-code-review" d="M 310 566 V 589" marker-end="url(#wf-m-muted)"/>
-                  <path class="wf-edge" id="e-code-review-d-review" d="M 310 636 V 659" marker-end="url(#wf-m-muted)"/>
-                  <path class="wf-edge" id="e-d-review-done" d="M 310 692 V 715" marker-end="url(#wf-m-muted)"/>
+                  <path class="wf-edge" id="e-plan-d-plan" d="M 310 244 V 267" marker-end="url(#wf-m-muted)"/>
+                  <path class="wf-edge" id="e-d-plan-implement" d="M 310 300 V 323" marker-end="url(#wf-m-muted)"/>
+                  <path class="wf-edge" id="e-implement-testing" d="M 310 370 V 393" marker-end="url(#wf-m-muted)"/>
+                  <path class="wf-edge" id="e-testing-d-tests" d="M 310 440 V 463" marker-end="url(#wf-m-muted)"/>
+                  <path class="wf-edge" id="e-d-tests-code-review" d="M 310 496 V 519" marker-end="url(#wf-m-muted)"/>
+                  <path class="wf-edge" id="e-code-review-d-review" d="M 310 566 V 589" marker-end="url(#wf-m-muted)"/>
+                  <path class="wf-edge" id="e-d-review-d-rules" d="M 310 622 V 652" marker-end="url(#wf-m-muted)"/>
+                  <path class="wf-edge" id="e-d-rules-done" d="M 310 685 V 715" marker-end="url(#wf-m-muted)"/>
                   <path class="wf-edge" id="e-done-delivery" d="M 310 762 V 785" marker-end="url(#wf-m-muted)"/>
                   <path class="wf-edge" id="e-delivery-end" d="M 310 832 V 855" marker-end="url(#wf-m-muted)"/>
-                  <path class="wf-edge reject" id="e-d-plan-plan" d="M 398 354 H 440 Q 448 354 448 346 V 229 Q 448 221 440 221 H 419" marker-end="url(#wf-m-warn)"/>
-                  <path class="wf-edge reject" id="e-d-tests-implement" d="M 398 550 H 440 Q 448 550 448 542 V 433 Q 448 425 440 425 H 419" marker-end="url(#wf-m-warn)"/>
-                  <path class="wf-edge reject" id="e-d-review-implement" d="M 398 676 H 472 Q 480 676 480 668 V 417 Q 480 409 472 409 H 419" marker-end="url(#wf-m-warn)"/>
-                  <path class="wf-edge wait" id="e-done-testing" d="M 202 739 H 60 Q 52 739 52 731 V 484 Q 52 476 60 476 H 201" marker-end="url(#wf-m-wait)"/>
+                  <path class="wf-edge reject" id="e-d-plan-plan" d="M 398 284 H 440 Q 448 284 448 276 V 229 Q 448 221 440 221 H 419" marker-end="url(#wf-m-warn)"/>
+                  <path class="wf-edge reject" id="e-d-tests-implement" d="M 398 480 H 440 Q 448 480 448 472 V 363 Q 448 355 440 355 H 419" marker-end="url(#wf-m-warn)"/>
+                  <path class="wf-edge reject" id="e-d-review-implement" d="M 398 606 H 472 Q 480 606 480 598 V 347 Q 480 339 472 339 H 419" marker-end="url(#wf-m-warn)"/>
+                  <path class="wf-edge wait" id="e-done-testing" d="M 202 739 H 60 Q 52 739 52 731 V 414 Q 52 406 60 406 H 201" marker-end="url(#wf-m-wait)"/>
 
                   <!-- Loop and decision labels -->
-                  <text class="wf-branch" x="404" y="348">no</text>
-                  <rect class="wf-pill reject" x="456" y="246" width="83" height="20" rx="10"/>
-                  <text class="wf-pill-text reject" x="497.6" y="259.6" text-anchor="middle">Rework plan</text>
-                  <text class="wf-branch" x="404" y="544">no</text>
-                  <rect class="wf-pill reject" x="456" y="504.5" width="101" height="20" rx="10"/>
-                  <text class="wf-pill-text reject" x="506.7" y="518.1" text-anchor="middle">Fix and retest</text>
-                  <text class="wf-branch" x="404" y="670">no</text>
-                  <rect class="wf-pill reject" x="488" y="634.5" width="83" height="20" rx="10"/>
-                  <text class="wf-pill-text reject" x="529.5" y="648.1" text-anchor="middle">Rework code</text>
-                  <text class="wf-branch" x="317" y="385">yes</text>
-                  <text class="wf-branch" x="317" y="581">yes</text>
-                  <text class="wf-branch" x="317" y="707">yes</text>
+                  <text class="wf-branch" x="404" y="278">no</text>
+                  <rect class="wf-pill reject" x="456" y="242" width="83" height="20" rx="10"/>
+                  <text class="wf-pill-text reject" x="497.6" y="255.6" text-anchor="middle">Rework plan</text>
+                  <text class="wf-branch" x="404" y="474">no</text>
+                  <rect class="wf-pill reject" x="456" y="434.5" width="101" height="20" rx="10"/>
+                  <text class="wf-pill-text reject" x="506.7" y="448.1" text-anchor="middle">Fix and retest</text>
+                  <text class="wf-branch" x="404" y="600">no</text>
+                  <rect class="wf-pill reject" x="488" y="564.5" width="83" height="20" rx="10"/>
+                  <text class="wf-pill-text reject" x="529.5" y="578.1" text-anchor="middle">Rework code</text>
+                  <text class="wf-branch" x="317" y="315">yes</text>
+                  <text class="wf-branch" x="317" y="511">yes</text>
+                  <text class="wf-branch" x="317" y="640">yes</text>
+                  <text class="wf-branch" x="317" y="703">yes</text>
                   <text class="wf-branch wait" x="62" y="731">Manual edit: retest</text>
 
                   <!-- Notes for waiting states -->
                   <path class="wf-note-line" d="M 190 151 H 201"/>
                   <rect class="wf-pill wait" x="70.3" y="141" width="120" height="20" rx="10"/>
                   <text class="wf-pill-text wait" x="130.2" y="154.6" text-anchor="middle">Missing AC: waits</text>
-                  <path class="wf-note-line" d="M 190 221 H 201"/>
-                  <rect class="wf-pill wait" x="64.2" y="211" width="126" height="20" rx="10"/>
-                  <text class="wf-pill-text wait" x="127.1" y="224.6" text-anchor="middle">Jira update: waits</text>
-                  <path class="wf-note-line" d="M 190 291 H 201"/>
-                  <rect class="wf-pill wait" x="82.5" y="281" width="108" height="20" rx="10"/>
-                  <text class="wf-pill-text wait" x="136.2" y="294.6" text-anchor="middle">Question: waits</text>
-                  <path class="wf-note-line" d="M 190 613 H 201"/>
-                  <rect class="wf-pill wait" x="82.5" y="603" width="108" height="20" rx="10"/>
-                  <text class="wf-pill-text wait" x="136.2" y="616.6" text-anchor="middle">Question: waits</text>
+                  <path class="wf-note-line" d="M 190 209 H 201"/>
+                  <rect class="wf-pill wait" x="64.2" y="199" width="126" height="20" rx="10"/>
+                  <text class="wf-pill-text wait" x="127.1" y="212.6" text-anchor="middle">Jira update: waits</text>
+                  <path class="wf-note-line" d="M 190 233 H 201"/>
+                  <rect class="wf-pill wait" x="82.5" y="223" width="108" height="20" rx="10"/>
+                  <text class="wf-pill-text wait" x="136.2" y="236.6" text-anchor="middle">Question: waits</text>
+                  <path class="wf-note-line" d="M 190 543 H 201"/>
+                  <rect class="wf-pill wait" x="82.5" y="533" width="108" height="20" rx="10"/>
+                  <text class="wf-pill-text wait" x="136.2" y="546.6" text-anchor="middle">Question: waits</text>
+                  <path class="wf-note-line" d="M 190 669 H 221"/>
+                  <rect class="wf-pill wait" x="64.2" y="659" width="126" height="20" rx="10"/>
+                  <text class="wf-pill-text wait" x="127.1" y="672.6" text-anchor="middle">Broken rule: waits</text>
 
-                  <path class="wf-note-line" d="M 190 500 H 201"/>
-                  <rect class="wf-pill wait" x="64.2" y="490" width="126" height="20" rx="10"/>
-                  <text class="wf-pill-text wait" x="127.1" y="503.6" text-anchor="middle">Changed test: waits</text>
+                  <path class="wf-note-line" d="M 190 430 H 201"/>
+                  <rect class="wf-pill wait" x="64.2" y="420" width="126" height="20" rx="10"/>
+                  <text class="wf-pill-text wait" x="127.1" y="433.6" text-anchor="middle">Changed test: waits</text>
                   <path class="wf-note-line" d="M 190 809 H 201"/>
                   <rect class="wf-pill wait" x="58.2" y="799" width="132" height="20" rx="10"/>
                   <text class="wf-pill-text wait" x="124.1" y="812.6" text-anchor="middle">Merge conflict: waits</text>
@@ -495,29 +499,25 @@
                     <text x="310" y="218" text-anchor="middle">Plan</text>
                     <text class="sub" x="310" y="234" text-anchor="middle">Draft the plan (kept out of Git)</text>
                   </g>
-                  <g class="wf-stage" role="button" tabindex="0" aria-pressed="false" aria-label="Plan Review" data-stage="plan-review" data-kind="gate">
-                    <rect x="202" y="268" width="216" height="46" rx="12"/>
-                    <text x="310" y="288" text-anchor="middle">Plan Review</text>
-                    <text class="sub" x="310" y="304" text-anchor="middle">Gate · read-only review of the plan</text>
-                  </g>
-                  <g class="wf-decision" id="d-plan"><path d="M 222 354 L 236 338 H 384 L 398 354 L 384 370 H 236 Z"/><text x="310" y="358.5" text-anchor="middle">You approve?</text></g>
+                  <g class="wf-decision" id="d-plan"><path d="M 222 284 L 236 268 H 384 L 398 284 L 384 300 H 236 Z"/><text x="310" y="288.5" text-anchor="middle">You approve?</text></g>
                   <g class="wf-stage" role="button" tabindex="0" aria-pressed="false" aria-label="Implement" data-stage="implement" data-kind="edit">
-                    <rect x="202" y="394" width="216" height="46" rx="12"/>
-                    <text x="310" y="414" text-anchor="middle">Implement</text>
-                    <text class="sub" x="310" y="430" text-anchor="middle">Agent edits the ticket workspace</text>
+                    <rect x="202" y="324" width="216" height="46" rx="12"/>
+                    <text x="310" y="344" text-anchor="middle">Implement</text>
+                    <text class="sub" x="310" y="360" text-anchor="middle">One agent, or a Lead with workers</text>
                   </g>
                   <g class="wf-stage" role="button" tabindex="0" aria-pressed="false" aria-label="Testing" data-stage="testing" data-kind="gate">
-                    <rect x="202" y="464" width="216" height="46" rx="12"/>
-                    <text x="310" y="484" text-anchor="middle">Testing</text>
-                    <text class="sub" x="310" y="500" text-anchor="middle">Gate · checks, Browser QA, Z3 proofs</text>
+                    <rect x="202" y="394" width="216" height="46" rx="12"/>
+                    <text x="310" y="414" text-anchor="middle">Testing</text>
+                    <text class="sub" x="310" y="430" text-anchor="middle">Gate · your commands, Browser QA</text>
                   </g>
-                  <g class="wf-decision" id="d-tests"><path d="M 222 550 L 236 534 H 384 L 398 550 L 384 566 H 236 Z"/><text x="310" y="554.5" text-anchor="middle">Checks pass?</text></g>
+                  <g class="wf-decision" id="d-tests"><path d="M 222 480 L 236 464 H 384 L 398 480 L 384 496 H 236 Z"/><text x="310" y="484.5" text-anchor="middle">Checks pass?</text></g>
                   <g class="wf-stage" role="button" tabindex="0" aria-pressed="false" aria-label="Code Review" data-stage="code-review" data-kind="gate">
-                    <rect x="202" y="590" width="216" height="46" rx="12"/>
-                    <text x="310" y="610" text-anchor="middle">Code Review</text>
-                    <text class="sub" x="310" y="626" text-anchor="middle">Gate · review the verified diff</text>
+                    <rect x="202" y="520" width="216" height="46" rx="12"/>
+                    <text x="310" y="540" text-anchor="middle">Code Review</text>
+                    <text class="sub" x="310" y="556" text-anchor="middle">Gate · one reviewer or several</text>
                   </g>
-                  <g class="wf-decision" id="d-review"><path d="M 222 676 L 236 660 H 384 L 398 676 L 384 692 H 236 Z"/><text x="310" y="680.5" text-anchor="middle">Changes approved?</text></g>
+                  <g class="wf-decision" id="d-review"><path d="M 222 606 L 236 590 H 384 L 398 606 L 384 622 H 236 Z"/><text x="310" y="610.5" text-anchor="middle">Changes approved?</text></g>
+                  <g class="wf-decision" id="d-rules"><path d="M 222 669 L 236 653 H 384 L 398 669 L 384 685 H 236 Z"/><text x="310" y="673.5" text-anchor="middle">Rules hold in Z3?</text></g>
                   <g class="wf-stage" role="button" tabindex="0" aria-pressed="false" aria-label="Done" data-stage="done" data-kind="done">
                     <rect x="202" y="716" width="216" height="46" rx="12"/>
                     <text x="310" y="736" text-anchor="middle">Done</text>
@@ -545,18 +545,14 @@
               <article class="step" id="plan">
                 <h3>Plan</h3>
                 <p>The agent proposes changes and checks for CSV headings, escaping, and an empty report. Plans are stored in SQLite so they never pollute your Git diff.</p>
+                <p>KanbanShift checks that the plan covers every acceptance criterion. A question of the agent pauses for your answer.</p>
+                <p class="step-note wait"><strong>Your approval:</strong> Read the plan in the <strong>Plan</strong> tab, then <strong>Approve</strong> or <strong>Request changes</strong>. No code changes before that.</p>
                 <p class="step-note wait"><strong>Jira change (new revision):</strong> A requirement update stops at Plan in <code>AwaitingUser</code> with a fresh retry budget.</p>
-              </article>
-              <article class="step" id="plan-review">
-                <h3>Plan Review</h3>
-                <p class="gate">Gate · Read-only review</p>
-                <p>The reviewer checks every acceptance criterion. A question pauses for your answer. Blocking findings send the plan back for rework.</p>
-                <p class="step-note wait"><strong>Your approval:</strong> When the review passes, the ticket waits. Read the plan in the <strong>Plan</strong> tab, then <strong>Approve</strong> or <strong>Request changes</strong>. No code changes before that.</p>
-                <p class="step-note reject"><strong>Rejection vs waiting:</strong> Blocking findings loop back to <strong>Plan</strong> (spending Plan Review retry budget); questions pause without spending budget.</p>
               </article>
               <article class="step" id="implement">
                 <h3>Implement</h3>
-                <p>The coding agent edits the ticket workspace under a writer lease. A writable interactive terminal holds that lease until it hands control back or exits.</p>
+                <p>The agent that wrote the plan edits the ticket workspace under a writer lease. A writable interactive terminal holds that lease until it hands control back or exits.</p>
+                <p>With a team, it leads up to ten workers. Each works in its own worktree. KanbanShift merges the parts, and the Lead resolves conflicts and completes the work.</p>
                 <p class="step-note reject"><strong>Re-entry:</strong> Failed checks from Testing or blocking findings from Code Review return here with truncated evidence.</p>
               </article>
               <article class="step" id="testing">
@@ -568,23 +564,24 @@
               <article class="step" id="code-review">
                 <h3>Code Review</h3>
                 <p class="gate">Gate · Review of the verified fingerprint</p>
-                <p>The review agent reads the diff, criteria, and verification results. Approval requires passing checks for the current workspace and ticket version.</p>
+                <p>The review agent reads the diff, criteria, and verification results. Approval requires passing checks for the current workspace and ticket version. Several reviewers can each check a part without seeing the others' conclusions.</p>
+                <p class="step-note wait"><strong>Formal verification:</strong> Then an agent writes the rules of the ticket as logic, and Z3 looks for a case that breaks one. A counterexample waits for you. You can also say why the check does not apply.</p>
                 <p class="step-note reject"><strong>Rejection vs waiting:</strong> Blocking findings loop back to <strong>Implement</strong> (requiring fresh Testing + Code Review); reviewer questions pause without spending budget.</p>
               </article>
               <article class="step" id="done">
                 <h3>Done</h3>
-                <p>Testing and Code Review passed for this workspace fingerprint. An edit after verification invalidates prior checks and sends the ticket back to Testing.</p>
+                <p>Testing, Code Review and formal verification passed for this workspace fingerprint. An edit after verification invalidates prior checks and sends the ticket back to Testing.</p>
                 <p class="step-note delivery"><strong>Explicit human Git delivery:</strong> Commit, merge, or push from <strong>Changes</strong> only when you choose. KanbanShift never commits or pushes automatically.</p>
               </article>
               <div class="workflow-actions" role="group" aria-label="Example workflow actions" hidden></div>
               <div class="state-distinction">
                 <div class="state-box reject">
                   <strong>Rejection loop (automatic retry)</strong>
-                  Plan Review, Testing, or Code Review returns to Plan/Implement within budget (default 3 per step, 5 total rework). Exhausting the budget marks the step <em>Blocked</em>.
+                  Testing or Code Review returns to Implement within budget (default 3 per step, 5 total rework). Exhausting the budget marks the step <em>Blocked</em>.
                 </div>
                 <div class="state-box wait">
                   <strong>Waiting / Blocked (paused, no budget spent)</strong>
-                  Plan approval, missing AC, reviewer question, manual edit after verification, Jira requirement update (new revision at Plan), missing test command, timeout, or expired sign-in.
+                  Plan approval, missing AC, a question, a broken rule, manual edit after verification, Jira requirement update (new revision at Plan), missing test command, timeout, or expired sign-in.
                 </div>
               </div>
             </div>
@@ -911,8 +908,7 @@
     const nextActions = {
       backlog: [['Start ticket', 'explain']],
       explain: [['Confirm acceptance criteria', 'plan']],
-      plan: [['Submit plan for review', 'plan-review']],
-      'plan-review': [['Approve plan', 'implement'], ['Request plan changes', 'plan']],
+      plan: [['Approve plan', 'implement'], ['Request plan changes', 'plan']],
       implement: [['Run verification', 'testing']],
       testing: [['Checks passed', 'code-review'], ['Checks failed', 'implement']],
       'code-review': [['Approve reviewed changes', 'done'], ['Request code changes', 'implement']],
@@ -923,13 +919,12 @@
       { edges: ['e-start-backlog'], stage: 'backlog', text: 'The ticket is imported into Backlog.' },
       { edges: ['e-backlog-explain'], stage: 'explain', text: 'Explain maps the code to the acceptance criteria.' },
       { edges: ['e-explain-plan'], stage: 'plan', text: 'Plan drafts the change. The plan stays out of Git.' },
-      { edges: ['e-plan-plan-review'], stage: 'plan-review', text: 'Plan Review checks the plan against every criterion.' },
-      { edges: ['e-plan-review-d-plan', 'e-d-plan-implement'], stage: 'implement', text: 'You approve the plan, so the agent starts editing.' },
-      { edges: ['e-implement-testing'], stage: 'testing', text: 'Testing runs the approved checks. Browser QA and Z3 are there when you want them.' },
+      { edges: ['e-plan-d-plan', 'e-d-plan-implement'], stage: 'implement', text: 'You approve the plan, so the agent starts editing.' },
+      { edges: ['e-implement-testing'], stage: 'testing', text: 'Testing runs the approved checks. Browser QA is there when you want it.' },
       { edges: ['e-testing-d-tests', 'e-d-tests-implement'], stage: 'implement', text: 'A check failed: back to Implement (retry 1 of 3).' },
       { edges: ['e-implement-testing'], stage: 'testing', text: 'Testing runs the checks again.' },
       { edges: ['e-testing-d-tests', 'e-d-tests-code-review'], stage: 'code-review', text: 'Checks pass, so Code Review reads the verified diff.' },
-      { edges: ['e-code-review-d-review', 'e-d-review-done'], stage: 'done', text: 'Changes approved: the ticket is Done.' },
+      { edges: ['e-code-review-d-review', 'e-d-review-d-rules', 'e-d-rules-done'], stage: 'done', text: 'Changes approved and every rule holds: the ticket is Done.' },
       { edges: ['e-done-delivery', 'e-delivery-end'], stage: null, text: 'Now you decide when to commit, merge, push or open a pull request.' },
     ];
     const WF_SPEED = 70; // SVG units per second: slow enough to follow.
@@ -1160,7 +1155,7 @@
         { edge: 'persist-3', node: 'db', text: 'The result is saved with the ticket.' },
         { edge: 'outbox', node: 'dispatcher', text: 'The outbox dispatcher picks up the event.' },
         { edge: 'dispatch', node: 'push-box', text: 'It hands the event to SignalR.' },
-        { edge: 'push', node: 'ui-0', text: 'The Test tab shows the result.' },
+        { edge: 'push', node: 'ui-0', text: 'The Verification tab shows the result.' },
       ],
     };
     const detailTitles = {

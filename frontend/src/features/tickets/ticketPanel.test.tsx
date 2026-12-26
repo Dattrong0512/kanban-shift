@@ -44,7 +44,7 @@ const workflow = (over: Partial<Workflow> = {}): Workflow => ({
   reason: null,
   detail: null,
   revision: 3,
-  budget: { planReviewUsed: 0, testingUsed: 0, codeReviewUsed: 0, implementationUsed: 0, limits: { planReview: 3, testing: 3, codeReview: 3, implementation: 5 } },
+  budget: { testingUsed: 0, codeReviewUsed: 0, implementationUsed: 0, limits: { testing: 3, codeReview: 3, implementation: 5 } },
   workspacePath: null,
   workspaceMode: null,
   branch: null,
@@ -167,7 +167,7 @@ describe('TicketPanel', () => {
     let restored = false
     const retry = "You're signed in again. Retry to continue this step."
     const calls = stub({ workflow: () => workflow({
-      column: 'planReview', substate: 'blocked', reason: 'authExpired', codeProvider: 'claudeCode',
+      column: 'codeReview', substate: 'blocked', reason: 'authExpired', codeProvider: 'claudeCode',
       reviewProvider: 'codex', allowedActions: ['retry'], signInRestored: restored, detail: restored ? retry : 'Expired',
     }) })
     const { unmount } = render(<TicketPanel ticketId="t1" projectId="p1" realtime={null} />)
@@ -317,7 +317,7 @@ describe('TicketPanel', () => {
           allowedActions: ['retry'],
           steps: [
             run({ id: 's3', step: 'implement', status: 'failed', outcomeDetail: 'The CLI stopped.', sessionId: 'sess-3' }),
-            run({ id: 's2', step: 'planReview' }),
+            run({ id: 's2', step: 'codeReview' }),
             run({ id: 's1' }),
           ],
         }),
@@ -329,7 +329,7 @@ describe('TicketPanel', () => {
     const items = within(activity).getAllByRole('listitem')
     expect(items.map((item) => item.textContent)).toEqual([
       'Implement failed6m ago · 42 sThe CLI stopped.',
-      'Plan Review finished6m ago · 42 s',
+      'Code Review finished6m ago · 42 s',
       'Plan finished6m ago · 42 s',
     ])
 
@@ -649,5 +649,28 @@ describe('TicketPanel', () => {
       ]),
     )
     await waitFor(() => expect(screen.queryByText(/The agent asks to use Bash/)).not.toBeInTheDocument())
+  })
+
+  it('shows a visible Open in Jira link in the ticket header when jiraUrl is safe, and hides it when missing or unsafe', async () => {
+    stub()
+    const { unmount } = render(<TicketPanel ticketId="t1" projectId="p1" realtime={null} />)
+
+    const link = await screen.findByRole('link', { name: 'Open in Jira' })
+    expect(link).toHaveAttribute('href', 'https://acme.atlassian.net/browse/PROJ-1')
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveAttribute('rel', 'noreferrer noopener')
+    expect(link).toHaveTextContent('Open in Jira')
+
+    unmount()
+    stub({ detail: { ...detail, jiraUrl: null } })
+    const { unmount: unmountMissing } = render(<TicketPanel ticketId="t1" projectId="p1" realtime={null} />)
+    await screen.findByRole('heading', { name: 'Sign in with email' })
+    expect(screen.queryByRole('link', { name: 'Open in Jira' })).not.toBeInTheDocument()
+
+    unmountMissing()
+    stub({ detail: { ...detail, jiraUrl: 'javascript:alert(1)' } })
+    render(<TicketPanel ticketId="t1" projectId="p1" realtime={null} />)
+    await screen.findByRole('heading', { name: 'Sign in with email' })
+    expect(screen.queryByRole('link', { name: 'Open in Jira' })).not.toBeInTheDocument()
   })
 })

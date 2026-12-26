@@ -139,7 +139,7 @@ export function UsageTurnsTable({
               onChange={(event) => setQuery(event.target.value)}
               placeholder={mode === 'errors' ? 'Filter model, ticket, error…' : 'Filter model or ticket…'}
               aria-label={mode === 'errors' ? 'Filter errors' : 'Filter requests'}
-              className="h-8 w-[220px] rounded-pill border bg-background pr-3 pl-8 text-meta text-foreground placeholder:text-muted-foreground"
+              className="h-8 w-[220px] rounded-control border bg-background pr-3 pl-8 text-meta text-foreground placeholder:text-muted-foreground"
             />
           </div>
 

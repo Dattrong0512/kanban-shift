@@ -70,6 +70,8 @@ export interface ProviderStatus {
   detectedAt: number | null
   /** D5: subscription quota as last reported by the CLI (null until a session reported it). */
   quota?: ProviderQuota | null
+  /** Which CLI update brings the newest models; null when the installed CLI has them. */
+  modelNotice?: string | null
   supportedApprovalModes?: ApprovalMode[]
 }
 
@@ -132,6 +134,14 @@ export const setProviderPath = (kind: ProviderKind, path: string) =>
   api<ProviderStatus>(`/api/providers/${kind}/path`, { method: 'PUT', body: { path } })
 
 export const openProviderLogin = (kind: ProviderKind) => api<{ opened: boolean }>(`/api/providers/${kind}/login`, { method: 'POST' })
+
+/** Opens a console with `claude setup-token`. */
+export const openLongLivedLogin = () => api<{ opened: boolean }>('/api/providers/claudeCode/long-lived/open', { method: 'POST' })
+
+export const saveLongLivedLogin = (token: string) =>
+  api<ProviderStatus>('/api/providers/claudeCode/long-lived', { method: 'PUT', body: { token } })
+
+export const removeLongLivedLogin = () => api<ProviderStatus>('/api/providers/claudeCode/long-lived', { method: 'DELETE' })
 
 export const addProfile = (kind: ProviderKind, body: { name: string; authMode: ProfileAuthMode; apiKey?: string; defaultModel?: string }) =>
   api<ProviderProfile>(`/api/providers/${kind}/profiles`, { method: 'POST', body })

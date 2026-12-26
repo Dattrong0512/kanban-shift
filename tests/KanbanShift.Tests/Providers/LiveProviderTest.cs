@@ -518,7 +518,7 @@ public sealed class LiveProviderTest(ITestOutputHelper output)
             .Select(s => (Step: s.GetProperty("step").GetString()!, Status: s.GetProperty("status").GetString()!))
             .ToList();
         Assert.True(steps.Count <= 10, $"Expected bounded workflow steps, got {steps.Count}.");
-        foreach (var requiredStep in new[] { "explain", "plan", "planReview", "implement", "testing", "codeReview" })
+        foreach (var requiredStep in new[] { "explain", "plan", "implement", "testing", "codeReview" })
         {
             Assert.Contains(steps, s => s.Step == requiredStep && s.Status == "succeeded");
         }

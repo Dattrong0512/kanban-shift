@@ -55,6 +55,11 @@ export function formatModelOptionLabel(model: ProviderModel): string {
   return `${name} (${id})`
 }
 
+/** The name alone, for narrow pickers. The id belongs into the title. */
+export function formatModelName(model: ProviderModel): string {
+  return model.displayName.replace(/\s*\([a-z0-9.:[\]-]*\d[a-z0-9.:[\]-]*\)$/, '').trim() || model.id
+}
+
 /** Formats the picker's Default option cleanly without ever doubling "Default". */
 export function formatDefaultModelOption(defaultModel: ProviderModel | undefined): string {
   if (!defaultModel) {
@@ -78,7 +83,7 @@ export function effectiveModel(models: readonly ProviderModel[], choice: ModelCh
 }
 
 const GEMINI_THINKING_TOOLTIP =
-  'Thinking for Gemini CLI is configured in Gemini CLI settings via modelConfigs.customOverrides (thinkingBudget for 2.5, thinkingLevel for 3.x).'
+  'Thinking for Gemini CLI is configured in Gemini CLI settings via modelConfigs.customOverrides (thinkingLevel).'
 
 /**
  * Model and reasoning-effort pickers filled from what the CLI itself reports.
@@ -107,8 +112,8 @@ export function ModelEffortPicker({
   onRefresh?: () => void
 }) {
   const visible = filterVisibleModels(models)
-  const modelSelectClass = 'h-8 min-w-0 max-w-full rounded-pill border border-input bg-surface px-2.5 text-meta text-foreground disabled:opacity-50'
-  const effortSelectClass = 'h-8 min-w-0 max-w-full rounded-pill border border-input bg-surface px-2.5 text-meta text-foreground disabled:opacity-60'
+  const modelSelectClass = 'h-8 min-w-0 max-w-full rounded-control border border-input bg-surface px-2.5 text-meta text-foreground disabled:opacity-50'
+  const effortSelectClass = 'h-8 min-w-0 max-w-full rounded-control border border-input bg-surface px-2.5 text-meta text-foreground disabled:opacity-60'
 
   if (visible.length === 0) {
     return (
@@ -119,7 +124,7 @@ export function ModelEffortPicker({
           type="button"
           disabled={disabled || refreshing || !onRefresh}
           onClick={() => onRefresh?.()}
-          className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-pill border border-border bg-surface px-2.5 text-meta font-medium text-foreground transition-colors duration-150 hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-control border border-border bg-surface px-2.5 text-meta font-medium text-foreground transition-colors duration-150 hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
         >
           {refreshing ? (
             <Loader2 aria-hidden="true" className="size-3 animate-spin motion-reduce:animate-none" />

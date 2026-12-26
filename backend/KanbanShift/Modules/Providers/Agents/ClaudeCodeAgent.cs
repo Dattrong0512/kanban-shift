@@ -654,6 +654,7 @@ internal sealed class ClaudeCodeAgent : IAgentSession
                 {
                     CliSessionId = CliSessionId,
                     Model = Str(msg["model"]),
+                    SlashCommands = ParseSlashCommands(msg["slash_commands"] as JsonArray),
                 });
                 await CheckApiKeySourceAsync(Str(msg["apiKeySource"])).ConfigureAwait(false);
                 break;
@@ -741,6 +742,43 @@ internal sealed class ClaudeCodeAgent : IAgentSession
         {
             Text = RetryNotice(code, Number(msg["error_status"]), attempt, Number(msg["max_retries"]), Number(msg["retry_delay_ms"])),
         });
+    }
+
+    internal static IReadOnlyList<AgentSlashCommand>? ParseSlashCommands(JsonArray? array)
+    {
+        if (array is null)
+        {
+            return null;
+        }
+
+        var result = new List<AgentSlashCommand>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in array)
+        {
+            string? rawName = null;
+            string? description = null;
+            string? argumentHint = null;
+            if (item is JsonValue value && value.TryGetValue<string>(out var str))
+            {
+                rawName = str;
+            }
+            else if (item is JsonObject obj)
+            {
+                rawName = Str(obj["name"]);
+                description = Str(obj["description"]);
+                argumentHint = Str(obj["argumentHint"]) ?? Str(obj["argument_hint"]) ?? Str(obj["input"]?["hint"]);
+            }
+
+            var name = rawName?.Trim().TrimStart('/');
+            if (string.IsNullOrWhiteSpace(name) || !seen.Add(name))
+            {
+                continue;
+            }
+
+            result.Add(new AgentSlashCommand(name, description, argumentHint));
+        }
+
+        return result;
     }
 
     internal static string RetryNotice(string code, long? status, long attempt, long? max, long? delayMs)

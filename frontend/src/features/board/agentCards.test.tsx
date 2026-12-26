@@ -44,7 +44,7 @@ const agent = (over: Partial<AgentSummary> = {}): AgentSummary => ({
   projectId: 'p1',
   status: 'running',
   provider: 'claudeCode',
-  model: 'claude-sonnet-5-5',
+  model: 'claude-sonnet-5-6',
   effort: 'medium',
   lastLine: 'Edited DiscountRules.cs (+42 -8). Running dotnet build…',
   contextPercent: 61,
@@ -75,7 +75,7 @@ describe('TicketCardView agent enhancements', () => {
     expect(implement).not.toHaveTextContent(line)
     expect(within(implement).getByRole('button', { name: /^SHOP-1054/ }).getAttribute('title')).toContain(line)
 
-    expect(implement).toHaveTextContent('Claude Code · Sonnet 5.5 · Medium')
+    expect(implement).toHaveTextContent('Claude Code · Sonnet 5.6 · Medium')
     expect(within(implement).getByLabelText('Context 61%')).toHaveTextContent('61%')
 
     const bar = container.querySelector<HTMLElement>('[data-context-bar]')
@@ -97,7 +97,7 @@ describe('TicketCardView agent enhancements', () => {
           ticketId: 't6',
           status: 'needs_user',
           provider: 'claudeCode',
-          model: 'claude-opus-5-5',
+          model: 'claude-opus-5-6',
           effort: 'max',
           lastLine: 'Wants to run: git stash push -m "kanbanshift"',
           contextPercent: 78,

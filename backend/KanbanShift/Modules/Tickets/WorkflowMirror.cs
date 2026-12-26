@@ -66,7 +66,6 @@ internal sealed class WorkflowMirror(SqliteDatabase db, OutboxSignal outbox, Tim
             "backlog" => "Backlog",
             "explain" => "Explain",
             "plan" => "Plan",
-            "planReview" => "Plan Review",
             "implement" => "Implement",
             "testing" => "Testing",
             "codeReview" => "Code Review",

@@ -164,6 +164,12 @@ internal sealed class ConversationIndexer(
         }
 
         var session = detail.Session;
+        if (session.StepGroup is not null)
+        {
+            // Agents of a team work without each other's conclusions (D38), also when a search would find them.
+            return false;
+        }
+
         if (!await store.IsIndexingEnabledAsync(session.ProjectId, ct).ConfigureAwait(false))
         {
             return false;

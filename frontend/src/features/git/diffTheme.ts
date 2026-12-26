@@ -4,7 +4,7 @@ import { registerCustomTheme } from '@pierre/diffs'
 export const CODE_COLORS = {
   light: {
     background: '#FFFFFF',
-    text: '#0F0F0E',
+    text: '#141413',
     keyword: '#0000E0',
     type: '#00596B',
     method: '#6A1FB0',
@@ -16,8 +16,8 @@ export const CODE_COLORS = {
     tag: '#7A3300',
   },
   dark: {
-    background: '#1E1E1E',
-    text: '#F5F5F4',
+    background: '#262624',
+    text: '#FAF9F5',
     keyword: '#85C6F7',
     type: '#4EC9B0',
     method: '#FFD866',

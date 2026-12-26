@@ -67,7 +67,7 @@ public sealed class AgentSummaryTests
             message = new
             {
                 id = "msg_1",
-                model = "claude-sonnet-5-5",
+                model = "claude-sonnet-5-6",
                 stop_reason = (string?)null,
                 content = new object[]
                 {
@@ -100,9 +100,9 @@ public sealed class AgentSummaryTests
             var snap1 = await tailer.PollAsync();
             Assert.NotNull(snap1);
             Assert.Equal("claude-sess-1", snap1!.CliSessionId);
-            Assert.Equal("claude-sonnet-5-5", snap1.Model);
+            Assert.Equal("claude-sonnet-5-6", snap1.Model);
             Assert.Equal("high", snap1.Effort);
-            Assert.Equal(75, snap1.ContextPercent); // (2000+40000+100000+8000) / 200000 = 75%
+            Assert.Equal(15, snap1.ContextPercent); // (2000+40000+100000+8000) / 1000000 = 15%
             Assert.False(snap1.NeedsUser);
             Assert.NotNull(snap1.LastLine);
             Assert.True(snap1.LastLine!.Length <= 160, $"Expected <= 160 chars, got {snap1.LastLine.Length}");
@@ -125,7 +125,7 @@ public sealed class AgentSummaryTests
             message = new
             {
                 id = "msg_1",
-                model = "claude-sonnet-5-5",
+                model = "claude-sonnet-5-6",
                 stop_reason = "tool_use",
                 content = new object[]
                 {
@@ -201,7 +201,7 @@ public sealed class AgentSummaryTests
                 message = new
                 {
                     id = "msg_2",
-                    model = "claude-sonnet-5-5",
+                    model = "claude-sonnet-5-6",
                     stop_reason = "tool_use",
                     content = new object[]
                     {
@@ -262,7 +262,7 @@ public sealed class AgentSummaryTests
             message = new
             {
                 id = "msg_b1",
-                model = "claude-sonnet-5-5",
+                model = "claude-sonnet-5-6",
                 stop_reason = "tool_use",
                 content = new object[]
                 {
@@ -592,7 +592,7 @@ public sealed class AgentSummaryTests
             message = new
             {
                 id = "m1",
-                model = "claude-opus-5-5",
+                model = "claude-opus-5-6",
                 content = new object[]
                 {
                     new
@@ -689,7 +689,7 @@ public sealed class AgentSummaryTests
         await hub.InvokeAsync("SubscribeProject", env.ProjectId);
 
         fakeTerminals.Upsert(new TerminalSessionDescriptor(
-            "term-1", env.ProjectId, claudeTicket, "PROJ-1", ProviderKind.ClaudeCode, "claude-opus-5-5", "high",
+            "term-1", env.ProjectId, claudeTicket, "PROJ-1", ProviderKind.ClaudeCode, "claude-opus-5-6", "high",
             "code", IsReadOnly: false, PermissionMode: "acceptEdits", CliSessionId: "cli-claude-1",
             WorkspacePath: workspaceA, CodexHomePath: null, Status: "running", WaitingCode: null, WaitingDetail: null,
             HoldsWorkspaceLease: true, ErrorDetail: null, CreatedAt: nowMs, StartedAt: nowMs, EndedAt: null));
@@ -708,9 +708,9 @@ public sealed class AgentSummaryTests
         var claudeCard = Assert.Single(list, x => x.GetProperty("ticketId").GetString() == claudeTicket);
         Assert.Equal("running", claudeCard.GetProperty("status").GetString());
         Assert.Equal("claudeCode", claudeCard.GetProperty("provider").GetString());
-        Assert.Equal("claude-opus-5-5", claudeCard.GetProperty("model").GetString());
+        Assert.Equal("claude-opus-5-6", claudeCard.GetProperty("model").GetString());
         Assert.Equal("high", claudeCard.GetProperty("effort").GetString());
-        Assert.Equal(61, claudeCard.GetProperty("contextPercent").GetInt32());
+        Assert.Equal(12, claudeCard.GetProperty("contextPercent").GetInt32());
         Assert.False(claudeCard.GetProperty("needsUser").GetBoolean());
         Assert.Contains("Edited DiscountRules.cs", claudeCard.GetProperty("lastLine").GetString(), StringComparison.Ordinal);
 
@@ -794,7 +794,7 @@ public sealed class AgentSummaryTests
         Assert.Equal("high", card.GetProperty("effort").GetString());
         Assert.Equal("session", card.GetProperty("source").GetString());
         Assert.Equal(new string('x', 39), card.GetProperty("lastLine").GetString());
-        Assert.Equal(14, card.GetProperty("contextPercent").GetInt32()); // 28289 / 200000 = 14.14% -> 14%
+        Assert.Equal(10, card.GetProperty("contextPercent").GetInt32()); // 28289 / 272000 = 10.4% -> 10%
         Assert.False(card.GetProperty("needsUser").GetBoolean());
     }
 
@@ -916,7 +916,7 @@ public sealed class AgentSummaryTests
             message = new
             {
                 id = "m_live",
-                model = "claude-sonnet-5-5",
+                model = "claude-sonnet-5-6",
                 content = new object[]
                 {
                     new
@@ -930,7 +930,7 @@ public sealed class AgentSummaryTests
 
         var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         fakeTerminals.Upsert(new TerminalSessionDescriptor(
-            "term-active-rw", env.ProjectId, env.Tickets[0], "PROJ-1", ProviderKind.ClaudeCode, "claude-sonnet-5-5", "high",
+            "term-active-rw", env.ProjectId, env.Tickets[0], "PROJ-1", ProviderKind.ClaudeCode, "claude-sonnet-5-6", "high",
             "code", IsReadOnly: false, PermissionMode: "acceptEdits", CliSessionId: "term-live-cli",
             WorkspacePath: workspace, CodexHomePath: null, Status: "running", WaitingCode: null, WaitingDetail: null,
             HoldsWorkspaceLease: true, ErrorDetail: null, CreatedAt: nowMs - 5000, StartedAt: nowMs - 4000, EndedAt: null));

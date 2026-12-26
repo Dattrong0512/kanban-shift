@@ -62,7 +62,7 @@ internal sealed partial class AdditionalCli(
 {
     public const string UncheckedReason = "Choose Check again in Settings → Providers.";
     internal const string GeminiPathSettingKey = "providers.geminiCli.path_override";
-    private const string CacheSettingKey = "providers.geminiCli.probe_v2";
+    private const string CacheSettingKey = "providers.geminiCli.probe_v3";
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(45);
     private sealed record ProbeCache(long Size, long MtimeMs, long CheckedAt, CliReadiness Result);
 
@@ -289,15 +289,7 @@ internal sealed partial class AdditionalCli(
             return ([], "Gemini CLI returned no models.");
         }
 
-        if (!models.Any(m => m.IsDefault))
-        {
-            models[0] = models[0] with
-            {
-                IsDefault = true,
-            };
-        }
-
-        return (models, null);
+        return (ProviderModelCatalog.Finish(models), null);
     }
 
     private static string? ReadString(JsonObject obj, params string[] keys)

@@ -72,7 +72,7 @@ export function planRowStatus(workflow: Workflow | null): RowStatus {
   const planReviews = currentPlanReviews(workflow)
   const latestPlanReview = planReviews[0]
 
-  if (workflow && (workflow.column === 'plan' || workflow.column === 'planReview') && workflow.substate === 'running') {
+  if (workflow && workflow.column === 'plan' && workflow.substate === 'running') {
     return { icon: Loader2, label: 'Running', tone: 'text-running', spin: true }
   }
 
@@ -261,7 +261,7 @@ export function SummaryRows({
 
           {planReviews.length > 0 && workflow && (
             <div className="flex flex-col gap-1.5">
-              <h4 className="text-ui font-semibold text-muted-foreground">Plan reviews</h4>
+              <h4 className="text-ui font-semibold text-muted-foreground">Plan checks</h4>
               <ReviewRunList
                 ticketId={ticketId}
                 reviews={planReviews}

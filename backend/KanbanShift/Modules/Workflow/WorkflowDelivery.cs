@@ -482,6 +482,15 @@ internal sealed partial class WorkflowEngine
         }
     }
 
+    public async Task<DeliveryTextDto?> GetDeliveryTextAsync(string ticketId, CancellationToken ct = default)
+    {
+        var ticket = await tickets.GetAsync(ticketId, ct).ConfigureAwait(false);
+        var workflow = await GetAsync(ticketId, ct).ConfigureAwait(false);
+        return ticket is null || workflow is null
+            ? null
+            : new DeliveryTextDto(redactor.Redact(CommitMessage(ticket, workflow.Plan)), redactor.Redact(PrDescription(ticket, workflow)));
+    }
+
     private async Task<DeliveryDto> BuildDeliveryAsync(Row row, string path, CancellationToken ct)
     {
         var state = await RefreshDeliveryStateAsync(row, path, ct).ConfigureAwait(false);
@@ -814,7 +823,7 @@ internal sealed partial class WorkflowEngine
             sb.Append('\n');
         }
 
-        sb.Append("_Prepared with KanbanShift. Nothing was committed or pushed automatically._\n");
+        sb.Append("_Prepared with KanbanShift._\n");
         return sb.ToString();
     }
 }

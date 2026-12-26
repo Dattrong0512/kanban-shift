@@ -88,7 +88,7 @@ describe('ModelEffortPicker', () => {
     expect(screen.getByRole('option', { name: 'Not adjustable for this model' })).toBeInTheDocument()
 
     const geminiModels: ProviderModel[] = [
-      { id: 'gemini-2.5-pro', displayName: 'Gemini 2.5 Pro', description: 'Complex tasks', isDefault: true, efforts: [] },
+      { id: 'gemini-4-neon', displayName: 'Gemini 4 Neon', description: 'Complex tasks', isDefault: true, efforts: [] },
     ]
     rerender(
       <ModelEffortPicker idPrefix="gemini" providerKind="geminiCli" models={geminiModels} value={DEFAULT_CHOICE} onChange={vi.fn()} />,

@@ -37,8 +37,8 @@ import {
   useSyncProjectTerminals,
   useTicketTerminal,
 } from '../features/agents/useProjectTerminals'
-import { promoteTerminal, type WorkspaceTab } from '../features/workspace/workspaceLayoutStore'
-import type { TicketDiffStats } from '../features/git/gitApi'
+import { promoteTerminal, setRightMainMode, type WorkspaceTab } from '../features/workspace/workspaceLayoutStore'
+import type { TicketDiffStats, WorkspaceFileChangeDto } from '../features/git/gitApi'
 import { refreshTicket, removeTicket } from '../features/jira/jiraApi'
 import { announcement } from '../features/board/announce'
 import { useSyncAgentSummaries } from '../features/board/useAgentSummaries'
@@ -380,6 +380,8 @@ const WorkspaceChatHost = memo(function WorkspaceChatHost({
   ticketId,
   realtime,
   diffStats,
+  changedFiles,
+  onOpenFile,
   onFocusChanges,
   onFocusTerminal,
   onPromoteTerminal,
@@ -393,6 +395,8 @@ const WorkspaceChatHost = memo(function WorkspaceChatHost({
   ticketId: string
   realtime: Realtime | null
   diffStats: TicketDiffStats
+  changedFiles: readonly WorkspaceFileChangeDto[]
+  onOpenFile: (path: string) => void
   onFocusChanges: () => void
   onFocusTerminal: () => void
   onPromoteTerminal: () => void
@@ -418,6 +422,8 @@ const WorkspaceChatHost = memo(function WorkspaceChatHost({
         ticketId={ticketId}
         realtime={realtime}
         diffStats={diffStats}
+        changedFiles={changedFiles}
+        onOpenFile={onOpenFile}
         activeTerminal={activeTerminal}
         onFocusChanges={onFocusChanges}
         onFocusTerminal={onFocusTerminal}
@@ -471,6 +477,7 @@ export function AppShell({
     reason?: string
   } | null>(null)
   const [workflowRefreshKey, setWorkflowRefreshKey] = useState(0)
+  const [agentsOpenRequest, setAgentsOpenRequest] = useState(0)
   const [launchDialog, setLaunchDialog] = useState<{ ticketId: string; previous?: TerminalDescriptor } | null>(null)
   const [boardError, setBoardError] = useState<string | null>(null)
   const [skipRequest, setSkipRequest] = useState<{ ticketId: string; from: Column; target: Column } | null>(null)
@@ -602,6 +609,10 @@ export function AppShell({
 
   const openQaSettings = useCallback(() => {
     openSettingsSection('browserQa')
+  }, [openSettingsSection])
+
+  const openVerificationSettings = useCallback(() => {
+    openSettingsSection('verification')
   }, [openSettingsSection])
 
   const openPermissionsSettings = useCallback(() => {
@@ -1044,7 +1055,7 @@ export function AppShell({
       refreshTickets(projectId)
 
       if (startedWith.openTerminal && (startedWith.codeProvider === 'claudeCode' || startedWith.codeProvider === 'codex')) {
-        const permissionMode = startedWith.permissionMode ?? (startedWith.codeProvider === 'claudeCode' ? 'acceptEdits' : 'default')
+        const permissionMode = startedWith.permissionMode ?? (startedWith.codeProvider === 'claudeCode' ? 'bypassPermissions' : 'fullAccess')
         promoteTerminal(ticketId)
         void launchTerminal(ticketId, {
           kind: 'agent',
@@ -1126,10 +1137,6 @@ export function AppShell({
   const moveTicket = useCallback(
     (ticketId: string, target: Column) => {
       const from = getWorkflowCardSnapshot(projectId, ticketId)?.column ?? 'backlog'
-      if (target === 'planReview' && stepsBetween(from, target).length > 0) {
-        setBoardError('There is no plan to review yet. Move the ticket to Plan or Implement.')
-        return
-      }
 
       if (isBacklogTicket(ticketId)) {
         if (target === 'done') {
@@ -1338,14 +1345,16 @@ export function AppShell({
                         onSelectTicket={selectTicket}
                         onOpenAgentCli={openTicketTerminal}
                         onOpenQaSettings={openQaSettings}
+                        onOpenVerificationSettings={openVerificationSettings}
                         onOpenCustomTerminalDialog={openCustomTerminalDialog}
                         onResumeSessionInTerminal={handleResumeSessionInTerminal}
                         onRefreshTicket={handleOverlayRefreshTicket}
                         onRemoveWorktree={handleOverlayRemoveWorktree}
                         onRemoveTicket={handleOverlayRemoveTicket}
                         nestedOverlayOpen={Boolean(startModalRequest || launchDialog || conflict || paletteOpen)}
+                        agentsOpenRequest={agentsOpenRequest}
                         onClose={closeWorkspaceOverlay}
-                        renderChatPane={({ diffStats, onFocusChanges, onFocusTerminal, onPromoteTerminal, onOpenTab }) =>
+                        renderChatPane={({ diffStats, changedFiles, onOpenFile, onFocusChanges, onFocusTerminal, onPromoteTerminal, onOpenTab }) =>
                           projectId && workspaceTicketId ? (
                             <WorkspaceChatHost
                               projectId={projectId}
@@ -1353,6 +1362,8 @@ export function AppShell({
                               ticketId={workspaceTicketId}
                               realtime={realtime}
                               diffStats={diffStats}
+                              changedFiles={changedFiles}
+                              onOpenFile={onOpenFile}
                               onFocusChanges={onFocusChanges}
                               onFocusTerminal={onFocusTerminal}
                               onPromoteTerminal={onPromoteTerminal}
@@ -1381,6 +1392,8 @@ export function AppShell({
                             onOpenPermissionsSettings={openPermissionsSettings}
                             onResumeSessionInTerminal={handleResumeSessionInTerminal}
                             onHandBackTerminal={handleHandBackTerminal}
+                            onOpenVerification={workspaceTicketId ? () => setRightMainMode(workspaceTicketId, 'test') : undefined}
+                            onOpenAgents={() => setAgentsOpenRequest((n) => n + 1)}
                           />
                         }
                       />

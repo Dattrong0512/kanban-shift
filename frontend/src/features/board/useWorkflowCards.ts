@@ -7,7 +7,7 @@ import {
   useStore,
   type Store,
 } from '../../lib/store'
-import { listWorkflowCards, type Column, type Workflow, type WorkflowCard } from '../workflow/workflowApi'
+import { listWorkflowCards, normalizeColumn, type Column, type Workflow, type WorkflowCard } from '../workflow/workflowApi'
 
 const EVENTS = ['WorkflowChanged', 'WorkflowDeliveryChanged', 'WorkflowWaitingChanged'] as const
 
@@ -49,6 +49,8 @@ export function patchWorkflowCardModels(projectId: string | null, workflow: Work
 
     const updated: WorkflowCard = {
       ...existing,
+      codeProvider: workflow.codeProvider,
+      reviewProvider: workflow.reviewProvider,
       codeModel: workflow.codeModel ?? null,
       codeEffort: workflow.codeEffort ?? null,
       reviewModel: workflow.reviewModel ?? null,
@@ -78,7 +80,7 @@ export function refreshWorkflowCards(projectId: string | null): void {
       const incoming = new Map<string, WorkflowCard>()
 
       for (const card of list) {
-        incoming.set(card.ticketId, card)
+        incoming.set(card.ticketId, { ...card, column: normalizeColumn(card.column) })
       }
 
       entry.store.setState((prev) => {

@@ -16,7 +16,7 @@ internal sealed partial class CheckoutService(GitService git, WorktreeService wo
 
     public async Task<List<GitCheckout>> ListAsync(ProjectDto p, CancellationToken ct)
     {
-        var trees = (await worktrees.ListAsync(p.RepoPath, ct).ConfigureAwait(false)).Where(t => !t.Bare).ToArray();
+        var trees = (await worktrees.ListAsync(p.RepoPath, ct).ConfigureAwait(false)).Where(t => !t.Bare && !TeamGitNames.IsWorker(t)).ToArray();
         var branches = await git.GetBranchesAsync(p.RepoPath, p.DefaultBaseBranch, ct).ConfigureAwait(false);
         var target = GitService.FindBase(branches);
         var use = await tickets.DescribeAsync(p.Id, trees.Select(t => new CheckoutPlace(t.Path, t.Branch)).ToList(), ct).ConfigureAwait(false);

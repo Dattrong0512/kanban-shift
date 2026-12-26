@@ -94,6 +94,16 @@ public sealed partial class TerminalsTests
             McpConfigDirectory: tmp.Path));
         try
         {
+            Assert.Empty(claudePlan.Environment);
+            var longLived = TerminalCommandBuilder.Build(new TerminalCommandInput("TERM01", claudeProfile with
+            {
+                SignInEnvironment = new Dictionary<string, string>
+                {
+                    ["CLAUDE_CODE_OAUTH_TOKEN"] = "sk-ant-oat01-test",
+                    ["ANTHROPIC_MODEL"] = "never-passed-on",
+                },
+            }, "opus", "high", TerminalPermissionMode.AcceptEdits, IsReadOnly: false, ResumeCliSessionId: null, McpAccess: null, McpConfigDirectory: tmp.Path));
+            Assert.Equal("CLAUDE_CODE_OAUTH_TOKEN", Assert.Single(longLived.Environment).Key);
             Assert.NotNull(claudePlan.CliSessionId);
             Assert.True(Guid.TryParse(claudePlan.CliSessionId, out _));
             Assert.Contains("--session-id", claudePlan.Arguments);
@@ -519,7 +529,6 @@ public sealed partial class TerminalsTests
         WorkflowTests.Script(env.Claude,
             new { match = "Current step: Explain.", structured = new { summary = "Sign-in form.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
             new { match = "Current step: Plan.", structured = WorkflowTests.Plan },
-            new { match = "Current step: PlanReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
             new { match = "Current step: Implement.", structured = new { summary = "Implemented.", filesChanged = new[] { "app.txt" } }, writeFiles = new Dictionary<string, string> { ["app.txt"] = "v1" } },
             new { match = "Current step: CodeReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) });
 
@@ -1660,7 +1669,6 @@ public sealed partial class TerminalsTests
         WorkflowTests.Script(env.Claude,
             new { match = "Current step: Explain.", structured = new { summary = "Sign-in.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
             new { match = "Current step: Plan.", structured = WorkflowTests.Plan },
-            new { match = "Current step: PlanReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
             new { match = "Current step: Implement.", structured = new { summary = "Implemented.", filesChanged = new[] { "app.txt" } }, writeFiles = new Dictionary<string, string> { ["app.txt"] = "v1" } });
 
         await WorkflowTests.StartAsync(env);
@@ -2047,7 +2055,6 @@ public sealed partial class TerminalsTests
         WorkflowTests.Script(env.Claude,
             new { match = "Current step: Explain.", structured = new { summary = "Sign-in form.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
             new { match = "Current step: Plan.", structured = WorkflowTests.Plan },
-            new { match = "Current step: PlanReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
             new { match = "Current step: Implement.", structured = new { summary = "Implemented.", filesChanged = new[] { "app.txt" } }, writeFiles = new Dictionary<string, string> { ["app.txt"] = "v1" } });
 
         await WorkflowTests.StartAsync(env);

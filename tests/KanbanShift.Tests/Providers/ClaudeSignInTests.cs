@@ -165,6 +165,54 @@ public sealed class ClaudeSignInTests
         await ctx.JsonAsync(HttpMethod.Delete, $"/api/provider-profiles/{id}", expected: HttpStatusCode.NoContent);
     }
 
+    [Fact]
+    public async Task A_long_lived_token_signs_in_every_session_until_it_is_refused_or_removed()
+    {
+        const string LongLived = "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz-0123456789_ABCDEF";
+        using var profile = new TempDir();
+        WriteGateway(profile);
+        await using var ctx = await StartAsync(profile);
+        using var agent = FakeAgent.Create(ProviderKind.ClaudeCode, new
+        {
+            loggedIn = false,
+        });
+        await UseAgentAsync(ctx, agent);
+        var registry = ctx.F.App.Services.GetRequiredService<IProviderRegistry>();
+
+        foreach (var wrong in new[] { "", "sk-ant-oat01-short", "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789" })
+        {
+            var refused = await ctx.JsonAsync(HttpMethod.Put, "/api/providers/claudeCode/long-lived", new { token = wrong }, HttpStatusCode.BadRequest);
+            Assert.Equal("invalid_token", refused.GetProperty("code").GetString());
+        }
+
+        // A console breaks the token over two lines.
+        var saved = await ctx.JsonAsync(HttpMethod.Put, "/api/providers/claudeCode/long-lived", new { token = LongLived.Insert(30, "\r\n") + " " });
+        Assert.Equal("loggedIn", saved.GetProperty("auth").GetProperty("state").GetString());
+        Assert.Equal("longLived", saved.GetProperty("auth").GetProperty("method").GetString());
+        Assert.DoesNotContain(LongLived, saved.GetRawText(), StringComparison.Ordinal);
+
+        // It was set up in the app, so it goes before the token in the Claude Code settings.
+        var resolved = await registry.ResolveAsync(ProviderKind.ClaudeCode, null, TestContext.Current.CancellationToken);
+        var env = ClaudeCodeAgent.BuildEnvironment(new AgentSessionSpec("s1", @"C:\ws", AgentMode.Ask, resolved, null, null, null, null, null, null));
+        Assert.NotNull(env);
+        Assert.Equal(LongLived, Assert.Single(env).Value);
+        Assert.Equal("CLAUDE_CODE_OAUTH_TOKEN", env.Keys.Single());
+
+        // A refused token stays refused. The app does not change to another sign-in on its own.
+        await registry.MarkAuthExpiredAsync(ProviderKind.ClaudeCode, "Invalid token " + LongLived, TestContext.Current.CancellationToken);
+        Assert.Equal("expired", await RefreshedStateAsync(ctx));
+        var expired = await ctx.JsonAsync(HttpMethod.Get, "/api/providers");
+        Assert.DoesNotContain(LongLived, expired.GetRawText(), StringComparison.Ordinal);
+        Assert.NotNull((await registry.ResolveAsync(ProviderKind.ClaudeCode, null, TestContext.Current.CancellationToken)).SignInEnvironment);
+
+        ctx.F.Time.Advance(TimeSpan.FromMinutes(1));
+        await ctx.JsonAsync(HttpMethod.Put, "/api/providers/claudeCode/long-lived", new { token = LongLived + "2" });
+        Assert.Equal("loggedIn", await RefreshedStateAsync(ctx));
+
+        var removed = await ctx.JsonAsync(HttpMethod.Delete, "/api/providers/claudeCode/long-lived");
+        Assert.Equal("settings", removed.GetProperty("auth").GetProperty("method").GetString());
+    }
+
     [Theory]
     [InlineData("oauth_token")]
     [InlineData("api_key_helper")]

@@ -238,6 +238,11 @@ internal static class TerminalCommandBuilder
         {
             env["ANTHROPIC_API_KEY"] = input.Profile.ApiKey;
         }
+        else if (input.Profile.SignInEnvironment?.TryGetValue(ProviderEnvironment.ClaudeLongLivedToken, out var token) == true)
+        {
+            // The CLI in a terminal reads the user's own settings itself, but it does not know this sign-in.
+            env[ProviderEnvironment.ClaudeLongLivedToken] = token;
+        }
 
         return new TerminalCommandPlan(input.Profile.ExecutablePath, args, env, cliSessionId, mcpConfigPath);
     }

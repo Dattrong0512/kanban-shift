@@ -65,7 +65,7 @@ const warning = <AlertTriangle aria-hidden="true" className="size-4 text-warning
 const TAB_LABEL: Record<DockTab, string> = {
   plan: 'Plan',
   changes: 'Changes',
-  test: 'Test',
+  test: 'Verification',
   ticket: 'Ticket',
 }
 
@@ -122,7 +122,7 @@ function WorkflowRow({
   const can = (action: WorkflowAction) => workflow.allowedActions.includes(action)
   const { column, substate, reason } = workflow
   const step = columnLabel(column)
-  const isPlanning = column === 'plan' || column === 'planReview'
+  const isPlanning = column === 'plan'
   const resultTab: DockTab = isPlanning ? 'plan' : 'changes'
 
   if (column === 'backlog') {
@@ -213,7 +213,7 @@ function WorkflowRow({
 
   if (substate === 'blocked' || substate === 'interrupted') {
     const signedOut = reason === 'authExpired' && !workflow.signInRestored
-    const provider = column === 'planReview' || column === 'codeReview' ? (workflow.reviewProvider ?? workflow.codeProvider) : workflow.codeProvider
+    const provider = column === 'codeReview' ? (workflow.reviewProvider ?? workflow.codeProvider) : workflow.codeProvider
     const text = reason && !(reason === 'authExpired' && workflow.signInRestored) ? REASON_TEXT[reason] : null
     return (
       <DockRow
@@ -230,7 +230,7 @@ function WorkflowRow({
       >
         {isTestDecision(workflow) && (
           <Button variant="secondary" onClick={() => onOpenTab('test')}>
-            Open Test
+            Open Verification
           </Button>
         )}
         {can('retry') ? (
@@ -300,7 +300,7 @@ export function ChatDock(props: ChatDockProps) {
           </p>
         )}
         {notice && (
-          <div role="status" data-testid="chat-auto-switch-notice" className="flex items-start gap-2.5 py-2.5 text-ui text-foreground">
+          <div role="status" data-testid="chat-notice" className="flex items-start gap-2.5 py-2.5 text-ui text-foreground">
             <ArrowRightLeft aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" />
             <span className="min-w-0 flex-1">{notice}</span>
             <Button variant="icon" aria-label="Dismiss notice" onClick={props.onDismissNotice} className="size-6">

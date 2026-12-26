@@ -11,7 +11,6 @@ import {
 } from '@dnd-kit/core'
 import { createPortal } from 'react-dom'
 import {
-  CircleCheck,
   Code,
   Download,
   FileText,
@@ -26,7 +25,7 @@ import {
 import { Button } from '../../shared/ui/Button'
 import type { AgentSummary } from '../agents/agentApi'
 import type { TicketCard } from '../jira/jiraApi'
-import { COLUMNS, type Column, type WorkflowCard } from '../workflow/workflowApi'
+import { COLUMNS, normalizeColumn, type Column, type WorkflowCard } from '../workflow/workflowApi'
 import { DraggableCard, DragOverlayCard, TicketCardView } from './BoardCard'
 import { relativeTime } from './cardMeta'
 import { useDragToPan } from './useDragToPan'
@@ -43,12 +42,11 @@ interface ColumnAccent {
   icon: LucideIcon
 }
 
-/** Each step has its own tint. The two review steps share amber, and the verified steps share green. */
+/** Each step has its own tint. Code Review uses amber, and the verified steps share green. */
 const COLUMN_ACCENTS: Record<Column, ColumnAccent> = {
   backlog: { headerClass: 'bg-muted/60', iconClass: 'text-muted-foreground', icon: Layers },
   explain: { headerClass: 'bg-tint-blue', iconClass: 'text-column-explain', icon: Search },
   plan: { headerClass: 'bg-tint-violet', iconClass: 'text-column-plan', icon: FileText },
-  planReview: { headerClass: 'bg-tint-amber', iconClass: 'text-warning', icon: CircleCheck },
   implement: { headerClass: 'bg-tint-teal', iconClass: 'text-running', icon: Code },
   testing: { headerClass: 'bg-tint-green', iconClass: 'text-success', icon: FlaskConical },
   codeReview: { headerClass: 'bg-tint-amber', iconClass: 'text-warning', icon: MessageSquare },
@@ -104,11 +102,11 @@ export const Board = memo(function Board({
     }
 
     for (const ticket of tickets) {
-      const col = (
+      const col = normalizeColumn(
         workflows !== undefined
           ? (workflows.get(ticket.id)?.column ?? ticket.column)
-          : (storeColumns.get(ticket.id) ?? ticket.column)
-      ) as Column
+          : (storeColumns.get(ticket.id) ?? ticket.column),
+      )
       const bucket = grouped.get(col)
 
       if (bucket) {
@@ -172,11 +170,11 @@ export const Board = memo(function Board({
         return
       }
 
-      const currentColumn = (
+      const currentColumn = normalizeColumn(
         workflows !== undefined
           ? (workflows.get(ticket.id)?.column ?? ticket.column)
-          : (storeColumns.get(ticket.id) ?? ticket.column)
-      ) as Column
+          : (storeColumns.get(ticket.id) ?? ticket.column),
+      )
 
       if (target !== currentColumn) {
         onMove?.(ticketId, target)

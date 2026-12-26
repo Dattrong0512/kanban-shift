@@ -144,11 +144,6 @@ public sealed class AgentConfigPreviewTests
             },
             new
             {
-                match = "Current step: PlanReview.",
-                structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")),
-            },
-            new
-            {
                 match = "Current step: Implement.",
                 structured = new
                 {
@@ -477,7 +472,7 @@ public sealed class AgentConfigPreviewTests
         Assert.Equal("fullAccess", codexPerms.GetProperty("effectiveApprovalMode").GetString());
 
         // Read-only steps keep projectDefaultApprovalMode visible while effectiveApprovalMode stays readOnly (D15).
-        foreach (var readOnlyStep in new[] { "explain", "plan", "planReview", "codeReview" })
+        foreach (var readOnlyStep in new[] { "explain", "plan", "codeReview" })
         {
             var ro = await env.Ctx.JsonAsync(HttpMethod.Get, $"{previewPath}?step={readOnlyStep}&provider=codex");
             var perms = ro.GetProperty("permissions");
@@ -609,18 +604,18 @@ public sealed class AgentConfigPreviewTests
         // Both gemini and geminiCli (case-insensitive) normalize to geminiCli.
         foreach (var providerAlias in new[] { "gemini", "GEMINI", "geminiCli", "GeminiCli" })
         {
-            var res = await env.Ctx.JsonAsync(HttpMethod.Get, $"{previewPath}?step=PLANREVIEW&provider={providerAlias}");
-            Assert.Equal("planReview", res.GetProperty("step").GetString());
+            var res = await env.Ctx.JsonAsync(HttpMethod.Get, $"{previewPath}?step=CODEREVIEW&provider={providerAlias}");
+            Assert.Equal("codeReview", res.GetProperty("step").GetString());
             Assert.Equal("geminiCli", res.GetProperty("provider").GetString());
         }
 
-        // All canonical workflow steps return 200 with normalized camelCase names.
+        // All canonical workflow steps return 200 with normalized camelCase names. Plan Review was a step once, and saved settings still name it.
         foreach (var (input, expected) in new[]
                  {
                      ("backlog", "backlog"),
                      ("EXPLAIN", "explain"),
                      ("plan", "plan"),
-                     ("PlanReview", "planReview"),
+                     ("PlanReview", "plan"),
                      ("implement", "implement"),
                      ("testing", "testing"),
                      ("CodeReview", "codeReview"),

@@ -1,5 +1,6 @@
 using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Realtime;
+using KanbanShift.Modules.Git.Contracts;
 using KanbanShift.Modules.Projects.Contracts;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -460,7 +461,8 @@ internal sealed class RepoWatcher : BackgroundService, IEventHandler
             if (segments[1].Equals("objects", StringComparison.OrdinalIgnoreCase)
                 || segments[1].Equals("logs", StringComparison.OrdinalIgnoreCase)
                 || segments[1].Equals("lfs", StringComparison.OrdinalIgnoreCase)
-                || segments[1].Equals("rr-cache", StringComparison.OrdinalIgnoreCase))
+                || segments[1].Equals("rr-cache", StringComparison.OrdinalIgnoreCase)
+                || TeamGitNames.IsInternalPath(string.Join('/', segments[1..])))
             {
                 return true;
             }

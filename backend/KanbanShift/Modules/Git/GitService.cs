@@ -1547,7 +1547,7 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
         return [.. files.OrderBy(f => f, StringComparer.Ordinal)];
     }
 
-    private static bool IsHexOid(string value)
+    internal static bool IsHexOid(string value)
     {
         if (value.Length is not (40 or 64))
         {

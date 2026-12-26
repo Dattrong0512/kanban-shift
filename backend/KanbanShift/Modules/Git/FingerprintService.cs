@@ -37,7 +37,11 @@ internal sealed class FingerprintService(TimeProvider time) : IDisposable
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(Timeout);
 
-            var result = await ComputeCoreAsync(workspace, cts.Token).ConfigureAwait(false);
+            var result = await RunWithIndexAsync(workspace, async (tree, _, token) =>
+            {
+                var computedAt = time.GetUtcNow().ToUnixTimeMilliseconds();
+                return new Fingerprint(tree, computedAt, await FindLargeUntrackedAsync(workspace, token).ConfigureAwait(false));
+            }, cts.Token).ConfigureAwait(false);
             slot.Last = result;
             slot.CoveredRequest = covering;
             return result;
@@ -48,13 +52,33 @@ internal sealed class FingerprintService(TimeProvider time) : IDisposable
         }
     }
 
-    private async Task<Fingerprint> ComputeCoreAsync(string workspace, CancellationToken ct)
+    /// <summary>
+    /// Runs <paramref name="use"/> with the tree of the working files and a private index that matches them. No fingerprint of the same folder is
+    /// computed meanwhile, so <paramref name="use"/> must not ask for one.
+    /// </summary>
+    internal async Task<T> WithIndexAsync<T>(string workspace, IndexUse<T> use, CancellationToken ct = default)
+    {
+        using var lease = _slots.Rent(Path.GetFullPath(workspace).TrimEnd(Path.DirectorySeparatorChar));
+        await lease.Value.Gate.WaitAsync(ct).ConfigureAwait(false);
+
+        try
+        {
+            return await RunWithIndexAsync(workspace, use, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            lease.Value.Gate.Release();
+        }
+    }
+
+    internal delegate Task<T> IndexUse<T>(string tree, IReadOnlyDictionary<string, string> environment, CancellationToken ct);
+
+    private async Task<T> RunWithIndexAsync<T>(string workspace, IndexUse<T> use, CancellationToken ct)
     {
         var gitDir = (await GitRunner
             .RunCheckedAsync(workspace, ["rev-parse", "--path-format=absolute", "--git-dir"], "not_git", readOnly: true, ct: ct)
             .ConfigureAwait(false)).Trim();
 
-        var large = await FindLargeUntrackedAsync(workspace, ct).ConfigureAwait(false);
         var tempIndex = Path.Combine(gitDir, $"ks-fp-{Environment.ProcessId}-{Interlocked.Increment(ref _tempCounter)}.index");
         var env = new Dictionary<string, string> { ["GIT_INDEX_FILE"] = tempIndex };
 
@@ -77,19 +101,21 @@ internal sealed class FingerprintService(TimeProvider time) : IDisposable
                 }
             }
 
-            await GitRunner.RunCheckedAsync(workspace, ["add", "--all", "--", "."], "fingerprint_failed", environment: env, ct: ct).ConfigureAwait(false);
-
-            var tree = await GitRunner
-                .RunCheckedAsync(workspace, ["write-tree"], "fingerprint_failed", environment: env, ct: ct)
-                .ConfigureAwait(false);
-
-            return new Fingerprint(tree.Trim(), time.GetUtcNow().ToUnixTimeMilliseconds(), large);
+            return await use(await AddAllAsync(workspace, env, ct).ConfigureAwait(false), env, ct).ConfigureAwait(false);
         }
         finally
         {
             TryDelete(tempIndex);
             TryDelete(tempIndex + ".lock");
         }
+    }
+
+    /// <summary>Brings a private index up to date with the working files and returns their tree.</summary>
+    internal static async Task<string> AddAllAsync(string workspace, IReadOnlyDictionary<string, string> env, CancellationToken ct)
+    {
+        await GitRunner.RunCheckedAsync(workspace, ["add", "--all", "--", "."], "fingerprint_failed", environment: env, ct: ct).ConfigureAwait(false);
+        var tree = await GitRunner.RunCheckedAsync(workspace, ["write-tree"], "fingerprint_failed", environment: env, ct: ct).ConfigureAwait(false);
+        return tree.Trim();
     }
 
     /// <summary>F4: `git add` would write big untracked, non-ignored files into .git/objects — warn, never edit .gitignore.</summary>

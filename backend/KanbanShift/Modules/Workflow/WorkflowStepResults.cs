@@ -4,12 +4,14 @@ using Dapper;
 using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Events;
 using KanbanShift.Modules.Automation.Contracts;
+using KanbanShift.Modules.FormalVerification.Contracts;
 using KanbanShift.Modules.Git.Contracts;
 using KanbanShift.Modules.Memory.Contracts;
 using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions.Contracts;
 using KanbanShift.Modules.Tickets.Contracts;
 using KanbanShift.Modules.Workflow.Contracts;
+using KanbanShift.Modules.Workflow.Team;
 using Microsoft.Extensions.Logging;
 
 namespace KanbanShift.Modules.Workflow;
@@ -25,10 +27,21 @@ internal sealed partial class WorkflowEngine
             or SessionEventTypes.Changed
             or TicketEvents.VersionCreated
             or TicketEvents.Removed
-            or ProviderEvents.Changed;
+            or ProviderEvents.Changed
+            or FormalVerificationEvents.Changed;
 
     public async Task HandleAsync(EventEnvelope envelope, CancellationToken ct)
     {
+        if (envelope.Type == FormalVerificationEvents.Changed)
+        {
+            if (envelope.TicketId is { } checkedTicketId)
+            {
+                Track(Task.Run(() => CheckFormalAsync(checkedTicketId), CancellationToken.None));
+            }
+
+            return;
+        }
+
         if (envelope.Type == ProviderEvents.Changed)
         {
             await OnProviderChangedAsync(envelope, ct).ConfigureAwait(false);
@@ -52,6 +65,12 @@ internal sealed partial class WorkflowEngine
         }
 
         if (envelope.SessionId is not { } sessionId)
+        {
+            return;
+        }
+
+        // D38: before FindRunAsync, which waits while a running step has no session. That is normal for a team, and would hold up every event.
+        if (await HandleTeamSessionAsync(sessionId, envelope, ct).ConfigureAwait(false))
         {
             return;
         }
@@ -82,6 +101,10 @@ internal sealed partial class WorkflowEngine
             if (status is "failed" or "cancelled" or "interrupted" or "completed")
             {
                 var run = await FindRunAsync(sessionId, envelope.TicketId, wait: true, ct).ConfigureAwait(false);
+                if (run is null && status == "failed" && envelope.TicketId is { } chatTicketId)
+                {
+                    await OnChatTurnAsync(chatTicketId, sessionId, ok: false, StringProp(p, "detail"), ct).ConfigureAwait(false);
+                }
 
                 // A resumed session (D24/B08) ended its earlier run before this one started: ignore stale end events
                 // when the session has already been requeued or is active again.
@@ -119,24 +142,10 @@ internal sealed partial class WorkflowEngine
                     {
                         outcome = new StepOutcome(OutcomeKind.AuthRetry, WorkflowReasons.AuthExpired, outcome.Detail);
                     }
-                    else if (status == "failed")
+                    else if (status == "failed" && run.Step != "codeReview"
+                        && await UndoSwitchAsync(run.Ticket_Id, sessionId, outcome.Detail, run.Agent).ConfigureAwait(false) is { } undone)
                     {
-                        var switched = await TryAutoSwitchModelAsync(
-                            run.Ticket_Id,
-                            (int)run.Revision,
-                            ColumnOf(run.Step),
-                            sessionId,
-                            knownProvider: null,
-                            knownProfileId: null,
-                            knownModel: null,
-                            failedCode,
-                            failedDetail,
-                            isSessionFailed: true,
-                            ct).ConfigureAwait(false);
-                        if (switched is not null)
-                        {
-                            outcome = new StepOutcome(OutcomeKind.AuthRetry, "model_fallback", switched.Note);
-                        }
+                        outcome = outcome with { Detail = undone };
                     }
 
                     await CompleteAsync(run.Ticket_Id, ColumnOf(run.Step), (int)run.Revision, run.Id, outcome).ConfigureAwait(false);
@@ -146,15 +155,21 @@ internal sealed partial class WorkflowEngine
             return;
         }
 
+        var turnStatus = StringProp(p, "status");
+        var isError = p.TryGetProperty("isError", out var ie) && ie.ValueKind == JsonValueKind.True;
         var stepRun = await FindRunAsync(sessionId, envelope.TicketId, wait: true, ct).ConfigureAwait(false);
+        if (stepRun is null && envelope.TicketId is { } chatTicket && turnStatus != "interrupted")
+        {
+            await OnChatTurnAsync(chatTicket, sessionId, !isError && turnStatus is "completed" or "success" or null, StringProp(p, "message"), ct)
+                .ConfigureAwait(false);
+        }
+
         if (stepRun is not { Status: "running" })
         {
             return;
         }
 
         var step = ColumnOf(stepRun.Step);
-        var turnStatus = StringProp(p, "status");
-        var isError = p.TryGetProperty("isError", out var ie) && ie.ValueKind == JsonValueKind.True;
         if (step == Column.Testing)
         {
             // D35: the answer of the classification agent. The engine that asked waits for it and completes the step.
@@ -169,33 +184,23 @@ internal sealed partial class WorkflowEngine
         Learning[] learnings = [];
         string? failureCode = null;
         string? failureMessage = null;
-        var isTurnFailure = false;
+        var turnOk = false;
         if (turnStatus == "interrupted")
         {
             result = new StepOutcome(OutcomeKind.Interrupted, WorkflowReasons.Cancelled, "The step was interrupted.");
         }
         else if (isError || turnStatus is not ("completed" or "success" or null))
         {
-            isTurnFailure = true;
             var code = StringProp(p, "code");
             failureCode = code;
             var message = StringProp(p, "message");
             failureMessage = message;
-            result = code switch
-            {
-                "auth_expired" => new StepOutcome(OutcomeKind.Failed, WorkflowReasons.AuthExpired,
-                    message ?? "The provider sign-in expired. Sign in again from Settings → Providers, then click Retry."),
-                "rate_limited" => new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.RateLimited,
-                    "The provider's usage limit was reached. Retry the step after the limit resets (it is not retried automatically)."),
-                "provider_policy" => new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.ProviderPolicy,
-                    "The provider refused requests from this account. Check its usage policy; to continue on API billing, choose an "
-                    + "API key profile in Settings → Providers and retry."),
-                _ => new StepOutcome(OutcomeKind.Failed, WorkflowReasons.StepFailed, message ?? "The agent reported an error."),
-            };
+            result = AgentFailure(code, message);
         }
         else
         {
             var structured = p.TryGetProperty("structured", out var st) && st.ValueKind == JsonValueKind.Object ? JsonNode.Parse(st.GetRawText()) : null;
+            turnOk = true;
             result = await JudgeAsync(stepRun, step, structured).ConfigureAwait(false);
             if (structured?["learnings"] is JsonArray items)
             {
@@ -206,7 +211,6 @@ internal sealed partial class WorkflowEngine
         // Re-check the sign-in before closing the run, and retry in-place (staying Running) on a transient auth flake
         // so Activity and the UI never flash Blocked twice.
         var retryAuth = false;
-        var fallbackSwitched = false;
         if (failureCode == "auth_expired")
         {
             retryAuth = await ShouldAutoRetryAfterAuthFailureAsync(sessionId, stepRun.Ticket_Id, (int)stepRun.Revision, step, failureMessage)
@@ -221,37 +225,40 @@ internal sealed partial class WorkflowEngine
             ResetAuthRetries(stepRun.Ticket_Id, (int)stepRun.Revision, step);
         }
 
-        if (!retryAuth && isTurnFailure)
+        // D39: a new model or provider counts only after its first turn worked.
+        if (step != Column.CodeReview)
         {
-            var switched = await TryAutoSwitchModelAsync(
-                stepRun.Ticket_Id,
-                (int)stepRun.Revision,
-                step,
-                sessionId,
-                knownProvider: null,
-                knownProfileId: null,
-                knownModel: null,
-                failureCode,
-                failureMessage ?? result.Detail,
-                isSessionFailed: false,
-                ct).ConfigureAwait(false);
-            if (switched is not null)
+            if (turnOk)
             {
-                fallbackSwitched = true;
-                result = new StepOutcome(OutcomeKind.AuthRetry, "model_fallback", switched.Note);
+                await ConfirmSwitchAsync(stepRun.Ticket_Id, sessionId, stepRun.Agent).ConfigureAwait(false);
+            }
+            else if (turnStatus != "interrupted" && !retryAuth
+                     && await UndoSwitchAsync(stepRun.Ticket_Id, sessionId, result.Detail, stepRun.Agent).ConfigureAwait(false) is { } undone)
+            {
+                result = result with { Detail = undone };
             }
         }
 
         // End the step's session first: the next step starts a new session on the same ticket (one active session per ticket, D17).
         // Its SessionChanged(completed) is handled after this event, when the run is already closed.
-        await EndSessionQuietlyAsync(
-            sessionId,
-            fallbackSwitched ? SessionStatus.Cancelled : SessionStatus.Completed,
-            fallbackSwitched ? "model_fallback" : "step_completed").ConfigureAwait(false);
+        await EndSessionQuietlyAsync(sessionId, SessionStatus.Completed, "step_completed").ConfigureAwait(false);
         await CompleteAsync(stepRun.Ticket_Id, step, (int)stepRun.Revision, stepRun.Id, result, learnings, (int)stepRun.Ticket_Version).ConfigureAwait(false);
     }
 
-    private Learning[] ReadLearnings(JsonArray items)
+    /// <summary>What a failed turn means for its step, and what the user can do.</summary>
+    internal static StepOutcome AgentFailure(string? code, string? message) => code switch
+    {
+        "auth_expired" => new StepOutcome(OutcomeKind.Failed, WorkflowReasons.AuthExpired,
+            message ?? "The provider sign-in expired. Sign in again from Settings → Providers, then click Retry."),
+        "rate_limited" => new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.RateLimited,
+            "The provider's usage limit was reached. Retry the step after the limit resets (it is not retried automatically)."),
+        "provider_policy" => new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.ProviderPolicy,
+            "The provider refused requests from this account. Check its usage policy; to continue on API billing, choose an "
+            + "API key profile in Settings → Providers and retry."),
+        _ => new StepOutcome(OutcomeKind.Failed, WorkflowReasons.StepFailed, message ?? "The agent reported an error."),
+    };
+
+    internal Learning[] ReadLearnings(JsonArray items)
     {
         var result = new List<Learning>();
         foreach (var item in items.Take(5))
@@ -320,10 +327,7 @@ internal sealed partial class WorkflowEngine
         foreach (var row in blockedRows)
         {
             var col = ColumnOf(row.Col);
-            var stepProvider = col is Column.PlanReview or Column.CodeReview
-                ? KindOf(row.Review_Provider) ?? KindOf(row.Code_Provider)
-                : KindOf(row.Code_Provider);
-            if (stepProvider != kind.Value)
+            if (StepAgent(row, col)?.Provider != kind.Value)
             {
                 continue;
             }
@@ -431,7 +435,7 @@ internal sealed partial class WorkflowEngine
                 if (wait && ticketId is not null)
                 {
                     pendingLink = await c.ExecuteScalarAsync<bool>(new CommandDefinition(
-                        "SELECT EXISTS(SELECT 1 FROM step_runs WHERE ticket_id = @ticketId AND status = 'running' AND session_id IS NULL)",
+                        "SELECT EXISTS(SELECT 1 FROM step_runs WHERE ticket_id = @ticketId AND status = 'running' AND session_id IS NULL AND phase IS NULL)",
                         new
                         {
                             ticketId,
@@ -468,6 +472,7 @@ internal sealed partial class WorkflowEngine
                     var questions = explain.Questions.Select(q => q.Trim()).Where(q => q.Length > 0).Take(50).ToList();
                     var notes = explain.AcceptanceCriteria.Take(50).ToList();
                     await SaveExplainAsync(run, explain.Summary, questions, notes).ConfigureAwait(false);
+                    await SaveHandoffAsync(run, output).ConfigureAwait(false);
                     return new StepOutcome(OutcomeKind.Passed, null, explain.Summary);
                 }
 
@@ -479,16 +484,9 @@ internal sealed partial class WorkflowEngine
                         return new StepOutcome(OutcomeKind.Invalid, WorkflowReasons.InvalidStructuredOutput, "The plan did not match the schema.");
                     }
 
-                    if (await CheckResponsesAsync(run, output) is { } invalid)
-                    {
-                        return invalid;
-                    }
-
-                    await SavePlanAsync(run, plan).ConfigureAwait(false);
-                    return new StepOutcome(OutcomeKind.Passed);
+                    return await JudgePlanAsync(run, plan, output).ConfigureAwait(false);
                 }
 
-            case Column.PlanReview:
             case Column.CodeReview:
                 return await JudgeReviewAsync(run, step, output).ConfigureAwait(false);
             case Column.Implement:
@@ -499,11 +497,19 @@ internal sealed partial class WorkflowEngine
                         return new StepOutcome(OutcomeKind.Invalid, WorkflowReasons.InvalidStructuredOutput, "The Implement answer did not match the schema.");
                     }
 
+                    if (run.Phase is not null && ImplementTeam is { } team
+                        && (await ReadRowAsync(run.Ticket_Id, default).ConfigureAwait(false))?.Workspace_Path is { } folder
+                        && await team.FinishProblemAsync(folder, run.TeamState).ConfigureAwait(false) is { } unfinished)
+                    {
+                        return new StepOutcome(OutcomeKind.Invalid, WorkflowReasons.InvalidStructuredOutput, unfinished);
+                    }
+
                     if (await CheckResponsesAsync(run, output).ConfigureAwait(false) is { } invalid)
                     {
                         return invalid;
                     }
 
+                    await SaveHandoffAsync(run, output).ConfigureAwait(false);
                     return new StepOutcome(OutcomeKind.Passed, null, implement.Summary);
                 }
             default:
@@ -549,10 +555,11 @@ internal sealed partial class WorkflowEngine
                 now = Now(),
             }, tx)));
 
-    private async Task SavePlanAsync(StepRow run, StepContracts.PlanOutput plan)
+    /// <summary>The version of the stored plan, or null when the run was stopped in the meantime.</summary>
+    private async Task<int?> SavePlanAsync(StepRow run, StepContracts.PlanOutput plan)
     {
         var hash = StepContracts.Hash(plan.Markdown + "\n" + StepContracts.Json(plan.AcMapping));
-        await db.WriteAsync(async (c, tx) =>
+        return await db.WriteAsync<int?>(async (c, tx) =>
         {
             // Storing a plan deletes the older ones, so a run that was stopped in the meantime must not store its plan.
             var isRunning = await c.ExecuteScalarAsync<bool>(new CommandDefinition(
@@ -562,7 +569,7 @@ internal sealed partial class WorkflowEngine
                 }, tx)).ConfigureAwait(false);
             if (!isRunning)
             {
-                return;
+                return null;
             }
 
             var version = await c.ExecuteScalarAsync<long>(new CommandDefinition("SELECT COALESCE(MAX(version), 0) FROM plans WHERE ticket_id = @ticketId",
@@ -587,7 +594,62 @@ internal sealed partial class WorkflowEngine
                     now = Now(),
                 }, tx)).ConfigureAwait(false);
             await DeleteOlderPlansAsync(c, tx, run.Ticket_Id, version).ConfigureAwait(false);
+            return (int)version;
         }).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// D11: the host checks the plan and keeps the result as a plan check, next to the reviews. Questions of the Lead wait for the user; without
+    /// them the plan is complete, and the user approves it.
+    /// </summary>
+    private async Task<StepOutcome> JudgePlanAsync(StepRow run, StepContracts.PlanOutput plan, JsonNode? output)
+    {
+        var ac = await ReadAcAsync(run.Ticket_Id, confirmedOnly: true, ticketVersion: (int)run.Ticket_Version).ConfigureAwait(false);
+        if (StepContracts.PlanProblems(plan, ac?.Items ?? []) is { Count: > 0 } problems)
+        {
+            return new StepOutcome(OutcomeKind.Invalid, WorkflowReasons.InvalidStructuredOutput, "The plan is not complete. " + string.Join(" ", problems));
+        }
+
+        if (await CheckResponsesAsync(run, output).ConfigureAwait(false) is { } invalid)
+        {
+            return invalid;
+        }
+
+        if (await SavePlanAsync(run, plan).ConfigureAwait(false) is not { } version)
+        {
+            return new StepOutcome(OutcomeKind.Interrupted, WorkflowReasons.Cancelled, "The step was stopped.");
+        }
+
+        await SaveHandoffAsync(run, output).ConfigureAwait(false);
+        var last = await LastFindingNumberAsync(run.Ticket_Id).ConfigureAwait(false);
+        var questions = plan.Questions.Select((q, i) => q with { Id = $"F-{last + i + 1}" }).ToList();
+        var row = await ReadRowAsync(run.Ticket_Id, default).ConfigureAwait(false);
+        var fingerprint = row?.Workspace_Path is { } path ? await TryFingerprintAsync(path).ConfigureAwait(false) : null;
+
+        // A question is stored like one of a review, so ids, answers and the dialogue work in the same way.
+        var asked = questions.Select(q => new ReviewFindingDto(q.Id, "question", null, null, q.Text, q.Rationale ?? "")).ToList();
+        var check = new StepContracts.ReviewOutput(questions.Count == 0 ? "approved" : "changes_requested", "", asked, []);
+        await SaveReviewAsync(run with { Plan_Version = version }, "plan", check, questions.Count == 0 ? "passed" : "rejected", [], null, fingerprint,
+            questions: questions).ConfigureAwait(false);
+        if (questions.Count > 0)
+        {
+            return new StepOutcome(OutcomeKind.NeedsAnswer, WorkflowReasons.ReviewQuestion,
+                "The plan needs your answer: " + string.Join(" ", questions.Select(q => $"{q.Id}: {q.Text}")));
+        }
+
+        await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+            """
+            UPDATE plans SET status = 'approved', approved_at = @now
+            WHERE ticket_id = @ticketId AND version = @version AND status = 'draft'
+                AND EXISTS(SELECT 1 FROM step_runs WHERE id = @runId AND status = 'running')
+            """, new
+            {
+                ticketId = run.Ticket_Id,
+                version,
+                runId = run.Id,
+                now = Now(),
+            }, tx))).ConfigureAwait(false);
+        return new StepOutcome(OutcomeKind.Passed);
     }
 
     private async Task<StepOutcome> JudgeReviewAsync(StepRow run, Column step, JsonNode? output)
@@ -595,6 +657,13 @@ internal sealed partial class WorkflowEngine
         var review = StepContracts.ParseReview(output);
         var recheck = run.OpenFindings;
         var followups = ReviewDialogue.ParseFollowups(output, recheck);
+        string invalidReason = "The review did not match the schema.";
+        if (review is not null && run.Phase == TeamPhases.Combine && ReviewTeam is { } team)
+        {
+            (review, var missing) = await team.MergeAsync(run, review!, output).ConfigureAwait(false);
+            invalidReason = missing ?? invalidReason;
+        }
+
         if (review is not null && followups is not null)
         {
             review = review with { Findings = ReviewDialogue.Renumber(review.Findings, await LastFindingNumberAsync(run.Ticket_Id).ConfigureAwait(false)) };
@@ -606,11 +675,11 @@ internal sealed partial class WorkflowEngine
 
         var row = await ReadRowAsync(run.Ticket_Id, default).ConfigureAwait(false);
         var fingerprintEnd = row?.Workspace_Path is { } path ? await TryFingerprintAsync(path).ConfigureAwait(false) : null;
-        var kind = step == Column.PlanReview ? "plan" : "code";
+        const string kind = "code";
         if (review is null)
         {
             await SaveReviewAsync(run, kind, null, "invalid", [], output, fingerprintEnd).ConfigureAwait(false);
-            return new StepOutcome(OutcomeKind.Invalid, WorkflowReasons.InvalidStructuredOutput, "The review did not match the schema.");
+            return new StepOutcome(OutcomeKind.Invalid, WorkflowReasons.InvalidStructuredOutput, invalidReason);
         }
 
         var ticketForReview = await tickets.GetAsync(run.Ticket_Id).ConfigureAwait(false);
@@ -651,7 +720,7 @@ internal sealed partial class WorkflowEngine
             {
                 gateProblem = "Confirmed acceptance criteria are required before Done.";
             }
-            else if (!skipped.Has(SkippedSteps.PlanReview)
+            else if (!skipped.Has(SkippedSteps.Plan)
                      && (currentPlan is not { Status: "approved" } || currentPlan.TicketVersion != ticket.Version || currentPlan.Version != run.Plan_Version))
             {
                 gateProblem = "An approved plan for the current ticket version is required before Done.";
@@ -661,22 +730,6 @@ internal sealed partial class WorkflowEngine
             {
                 await SaveReviewAsync(run, kind, review, "stale", [gateProblem], output, fingerprintEnd).ConfigureAwait(false);
                 return new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.ReviewInvalid, gateProblem);
-            }
-        }
-
-        if (step == Column.PlanReview)
-        {
-            if (!allowZeroAc && (ac is null || ac.Items.Count == 0 || ac.TicketVersion != run.Ticket_Version))
-            {
-                await SaveReviewAsync(run, kind, review, "stale", ["Confirmed acceptance criteria are required."], output, fingerprintEnd)
-                    .ConfigureAwait(false);
-                return new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.ReviewInvalid, "Confirmed acceptance criteria are required.");
-            }
-
-            var plan = await ReadPlanAsync(run.Ticket_Id, "draft").ConfigureAwait(false);
-            if (plan is null || plan.Version != run.Plan_Version)
-            {
-                problems.Add("The reviewed plan is no longer the current plan.");
             }
         }
 
@@ -690,22 +743,6 @@ internal sealed partial class WorkflowEngine
 
         var passed = problems.Count == 0;
         await SaveReviewAsync(run, kind, review, passed ? "passed" : "rejected", problems, output, fingerprintEnd, followups).ConfigureAwait(false);
-        if (passed && step == Column.PlanReview)
-        {
-            await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
-                """
-                UPDATE plans SET status = 'approved', approved_at = @now
-                WHERE ticket_id = @ticketId AND version = @version AND status = 'draft'
-                    AND EXISTS(SELECT 1 FROM step_runs WHERE id = @runId AND status = 'running')
-                """, new
-                {
-                    ticketId = run.Ticket_Id,
-                    version = run.Plan_Version,
-                    runId = run.Id,
-                    now = Now(),
-                }, tx))).ConfigureAwait(false);
-        }
-
         return passed ? new StepOutcome(OutcomeKind.Passed, null, review.Summary)
             : new StepOutcome(OutcomeKind.Rejected, "changesRequested", StepContracts.Feedback(review.Summary, problems));
     }
@@ -749,6 +786,7 @@ internal sealed partial class WorkflowEngine
             var active = await ReadRowAsync(ticketId, default).ConfigureAwait(false);
             var isCurrentAttempt = false;
             TestProtection? protection = null;
+            StepOutcome? proof = null;
             if (active is { Workspace_Path: { } workspace, Substate: "running" } && active.Revision == revision && active.State.Column == step)
             {
                 await using (var c = await db.OpenReadAsync().ConfigureAwait(false))
@@ -787,12 +825,13 @@ internal sealed partial class WorkflowEngine
                         else
                         {
                             protection = await ReadTestProtectionAsync(active, reviewed).ConfigureAwait(false);
+                            proof = await FormalProblemAsync(ticketId).ConfigureAwait(false);
                         }
                     }
 
-                    if (outcome.Kind == OutcomeKind.Rejected && step is Column.PlanReview or Column.CodeReview)
+                    if (outcome.Kind == OutcomeKind.Rejected && step == Column.CodeReview)
                     {
-                        await automation.FireAsync(step == Column.PlanReview ? "OnPlanRejected" : "OnCodeRejected", context).ConfigureAwait(false);
+                        await automation.FireAsync("OnCodeRejected", context).ConfigureAwait(false);
                     }
                     else if (outcome.Kind is OutcomeKind.Blocked or OutcomeKind.Failed or OutcomeKind.Invalid)
                     {
@@ -802,6 +841,8 @@ internal sealed partial class WorkflowEngine
             }
 
             var passedBeforeExecute = step == Column.CodeReview && outcome.Kind == OutcomeKind.Passed;
+            var needsProof = false;
+            var teamSucceeded = false;
             var decision = await ExecuteAsync(ticketId, new StepCompletedCommand(step, revision, outcome, runId), "step:" + ColumnDb(step), "system", null,
                 default,
                 adjustCommand: async (c, tx, row, cmd) =>
@@ -836,7 +877,14 @@ internal sealed partial class WorkflowEngine
                     evidence ??= changedTests;
                     if (evidence is null)
                     {
-                        return cmd;
+                        if (proof is null)
+                        {
+                            return cmd;
+                        }
+
+                        needsProof = true;
+                        outcome = proof;
+                        return new StepCompletedCommand(step, revision, outcome, runId);
                     }
 
                     if (runId is not null)
@@ -866,7 +914,7 @@ internal sealed partial class WorkflowEngine
 
                     var status = outcome.Kind switch
                     {
-                        OutcomeKind.Passed => "succeeded",
+                        OutcomeKind.Passed or OutcomeKind.NeedsProof => "succeeded",
                         OutcomeKind.NeedsAcConfirmation => "succeeded",
                         OutcomeKind.NeedsAnswer => "rejected",
                         OutcomeKind.NeedsDecision => "rejected",
@@ -894,6 +942,13 @@ internal sealed partial class WorkflowEngine
                         return false;
                     }
 
+                    await StepAgents.CloseOrphansAsync(c, tx, ticketId, StepAgentStatus.Cancelled, "The step ended before this agent finished.", Now())
+                        .ConfigureAwait(false);
+                    teamSucceeded = status == "succeeded" && step == Column.Implement && await c.ExecuteScalarAsync<bool>(new CommandDefinition(
+                        "SELECT phase IS NOT NULL FROM step_runs WHERE id = @runId", new
+                        {
+                            runId,
+                        }, tx)).ConfigureAwait(false);
                     if (status == "succeeded" && learnings is { Length: > 0 })
                     {
                         await EventStore.AppendAsync(c, tx, EventEnvelope.Create(MemoryEvents.Proposed, new
@@ -910,17 +965,32 @@ internal sealed partial class WorkflowEngine
                 }).ConfigureAwait(false);
             if (!decision.Changed && decision.Effects.Count == 0 && runId is not null)
             {
-                await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
-                    """
-                    UPDATE step_runs SET status = 'superseded', outcome_code = @code, outcome_detail = @detail, ended_at = @now
-                    WHERE id = @runId AND status = 'running'
-                    """, new
-                    {
-                        runId,
-                        code = outcome.Code,
-                        detail = outcome.Detail,
-                        now = Now(),
-                    }, tx))).ConfigureAwait(false);
+                await db.WriteAsync(async (c, tx) =>
+                {
+                    await c.ExecuteAsync(new CommandDefinition(
+                        """
+                        UPDATE step_runs SET status = 'superseded', outcome_code = @code, outcome_detail = @detail, ended_at = @now
+                        WHERE id = @runId AND status = 'running'
+                        """, new
+                        {
+                            runId,
+                            code = outcome.Code,
+                            detail = outcome.Detail,
+                            now = Now(),
+                        }, tx)).ConfigureAwait(false);
+                    await StepAgents.CloseOrphansAsync(c, tx, ticketId, StepAgentStatus.Cancelled, "The step ended before this agent finished.", Now())
+                        .ConfigureAwait(false);
+                }).ConfigureAwait(false);
+            }
+
+            if (needsProof && decision.Changed)
+            {
+                Track(Task.Run(() => StartFormalAsync(ticketId)));
+            }
+
+            if (teamSucceeded && decision.Changed && ImplementTeam is { } team)
+            {
+                Track(Task.Run(() => team.SucceededAsync(ticketId, runId!)));
             }
 
             if (passedBeforeExecute && outcome.Kind == OutcomeKind.Blocked && isCurrentAttempt && active?.Workspace_Path is { } errorPath)
@@ -933,10 +1003,6 @@ internal sealed partial class WorkflowEngine
                 await automation.FireAsync("AfterWorkflowComplete", new(active.Project_Id, ticketId, path, "done")).ConfigureAwait(false);
             }
 
-            if (outcome.Kind is not (OutcomeKind.AuthRetry or OutcomeKind.Invalid))
-            {
-                ResetModelFallbacks(ticketId, revision, step);
-            }
         }
         catch (WorkflowException ex)
         {
@@ -944,14 +1010,14 @@ internal sealed partial class WorkflowEngine
         }
     }
 
-    private static string? StringProp(JsonElement element, string name) =>
+    internal static string? StringProp(JsonElement element, string name) =>
         element.TryGetProperty(name, out var value) ? value.GetString() : null;
 
-    private async Task<string?> TryFingerprintAsync(string path)
+    internal async Task<string?> TryFingerprintAsync(string path, CancellationToken ct = default)
     {
         try
         {
-            return (await workspaces.FingerprintAsync(path).ConfigureAwait(false)).Tree;
+            return (await workspaces.FingerprintAsync(path, ct).ConfigureAwait(false)).Tree;
         }
         catch (Exception ex) when (ex is WorkspaceException or IOException or InvalidOperationException)
         {

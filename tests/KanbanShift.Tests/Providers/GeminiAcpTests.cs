@@ -314,22 +314,6 @@ public sealed class GeminiAcpTests
                 },
                 new
                 {
-                    match = "Current step: PlanReview.",
-                    fenced = true,
-                    structured = new
-                    {
-                        verdict = "approved",
-                        summary = "Plan satisfies AC-1.",
-                        findings = Array.Empty<object>(),
-                        acceptanceCriteria = new[]
-                        {
-                            new { criterionId = "AC-1", status = "met", evidence = "Plan updates app.txt." },
-                        },
-                        previousFindings = Array.Empty<object>(),
-                    },
-                },
-                new
-                {
                     match = "Current step: Implement.",
                     fenced = true,
                     writeFiles = new Dictionary<string, string>
@@ -426,7 +410,7 @@ public sealed class GeminiAcpTests
         {
             provider = "geminiCli",
             mode = "ask",
-            model = "gemini-2.5-pro",
+            model = "gemini-4-neon",
             text = "First gemini turn",
         });
         var sessionId = started.GetProperty("id").GetString()!;
@@ -437,16 +421,16 @@ public sealed class GeminiAcpTests
         // FakeGemini does not implement session/set_model (-32601), so GeminiCliAgent gracefully falls back to session/load reload on next turn.
         var updated = await env.Ctx.JsonAsync(HttpMethod.Patch, $"/api/sessions/{sessionId}/settings", new
         {
-            model = "gemini-2.5-flash",
+            model = "gemini-3.8-flash",
         });
-        Assert.Equal("gemini-2.5-flash", updated.GetProperty("model").GetString());
+        Assert.Equal("gemini-3.8-flash", updated.GetProperty("model").GetString());
 
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{sessionId}/messages", new
         {
             text = "Second gemini turn after model switch",
         });
         var afterDetail = await WaitSessionAsync(env, sessionId, d => Status(d) == "idle" && Events(d, "turnCompleted").Count() == 2, "second gemini turn");
-        Assert.Equal("gemini-2.5-flash", afterDetail.GetProperty("session").GetProperty("model").GetString());
+        Assert.Equal("gemini-3.8-flash", afterDetail.GetProperty("session").GetProperty("model").GetString());
         Assert.Equal(cliSessionId, afterDetail.GetProperty("session").GetProperty("cliSessionId").GetString());
         Assert.Contains(FakeEvents(env.Gemini), e => e["event"]?.GetValue<string>() == "session/load"
                                                      && e["payload"]?["sessionId"]?.GetValue<string>() == cliSessionId);

@@ -6,13 +6,13 @@ namespace KanbanShift.Tests;
 /// <summary>Rules that hold in every state of the workflow. Formal verification (D37) found the first cases that broke them.</summary>
 public sealed class WorkflowRulesTests
 {
-    private static readonly RetryLimits Limits = new(3, 3, 3, 5);
+    private static readonly RetryLimits Limits = new(3, 3, 5);
 
     private static readonly string?[] Reasons =
     [
         null, WorkflowReasons.ConfirmAc, WorkflowReasons.ReviewQuestion, WorkflowReasons.ApproveImplementation, WorkflowReasons.TestProtection,
         WorkflowReasons.TestCauseUnknown, WorkflowReasons.TestEnvironment, WorkflowReasons.RetryBudgetExhausted, WorkflowReasons.ReviewInvalid, WorkflowReasons.ManualChanges,
-        WorkflowReasons.TicketChanged,
+        WorkflowReasons.TicketChanged, WorkflowReasons.ReviewerFailed,
     ];
 
     private static readonly Dictionary<string, WorkflowCommand> Commands = new(StringComparer.Ordinal)
@@ -36,7 +36,7 @@ public sealed class WorkflowRulesTests
     private static IEnumerable<(WorkflowState State, DecideContext Context)> All()
     {
         bool[] both = [false, true];
-        SkippedSteps[] skips = [SkippedSteps.None, SkippedSteps.Explain, SkippedSteps.PlanReview, SkippedSteps.Explain | SkippedSteps.Plan | SkippedSteps.PlanReview];
+        SkippedSteps[] skips = [SkippedSteps.None, SkippedSteps.Explain, SkippedSteps.Plan, SkippedSteps.Explain | SkippedSteps.Plan];
         return from column in Enum.GetValues<Column>()
                from substate in Enum.GetValues<Substate>()
                from reason in Reasons
@@ -79,7 +79,7 @@ public sealed class WorkflowRulesTests
     }
 
     [Fact]
-    public void Code_that_starts_without_the_wanted_approval_always_shows_the_skipped_plan_review()
+    public void Code_that_starts_without_the_wanted_approval_always_shows_the_skipped_plan()
     {
         var silent = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var (s, ctx) in All().Where(x => x.Context is { RequirePlanApproval: true, PlanApprovedByUser: false } && WorkflowDecider.Index(x.State.Column) < WorkflowDecider.Index(Column.Implement)))
@@ -87,7 +87,7 @@ public sealed class WorkflowRulesTests
             foreach (var (name, command) in Commands.Append(new("skip", new DragCommand(Column.Implement, Skip: true))).Where(c => c.Key != "approveImplementation"))
             {
                 var next = WorkflowDecider.Decide(s, command, ctx).State;
-                if (next.Column == Column.Implement && !next.Skipped.Has(SkippedSteps.PlanReview))
+                if (next.Column == Column.Implement && !next.Skipped.Has(SkippedSteps.Plan))
                 {
                     silent.Add($"{name} in {s.Column}/{s.Substate}/{s.Reason}");
                 }

@@ -15,6 +15,7 @@ internal sealed record ProviderTestDto(bool Ok, string? Model, long DurationMs, 
 internal sealed class ProviderTester(
     ProviderService providers,
     ClaudeSettingsReader claudeSettings,
+    ClaudeLongLivedSignIn longLived,
     IAgentLauncher launcher,
     AppPaths paths,
     SecretRedactor redactor)
@@ -29,7 +30,7 @@ internal sealed class ProviderTester(
             claudeSettings.Forgive();
         }
 
-        var usedSettings = kind == ProviderKind.ClaudeCode && claudeSettings.Read() is not null;
+        var usedSettings = kind == ProviderKind.ClaudeCode && longLived.SavedAt is null && claudeSettings.Read() is not null;
         var result = await RunAsync(kind, ct).ConfigureAwait(false);
         if (!result.SignInRefused || !usedSettings)
         {

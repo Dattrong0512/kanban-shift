@@ -4,6 +4,7 @@ import { Button } from '../../shared/ui/Button'
 import { Card } from '../../shared/ui/Card'
 import { Chip } from '../../shared/ui/Chip'
 import { Disclosure } from '../../shared/ui/Disclosure'
+import { OpenInJiraLink } from '../../shared/ui/OpenInJiraLink'
 import { api, apiErrorMessage, isReauthError } from '../../lib/api'
 import { getTicket, refreshTicket, removeTicket, type TicketDetail } from '../jira/jiraApi'
 import { useRealtimeEvents, type EventEnvelope, type Realtime } from '../../lib/realtime'
@@ -26,6 +27,7 @@ import {
   editPlan,
   getWorkflow,
   markFinding,
+  waiveFormal,
   workflowAction,
   type Column,
   type ReviewResult,
@@ -41,6 +43,7 @@ import { focusFirstQuestion, resolvePrimaryAction, submitOverviewForm, type Prim
 import { StartTicketModal } from '../workflow/StartTicketModal'
 import { StepProgressBar } from '../workflow/StepProgressBar'
 import { SummaryRows } from '../workflow/SummaryRows'
+import { TeamPhaseLine } from '../workflow/TeamPhaseLine'
 import { ticketStatusMeta } from '../workflow/WorkflowBadge'
 import { StepTimeline } from '../workflow/WorkflowResults'
 import { CompareVersions } from './CompareVersions'
@@ -49,7 +52,7 @@ import { TicketOverflowMenu } from './TicketOverflowMenu'
 import { TicketWatch, type TicketWatchSettings } from './TicketWatch'
 import { TICKET_EVENTS } from './useTickets'
 
-const WORKFLOW_EVENTS = ['WorkflowChanged', 'WorkflowWaitingChanged', 'WorkflowDeliveryChanged'] as const
+const WORKFLOW_EVENTS = ['WorkflowChanged', 'WorkflowTeamChanged', 'WorkflowWaitingChanged', 'WorkflowDeliveryChanged'] as const
 const SESSION_EVENTS = ['SessionChanged'] as const
 const JIRA_CONNECTION_EVENTS = ['JiraConnectionChanged'] as const
 
@@ -99,6 +102,10 @@ export interface TicketPanelProps {
   onResumeSessionInTerminal?: (request: StartTerminalRequest) => Promise<void>
   /** Stops an editing terminal holding the workspace writer lease and wakes the workflow queue. */
   onHandBackTerminal?: (terminalId: string) => Promise<void>
+  /** Opens the Verification (Test) tab in the ticket workspace. */
+  onOpenVerification?: () => void
+  /** Opens the ticket Agents monitor panel. */
+  onOpenAgents?: () => void
 }
 
 /** Right ticket panel: sticky header (Start / Open terminal / Hand back to workflow + ⋯) and Overview pane only. */
@@ -121,6 +128,8 @@ export function TicketPanel({
   onOpenPermissionsSettings,
   onResumeSessionInTerminal,
   onHandBackTerminal,
+  onOpenVerification,
+  onOpenAgents,
 }: TicketPanelProps) {
   const [ticket, setTicket] = useState<TicketDetail | null>(null)
   const [workflow, setWorkflow] = useState<Workflow | null>(null)
@@ -425,7 +434,7 @@ export function TicketPanel({
         return
       }
 
-      const isReview = step.step === 'planReview' || step.step === 'codeReview'
+      const isReview = step.step === 'codeReview'
       const provider = (isReview ? workflow?.reviewProvider ?? workflow?.codeProvider : workflow?.codeProvider) ?? undefined
       void handleResumeSession(
         isReview
@@ -690,11 +699,12 @@ export function TicketPanel({
       )}
 
       {/* Sticky Ticket Panel Header (Overview only) */}
-      <header className={`sticky top-0 z-10 flex shrink-0 flex-col gap-2 px-4 ${embedded ? 'bg-background pt-2' : 'border-b border-border bg-surface py-3'}`}>
+      <header className={`@container sticky top-0 z-10 flex shrink-0 flex-col gap-2 px-4 ${embedded ? 'bg-background pt-2' : 'border-b border-border bg-surface py-3'}`}>
         <div className="flex flex-wrap items-center gap-2">
           {!embedded && (
             <>
               <span className="font-mono text-code text-muted-foreground">{ticket.issueKey}</span>
+              <OpenInJiraLink url={ticket.jiraUrl} variant="header" />
               <Chip tone={status.tone} icon={status.icon} spin={status.spin}>
                 {status.label}
               </Chip>
@@ -799,6 +809,9 @@ export function TicketPanel({
         {/* 1. Horizontal step progress bar */}
         <div className="flex flex-col gap-1.5">
           <StepProgressBar column={column} substate={substate} waiting={!!workflow?.waiting} />
+          {workflow?.teamRun && substate === 'running' && workflow.teamRun.step === column && (
+            <TeamPhaseLine teamRun={workflow.teamRun} running onOpenAgents={onOpenAgents} />
+          )}
           {substate === 'running' && workflow?.waitingDetail && (
             <p className="flex items-center gap-1.5 text-meta text-muted-foreground">
               <Hourglass aria-hidden="true" className="size-3.5 shrink-0" />
@@ -842,6 +855,9 @@ export function TicketPanel({
           onRework={(scope, text) => runWorkflow(() => workflowAction(ticketId, scope ? 'changeScope' : 'changeCode', text))}
           onResolveApproval={handleResolveApproval}
           onOpenTerminal={onOpenTerminal}
+          onOpenVerification={onOpenVerification}
+          onWaiveFormal={(reason) => runWorkflow(() => waiveFormal(ticketId, reason))}
+          onFormalStarted={loadWorkflow}
           criteriaOnly={embedded}
         />
 
@@ -906,9 +922,8 @@ export function TicketPanel({
                   <>
                     <dt className="text-muted-foreground">Retry budget</dt>
                     <dd className="font-mono text-code">
-                      Plan {workflow.budget.planReviewUsed}/{workflow.budget.limits.planReview} · Tests {workflow.budget.testingUsed}/
-                      {workflow.budget.limits.testing} · Review {workflow.budget.codeReviewUsed}/{workflow.budget.limits.codeReview} · Rework{' '}
-                      {workflow.budget.implementationUsed}/{workflow.budget.limits.implementation}
+                      Tests {workflow.budget.testingUsed}/{workflow.budget.limits.testing} · Review {workflow.budget.codeReviewUsed}/
+                      {workflow.budget.limits.codeReview} · Rework {workflow.budget.implementationUsed}/{workflow.budget.limits.implementation}
                     </dd>
                   </>
                 )}

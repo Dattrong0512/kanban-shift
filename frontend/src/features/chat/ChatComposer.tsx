@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import {
   ArrowRightLeft,
+  ArrowUp,
   BarChart3,
   Check,
   Clock,
@@ -19,9 +20,16 @@ import { supportedApprovalModesFor, type ApprovalMode, type ProjectApprovalModes
 import type { TicketDiffStats } from '../git/gitApi'
 import type { ProviderKind, ProviderStatus } from '../providers/providerApi'
 import { formatCompactTokens, formatUsd } from '../usage/usageApi'
-import type { ChatIntent, QueuedFollowUpMessage } from './chatApi'
+import type { AgentChoice } from '../workflow/workflowApi'
+import type {
+  ChatIntent,
+  QueuedFollowUpMessage,
+  SlashCommand,
+  SlashCommandAppAction,
+} from './chatApi'
 import { ModelEffortPopover } from './ModelEffortPopover'
 import { PermissionModePopover } from './PermissionModePopover'
+import { SlashCommandMenu } from './SlashCommandMenu'
 
 export interface SessionStatsSlotProps {
   ticketId: string
@@ -38,6 +46,11 @@ export interface ChatComposerProps {
   approvalDefaults?: ProjectApprovalModes | null
   model: string | null
   effort: string | null
+  /** Pending Lead change for the next turn while a turn or step is currently running. */
+  pendingNext?: AgentChoice | null
+  /** Provider whose slash commands are shown when typing `/` (follows the Lead selection). */
+  slashCommandProvider?: ProviderKind
+  slashCommands?: readonly SlashCommand[]
   approvalMode: ApprovalMode
   planning?: boolean
   /** The running workflow step that gets the next message. */
@@ -66,6 +79,8 @@ export interface ChatComposerProps {
   onApprovalModeChange: (mode: ApprovalMode) => void
   onFocusChanges: () => void
   onFocusTerminal: () => void
+  onSlashAppAction?: (action: SlashCommandAppAction) => void
+  onSlashTerminalCommand?: (command: SlashCommand) => void
   /** Optional integration slot allowing `SessionStatsTrigger` to plug in seamlessly. */
   renderStatsTrigger?: (props: SessionStatsSlotProps) => ReactNode
 }
@@ -95,6 +110,29 @@ const INTENT_OPTIONS: ReadonlyArray<{
     icon: GitBranch,
   },
 ]
+
+function filterSlashCommands(commands: readonly SlashCommand[], query: string): SlashCommand[] {
+  const q = query.trim().toLowerCase()
+
+  if (!q) {
+    return [...commands]
+  }
+
+  const prefix: SlashCommand[] = []
+  const nameContains: SlashCommand[] = []
+
+  for (const cmd of commands) {
+    const nameLower = cmd.name.toLowerCase()
+
+    if (nameLower.startsWith(q)) {
+      prefix.push(cmd)
+    } else if (nameLower.includes(q)) {
+      nameContains.push(cmd)
+    }
+  }
+
+  return [...prefix, ...nameContains]
+}
 
 function computeCacheHitPercent(usage: AgentTokenUsage | null): number | null {
   if (!usage) {
@@ -182,11 +220,12 @@ function DefaultCompactStatsPill({
       <button
         ref={triggerRef}
         type="button"
+        data-testid="session-stats-trigger"
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={`Session statistics: ${summaryParts.join(' · ')}`}
         onClick={() => setOpen((prev) => !prev)}
-        className="inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-md px-1.5 font-mono text-code tabular-nums text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
+        className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-1.5 font-mono text-code tabular-nums text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
       >
         <BarChart3 aria-hidden="true" className="size-3 shrink-0" />
         <span>{summaryParts.join(' · ')}</span>
@@ -196,7 +235,7 @@ function DefaultCompactStatsPill({
         <div
           role="dialog"
           aria-label="Session statistics"
-          className="absolute right-0 bottom-full z-40 mb-2 w-[264px] rounded-lg border border-border bg-card p-3.5 text-meta shadow-card-drag"
+          className="absolute right-0 bottom-full z-40 mb-2 w-[264px] max-w-[calc(100vw-24px)] rounded-lg border border-border bg-card p-3.5 text-meta shadow-card-drag"
         >
           <p className="mb-2 text-ui font-semibold text-foreground">Session statistics</p>
           <dl className="m-0 flex flex-col gap-1.5">
@@ -239,12 +278,7 @@ function DefaultCompactStatsPill({
   )
 }
 
-/**
- * Unified 2-tier bordered composer card (`rounded-lg border border-border bg-surface`):
- * - Tier 1: clickable diff summary (`2 files changed +61 -3` / `No changes`), SessionStatsTrigger slot, compact Open in CLI icon.
- * - Tier 2: borderless auto-growing textarea (`Continue working on this task...`), left `+` / Model+Effort / Permission controls,
- *   and right crisp rectangular Send / Stop button.
- */
+/** One rounded card for the message with its `+` menu, model, permissions, context and send button. The changed files and Open in CLI are in a quiet row below. */
 export function ChatComposer({
   ticketId,
   sessionId,
@@ -253,6 +287,9 @@ export function ChatComposer({
   approvalDefaults = null,
   model,
   effort,
+  pendingNext = null,
+  slashCommandProvider,
+  slashCommands = [],
   approvalMode,
   planning,
   messageStep = null,
@@ -280,12 +317,21 @@ export function ChatComposer({
   onApprovalModeChange,
   onFocusChanges,
   onFocusTerminal,
+  onSlashAppAction,
+  onSlashTerminalCommand,
   renderStatsTrigger,
 }: ChatComposerProps) {
   const [internalText, setInternalText] = useState('')
   const [menuOpen, setMenuOpen] = useState(false)
+  const [modelPopoverOpen, setModelPopoverOpen] = useState(false)
+  const [permissionPopoverOpen, setPermissionPopoverOpen] = useState(false)
+  const [slashIndex, setSlashIndex] = useState(0)
+  const [dismissedSlashText, setDismissedSlashText] = useState<string | null>(null)
+  const slashListboxId = useId()
+  const slashOptionPrefix = useId()
   const menuContainerRef = useRef<HTMLDivElement>(null)
   const menuTriggerRef = useRef<HTMLButtonElement>(null)
+  const cardRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const activeTicketIdRef = useRef(ticketId)
   const composingRef = useRef(false)
@@ -298,6 +344,9 @@ export function ChatComposer({
   const text = draftValue !== undefined ? draftValue : internalText
 
   const setText = (next: string) => {
+    setDismissedSlashText(null)
+    setSlashIndex(0)
+
     if (onDraftChange) {
       onDraftChange(next)
     } else {
@@ -343,11 +392,118 @@ export function ChatComposer({
     }
   }, [menuOpen])
 
+  const activeProviderStatus = providers.find((item) => item.kind === provider) ?? null
+  const supportedApprovalModes = supportedApprovalModesFor(
+    provider,
+    approvalDefaults,
+    activeProviderStatus?.supportedApprovalModes,
+  )
+  const providerReadOnlyOnly =
+    supportedApprovalModes.length === 1 && supportedApprovalModes[0] === 'readOnly'
+  const permissionReadOnlyLocked = intent === 'ask' || providerReadOnlyOnly
+  const supportsFullAccess = supportedApprovalModes.includes('fullAccess')
+
+  const slashMatch = !disabled ? /^\/([^\s]*)$/.exec(text) : null
+  const filteredSlashCommands = useMemo(
+    () => (slashMatch ? filterSlashCommands(slashCommands, slashMatch[1] ?? '') : []),
+    [slashMatch, slashCommands],
+  )
+  const slashMenuOpen = Boolean(
+    slashMatch &&
+      dismissedSlashText !== text &&
+      filteredSlashCommands.length > 0,
+  )
+  const safeSlashIndex =
+    filteredSlashCommands.length > 0 ? Math.min(slashIndex, filteredSlashCommands.length - 1) : 0
+  const activeSlashCommand = slashMenuOpen ? (filteredSlashCommands[safeSlashIndex] ?? null) : null
+  const effectiveSlashProvider = slashCommandProvider ?? provider
+
+  const openStatsPopover = () => {
+    const trigger = cardRef.current?.querySelector<HTMLButtonElement>(
+      '[data-testid="session-stats-trigger"], button[aria-label^="Session statistics"]',
+    )
+
+    if (!trigger) {
+      return
+    }
+
+    if (trigger.getAttribute('aria-expanded') !== 'true') {
+      trigger.click()
+    }
+
+    trigger.focus()
+  }
+
+  const runAppAction = (action: SlashCommandAppAction) => {
+    if (action === 'model') {
+      setModelPopoverOpen(true)
+      return
+    }
+
+    if (action === 'permissions') {
+      if (!permissionReadOnlyLocked) {
+        setPermissionPopoverOpen(true)
+      }
+
+      return
+    }
+
+    if (action === 'stats') {
+      openStatsPopover()
+      return
+    }
+
+    if (action === 'diff') {
+      onFocusChanges()
+      return
+    }
+
+    onSlashAppAction?.(action)
+  }
+
+  const executeSlashCommand = (command: SlashCommand, mode: 'pick' | 'insert') => {
+    if (mode === 'insert') {
+      const inserted = `/${command.name}${command.argumentHint || command.action === 'send' ? ' ' : ''}`
+      setText(inserted)
+      setDismissedSlashText(inserted)
+      textareaRef.current?.focus()
+      return
+    }
+
+    if (command.action === 'app' && command.appAction) {
+      setText('')
+      runAppAction(command.appAction)
+      return
+    }
+
+    if (command.action === 'terminal') {
+      setText('')
+      if (onSlashTerminalCommand) {
+        onSlashTerminalCommand(command)
+      } else {
+        onFocusTerminal()
+      }
+
+      return
+    }
+
+    // For `send` commands: insert into the composer so the user can add arguments or press Enter to send.
+    const exactTyped = text.trim().toLowerCase() === `/${command.name.toLowerCase()}`
+
+    if (exactTyped && !command.argumentHint) {
+      sendRawText(text.trim())
+      return
+    }
+
+    const inserted = `/${command.name} `
+    setText(inserted)
+    setDismissedSlashText(inserted)
+    textareaRef.current?.focus()
+  }
+
   const hasText = text.trim().length > 0
 
-  const submit = () => {
-    const trimmed = text.trim()
-
+  const sendRawText = (trimmed: string) => {
     if (!trimmed || disabled || busy || submittingRef.current) {
       return
     }
@@ -374,6 +530,41 @@ export function ChatComposer({
     }
   }
 
+  const submit = () => {
+    const trimmed = text.trim()
+
+    if (!trimmed || disabled || busy || submittingRef.current) {
+      return
+    }
+
+    // Intercept exact app or terminal slash commands so terminal-only commands are never sent as chat text.
+    const cmdMatch = /^\/([^\s]+)(?:\s+[\s\S]*)?$/.exec(trimmed)
+
+    if (cmdMatch) {
+      const token = (cmdMatch[1] ?? '').toLowerCase()
+      const matched = slashCommands.find((item) => item.name.toLowerCase() === token)
+
+      if (matched && matched.action === 'app' && matched.appAction) {
+        setText('')
+        runAppAction(matched.appAction)
+        return
+      }
+
+      if (matched && matched.action === 'terminal') {
+        setText('')
+        if (onSlashTerminalCommand) {
+          onSlashTerminalCommand(matched)
+        } else {
+          onFocusTerminal()
+        }
+
+        return
+      }
+    }
+
+    sendRawText(trimmed)
+  }
+
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     const isImeComposing =
       composingRef.current ||
@@ -381,7 +572,44 @@ export function ChatComposer({
       event.key === 'Process' ||
       event.keyCode === 229
 
-    if (event.key === 'Enter' && !event.shiftKey && !isImeComposing) {
+    if (isImeComposing) {
+      return
+    }
+
+    if (slashMenuOpen && activeSlashCommand) {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault()
+        setSlashIndex((prev) => (prev + 1) % filteredSlashCommands.length)
+        return
+      }
+
+      if (event.key === 'ArrowUp') {
+        event.preventDefault()
+        setSlashIndex((prev) => (prev - 1 + filteredSlashCommands.length) % filteredSlashCommands.length)
+        return
+      }
+
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        setDismissedSlashText(text)
+        return
+      }
+
+      if (event.key === 'Tab') {
+        event.preventDefault()
+        executeSlashCommand(activeSlashCommand, 'insert')
+        return
+      }
+
+      if (event.key === 'Enter' && !event.shiftKey) {
+        event.preventDefault()
+        executeSlashCommand(activeSlashCommand, 'pick')
+        return
+      }
+    }
+
+    if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault()
       submit()
     }
@@ -402,19 +630,9 @@ export function ChatComposer({
   const nestedRepositories = diffStats.nestedRepositories ?? 0
   const nestedLabel = `${nestedRepositories} nested ${nestedRepositories === 1 ? 'repository' : 'repositories'} not included`
   const hasLineCounts = diffStats.linesAdded !== null || diffStats.linesRemoved !== null
-  const activeProviderStatus = providers.find((item) => item.kind === provider) ?? null
-  const supportedApprovalModes = supportedApprovalModesFor(
-    provider,
-    approvalDefaults,
-    activeProviderStatus?.supportedApprovalModes,
-  )
-  const providerReadOnlyOnly =
-    supportedApprovalModes.length === 1 && supportedApprovalModes[0] === 'readOnly'
-  const permissionReadOnlyLocked = intent === 'ask' || providerReadOnlyOnly
-  const supportsFullAccess = supportedApprovalModes.includes('fullAccess')
 
   return (
-    <div ref={containerRef} className="shrink-0 bg-background px-5 pt-2 pb-3.5">
+    <div ref={containerRef} className="shrink-0 bg-background px-3 pt-2 pb-3.5 sm:px-5">
       <div className="mx-auto flex w-full max-w-[768px] flex-col gap-1.5">
         {/* Queued follow-up banner above composer */}
         {queuedMessages.length > 0 && (
@@ -445,62 +663,24 @@ export function ChatComposer({
           </div>
         )}
 
-        {/* ONE crisp bordered 2-tier unified composer card */}
         <div
+          ref={cardRef}
           data-testid="chat-composer-card"
-          className="flex flex-col overflow-visible rounded-lg border border-border bg-surface transition-colors duration-150 focus-within:border-primary/70 focus-within:ring-2 focus-within:ring-ring/20"
+          className="relative flex flex-col overflow-visible rounded-2xl border border-border bg-card shadow-composer transition-colors duration-150 focus-within:border-input"
         >
-          {/* Tier 1: Slim top header — clickable diff summary · stats slot · compact Open in CLI icon */}
-          <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-1.5">
-            <button
-              type="button"
-              onClick={onFocusChanges}
-              aria-label={
-                diffStats.filesChanged > 0
-                  ? `View ${diffStats.filesChanged} ${diffStats.filesChanged === 1 ? 'file' : 'files'} changed`
-                  : 'View workspace changes'
-              }
-              className="inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-md px-1 text-meta text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
-            >
-              <FileDiff aria-hidden="true" className="size-3.5 shrink-0" />
-              <span className={diffStats.filesChanged > 0 ? 'font-medium text-foreground' : ''}>
-                {diffStats.filesChanged > 0 ? fileCountLabel : 'No changes'}
-              </span>
-              {diffStats.filesChanged > 0 && hasLineCounts && (
-                <span className="inline-flex items-center gap-1 font-mono tabular-nums">
-                  <span className="text-success">+{diffStats.linesAdded ?? 0}</span>
-                  <span className="text-danger">-{diffStats.linesRemoved ?? 0}</span>
-                </span>
-              )}
-              {nestedRepositories > 0 && <span className="truncate">· {nestedLabel}</span>}
-            </button>
+          {slashMenuOpen && (
+            <SlashCommandMenu
+              listboxId={slashListboxId}
+              optionIdPrefix={slashOptionPrefix}
+              provider={effectiveSlashProvider}
+              commands={filteredSlashCommands}
+              activeIndex={safeSlashIndex}
+              onHighlight={setSlashIndex}
+              onSelect={(command) => executeSlashCommand(command, 'pick')}
+            />
+          )}
 
-            <div className="flex items-center gap-1">
-              {renderStatsTrigger ? (
-                renderStatsTrigger({
-                  ticketId,
-                  sessionId,
-                  fallbackTokenUsage: tokenUsage,
-                  contextPercent,
-                })
-              ) : (
-                <DefaultCompactStatsPill tokenUsage={tokenUsage} contextPercent={contextPercent} />
-              )}
-
-              <button
-                type="button"
-                onClick={onFocusTerminal}
-                aria-label="Open in CLI"
-                title="Open in CLI"
-                className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
-              >
-                <Terminal aria-hidden="true" className="size-3.5 shrink-0" />
-              </button>
-            </div>
-          </div>
-
-          {/* Tier 2: Borderless auto-growing textarea + unified footer row */}
-          <div className="flex flex-col gap-1.5 px-3 py-2">
+          <div className="flex flex-col gap-2 px-3.5 pt-3 pb-2.5">
             <label htmlFor={`chat-composer-${ticketId}`} className="sr-only">
               Message to agent
             </label>
@@ -510,6 +690,13 @@ export function ChatComposer({
               rows={1}
               value={text}
               disabled={disabled}
+              role={slashMenuOpen ? 'combobox' : undefined}
+              aria-autocomplete={slashMenuOpen ? 'list' : undefined}
+              aria-expanded={slashMenuOpen ? true : undefined}
+              aria-controls={slashMenuOpen ? slashListboxId : undefined}
+              aria-activedescendant={
+                slashMenuOpen && activeSlashCommand ? `${slashOptionPrefix}-${safeSlashIndex}` : undefined
+              }
               onCompositionStart={() => {
                 composingRef.current = true
               }}
@@ -519,10 +706,10 @@ export function ChatComposer({
               onChange={(e) => setText(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder={placeholder}
-              className="max-h-[180px] min-h-[28px] w-full resize-none border-0 bg-transparent py-0.5 text-ui leading-snug text-foreground placeholder:text-muted-foreground focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+              className="max-h-[180px] min-h-[44px] w-full resize-none border-0 bg-transparent text-ui text-foreground placeholder:text-muted-foreground focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60"
             />
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            <div className="flex flex-wrap items-center justify-between gap-x-1.5 gap-y-1.5 pt-0.5">
               <div className="flex min-w-0 flex-wrap items-center gap-1">
                 <div ref={menuContainerRef} className="relative shrink-0">
                   <button
@@ -610,16 +797,20 @@ export function ChatComposer({
                   )}
                 </div>
 
-                {planning && intent === 'ask' ? <span className="text-meta text-muted-foreground">{messageStep ? `To ${messageStep}` : 'Ask · Read only'}</span> : intent !== 'changeCode' && (
-                  <button
-                    type="button"
-                    onClick={() => onIntentChange(planning ? 'ask' : 'changeCode')}
-                    title="Click to reset intent to Change code"
-                    className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md bg-muted px-2 text-meta font-medium text-foreground transition-colors duration-150 hover:bg-border/60"
-                  >
-                    <span>{intent === 'ask' ? 'Ask' : 'Change scope'}</span>
-                    <X aria-hidden="true" className="size-3 text-muted-foreground" />
-                  </button>
+                {planning && intent === 'ask' ? (
+                  <span className="text-meta text-muted-foreground">{messageStep ? `To ${messageStep}` : 'Ask · Read only'}</span>
+                ) : (
+                  intent !== 'changeCode' && (
+                    <button
+                      type="button"
+                      onClick={() => onIntentChange(planning ? 'ask' : 'changeCode')}
+                      title="Click to reset intent to Change code"
+                      className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md bg-muted px-2 text-meta font-medium text-foreground transition-colors duration-150 hover:bg-border/60"
+                    >
+                      <span>{intent === 'ask' ? 'Ask' : 'Change scope'}</span>
+                      <X aria-hidden="true" className="size-3 text-muted-foreground" />
+                    </button>
+                  )
                 )}
 
                 <ModelEffortPopover
@@ -627,7 +818,10 @@ export function ChatComposer({
                   providers={providers}
                   model={model}
                   effort={effort}
+                  pendingNext={pendingNext}
                   disabled={disabled}
+                  open={modelPopoverOpen}
+                  onOpenChange={setModelPopoverOpen}
                   onChange={onModelEffortChange}
                 />
 
@@ -641,8 +835,21 @@ export function ChatComposer({
                   }
                   supportsFullAccess={supportsFullAccess}
                   disabled={disabled}
+                  open={permissionPopoverOpen}
+                  onOpenChange={setPermissionPopoverOpen}
                   onSelect={onApprovalModeChange}
                 />
+
+                {renderStatsTrigger ? (
+                  renderStatsTrigger({
+                    ticketId,
+                    sessionId,
+                    fallbackTokenUsage: tokenUsage,
+                    contextPercent,
+                  })
+                ) : (
+                  <DefaultCompactStatsPill tokenUsage={tokenUsage} contextPercent={contextPercent} />
+                )}
               </div>
 
               <div className="ml-auto flex shrink-0 items-center gap-1.5">
@@ -652,10 +859,9 @@ export function ChatComposer({
                     onClick={onStop}
                     aria-label="Stop response"
                     title="Stop response"
-                    className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-meta font-medium text-danger transition-colors duration-150 hover:bg-danger/10"
+                    className="inline-flex size-8 cursor-pointer items-center justify-center rounded-md border border-border bg-card text-foreground transition-colors duration-150 hover:bg-muted"
                   >
                     <Square aria-hidden="true" className="size-3 fill-current" />
-                    <span>Stop</span>
                   </button>
                 )}
 
@@ -666,13 +872,51 @@ export function ChatComposer({
                     onClick={submit}
                     aria-label="Send message"
                     title={streaming || messageStep ? 'Send now (Enter). The agent reads it right away.' : 'Send message (Enter)'}
-                    className="inline-flex h-7 cursor-pointer items-center justify-center rounded-md bg-primary px-3 text-meta font-medium text-primary-foreground transition-opacity duration-150 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="inline-flex size-8 cursor-pointer items-center justify-center rounded-md bg-primary text-primary-foreground transition-opacity duration-150 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
                   >
-                    <span>Send</span>
+                    <ArrowUp aria-hidden="true" className="size-4" />
                   </button>
                 )}
               </div>
             </div>
+          </div>
+        </div>
+
+        {/* What the workspace looks like now */}
+        <div className="flex items-center justify-between gap-2 px-2">
+          <button
+            type="button"
+            onClick={onFocusChanges}
+            aria-label={
+              diffStats.filesChanged > 0
+                ? `View ${diffStats.filesChanged} ${diffStats.filesChanged === 1 ? 'file' : 'files'} changed`
+                : 'View workspace changes'
+            }
+            className="inline-flex h-6 min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1 text-meta text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
+          >
+            <FileDiff aria-hidden="true" className="size-3.5 shrink-0" />
+            <span className={`truncate ${diffStats.filesChanged > 0 ? 'font-medium text-foreground' : ''}`}>
+              {diffStats.filesChanged > 0 ? fileCountLabel : 'No changes'}
+            </span>
+            {diffStats.filesChanged > 0 && hasLineCounts && (
+              <span className="inline-flex shrink-0 items-center gap-1 font-mono tabular-nums">
+                <span className="text-success">+{diffStats.linesAdded ?? 0}</span>
+                <span className="text-danger">-{diffStats.linesRemoved ?? 0}</span>
+              </span>
+            )}
+            {nestedRepositories > 0 && <span className="truncate">· {nestedLabel}</span>}
+          </button>
+
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={onFocusTerminal}
+              aria-label="Open in CLI"
+              title="Open in CLI"
+              className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
+            >
+              <Terminal aria-hidden="true" className="size-3.5 shrink-0" />
+            </button>
           </div>
         </div>
       </div>

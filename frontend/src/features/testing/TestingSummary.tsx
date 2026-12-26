@@ -1,48 +1,68 @@
-import { Bug, FlaskConical, Sigma } from 'lucide-react'
-import { Card, CardTitle, Chip } from '../../shared/ui'
-import { overall, type LaneResult } from './testLanes'
+import { SlidersHorizontal } from 'lucide-react'
+import { Button, Chip } from '../../shared/ui'
+import type { Workflow } from '../workflow/workflowApi'
+import { verificationOverall, type LaneResult } from './testLanes'
 
 interface Props {
   tests: LaneResult
   formal: LaneResult
   browser: LaneResult
+  workflow?: Workflow | null
+  passedCount?: number
+  failedCount?: number
+  acVerified?: number
+  acTotal?: number
+  onOpenSettings?: () => void
 }
 
-/** The three kinds of test and what they say together. */
-export function TestingSummary({ tests, formal, browser }: Props) {
-  const lanes = [
-    { name: 'Unit and integration tests', icon: FlaskConical, result: tests, target: 'test-lane-tests' },
-    { name: 'Formal verification', icon: Sigma, result: formal, target: 'test-lane-formal' },
-    { name: 'Browser QA', icon: Bug, result: browser, target: 'test-lane-browser' },
-  ]
+/** Verification header with overall status badge, settings trigger and the three KPI tiles. */
+export function TestingSummary({
+  tests,
+  formal,
+  browser,
+  workflow = null,
+  passedCount = 0,
+  failedCount = 0,
+  acVerified = 0,
+  acTotal = 0,
+  onOpenSettings,
+}: Props) {
+  const badge = verificationOverall({ tests, formal, browser, workflow })
 
   return (
-    <Card as="section" aria-label="Testing" className="@container flex shrink-0 flex-col gap-3">
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <CardTitle serif>Testing</CardTitle>
-        <p role="status" className="text-ui text-muted-foreground">
-          {overall(lanes.map((l) => l.result))}
-        </p>
+    <section aria-label="Verification" className="@container flex shrink-0 flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-heading font-semibold text-foreground">Verification</h1>
+        <div className="flex items-center gap-2">
+          <span role="status">
+            <Chip tone={badge.tone} icon={badge.icon} spin={badge.status === 'running'}>
+              {badge.label}
+            </Chip>
+          </span>
+          {onOpenSettings && (
+            <Button variant="icon" aria-label="Verification settings" onClick={onOpenSettings}>
+              <SlidersHorizontal aria-hidden="true" className="size-4" />
+            </Button>
+          )}
+        </div>
       </div>
-      <ul className="grid grid-cols-1 gap-2 @xl:grid-cols-3">
-        {lanes.map(({ name, icon: Icon, result, target }) => (
-          <li key={name}>
-            <button
-              type="button"
-              onClick={() => document.getElementById(target)?.scrollIntoView({ block: 'start' })}
-              className="flex h-full w-full cursor-pointer flex-col items-start gap-2 rounded-card border border-border bg-surface px-3 py-2.5 text-left transition-colors duration-150 ease-out hover:bg-muted/60"
-            >
-              <span className="inline-flex items-center gap-2 text-ui font-medium text-foreground">
-                <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-                {name}
-              </span>
-              <Chip tone={result.tone} icon={result.icon} spin={result.tone === 'running'}>
-                {result.label}
-              </Chip>
-            </button>
-          </li>
-        ))}
-      </ul>
-    </Card>
+
+      <dl aria-label="Verification totals" className="grid grid-cols-1 gap-2.5 @[300px]:grid-cols-3">
+        <div className="flex flex-col gap-1 rounded-card border border-border bg-surface px-3.5 py-2.5">
+          <dt className="text-meta text-muted-foreground">Passed</dt>
+          <dd className="text-heading font-semibold tabular-nums text-success">{passedCount}</dd>
+        </div>
+        <div className="flex flex-col gap-1 rounded-card border border-border bg-surface px-3.5 py-2.5">
+          <dt className="text-meta text-muted-foreground">Failed</dt>
+          <dd className="text-heading font-semibold tabular-nums text-danger">{failedCount}</dd>
+        </div>
+        <div className="flex flex-col gap-1 rounded-card border border-border bg-surface px-3.5 py-2.5">
+          <dt className="text-meta text-muted-foreground">AC verified</dt>
+          <dd className="text-heading font-semibold tabular-nums text-foreground">
+            {acVerified}/{acTotal}
+          </dd>
+        </div>
+      </dl>
+    </section>
   )
 }

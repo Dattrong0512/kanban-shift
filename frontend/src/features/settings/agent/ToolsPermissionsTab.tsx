@@ -912,7 +912,7 @@ function BuiltInRulesPanel({
                 aria-label={rule.title}
                 disabled={savingId !== null}
                 onClick={() => onToggle(rule)}
-                className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-pill border px-3 text-meta font-medium transition-colors duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-50 ${
+                className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-control border px-3 text-meta font-medium transition-colors duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-50 ${
                   rule.enabled
                     ? 'border-primary bg-primary text-primary-foreground'
                     : 'border-input bg-surface text-foreground hover:bg-muted'

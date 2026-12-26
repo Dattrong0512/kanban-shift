@@ -10,6 +10,13 @@
 ![Platform](https://img.shields.io/badge/platform-Windows%20x64%20%7C%20macOS-0078D6)
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue)
 
+**Works with**
+
+<kbd><img src="docs/media/agents/claude-code.svg" alt="" width="16" height="16" /> Claude Code</kbd> &nbsp;
+<kbd><img src="docs/media/agents/codex.svg" alt="" width="16" height="16" /> Codex</kbd> &nbsp;
+<kbd><img src="docs/media/agents/antigravity.svg" alt="" width="16" height="16" /> Antigravity</kbd> &nbsp;
+<kbd><img src="docs/media/agents/gemini-cli.svg" alt="" width="16" height="16" /> Gemini CLI</kbd>
+
 </div>
 
 ## Why
@@ -17,9 +24,10 @@
 - **Starts from your Jira ticket.** Its acceptance criteria follow the work from the plan to the tests and the review.
 - **Verified before Done.** Your approved tests and a code review must pass on the exact current code. Changes to existing tests need your approval.
 - **Evidence you can check.** Every test with its result, screenshot, video and trace, and a report you can export.
+- **One agent or a team.** Workers write independent parts in parallel, each in its own worktree. Several reviewers check the result without seeing each other's conclusions.
 - **Isolated local worktrees.** Use a ticket branch in a separate worktree or work in the existing checkout.
 - **Your agent, your machine.** Runs Claude Code, Codex, Antigravity CLI or Gemini CLI with the sign-in of your computer, for code, reviews and Browser QA. Jira tickets are read-only.
-- **See what the agent thinks.** Its thinking, commands and file changes appear live in the ticket.
+- **See the work as it happens.** Thinking, commands and output appear live in the ticket, next to the changed files with their line counts.
 
 "Verified" means that these checks passed on this exact code. It does not prove that the code is correct: tests can miss a case, and the review is done by an AI agent. Read the diff before you merge.
 
@@ -46,11 +54,11 @@ Data lives under `%LOCALAPPDATA%\KanbanShift`, or `~/Library/Application Support
 ## How it works
 
 1. **Import from Jira:** connect read-only via OAuth 2.1 or API token, pick your **Site**, choose a project or paste a board/issue link, then **Load** and **Import** tickets into Backlog.
-2. **Let the agent work.** Each step runs your CLI with the permission level you choose, and you can send it a message at any time. Claude Code, Codex and your shell also open as interactive terminals.
-3. **Discuss the plan.** Click a ticket once for a preview on the right or double-click to open its chat workspace. Ask follow-up questions in read-only chat. Click a paragraph to edit it. When Plan Review needs a decision, choose **Answer & implement** to authorize implementation once the revised plan passes review.
-4. **Verify and deliver.** Review the current diff in **Changes**. In **Git changes**, select the ticket worktree or **Main** before staging and committing. Commits check for unresolved files and new conflict markers. Choose **Merge into** to compare a local branch with the selected checkout and merge it. To request remote review, publish your ticket branch and select **More → Create pull request**. With GitHub CLI signed in, the ticket then shows its pull request, reviews and checks.
+2. **Let the agent work.** One agent explains, plans and writes the code, or it leads a team of up to ten workers. You can send it a message or change its model in the chat at any time. Claude Code, Codex and your shell also open as interactive terminals.
+3. **Approve the plan.** Double-click a ticket to open its workspace. Ask questions in read-only chat, click a paragraph of the plan to edit it, then approve it. When the agent has a question, **Answer & implement** also allows the code changes.
+4. **Verify and deliver.** Tests, an independent code review and a check of the rules with Z3 run before Done. Read the diff in **Changes**, then commit, publish the branch and create a pull request with screenshots on GitHub (`gh`) or a merge request on GitLab (`glab`). The ticket shows its reviews and CI checks.
 
-For Jira updates, open **Ticket → Advanced → Jira watcher**. **Manual** only notifies you. **Auto change code** lets an eligible update proceed through planning, review and implementation. It never commits, pushes or merges.
+For Jira updates, open **Ticket → Advanced → Jira watcher**. **Manual** only notifies you. **Auto change code** lets an eligible update proceed through planning and implementation. It never commits, pushes or merges.
 
 Both diagrams below are interactive. Click one to open it.
 

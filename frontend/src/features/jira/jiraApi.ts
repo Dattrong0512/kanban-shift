@@ -97,6 +97,7 @@ export interface TicketCard {
   acCount: number
   acFound: boolean
   lastActivityAt: number
+  jiraUrl?: string | null
 }
 
 export type AcState = 'active' | 'added' | 'modified' | 'removed'

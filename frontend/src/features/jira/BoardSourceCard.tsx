@@ -65,7 +65,7 @@ function BoardViewSegmentedControl({
             aria-pressed={pressed}
             disabled={disabled}
             onClick={() => onChange(option.id)}
-            className={`h-8 cursor-pointer rounded-pill px-3 text-ui font-medium transition-colors duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-50 ${
+            className={`h-8 cursor-pointer rounded-control px-3 text-ui font-medium transition-colors duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-50 ${
               pressed ? 'bg-primary text-primary-foreground shadow-card' : 'text-muted-foreground hover:bg-muted hover:text-foreground'
             }`}
           >

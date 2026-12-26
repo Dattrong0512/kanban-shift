@@ -121,6 +121,36 @@ public class MigrationTests
     }
 
     [Fact]
+    public async Task Tickets_in_the_old_plan_review_step_wait_in_plan_and_lose_nothing()
+    {
+        await using var t = new TestDb();
+        var runner = new MigrationRunner(t.Db);
+        var all = MigrationRunner.LoadEmbedded();
+        await runner.MigrateAsync(all.Where(m => m.Version <= 62).ToList());
+        await t.Db.WriteAsync((c, tx) => c.ExecuteAsync(
+            """
+            INSERT INTO ticket_workflow(ticket_id, project_id, col, substate, reason, revision, updated_at, skipped_steps) VALUES
+                ('running', 'p', 'planReview', 'running', NULL, 1, 1, 0), ('approve', 'p', 'planReview', 'awaitingUser', 'approveImplementation', 1, 1, 0),
+                ('question', 'p', 'planReview', 'awaitingUser', 'reviewQuestion', 1, 1, 0), ('no-plan', 'p', 'planReview', 'blocked', 'stepFailed', 1, 1, 0),
+                ('coding', 'p', 'implement', 'running', NULL, 1, 1, 7);
+            INSERT INTO plans(id, ticket_id, ticket_version, version, markdown, ac_mapping_json, hash, status, created_by, created_at) VALUES
+                ('p1', 'running', 1, 1, 'a', '[]', 'h', 'draft', 'agent', 1), ('p2', 'approve', 1, 2, 'b', '[]', 'h', 'approved', 'agent', 2),
+                ('p3', 'question', 1, 1, 'c', '[]', 'h', 'draft', 'agent', 3);
+            INSERT INTO step_runs(id, ticket_id, step, attempt, revision, ticket_version, plan_version, status, started_at)
+            VALUES ('s1', 'running', 'planReview', 1, 1, 1, 1, 'running', 1);
+            """, transaction: tx));
+
+        await runner.MigrateAsync(all);
+
+        await using var r = await t.Db.OpenReadAsync();
+        Assert.Equal(["approve plan awaitingUser approveImplementation 0", "coding implement running  3", "no-plan plan interrupted appRestarted 0",
+                "question plan awaitingUser reviewQuestion 0", "running plan awaitingUser approveImplementation 0"],
+            await r.QueryAsync<string>("SELECT ticket_id || ' ' || col || ' ' || substate || ' ' || COALESCE(reason, '') || ' ' || skipped_steps FROM ticket_workflow ORDER BY ticket_id"));
+        Assert.Equal(["p1 approved", "p2 approved", "p3 draft"], await r.QueryAsync<string>("SELECT id || ' ' || status FROM plans ORDER BY id"));
+        Assert.Equal("interrupted", await r.ExecuteScalarAsync<string>("SELECT status FROM step_runs WHERE id = 's1'"));
+    }
+
+    [Fact]
     public async Task Upgrading_through_migration_0025_drops_opencode_and_preserves_other_sessions()
     {
         await using var t = new TestDb();
@@ -236,6 +266,51 @@ public class MigrationTests
         Assert.Equal("readOnly", modes["s-ask"]);
         Assert.Equal("readOnly", modes["s-rev"]);
         Assert.Equal("ask", modes["s-write"]);
+    }
+
+    [Fact]
+    public async Task Upgrading_through_migration_0062_keeps_tickets_runs_sessions_and_usage_without_a_team()
+    {
+        await using var t = new TestDb();
+        var runner = new MigrationRunner(t.Db);
+        var all = MigrationRunner.LoadEmbedded();
+
+        await runner.MigrateAsync([.. all.Where(m => m.Version < 62)]);
+        await t.Db.WriteAsync((c, tx) => c.ExecuteAsync(
+            """
+            INSERT INTO ticket_workflow(ticket_id, project_id, col, substate, updated_at) VALUES ('t1', 'p1', 'codeReview', 'running', 1);
+            INSERT INTO agent_sessions(id, project_id, ticket_id, provider_kind, mode, workspace_path, status, last_seq, created_at, queued_at)
+            VALUES ('s1', 'p1', 't1', 'claudeCode', 'write', 'C:\repo', 'completed', 1, 1, 1);
+            INSERT INTO step_runs(id, ticket_id, step, attempt, revision, ticket_version, status, session_id, started_at)
+            VALUES ('r1', 't1', 'implement', 1, 1, 1, 'succeeded', 's1', 1);
+            """, transaction: tx));
+
+        Assert.Contains(62, await runner.MigrateAsync(all));
+        Assert.Empty(await runner.MigrateAsync(all));
+
+        await using var r = await t.Db.OpenReadAsync();
+        Assert.Equal((null, null, null), await r.QuerySingleAsync<(string?, string?, string?)>("SELECT phase, snapshot_commit, team_state_json FROM step_runs WHERE id = 'r1'"));
+        Assert.Equal((null, null, null), await r.QuerySingleAsync<(string?, string?, string?)>("SELECT step_group, agent_label, agent_role FROM agent_sessions WHERE id = 's1'"));
+        Assert.Null(await r.ExecuteScalarAsync<string?>("SELECT team_json FROM ticket_workflow WHERE ticket_id = 't1'"));
+        Assert.Equal(0, await r.ExecuteScalarAsync<long>("SELECT count(*) FROM step_agents"));
+        Assert.Contains("agent_role", await r.QueryAsync<string>("SELECT name FROM pragma_table_info('usage_turns')"));
+
+        // An agent goes with its run, and a session belongs to one agent only.
+        const string Agent = "INSERT INTO step_agents(id, step_run_id, ticket_id, role, position, attempt, label, agent_json, status, session_id, started_at) ";
+        await t.Db.WriteAsync((c, tx) => c.ExecuteAsync(Agent + "VALUES ('a1', 'r1', 't1', 'worker', 1, 1, 'API', '{}', 'running', 's2', 1)", transaction: tx));
+        foreach (var refused in new[]
+                 {
+                     "VALUES ('a2', 'r1', 't1', 'worker', 1, 1, 'API', '{}', 'running', 's3', 1)",
+                     "VALUES ('a3', 'r1', 't1', 'worker', 2, 1, 'Web', '{}', 'running', 's2', 1)",
+                     "VALUES ('a4', 'r1', 't1', 'planner', 1, 1, 'Plan', '{}', 'running', 's4', 1)",
+                 })
+        {
+            await Assert.ThrowsAsync<Microsoft.Data.Sqlite.SqliteException>(() => t.Db.WriteAsync((c, tx) => c.ExecuteAsync(Agent + refused, transaction: tx)));
+        }
+
+        await t.Db.WriteAsync((c, tx) => c.ExecuteAsync("DELETE FROM ticket_workflow WHERE ticket_id = 't1'", transaction: tx));
+        await using var after = await t.Db.OpenReadAsync();
+        Assert.Equal(0, await after.ExecuteScalarAsync<long>("SELECT count(*) FROM step_agents"));
     }
 
     [Fact]

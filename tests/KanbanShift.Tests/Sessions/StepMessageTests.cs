@@ -116,7 +116,6 @@ public sealed class StepMessageTests
         Script(agent,
             new { match = "Current step: Explain.", structured = new { summary = "Login", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
             new { match = "Current step: Plan.", structured = Plan },
-            new { match = "Current step: PlanReview.", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
             new { match = "Name the file login.txt", structured = result, writeFiles = new Dictionary<string, string> { ["login.txt"] = "ok" } },
             new { match = "Current step: Implement.", structured = result, delayMs = 30_000 },
             new { match = "Current step: CodeReview.", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) });

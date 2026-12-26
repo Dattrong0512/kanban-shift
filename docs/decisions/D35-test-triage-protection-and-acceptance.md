@@ -18,4 +18,4 @@ With several causes, environment comes first, then what the user must decide. An
 
 **Limits.** Tests inside production files (for example Rust) are not recognised. Protection compares with the base branch, so it ends when the ticket branch is merged there.
 
-**Acceptance checks.** The Test tab shows each criterion with its plan, tests, review result and the user's own check. A check counts only for this ticket version and this exact code. It informs and never blocks Done.
+**Acceptance checks.** The Verification tab shows each criterion with its plan, tests, review result and the user's own check. A check counts only for this ticket version and this exact code. It informs and never blocks Done.

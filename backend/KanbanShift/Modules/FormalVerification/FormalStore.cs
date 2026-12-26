@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Dapper;
+using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Modules.FormalVerification.Contracts;
@@ -108,6 +109,49 @@ internal sealed class FormalStore(SqliteDatabase db, OutboxSignal outbox, TimePr
             {
                 now = Now(),
             }, tx, cancellationToken: ct)), ct);
+
+    public sealed record Waiver(string Fingerprint, long Ticket_Version, long No_Rules, string Reason, long Created_At);
+
+    public async Task<Waiver?> LatestWaiverAsync(string ticketId, CancellationToken ct = default)
+    {
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        return await c.QueryFirstOrDefaultAsync<Waiver>(new CommandDefinition(
+            """
+            SELECT fingerprint, ticket_version, no_rules, reason, created_at
+            FROM formal_waivers WHERE ticket_id = @ticketId ORDER BY created_at DESC, rowid DESC LIMIT 1
+            """, new
+            {
+                ticketId,
+            }, cancellationToken: ct)).ConfigureAwait(false);
+    }
+
+    public Task WaiveAsync(string ticketId, string fingerprint, int ticketVersion, bool noRules, string reason, CancellationToken ct) =>
+        db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+            """
+            INSERT INTO formal_waivers(id, ticket_id, fingerprint, ticket_version, no_rules, reason, created_at)
+            VALUES (@id, @ticketId, @fingerprint, @ticketVersion, @noRules, @reason, @now)
+            """, new
+            {
+                id = Ulid.NewUlid(time.GetUtcNow()),
+                ticketId,
+                fingerprint,
+                ticketVersion,
+                noRules = noRules ? 1 : 0,
+                reason,
+                now = Now(),
+            }, tx, cancellationToken: ct)), ct);
+
+    /// <summary>The agent of a run and the CLI's conversation with it.</summary>
+    public Task SetAgentAsync(ActiveFormalRun run, string provider, string? model, string? effort, string? conversation) =>
+        db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+            "UPDATE formal_runs SET provider = @provider, model = @model, effort = @effort, cli_session_id = @conversation WHERE id = @Id", new
+            {
+                run.Id,
+                provider,
+                model,
+                effort,
+                conversation,
+            }, tx)));
 
     private async Task ChangeAsync(ActiveFormalRun run, string status, string phase, string sql, object? values)
     {

@@ -41,8 +41,72 @@ async function openWorkspace(page, key) {
   return workspace
 }
 
+function samplePullRequest(provider, branch) {
+  const gitlab = provider === 'gitlab'
+  const host = gitlab ? 'gitlab.example.test' : 'github.com'
+  const url = gitlab ? `https://${host}/team/app/-/merge_requests/17` : `https://${host}/owner/app/pull/42`
+  const run = (name, workflow, status, minute) => ({
+    name,
+    workflow,
+    status,
+    startedAt: `2026-01-05T10:${minute}:00Z`,
+    completedAt: `2026-01-05T10:${minute}:45Z`,
+    url: `${url}/runs/${name}`,
+  })
+  return {
+    provider,
+    host,
+    repository: gitlab ? 'team/app' : 'owner/app',
+    branch,
+    number: gitlab ? 17 : 42,
+    url,
+    state: 'Open',
+    review: 'Changes Requested',
+    head: 'deadbeef',
+    checks: 'Failed',
+    title: 'PROJ-1: Sign in with email and password',
+    body: '## Summary\n\n- Adds the sign-in form\n- Shows an error on a wrong password\n\n## Checks\n\nUnit tests passed.',
+    draft: false,
+    author: 'alice',
+    sourceBranch: branch,
+    targetBranch: 'main',
+    createdAt: '2026-01-05T10:00:00Z',
+    updatedAt: '2026-01-05T11:00:00Z',
+    commitCount: 1,
+    additions: 80,
+    deletions: 12,
+    changedFiles: 4,
+    labels: ['ui'],
+    assignees: ['alice'],
+    reviewers: [
+      { name: 'Bob', login: 'bob', state: 'Changes Requested' },
+      { name: 'Carol', login: 'carol', state: 'Approved' },
+    ],
+    mergeable: 'Mergeable',
+    hasConflicts: false,
+    commits: [{ sha: '1111111', shortSha: '1111111', title: 'Add the sign-in form', author: 'alice', committedAt: '2026-01-05T10:05:00Z' }],
+    checkRuns: [run('lint', gitlab ? 'build' : 'CI', 'Passed', '10'), run('unit-tests', gitlab ? 'test' : 'CI', 'Failed', '12')],
+  }
+}
+
+async function capturePullRequest(page, provider) {
+  const pattern = /\/api\/tickets\/[^/]+\/pull-request\?branch=/
+  await page.route(pattern, (route) =>
+    route.fulfill({ json: { snapshot: samplePullRequest(provider, new URL(route.request().url()).searchParams.get('branch')) } }),
+  )
+  const workspace = await openWorkspace(page, 'PROJ-1')
+  await workspace.getByRole('tab', { name: 'Pull request', exact: true }).click()
+  await workspace.getByRole('button', { name: 'Expand pull request view' }).click()
+  const dialog = page.getByRole('dialog').filter({ has: page.getByRole('article', { name: /pull request|merge request/ }) }).last()
+  await dialog.waitFor()
+  await shot(page, `pull-request-${provider}-light`)
+  await page.keyboard.press('Escape')
+  await workspace.getByRole('button', { name: 'Back to board' }).click()
+  await page.unroute(pattern)
+}
+
 try {
-  // The whole board: all eight columns in Claude-style pure white light (default) and Warm Charcoal dark.
+  // The whole board: all seven columns in Claude-style pure white light (default) and Warm Charcoal dark.
   const wide = await open({ viewport: { width: 2560, height: 760 } })
   await wide.page.getByRole('region', { name: 'Done' }).getByText('Committed', { exact: true }).waitFor()
   await wide.page.getByRole('button', { name: /^PROJ-2 .*running/i }).waitFor()
@@ -77,14 +141,48 @@ try {
   await page.keyboard.press('Escape')
   await context.close()
 
+  // Team options, the model selector, the agents panel and the pull request page (its data is a sample, no remote is called).
+  const teams = await open({ viewport: { width: 1600, height: 1100 } })
+  for (const provider of ['github', 'gitlab']) {
+    await capturePullRequest(teams.page, provider)
+  }
+
+  let teamWorkspace = await openWorkspace(teams.page, 'PROJ-1')
+  await teamWorkspace.getByRole('button', { name: /^Model / }).click()
+  await teamWorkspace.getByRole('dialog', { name: 'Model and reasoning' }).waitFor()
+  await shot(teams.page, 'model-selector-light')
+  await teams.page.keyboard.press('Escape')
+  await teamWorkspace.getByRole('button', { name: /Agents/ }).first().click()
+  await teams.page.getByRole('button', { name: 'Close agents panel' }).waitFor()
+  await shot(teams.page, 'agents-light')
+  await teams.page.getByRole('button', { name: 'Close agents panel' }).click()
+  await teamWorkspace.getByRole('button', { name: 'Back to board' }).click()
+
+  teamWorkspace = await openWorkspace(teams.page, 'PROJ-5')
+  await teamWorkspace.getByRole('button', { name: 'Start ticket', exact: true }).click()
+  await teams.page.getByRole('button', { name: /Agent & options/ }).click()
+  const implementation = teams.page.getByRole('region', { name: 'Implementation', exact: true })
+  await implementation.scrollIntoViewIfNeeded()
+  await shot(teams.page, 'team-single-light')
+  await implementation.getByRole('radio', { name: 'Multi-agent' }).click()
+  await shot(teams.page, 'team-auto-light')
+  await implementation.getByRole('radio', { name: 'Manual' }).click()
+  await implementation.getByRole('button', { name: 'Add', exact: true }).click()
+  await shot(teams.page, 'team-manual-light')
+  // The dialog covers the theme button, so the dark theme is set directly.
+  await teams.page.evaluate(() => document.documentElement.classList.add('dark'))
+  await shot(teams.page, 'team-manual-dark')
+  await teams.context.close()
+
   // A short recording in light theme: PROJ-4 starts with Codex and moves through the columns to Done.
   const video = await open({ viewport: { width: 1600, height: 900 }, recordVideo: { dir: output, size: { width: 1600, height: 900 } } })
   const videoWorkspace = await openWorkspace(video.page, 'PROJ-4')
   await videoWorkspace.getByRole('button', { name: 'Start ticket', exact: true }).click()
   await video.page.getByRole('button', { name: /Agent & options/ }).click()
-  await video.page.getByRole('combobox', { name: 'Code agent' }).selectOption('codex')
+  await video.page.getByRole('combobox', { name: 'Code agent provider' }).selectOption('codex')
   await video.page.waitForTimeout(700)
   await video.page.getByRole('form', { name: 'Start ticket' }).getByRole('button', { name: 'Start Explain', exact: true }).click()
+  await video.page.getByRole('alertdialog', { name: /Enable Full access/ }).getByRole('button', { name: 'Enable Full access' }).click()
   await videoWorkspace.getByRole('region', { name: 'Explain ready' }).getByRole('button', { name: 'Open Plan' }).click({ timeout: 30000 })
   await videoWorkspace.getByRole('region', { name: 'Move to Plan' }).getByRole('button', { name: 'Move to Plan' }).click()
   await videoWorkspace.getByRole('region', { name: 'Plan ready' }).getByRole('button', { name: 'Open Plan' }).click({ timeout: 60000 })

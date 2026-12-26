@@ -1,9 +1,13 @@
-import { AlertTriangle, Hand, Terminal } from 'lucide-react'
+import { useState, type FormEvent } from 'react'
+import { AlertTriangle, CheckCircle2, Code2, Hand, Loader2, Play, Sigma, Terminal, XCircle } from 'lucide-react'
+import { apiErrorMessage } from '../../lib/api'
 import { Button } from '../../shared/ui/Button'
 import { Card } from '../../shared/ui/Card'
 import { Disclosure } from '../../shared/ui/Disclosure'
+import { Field } from '../../shared/ui/Field'
 import type { ApprovalChoice, PendingApproval } from '../agents/sessionApi'
-import type { AnswerTarget, ReviewAnswer, StartTicketBody, Workflow } from './workflowApi'
+import { runFormal } from '../testing/formalApi'
+import { waiveFormal, type AnswerTarget, type ReviewAnswer, type StartTicketBody, type Workflow } from './workflowApi'
 import { ProviderSignIn } from '../providers/ProviderSignIn'
 import { AcEditor } from './AcEditor'
 import { ApprovalCard } from './ApprovalCard'
@@ -11,6 +15,8 @@ import { InlineRework } from './InlineRework'
 import { ReviewQuestions } from './ReviewQuestions'
 import { StartTicketForm } from './StartTicketForm'
 import { REASON_TEXT, isTestDecision } from './workflowReasons'
+
+const MAX_WAIVE_REASON = 1000
 
 interface ReconnectBanner {
   message: string
@@ -40,6 +46,12 @@ interface Props {
   onRework: (scope: boolean, text: string) => Promise<boolean>
   onResolveApproval?: (sessionId: string, requestId: string, choice: ApprovalChoice) => void | Promise<void>
   onOpenTerminal?: () => void
+  /** Opens the Verification (Test) tab in the ticket workspace. */
+  onOpenVerification?: () => void
+  /** Called to submit a formal-verification waiver through the parent workflow runner. */
+  onWaiveFormal?: (reason: string) => Promise<boolean>
+  /** Called after "Check again" starts a formal verification run. */
+  onFormalStarted?: () => void
   /** Inside the ticket workspace the chat, Plan and Changes panes show every other request. */
   criteriaOnly?: boolean
 }
@@ -64,13 +76,27 @@ export function NeedsInputSection({
   onRework,
   onResolveApproval,
   onOpenTerminal,
+  onOpenVerification,
+  onWaiveFormal,
+  onFormalStarted,
   criteriaOnly = false,
 }: Props) {
+  const [formalCheckBusy, setFormalCheckBusy] = useState(false)
+  const [formalError, setFormalError] = useState<string | null>(null)
+  const [formalChangeOpen, setFormalChangeOpen] = useState(false)
+  const [formalChangeText, setFormalChangeText] = useState('')
+  const [waiveOpen, setWaiveOpen] = useState(false)
+  const [waiveReason, setWaiveReason] = useState('')
+  const [waiveError, setWaiveError] = useState<string | null>(null)
+  const [waiveBusy, setWaiveBusy] = useState(false)
+
   const can = (action: string) => !!workflow?.allowedActions.includes(action as never)
   const pendingQuestions = workflow?.reviews.find((r) => r.questions.length > 0 && !r.answers) ?? null
 
   const showStart = startFormOpen && (!workflow || workflow.column === 'backlog')
   const showConfirmAc = can('confirmAc') && !!workflow?.acceptanceCriteria
+  const showFormalRunning = workflow?.column === 'codeReview' && workflow.substate === 'idle' && workflow.reason === 'formalRunning'
+  const showFormalDecision = workflow?.column === 'codeReview' && workflow.substate === 'awaitingUser' && workflow.reason === 'formalDecision'
   const showQuestions = !criteriaOnly && can('answer') && !!pendingQuestions
   const showApprove = !criteriaOnly && can('approveImplementation')
   const showContinue = !criteriaOnly && can('continue')
@@ -83,6 +109,8 @@ export function NeedsInputSection({
   const hasContent =
     showStart ||
     showConfirmAc ||
+    showFormalRunning ||
+    showFormalDecision ||
     showQuestions ||
     showApprove ||
     showContinue ||
@@ -99,9 +127,86 @@ export function NeedsInputSection({
   const reason = workflow?.reason === 'authExpired' && workflow.signInRestored
     ? workflow.detail
     : workflow?.reason ? REASON_TEXT[workflow.reason] : null
-  const provider = workflow?.column === 'planReview' || workflow?.column === 'codeReview'
+  const provider = workflow?.column === 'codeReview'
     ? workflow.reviewProvider ?? workflow.codeProvider
     : workflow?.codeProvider
+
+  const handleCheckFormalAgain = async () => {
+    setFormalCheckBusy(true)
+    setFormalError(null)
+
+    try {
+      await runFormal(ticketId)
+      onFormalStarted?.()
+    } catch (e) {
+      setFormalError(apiErrorMessage(e, 'Could not start formal verification.'))
+    } finally {
+      setFormalCheckBusy(false)
+    }
+  }
+
+  const handleFormalChangeSubmit = async (event: FormEvent) => {
+    event.preventDefault()
+    const trimmed = formalChangeText.trim()
+
+    if (!trimmed) {
+      return
+    }
+
+    const ok = await onRework(false, trimmed)
+
+    if (ok) {
+      setFormalChangeText('')
+      setFormalChangeOpen(false)
+    }
+  }
+
+  const handleWaiveSubmit = async (event: FormEvent) => {
+    event.preventDefault()
+    const trimmed = waiveReason.trim()
+
+    if (trimmed.length === 0) {
+      setWaiveError('Write why formal verification does not apply.')
+      return
+    }
+
+    if (trimmed.length > MAX_WAIVE_REASON) {
+      setWaiveError(`Use at most ${MAX_WAIVE_REASON} characters.`)
+      return
+    }
+
+    setWaiveBusy(true)
+    setWaiveError(null)
+
+    try {
+      if (onWaiveFormal) {
+        const ok = await onWaiveFormal(trimmed)
+
+        if (ok) {
+          setWaiveReason('')
+          setWaiveOpen(false)
+        }
+      } else {
+        await waiveFormal(ticketId, trimmed)
+        setWaiveReason('')
+        setWaiveOpen(false)
+      }
+    } catch (e) {
+      setWaiveError(apiErrorMessage(e, 'Could not save the reason.'))
+    } finally {
+      setWaiveBusy(false)
+    }
+  }
+
+  const showNeedsCard =
+    showConfirmAc ||
+    showFormalDecision ||
+    showQuestions ||
+    showApprove ||
+    showContinue ||
+    showManualChanges ||
+    showTestDecision ||
+    showBlocked
 
   return (
     <section aria-label="Needs your input" className="flex flex-col gap-2.5">
@@ -138,7 +243,16 @@ export function NeedsInputSection({
           />
         ))}
 
-      {(showConfirmAc || showQuestions || showApprove || showContinue || showManualChanges || showTestDecision || showBlocked) && workflow && (
+      {showFormalRunning && (
+        <Card as="div" padding="md" className="border-running/40">
+          <p role="status" className="flex items-center gap-2 text-ui text-foreground">
+            <Loader2 aria-hidden="true" className="size-4 shrink-0 animate-spin text-running motion-reduce:animate-none" />
+            <span>Code review passed. Z3 checks the rules.</span>
+          </p>
+        </Card>
+      )}
+
+      {showNeedsCard && workflow && (
         <Card
           as="div"
           padding="md"
@@ -159,12 +273,147 @@ export function NeedsInputSection({
               <ProviderSignIn key={provider} kind={provider} />
             )}
 
-            {workflow.detail && workflow.detail !== reason && (
+            {showFormalDecision && workflow.detail && (
+              <p className="break-words text-ui text-foreground">{workflow.detail}</p>
+            )}
+
+            {!showFormalDecision && workflow.detail && workflow.detail !== reason && (
               <Disclosure title="Details">
                 <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-code text-foreground">
                   {workflow.detail}
                 </pre>
               </Disclosure>
+            )}
+
+            {showFormalDecision && (
+              <div className="flex flex-col gap-2.5 pt-0.5">
+                {formalError && (
+                  <p role="alert" className="flex items-start gap-1.5 text-meta text-danger">
+                    <XCircle aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                    <span>{formalError}</span>
+                  </p>
+                )}
+
+                <div className="flex flex-wrap gap-2">
+                  {onOpenVerification && (
+                    <Button variant="secondary" disabled={busy || formalCheckBusy || waiveBusy} onClick={onOpenVerification} className="h-8 px-3 text-ui">
+                      <Sigma aria-hidden="true" className="size-3.5" />
+                      Open Verification
+                    </Button>
+                  )}
+
+                  <Button
+                    variant="secondary"
+                    disabled={busy || formalCheckBusy || waiveBusy}
+                    onClick={() => void handleCheckFormalAgain()}
+                    className="h-8 px-3 text-ui"
+                  >
+                    {formalCheckBusy ? (
+                      <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
+                    ) : (
+                      <Play aria-hidden="true" className="size-3.5" />
+                    )}
+                    Check again
+                  </Button>
+
+                  {can('changeCode') && (
+                    <Button
+                      variant="secondary"
+                      disabled={busy || formalCheckBusy || waiveBusy}
+                      onClick={() => {
+                        setFormalChangeOpen((open) => !open)
+                        setWaiveOpen(false)
+                      }}
+                      className="h-8 px-3 text-ui"
+                    >
+                      <Code2 aria-hidden="true" className="size-3.5" />
+                      Change code
+                    </Button>
+                  )}
+
+                  {can('waiveFormal') && (
+                    <Button
+                      variant="secondary"
+                      disabled={busy || formalCheckBusy || waiveBusy}
+                      onClick={() => {
+                        setWaiveOpen((open) => !open)
+                        setFormalChangeOpen(false)
+                        setWaiveError(null)
+                      }}
+                      className="h-8 px-3 text-ui"
+                    >
+                      <CheckCircle2 aria-hidden="true" className="size-3.5" />
+                      Not applicable…
+                    </Button>
+                  )}
+                </div>
+
+                {formalChangeOpen && can('changeCode') && (
+                  <form onSubmit={(e) => void handleFormalChangeSubmit(e)} aria-label="Change code" className="flex flex-col gap-2 rounded-card border border-border bg-surface p-3">
+                    <Field label="What should change in the code?" id={`formal-change-${ticketId}`}>
+                      <textarea
+                        id={`formal-change-${ticketId}`}
+                        rows={2}
+                        value={formalChangeText}
+                        onChange={(e) => setFormalChangeText(e.target.value)}
+                        placeholder="Describe what to fix before checking the rules again…"
+                        className="w-full rounded-input border border-input bg-background px-2.5 py-1.5 text-ui text-foreground"
+                      />
+                    </Field>
+                    <div className="flex flex-wrap justify-end gap-2">
+                      <Button variant="ghost" disabled={busy} onClick={() => setFormalChangeOpen(false)} className="h-8 px-3 text-meta">
+                        Cancel
+                      </Button>
+                      <Button type="submit" variant="primary" disabled={busy || !formalChangeText.trim()} className="h-8 px-3 text-meta">
+                        Send to agent
+                      </Button>
+                    </div>
+                  </form>
+                )}
+
+                {waiveOpen && can('waiveFormal') && (
+                  <form onSubmit={(e) => void handleWaiveSubmit(e)} aria-label="Mark formal verification not applicable" className="flex flex-col gap-2 rounded-card border border-border bg-surface p-3">
+                    <Field
+                      label="Why formal verification does not apply"
+                      id={`waive-formal-${ticketId}`}
+                      hint={`${waiveReason.trim().length}/${MAX_WAIVE_REASON} characters`}
+                      error={waiveError ?? undefined}
+                    >
+                      <textarea
+                        id={`waive-formal-${ticketId}`}
+                        rows={3}
+                        maxLength={MAX_WAIVE_REASON}
+                        value={waiveReason}
+                        onChange={(e) => {
+                          setWaiveReason(e.target.value)
+                          if (waiveError) {
+                            setWaiveError(null)
+                          }
+                        }}
+                        placeholder="Explain why Z3 rules do not apply to this change…"
+                        className="w-full rounded-input border border-input bg-background px-2.5 py-1.5 text-ui text-foreground"
+                      />
+                    </Field>
+                    <div className="flex flex-wrap justify-end gap-2">
+                      <Button
+                        variant="ghost"
+                        disabled={waiveBusy}
+                        onClick={() => {
+                          setWaiveOpen(false)
+                          setWaiveError(null)
+                        }}
+                        className="h-8 px-3 text-meta"
+                      >
+                        Cancel
+                      </Button>
+                      <Button type="submit" variant="primary" disabled={waiveBusy || busy} className="h-8 px-3 text-meta">
+                        {waiveBusy && <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />}
+                        Confirm not applicable
+                      </Button>
+                    </div>
+                  </form>
+                )}
+              </div>
             )}
 
             {showConfirmAc && workflow.acceptanceCriteria && (

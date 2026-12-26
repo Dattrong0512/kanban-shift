@@ -55,23 +55,8 @@ public static class WorkflowStepCatalog
                 "BeforeAgentStart",
                 "AfterAgentResponse",
                 "AfterStepComplete",
-                "OnReworkRequested",
-                "OnError",
-                "OnSessionCancelled",
-            }),
-        [Column.PlanReview] = new(
-            Column.PlanReview,
-            "planReview",
-            IsAgentStep: true,
-            ReadOnlyStep: true,
-            InjectsMemory: true,
-            HookEvents: new HashSet<string>(StringComparer.Ordinal)
-            {
-                "BeforeStepStart",
-                "BeforeAgentStart",
-                "AfterAgentResponse",
-                "AfterStepComplete",
                 "OnPlanRejected",
+                "OnReworkRequested",
                 "OnError",
                 "OnSessionCancelled",
             }),
@@ -139,9 +124,12 @@ public static class WorkflowStepCatalog
 
     public static WorkflowStepMetadata Get(Column column) => ByColumn[column];
 
+    /// <summary>Hooks and skills written for the former Plan Review step belong to Plan now.</summary>
+    public static string Current(string step) => string.Equals(step, "planReview", StringComparison.OrdinalIgnoreCase) ? "plan" : step;
+
     public static bool TryParse(string? value, out WorkflowStepMetadata metadata)
     {
-        if (!string.IsNullOrWhiteSpace(value) && ByName.TryGetValue(value.Trim(), out var found))
+        if (!string.IsNullOrWhiteSpace(value) && ByName.TryGetValue(Current(value.Trim()), out var found))
         {
             metadata = found;
             return true;

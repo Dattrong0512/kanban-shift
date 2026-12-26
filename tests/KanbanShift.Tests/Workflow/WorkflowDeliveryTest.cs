@@ -52,7 +52,7 @@ public sealed class WorkflowDeliveryTest
         };
         var test = new TestResultDto("x1", 1, "passed", null, "a", "a", 5, 6,
             [new TestCommandResultDto("unit", "npm test", true, 0, false, 1234, "")]);
-        var workflow = new WorkflowDto("t1", "p1", Column.Done, Substate.Idle, null, null, 1, new RetryBudgetDto(0, 0, 0, 0, new RetryLimits()), "C:/wt",
+        var workflow = new WorkflowDto("t1", "p1", Column.Done, Substate.Idle, null, null, 1, new RetryBudgetDto(0, 0, 0, new RetryLimits()), "C:/wt",
             WorkspaceMode.Worktree, "PROJ-102-sign-in", null, null, [], new WorkflowAcDto(1, "jira", "confirmed",
                 [new AcItemDto("AC-1", "SSO button"), new AcItemDto("AC-2", "Errors shown")]), Plan("Add SSO."), [review], [])
         {

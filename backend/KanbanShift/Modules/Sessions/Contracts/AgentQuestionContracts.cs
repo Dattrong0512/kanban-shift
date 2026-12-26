@@ -14,7 +14,22 @@ public sealed record AgentQuestion(ProviderKind Provider, string Directory, stri
 
     /// <summary>Where the user sees live what the agent thinks and does. Null shows nothing.</summary>
     public AgentActivityTarget? Activity { get; init; }
+
+    /// <summary>The provider profile. Null: the default profile.</summary>
+    public string? ProfileId { get; init; }
+
+    /// <summary>Null: the model of the profile, else the default of the CLI.</summary>
+    public string? Model { get; init; }
+
+    /// <summary>The reasoning effort. Null: the default of the CLI.</summary>
+    public string? Effort { get; init; }
+
+    /// <summary>Called when the CLI says which conversation it opened and which model it uses.</summary>
+    public Func<AgentConversation, CancellationToken, Task>? Opened { get; init; }
 }
+
+/// <summary>The CLI's own id of a conversation, which its usage log also has, and the model that answers. Null when the CLI does not say it.</summary>
+public sealed record AgentConversation(string? CliSessionId, string? Model);
 
 /// <summary>The live feed <paramref name="Id"/> goes to the viewers of the ticket, or of the project when there is no ticket.</summary>
 public sealed record AgentActivityTarget(string Id, string ProjectId, string? TicketId = null);
@@ -29,6 +44,12 @@ public interface IHelperAgents
 
     /// <summary>The first available of <paramref name="preferred"/>, else any available one. Throws <see cref="AgentQuestionException"/> when there is none.</summary>
     Task<ProviderKind> ChooseAsync(IEnumerable<ProviderKind?> preferred, CancellationToken ct = default);
+
+    /// <summary>
+    /// Why the agent that the user picked cannot run now, in words for the user; null when it can. Unlike <see cref="ChooseAsync"/> it never looks
+    /// for another agent.
+    /// </summary>
+    Task<string?> ProblemAsync(ProviderKind provider, string? profileId, CancellationToken ct = default);
 }
 
 public interface IAgentQuestions
