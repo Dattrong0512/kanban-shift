@@ -1,0 +1,4 @@
+# Made by scripts/prepare-resources.mjs and electron-builder.
+resources/
+out/
+build/icon.icns

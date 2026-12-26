@@ -1,0 +1,54 @@
+# KanbanShift Desktop. First: npm run build, then node scripts/prepare-resources.mjs, once for each processor.
+appId: io.github.dattrong0512.kanbanshift
+productName: KanbanShift
+copyright: Copyright © KanbanShift contributors
+directories:
+  output: out
+  buildResources: build
+# Everything is bundled into dist/, also electron-updater.
+files:
+  - dist/**
+  - package.json
+  - '!node_modules'
+extraResources:
+  - from: resources/${arch}
+    to: .
+asar: true
+npmRebuild: false
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  grantFileProtocolExtraPrivileges: false
+publish:
+  provider: github
+  owner: Dattrong0512
+  repo: kanban-shift
+win:
+  icon: ../backend/KanbanShift/Assets/kanbanshift.ico
+  artifactName: kanban-shift-desktop-${version}-win-${arch}.${ext}
+  target:
+    - target: nsis
+      arch: [x64]
+nsis:
+  oneClick: true
+  perMachine: false
+  allowElevation: false
+  # The tickets of the user are never part of an uninstall.
+  deleteAppDataOnUninstall: false
+mac:
+  icon: build/icon.icns
+  category: public.app-category.developer-tools
+  artifactName: kanban-shift-desktop-${version}-mac-${arch}.${ext}
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+    # electron-updater needs the zip.
+    - target: zip
+      arch: [arm64, x64]
