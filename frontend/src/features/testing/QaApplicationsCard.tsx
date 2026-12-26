@@ -147,7 +147,7 @@ export function QaApplicationsCard({ projectId }: { projectId: string }) {
             ) : (
               <span>Browser QA needs Node.js 20 or newer. Install it from nodejs.org and restart KanbanShift.</span>
             )}
-            {!setup.browser && <span>It also needs Microsoft Edge or Google Chrome.</span>}
+            {!setup.browser && <span>The first run downloads a browser, because this computer has no Edge or Chrome.</span>}
           </div>
           <FormFeedback error={error} />
           {detecting !== null && (

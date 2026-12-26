@@ -50,8 +50,8 @@ public sealed record QaScopeDto(string Application, string? Account);
 public sealed record BrowserQaProviderDto(ProviderKind Kind, string Name, bool Available, string? Reason);
 
 /// <summary>
-/// What is on this computer. <paramref name="Browser"/> is null when neither Edge nor Chrome is installed. Without the CLI, KanbanShift
-/// installs <paramref name="CliPackage"/> itself, which needs Node.js (<paramref name="NodeFound"/>).
+/// What is on this computer. <paramref name="Browser"/> is null when the first run has to download one. A development build
+/// has no CLI: KanbanShift installs <paramref name="CliPackage"/> itself, which needs Node.js (<paramref name="NodeFound"/>).
 /// </summary>
 public sealed record BrowserQaSetupDto(bool CliFound, string? CliVersion, string CliPackage, bool NodeFound, string? Browser,
     IReadOnlyList<BrowserQaProviderDto> Providers);

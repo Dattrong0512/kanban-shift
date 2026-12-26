@@ -124,6 +124,14 @@ public sealed class DemoRecordingTest
             .Replace("Date.now() + DAY", "Date.now() + (remember ? 30 : 1) * DAY", StringComparison.Ordinal), 220));
         await SeedUsageAsync(env, ids);
 
+        if (Environment.GetEnvironmentVariable("KANBANSHIFT_DEMO_SIGN_IN") is { Length: > 0 } signIn)
+        {
+            await KeepOpenAsync(env, signIn);
+            await stopClock.CancelAsync();
+            await clock;
+            return;
+        }
+
         var errors = await BrowserWorkflowTest.RunNodeAsync("e2e/record-demo.mjs", new
         {
             origin = env.Ctx.F.Origin,
@@ -139,6 +147,20 @@ public sealed class DemoRecordingTest
         await stopClock.CancelAsync();
         await clock;
         Assert.True(errors is null, errors);
+    }
+
+    /// <summary>
+    /// For the video of the README: the sample app stays open for a person and a screen recorder. KANBANSHIFT_DEMO_SIGN_IN names a file that
+    /// always has a fresh sign-in address. Delete the file to stop.
+    /// </summary>
+    private static async Task KeepOpenAsync(SessionsTests.Env env, string file)
+    {
+        do
+        {
+            await File.WriteAllTextAsync(file, $"{env.Ctx.F.Origin}/auth#t={env.Ctx.F.IssueToken()}", TestContext.Current.CancellationToken);
+            await Task.Delay(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken);
+        }
+        while (File.Exists(file));
     }
 
     /// <summary>The test clock stands still by default. The steps of the demo need their real order and length.</summary>

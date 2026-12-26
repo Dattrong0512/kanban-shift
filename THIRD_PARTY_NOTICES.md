@@ -46,8 +46,8 @@ KanbanShift is licensed under Apache-2.0. It includes or depends on the followin
 | Transitive npm deps of @microsoft/signalr (fetch-cookie, tough-cookie, ws, eventsource, …) | Unlicense / BSD-3-Clause / MIT |
 | sqlite-vec-windows-x64, sqlite-vec-darwin-arm64, sqlite-vec-darwin-x64 0.1.9 (Alex Garcia, extracted on demand) | MIT OR Apache-2.0 |
 | [Model2Vec potion-multilingual-128M](https://huggingface.co/minishlab/potion-multilingual-128M) (MinishLab, separate opt-in download) | MIT |
-| Playwright CLI 0.1.27 (`@playwright/cli`, Microsoft, downloaded from npm after the first start) | Apache-2.0 |
-| [Z3](https://github.com/Z3Prover/z3) 5.5.0 (Microsoft, downloaded after the first start) | MIT |
+| Playwright CLI 0.1.27 (`@playwright/cli`, Microsoft) with playwright and playwright-core 1.67.0-alpha-2026-12-17, in the installer with their notices | Apache-2.0 |
+| [Z3](https://github.com/Z3Prover/z3) 5.5.0 (Microsoft), in the installer, on Windows with the Visual C++ runtime of its release | MIT |
 
 NuGet and npm production licenses are checked in CI before every release.
 

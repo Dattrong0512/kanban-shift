@@ -6,7 +6,7 @@
 - [Git for Windows](https://git-scm.com/download/win), or on a Mac `xcode-select --install`.
 - One installed, signed-in agent CLI: Claude Code, Codex, Antigravity CLI or Gemini CLI.
 
-Everything else is in the installer. You need no .NET, Node.js or database.
+Everything else is in the installer, also the Playwright CLI and the Z3 solver. You need no .NET, Node.js or database.
 
 ## 2. Install
 
@@ -44,7 +44,7 @@ The installers are not signed yet. Only when the SHA-256 matches:
 
 | What | Windows | macOS |
 |---|---|---|
-| Tickets, settings, logs (redacted, 14 days), Playwright CLI and Z3 | `%LOCALAPPDATA%\KanbanShift\` | `~/Library/Application Support/KanbanShift/` |
+| Tickets, settings, logs (redacted, 14 days), and the browser for QA on a computer without Edge and Chrome | `%LOCALAPPDATA%\KanbanShift\` | `~/Library/Application Support/KanbanShift/` |
 | Programs of the running version, window settings | `%LOCALAPPDATA%\KanbanShift Desktop\` | `~/Library/Application Support/KanbanShift Desktop/` |
 | Jira and API credentials | Credential Manager (`KanbanShift/...`) | Login keychain (`KanbanShift/...`) |
 

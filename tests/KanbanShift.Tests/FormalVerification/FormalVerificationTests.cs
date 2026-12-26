@@ -282,6 +282,21 @@ public sealed class FormalVerificationTests
     }
 
     [Fact]
+    public async Task The_solver_of_the_installer_needs_no_download()
+    {
+        await using var s = await SetupAsync();
+        using var temp = new TempDir();
+        var app = Path.Combine(temp.Path, "app");
+        var folder = Directory.CreateDirectory(Path.Combine(app, "tools", "z3", Z3.Version)).FullName;
+        await File.WriteAllTextAsync(Path.Combine(folder, TestOs.Exe("z3")), "");
+
+        using var without = new Z3(new FormalVerificationOptions(), temp.AppPaths, new BundledTools(null), s.Get<ProcessLauncher>(), NullLogger<Z3>.Instance);
+        using var with = new Z3(new FormalVerificationOptions(), temp.AppPaths, new BundledTools(app), s.Get<ProcessLauncher>(), NullLogger<Z3>.Instance);
+
+        Assert.Equal((false, true), (without.IsInstalled, with.IsInstalled));
+    }
+
+    [Fact]
     public async Task The_real_solver_proves_and_refutes()
     {
         var path = Environment.GetEnvironmentVariable("KANBANSHIFT_Z3");
@@ -290,7 +305,7 @@ public sealed class FormalVerificationTests
         using var solver = new Z3(new FormalVerificationOptions
         {
             SolverPath = path,
-        }, s.Get<AppPaths>(), s.Get<ProcessLauncher>(), NullLogger<Z3>.Instance);
+        }, s.Get<AppPaths>(), new BundledTools(null), s.Get<ProcessLauncher>(), NullLogger<Z3>.Instance);
         const string Declarations = "(declare-datatypes ((Role 0)) (((Default) (Premium))))\n(declare-const role Role)\n(declare-const rows Int)\n(declare-const allowed Bool)";
         var ct = TestContext.Current.CancellationToken;
 

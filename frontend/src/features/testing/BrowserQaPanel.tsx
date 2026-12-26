@@ -63,7 +63,7 @@ export function BrowserQaPanel({ projectId, ticketId, ticket, realtime, solverCa
   const { reviewProvider, codeProvider } = ticket.workflow
   const provider =
     [agent, reviewProvider, codeProvider, ...agents.map((a) => a.kind)].find((kind) => agents.some((a) => a.kind === kind && a.available)) ?? undefined
-  const ready = canInstall && !!qa.setup.browser && hasWorkspace && combinations > 0 && !!provider
+  const ready = canInstall && hasWorkspace && combinations > 0 && !!provider
 
   return (
     <div className="flex flex-col gap-4">
@@ -94,7 +94,6 @@ export function BrowserQaPanel({ projectId, ticketId, ticket, realtime, solverCa
           <p>QA needs Node.js 20 or newer. Install it from nodejs.org and restart KanbanShift.</p>
         </div>
       )}
-      {qa && !qa.setup.browser && <p className="text-ui text-foreground">QA needs Microsoft Edge or Google Chrome.</p>}
       {qa && !hasWorkspace && <p className="text-ui text-muted-foreground">Start the ticket first. QA tests the code in its workspace.</p>}
       {qa && applications.length === 0 && (
         <div className="flex flex-col items-start gap-2 text-ui text-foreground">
@@ -165,8 +164,8 @@ export function BrowserQaPanel({ projectId, ticketId, ticket, realtime, solverCa
                 ? 'Choose at least one account or Guest.'
                 : `${combinations} test ${combinations === 1 ? 'combination' : 'combinations'}`}
             </span>
-            {qa && !qa.setup.cliFound && qa.setup.nodeFound && (
-              <span className="text-meta text-muted-foreground">The first run installs the Playwright CLI (about 20 MB).</span>
+            {canInstall && !(qa.setup.cliFound && qa.setup.browser) && (
+              <span className="text-meta text-muted-foreground">The first run downloads {qa.setup.browser ? 'the Playwright CLI (about 20 MB)' : 'a browser (about 130 MB)'}.</span>
             )}
           </div>
         </form>

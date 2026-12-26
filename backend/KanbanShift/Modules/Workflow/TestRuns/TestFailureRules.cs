@@ -65,6 +65,8 @@ internal static partial class TestFailureRules
         return problem is null ? null : new CaseCause(TestCauses.Environment, problem + RunAgain, "rule");
     }
 
+    public static bool MissesPlaywrightBrowser(string text) => PlaywrightBrowser().IsMatch(Ansi().Replace(text, ""));
+
     /// <summary>The code does not compile, so no test ran.</summary>
     public static CaseCause? Build(string text) =>
         BuildError().IsMatch(Ansi().Replace(text, "")) ? new CaseCause(TestCauses.CodeBug, "The code does not build.", "rule") : null;
@@ -73,7 +75,7 @@ internal static partial class TestFailureRules
     {
         if (PlaywrightBrowser().IsMatch(text))
         {
-            return "The browser for Playwright is not installed. Run `npx playwright install` in the project.";
+            return "The browser for Playwright is missing and could not be downloaded. Check the connection, or run `npx playwright install` in the project.";
         }
 
         if (OtherBrowser().IsMatch(text))

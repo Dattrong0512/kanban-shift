@@ -10,7 +10,7 @@ public sealed class BrowserQaOptions
     /// <summary>A playwright-cli.exe or playwright-cli.js to use instead of the one on PATH.</summary>
     public string? CliPath { get; init; }
 
-    /// <summary>msedge or chrome instead of the installed one.</summary>
+    /// <summary>msedge, chrome or the downloaded chromium instead of the installed one.</summary>
     public string? BrowserChannel { get; init; }
 
     public string? PathVariableOverride { get; init; }

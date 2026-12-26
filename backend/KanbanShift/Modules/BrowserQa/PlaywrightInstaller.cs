@@ -8,8 +8,8 @@ using Microsoft.Extensions.Logging;
 namespace KanbanShift.Modules.BrowserQa;
 
 /// <summary>
-/// Installs the pinned Playwright CLI into KanbanShift's own folder, after the first start or when it is needed. The user's global npm packages do not change,
-/// no install script runs, and no browser is downloaded: the CLI uses the installed Edge or Chrome.
+/// Installs the pinned Playwright CLI into KanbanShift's own folder when the installer did not bring it, as in a development build. The user's global
+/// npm packages do not change, and no install script runs.
 /// </summary>
 internal sealed class PlaywrightInstaller(PlaywrightLocator locator, BrowserQaOptions options, ProcessLauncher launcher, SecretRedactor redactor,
     ILogger<PlaywrightInstaller> log) : ITool, IDisposable

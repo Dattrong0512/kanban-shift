@@ -17,7 +17,7 @@ public interface ITool
 }
 
 /// <summary>
-/// Installs missing tools right after the first start, so nobody waits for a download in the middle of a ticket.
+/// Installs what the installer did not bring right after the first start, so nobody waits for a download in the middle of a ticket.
 /// The app is usable meanwhile. A tool that could not be installed is installed when a feature needs it.
 /// </summary>
 internal sealed class ToolSetup(IEnumerable<ITool> tools, AppPaths paths, IHostApplicationLifetime lifetime, ILoggerFactory logs) : BackgroundService

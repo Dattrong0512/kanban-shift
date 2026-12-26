@@ -612,7 +612,7 @@
             <div class="route-pills" role="group" aria-label="Choose architecture flow">
               <button type="button" class="route-pill" data-route="jira" aria-pressed="false">1. Jira import</button>
               <button type="button" class="route-pill" data-route="agent" aria-pressed="false">2. Agent execution</button>
-              <button type="button" class="route-pill" data-route="terminal" aria-pressed="false">3. Terminal I/O</button>
+              <button type="button" class="route-pill" data-route="terminal" aria-pressed="false">3. Chat and terminal</button>
               <button type="button" class="route-pill" data-route="qa" aria-pressed="false">4. Browser QA</button>
             </div>
             <div class="mini-controls" role="group" aria-label="Architecture playback">
@@ -625,27 +625,27 @@
             <div>
               <p class="route-caption wf-caption" id="route-caption">Click anything to read its details.</p>
               <div class="wf-scroll" tabindex="0" role="region" aria-label="Scrollable architecture sketch">
-                <svg class="arch-svg" id="arch-svg" viewBox="0 0 1960 1064" role="group" aria-labelledby="architecture-title" aria-describedby="architecture-desc">
+                <svg class="arch-svg" id="arch-svg" viewBox="0 0 1960 1136" role="group" aria-labelledby="architecture-title" aria-describedby="architecture-desc">
                   <title id="architecture-title">KanbanShift architecture sketch</title>
-                  <desc id="architecture-desc">Four flows run from top to bottom: Jira import, agent run, Browser QA, and interactive terminal. Each starts in the browser, enters the local host, and reaches a feature module inside kanban-shift.exe. The modules save to SQLite, and the outbox dispatcher sends events back to every browser screen through SignalR. Outside the app, Tickets and Issue Tracking read Jira through Atlassian MCP with a token from Credential Manager. Workflow and Sessions prepare the Git workspace, run checks in it, and launch the agent CLIs, which read ticket context back from the app. The CLIs work in the Git workspace and ask their model providers.</desc>
+                  <desc id="architecture-desc">Four flows run from top to bottom: Jira import, agent run, Browser QA, and chat with terminal. Each starts in the KanbanShift Desktop window or in a browser, enters the local backend, and reaches a feature module inside it. The modules save to SQLite, and the outbox dispatcher sends events back to every open screen through SignalR. The backend goes on when the window closes. Tickets and Issue Tracking read Jira through Atlassian MCP with a token from the credential store of the system. Workflow and Sessions prepare the Git workspace, run checks in it, and launch the agent CLIs, which read ticket context back from the app. Browser QA and formal verification use the Playwright and Z3 of the installer. Chat and terminal share one process of an agent CLI, which the terminal daemon holds, so it survives a restart of the backend. The agent CLIs work in the Git workspace and ask their model providers. Commits go to GitHub or GitLab when the user clicks.</desc>
                   <defs>
                     <marker id="sk-ink" markerUnits="userSpaceOnUse" markerWidth="26" markerHeight="28" refX="20" refY="14" orient="auto-start-reverse"><path d="M 5 4 L 20 14 L 5 24" fill="none" stroke="var(--ink)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></marker>
                     <marker id="sk-purple" markerUnits="userSpaceOnUse" markerWidth="26" markerHeight="28" refX="20" refY="14" orient="auto-start-reverse"><path d="M 5 4 L 20 14 L 5 24" fill="none" stroke="var(--sk-purple)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></marker>
                     <marker id="sk-active" markerUnits="userSpaceOnUse" markerWidth="26" markerHeight="28" refX="20" refY="14" orient="auto-start-reverse"><path d="M 5 4 L 20 14 L 5 24" fill="none" stroke="var(--accent)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></marker>
                   </defs>
-                  <rect class="sk-paper" width="1960" height="1064" rx="18"/>
+                  <rect class="sk-paper" width="1960" height="1136" rx="18"/>
                   <text class="sk-text title" x="980" y="50" text-anchor="middle">KanbanShift – Architecture</text>
                   <path class="sk-underline" d="M 635 68 Q 980 60 1325 67"/>
                   <rect class="sk-bound" x="466" y="88" width="1444" height="194" rx="20"/>
-                  <text class="sk-text small" x="1902" y="76" text-anchor="end">browser (React)</text>
+                  <text class="sk-text small" x="1902" y="76" text-anchor="end">Desktop window (Electron) or browser</text>
                   <rect class="sk-bound" x="42" y="312" width="1886" height="432" rx="24"/>
-                  <text class="sk-text small" x="236" y="346" text-anchor="start">kanban-shift.exe · 127.0.0.1</text>
+                  <text class="sk-text small" x="236" y="346" text-anchor="start">backend (.NET) · 127.0.0.1</text>
                   <rect class="sk-pill" x="495" y="102" width="280" height="42" rx="14"/>
                   <text class="sk-text" x="635" y="134" text-anchor="middle">Jira Import</text>
                   <rect class="sk-pill" x="852" y="102" width="280" height="42" rx="14"/>
                   <text class="sk-text" x="992" y="134" text-anchor="middle">Agent Run</text>
                   <rect class="sk-pill" x="1555" y="102" width="340" height="42" rx="14"/>
-                  <text class="sk-text" x="1725" y="134" text-anchor="middle">Interactive Terminal</text>
+                  <text class="sk-text" x="1725" y="134" text-anchor="middle">Chat + Terminal</text>
                   <path class="sk-edge" id="arch-ui-api-0" d="M 635 266 V 370" marker-end="url(#sk-ink)"/>
                   <path class="sk-edge" id="arch-api-mod-0" d="M 635 448 V 570" marker-end="url(#sk-ink)"/>
                   <path class="sk-edge" id="arch-ui-api-1" d="M 992 266 V 370" marker-end="url(#sk-ink)"/>
@@ -665,9 +665,11 @@
                   <path class="sk-edge dash" id="arch-mcp" d="M 1006 808 V 664" marker-end="url(#sk-ink)"/>
                   <path class="sk-edge" id="arch-host-git" d="M 862 660 V 966" marker-end="url(#sk-ink)"/>
                   <path class="sk-edge both" id="arch-mod-out-2" d="M 1725 664 V 804" marker-start="url(#sk-ink)" marker-end="url(#sk-ink)"/>
-                  <path class="sk-edge" d="M 1022 932 H 1530"/>
+                  <path class="sk-edge" d="M 1022 932 H 1310 V 961" marker-end="url(#sk-ink)"/>
+                  <path class="sk-edge" id="arch-pty-git" d="M 1725 1066 V 1098 H 920 V 1042" marker-end="url(#sk-ink)"/>
+                  <path class="sk-edge both" id="arch-daemon-pty" d="M 1725 902 V 962" marker-start="url(#sk-ink)" marker-end="url(#sk-ink)"/>
                   <path class="sk-edge" id="arch-cli-git" d="M 1022 908 V 932 H 975 V 966" marker-end="url(#sk-ink)"/>
-                  <path class="sk-edge" id="arch-cli-model" d="M 1725 908 V 932 H 1530 V 961" marker-end="url(#sk-ink)"/>
+                  <path class="sk-edge" id="arch-cli-model" d="M 1586 1008 H 1452" marker-end="url(#sk-ink)"/>
                   <rect class="sk-pill" x="1215" y="102" width="280" height="42" rx="14"/>
                   <text class="sk-text" x="1355" y="134" text-anchor="middle">Browser QA</text>
                   <path class="sk-edge" id="arch-ui-api-3" d="M 1355 266 V 370" marker-end="url(#sk-ink)"/>
@@ -701,9 +703,10 @@
                     <rect class="sk-box blue" x="1422" y="812" width="80" height="82" rx="12"/>
                     <text class="sk-text" x="1462" y="862" text-anchor="middle">Z3</text>
                   </g>
-                  <g class="arch-node" id="arch-github" role="button" tabindex="0" aria-pressed="false" aria-label="GitHub" data-component="workspace">
+                  <g class="arch-node" id="arch-github" role="button" tabindex="0" aria-pressed="false" aria-label="GitHub or GitLab" data-component="workspace">
                     <path class="sk-box blue" d="M 411 1053 C 357 1053 354 999 404 997 C 408 963 465 953 488 975 C 519 943 590 959 588 999 C 639 999 639 1053 588 1053 Z"/>
-                    <text class="sk-text" x="498" y="1022" text-anchor="middle">GitHub</text>
+                    <text class="sk-text" x="498" y="1000" text-anchor="middle">GitHub</text>
+                    <text class="sk-text" x="498" y="1034" text-anchor="middle">GitLab</text>
                   </g>
                   <text class="sk-text small" x="708" y="1040" text-anchor="middle">push, PR</text>
                   <g class="arch-node" id="arch-ui-0" role="button" tabindex="0" aria-pressed="false" aria-label="Board + Import" data-component="react">
@@ -714,21 +717,21 @@
                     <circle class="sk-line thin" cx="547" cy="174" r="4.5"/>
                     <text class="sk-text" x="635" y="235" text-anchor="middle">Board + Import</text>
                   </g>
-                  <g class="arch-node" id="arch-ui-1" role="button" tabindex="0" aria-pressed="false" aria-label="Ticket Panel" data-component="react">
+                  <g class="arch-node" id="arch-ui-1" role="button" tabindex="0" aria-pressed="false" aria-label="Ticket Workspace" data-component="react">
                     <rect class="sk-box paper" x="852" y="160" width="280" height="102" rx="10"/>
                     <path class="sk-line" d="M 852 188 H 1132"/>
                     <circle class="sk-line thin" cx="870" cy="174" r="4.5"/>
                     <circle class="sk-line thin" cx="887" cy="174" r="4.5"/>
                     <circle class="sk-line thin" cx="904" cy="174" r="4.5"/>
-                    <text class="sk-text" x="992" y="235" text-anchor="middle">Ticket Panel</text>
+                    <text class="sk-text" x="992" y="235" text-anchor="middle">Ticket Workspace</text>
                   </g>
-                  <g class="arch-node" id="arch-ui-2" role="button" tabindex="0" aria-pressed="false" aria-label="xterm.js" data-component="react">
+                  <g class="arch-node" id="arch-ui-2" role="button" tabindex="0" aria-pressed="false" aria-label="Chat and xterm.js" data-component="react">
                     <rect class="sk-box paper" x="1585" y="160" width="280" height="102" rx="10"/>
                     <path class="sk-line" d="M 1585 188 H 1865"/>
                     <circle class="sk-line thin" cx="1603" cy="174" r="4.5"/>
                     <circle class="sk-line thin" cx="1620" cy="174" r="4.5"/>
                     <circle class="sk-line thin" cx="1637" cy="174" r="4.5"/>
-                    <text class="sk-text" x="1725" y="235" text-anchor="middle">xterm.js</text>
+                    <text class="sk-text" x="1725" y="235" text-anchor="middle">Chat | xterm.js</text>
                   </g>
                   <g class="arch-node" id="arch-api-0" role="button" tabindex="0" aria-pressed="false" aria-label="Tickets API" data-component="host">
                     <rect class="sk-box orange" x="490" y="374" width="290" height="70" rx="16"/>
@@ -752,10 +755,10 @@
                     <text class="sk-text" x="992" y="607" text-anchor="middle">Workflow +</text>
                     <text class="sk-text" x="992" y="641" text-anchor="middle">Sessions</text>
                   </g>
-                  <g class="arch-node" id="arch-mod-2" role="button" tabindex="0" aria-pressed="false" aria-label="Terminals (ConPTY)" data-component="terminals">
+                  <g class="arch-node" id="arch-mod-2" role="button" tabindex="0" aria-pressed="false" aria-label="Terminals + Chat" data-component="terminals">
                     <rect class="sk-box green" x="1570" y="574" width="310" height="82" rx="16"/>
                     <text class="sk-text" x="1725" y="607" text-anchor="middle">Terminals</text>
-                    <text class="sk-text" x="1725" y="641" text-anchor="middle">(ConPTY)</text>
+                    <text class="sk-text" x="1725" y="641" text-anchor="middle">+ Chat</text>
                   </g>
                   <g class="arch-node" id="arch-atlassian" role="button" tabindex="0" aria-pressed="false" aria-label="Atlassian MCP" data-component="atlassian">
                     <path class="sk-box blue" d="M 541 901 C 491 901 489 847 535 845 C 539 811 591 801 613 823 C 641 791 707 807 705 847 C 753 847 753 901 705 901 Z"/>
@@ -769,21 +772,26 @@
                     <text class="sk-text" x="1022" y="845" text-anchor="middle">Agent</text>
                     <text class="sk-text" x="1022" y="879" text-anchor="middle">CLIs</text>
                   </g>
+                  <g class="arch-node" id="arch-daemon" role="button" tabindex="0" aria-pressed="false" aria-label="Terminal Daemon" data-component="daemon">
+                    <rect class="sk-box green" x="1570" y="812" width="310" height="82" rx="16"/>
+                    <text class="sk-text" x="1725" y="845" text-anchor="middle">Terminal Daemon</text>
+                    <text class="sk-text mid" x="1725" y="878" text-anchor="middle">Node.js · node-pty</text>
+                  </g>
                   <g class="arch-node" id="arch-pty" role="button" tabindex="0" aria-pressed="false" aria-label="Agent CLI or shell" data-component="agents">
-                    <rect class="sk-box blue" x="1604" y="822" width="270" height="82" rx="12"/>
-                    <rect class="sk-box blue" x="1597" y="817" width="270" height="82" rx="12"/>
-                    <rect class="sk-box blue" x="1590" y="812" width="270" height="82" rx="12"/>
-                    <text class="sk-text" x="1725" y="845" text-anchor="middle">Agent CLI</text>
-                    <text class="sk-text" x="1725" y="879" text-anchor="middle">or shell</text>
+                    <rect class="sk-box blue" x="1604" y="980" width="270" height="82" rx="12"/>
+                    <rect class="sk-box blue" x="1597" y="975" width="270" height="82" rx="12"/>
+                    <rect class="sk-box blue" x="1590" y="970" width="270" height="82" rx="12"/>
+                    <text class="sk-text" x="1725" y="1003" text-anchor="middle">Agent CLI</text>
+                    <text class="sk-text" x="1725" y="1037" text-anchor="middle">or shell</text>
                   </g>
                   <g class="arch-node" id="arch-git" role="button" tabindex="0" aria-pressed="false" aria-label="Git Workspace" data-component="workspace">
                     <rect class="sk-box blue" x="780" y="970" width="280" height="68" rx="12"/>
                     <text class="sk-text" x="920" y="1014" text-anchor="middle">Git Workspace</text>
                   </g>
                   <g class="arch-node" id="arch-model" role="button" tabindex="0" aria-pressed="false" aria-label="Model Providers" data-component="providers">
-                    <path class="sk-box blue" d="M 1443 1053 C 1389 1053 1386 999 1436 997 C 1440 963 1497 953 1520 975 C 1551 943 1622 959 1620 999 C 1671 999 1671 1053 1620 1053 Z"/>
-                    <text class="sk-text" x="1530" y="1000" text-anchor="middle">Model</text>
-                    <text class="sk-text" x="1530" y="1034" text-anchor="middle">Providers</text>
+                    <path class="sk-box blue" d="M 1223 1053 C 1169 1053 1166 999 1216 997 C 1220 963 1277 953 1300 975 C 1331 943 1402 959 1400 999 C 1451 999 1451 1053 1400 1053 Z"/>
+                    <text class="sk-text" x="1310" y="1000" text-anchor="middle">Model</text>
+                    <text class="sk-text" x="1310" y="1034" text-anchor="middle">Providers</text>
                   </g>
                   <g class="arch-node" id="arch-push-box" role="button" tabindex="0" aria-pressed="false" aria-label="SignalR push" data-component="host">
                     <rect class="sk-box paper" x="107" y="368" width="230" height="70" rx="16"/>
@@ -802,10 +810,10 @@
                     <rect class="sk-box paper" x="105" y="674" width="222" height="42" rx="10"/>
                     <text class="sk-text mid" x="216" y="704" text-anchor="middle">Outbox Events</text>
                   </g>
-                  <g class="arch-node" id="arch-cred" role="button" tabindex="0" aria-pressed="false" aria-label="Credential Manager" data-component="credentials">
+                  <g class="arch-node" id="arch-cred" role="button" tabindex="0" aria-pressed="false" aria-label="Credential Store" data-component="credentials">
                     <rect class="sk-box orange" x="107" y="812" width="226" height="82" rx="16"/>
                     <text class="sk-text" x="220" y="845" text-anchor="middle">Credential</text>
-                    <text class="sk-text" x="220" y="879" text-anchor="middle">Manager</text>
+                    <text class="sk-text" x="220" y="879" text-anchor="middle">Store</text>
                   </g>
                   <text class="sk-text small purple" x="342" y="198" text-anchor="middle">live updates</text>
                   <text class="sk-text small purple" x="440" y="680" text-anchor="middle">persist</text>
@@ -813,7 +821,9 @@
                   <text class="sk-text small" x="640" y="786" text-anchor="start">read-only</text>
                   <text class="sk-text small" x="992" y="786" text-anchor="end">context</text>
                   <text class="sk-text small" x="1096" y="786" text-anchor="start">launch</text>
-                  <text class="sk-text small" x="1743" y="786" text-anchor="start">keys / output</text>
+                  <text class="sk-text small" x="1743" y="786" text-anchor="start">pipe / socket</text>
+                  <text class="sk-text small" x="1743" y="940" text-anchor="start">keys / output</text>
+                  <text class="sk-text small" x="1475" y="922" text-anchor="middle">in the installer</text>
                   <text class="sk-text small" x="848" y="940" text-anchor="end">worktree + tests</text>
                   <circle class="hop-dot" id="hop-dot" r="12" cx="0" cy="0" hidden/>
                 </svg>
@@ -823,14 +833,14 @@
           </div>
 
           <div class="arch-caption">
-            <span>Only the host accesses SQLite and Credential Manager. Agents receive scoped read-only context via <code>/mcp/agent</code>.</span>
-            <span>xterm.js and ConPTY carry terminal I/O. The wrapper displays metadata.</span>
+            <span>Only the backend reads SQLite and the credential store. Agents receive scoped read-only context via <code>/mcp/agent</code>.</span>
+            <span>Chat and terminal are two views of one process. The daemon keeps it alive while the backend restarts.</span>
           </div>
         </div>
 
         <template id="arch-detail-templates">
           <div data-detail="react">
-            <p>React renders the board, ticket results, changes, memory, usage, terminal dock, and settings. HTTP loads snapshots and sends commands; SignalR pushes updates and terminal output via <code>/hubs/app</code>. The wrapper displays metadata without mutating terminal I/O.</p>
+            <p>KanbanShift Desktop is a sandboxed Electron window without access to Node.js. It opens the same React app that a browser can open: the board, the ticket workspace with chat, terminal, files, diffs and Git, and the settings. HTTP loads snapshots and sends commands; SignalR pushes updates and terminal output via <code>/hubs/app</code>.</p>
             <a href="https://github.com/Dattrong0512/kanban-shift/blob/main/frontend/src/app/App.tsx">Application shell</a>
           </div>
           <div data-detail="host">
@@ -846,7 +856,7 @@
             <a href="https://github.com/Dattrong0512/kanban-shift/blob/main/backend/KanbanShift/Modules/Tickets/TicketsService.cs">Tickets service</a>
           </div>
           <div data-detail="agents">
-            <p>Claude Code, Codex, and Gemini CLI run workflow steps over structured stdio / <code>--acp</code> with D15 guardrails. Interactive Claude Code and Codex tabs run over Windows ConPTY, or a pseudo terminal on macOS, with the CLI's own prompts, paste, focus, and resize intact. Every child process ends together with KanbanShift.</p>
+            <p>Claude Code, Codex, Antigravity and Gemini CLI run the workflow steps over their structured output or <code>--acp</code> with D15 guardrails. A chat or a terminal tab runs the CLI in a real terminal, with its own prompts, paste, focus and resize.</p>
             <a href="https://github.com/Dattrong0512/kanban-shift/blob/main/docs/cli-compatibility.md">CLI compatibility</a>
           </div>
           <div data-detail="qa">
@@ -854,8 +864,12 @@
             <a href="https://github.com/Dattrong0512/kanban-shift/blob/main/docs/decisions.md">Decisions D36 and D37</a>
           </div>
           <div data-detail="terminals">
-            <p>The Terminals module runs Claude Code, Codex, or a plain shell in a Windows ConPTY or a macOS pseudo terminal. Keys go in and output comes back through the SignalR hub. The output is never saved to the database.</p>
+            <p>The Terminals module opens agent CLIs or a plain shell and knows who may write in the workspace. Chat and terminal are two views of the same process. Keys go in and output comes back through the SignalR hub. The output is never saved to the database.</p>
             <a href="https://github.com/Dattrong0512/kanban-shift/blob/main/backend/KanbanShift/Modules/Terminals/TerminalManager.cs">Terminal manager</a>
+          </div>
+          <div data-detail="daemon">
+            <p>A small Node.js program from the installer. It holds the terminals in Windows ConPTY or in a macOS pseudo terminal and talks to the backend over a named pipe or a Unix socket with a token. When the backend restarts or updates, the agents go on and the backend connects again. The screen stays in memory only.</p>
+            <a href="https://github.com/Dattrong0512/kanban-shift/blob/main/terminal-daemon/PROTOCOL.md">Daemon protocol</a>
           </div>
           <div data-detail="events">
             <p>Modules write events to SQLite in the same transaction as the change. The outbox dispatcher delivers them in order to every handler, and one of those handlers feeds the SignalR push.</p>
@@ -1108,13 +1122,13 @@
     const routeCaption = document.getElementById('route-caption');
     const archToggle = document.getElementById('arch-toggle');
     const archReplay = document.getElementById('arch-replay');
-    const routeNames = { jira: 'Jira import', agent: 'Agent execution', terminal: 'Terminal I/O', qa: 'Browser QA' };
+    const routeNames = { jira: 'Jira import', agent: 'Agent execution', terminal: 'Chat and terminal', qa: 'Browser QA' };
     // Each hop walks one edge (backwards when back is set), then rests on the box it reaches.
     const archTours = {
       jira: [
-        { edge: 'ui-api-0', node: 'api-0', text: 'You import a ticket in the browser.' },
+        { edge: 'ui-api-0', node: 'api-0', text: 'You import a ticket in the window.' },
         { edge: 'api-mod-0', node: 'mod-0', text: 'The host passes the request to Tickets.' },
-        { edge: 'token', node: 'mod-0', text: 'Issue Tracking reads the Jira token from Credential Manager.' },
+        { edge: 'token', node: 'mod-0', text: 'Issue Tracking reads the Jira token from the credential store.' },
         { edge: 'mod-out-0', node: 'atlassian', text: 'It asks Atlassian for the ticket (read-only).' },
         { edge: 'mod-out-0', back: true, node: 'mod-0', text: 'The ticket and its acceptance criteria come back.' },
         { edge: 'persist-0', node: 'db', text: 'Tickets saves the ticket to SQLite with an event.' },
@@ -1136,14 +1150,16 @@
         { edge: 'push', node: 'ui-0', text: 'The board shows the new stage.' },
       ],
       terminal: [
-        { edge: 'ui-api-2', node: 'api-2', text: 'You type in the browser terminal.' },
+        { edge: 'ui-api-2', node: 'api-2', text: 'You type in the chat or in the terminal. Both show the same process.' },
         { edge: 'api-mod-2', node: 'mod-2', text: 'The hub passes the keys to Terminals.' },
-        { edge: 'mod-out-2', node: 'pty', text: 'Terminals writes them to the CLI through ConPTY.' },
+        { edge: 'mod-out-2', node: 'daemon', text: 'Terminals gives them to the terminal daemon, which goes on when the backend restarts.' },
+        { edge: 'daemon-pty', node: 'pty', text: 'The daemon writes them to the terminal of the CLI.' },
         { edge: 'cli-model', node: 'model', text: 'The CLI asks its model with its own sign-in.' },
         { edge: 'cli-model', back: true, node: 'pty', text: 'The model answers.' },
-        { edge: 'mod-out-2', back: true, node: 'mod-2', text: 'The CLI output comes back. It is never saved.' },
+        { edge: 'daemon-pty', back: true, node: 'daemon', text: 'The CLI output comes back.' },
+        { edge: 'mod-out-2', back: true, node: 'mod-2', text: 'Terminals passes it on. It is never saved.' },
         { edge: 'api-mod-2', back: true, node: 'api-2', text: 'The hub streams the output.' },
-        { edge: 'ui-api-2', back: true, node: 'ui-2', text: 'The browser draws it.' },
+        { edge: 'ui-api-2', back: true, node: 'ui-2', text: 'The window draws it.' },
       ],
       qa: [
         { edge: 'ui-api-3', node: 'api-3', text: 'You start Browser QA for a ticket.' },
@@ -1159,16 +1175,17 @@
       ],
     };
     const detailTitles = {
-      react: 'Browser frontend · React 19',
+      react: 'Desktop window or browser · React 19',
       host: 'Local host and MCP boundary',
       tickets: 'Tickets and IssueTracking modules',
       terminals: 'Terminals module',
+      daemon: 'Terminal daemon',
       events: 'Outbox dispatcher',
       modules: 'Backend feature modules (AppModules.cs)',
-      agents: 'Agent CLIs & ConPTY',
+      agents: 'Agent CLIs',
       database: 'SQLite database',
       workspace: 'Git workspace',
-      credentials: 'Windows Credential Manager',
+      credentials: 'Credential store of the system',
       atlassian: 'Atlassian Remote MCP',
       providers: 'Model providers',
       qa: 'Browser QA and formal verification',

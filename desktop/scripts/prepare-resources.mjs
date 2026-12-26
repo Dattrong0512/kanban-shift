@@ -1,5 +1,5 @@
-// Collects what the desktop app starts, into resources/<arch>: the backend, the terminal daemon and a Node program for it.
-// Usage: node scripts/prepare-resources.mjs [--arch x64|arm64] [--backend <publish folder>] [--daemon <dist folder>] [--node <program>]
+// Collects what the desktop app starts, into resources/<arch>: the backend, the terminal daemon with a Node program, Z3 and the Playwright CLI.
+// Usage: node scripts/prepare-resources.mjs [--arch x64|arm64] [--backend <publish folder>] [--daemon <dist folder>] [--tools <folder>] [--node <program>]
 import { execFileSync } from 'node:child_process'
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -12,6 +12,7 @@ const { values } = parseArgs({
     arch: { type: 'string', default: process.arch },
     backend: { type: 'string', default: join(root, '..', '.artifacts', 'publish') },
     daemon: { type: 'string', default: join(root, '..', 'terminal-daemon', 'dist') },
+    tools: { type: 'string' },
     node: { type: 'string', default: process.execPath }
   }
 })
@@ -19,18 +20,22 @@ const windows = process.platform === 'win32'
 const exe = windows ? '.exe' : ''
 const backend = resolve(values.backend)
 const daemon = resolve(values.daemon)
+const tools = resolve(values.tools ?? join(root, '..', '.artifacts', 'tools', `${process.platform}-${values.arch}`))
 const node = resolve(values.node)
 const out = join(root, 'resources', values.arch)
 
 need(join(backend, `kanban-shift${exe}`), 'Publish the backend first: dotnet publish backend/KanbanShift/KanbanShift.csproj -c Release -o .artifacts/publish')
 need(join(daemon, 'daemon.cjs'), 'Build the daemon first: npm run build in terminal-daemon')
 need(join(daemon, 'node_modules', 'node-pty', 'prebuilds', `${process.platform}-${values.arch}`), `Build the daemon with --arch ${values.arch}`)
+need(join(tools, 'z3'), 'Get the tools first: node scripts/prepare-tools.mjs')
+need(join(tools, 'playwright-cli'), 'Get the tools first: node scripts/prepare-tools.mjs')
 checkNode()
 
 rmSync(out, { recursive: true, force: true })
 mkdirSync(out, { recursive: true })
 cpSync(backend, join(out, 'backend'), { recursive: true, filter: (path) => !/\.(pdb|xml|dbg)$/.test(path) })
 cpSync(daemon, join(out, 'terminal-daemon'), { recursive: true })
+cpSync(tools, join(out, 'tools'), { recursive: true })
 cpSync(node, join(out, 'terminal-daemon', `node${exe}`))
 copyNodeLicense()
 writeMacIcon()

@@ -12,7 +12,7 @@
 
 **Secrets.** Passwords and secret parameters are kept in Windows Credential Manager. The agent never sees one: it asks the host to type the password into a field, and the CLI prints the name instead of the value. Outputs and logs are redacted.
 
-**Setup.** KanbanShift installs the pinned Playwright CLI into its own `tools` folder after the first start, or when a run needs it (D31). An agent with read-only tools can find the applications of a repository. It only proposes them. The user reviews, approves and saves.
+**Setup.** The Playwright CLI and its Node.js come with the installer. It drives the installed Edge or Chrome, or a Chromium that KanbanShift downloads when there is neither (D31). An agent with read-only tools can find the applications of a repository. It only proposes them. The user reviews, approves and saves.
 
 **Solver cases.** Counterexamples of formal verification (D37) are given to the agent as cases to try in the app.
 

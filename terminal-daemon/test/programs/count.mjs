@@ -1,5 +1,5 @@
-// Writes numbered lines. Arguments: how many, how many bytes each, exit code.
-const [count, width = '0', code = '0'] = process.argv.slice(2)
+// Writes numbered lines. Arguments: how many, how many bytes each, exit code, "wait" to start only after the first input.
+const [count, width = '0', code = '0', start = ''] = process.argv.slice(2)
 let next = 0
 function write() {
   while (next < Number(count)) {
@@ -16,4 +16,11 @@ function write() {
 
   process.exitCode = Number(code)
 }
-write()
+if (start === 'wait') {
+  process.stdin.once('data', () => {
+    process.stdin.destroy()
+    write()
+  })
+} else {
+  write()
+}

@@ -34,7 +34,7 @@ try {
   assert.equal(await page.locator('#arch-detail-database').isVisible(), true)
 
   await page.locator('[data-route="terminal"]').press('Enter')
-  assert.match(await page.locator('#route-caption').innerText(), /Terminal I\/O/)
+  assert.match(await page.locator('#route-caption').innerText(), /Chat and terminal/)
 
   // Every hop and box must resolve, or a tour or click would stop midway.
   const missing = await page.evaluate(() => [

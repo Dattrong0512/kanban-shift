@@ -32,10 +32,10 @@ public sealed class FormalVerificationOptions
 internal sealed record SolverAnswer(string Result, IReadOnlyList<FormalValueDto> Values, string? Problem);
 
 /// <summary>
-/// The Z3 solver (MIT). The official release is downloaded once, pinned by version and SHA-256, into KanbanShift's own folder.
+/// The Z3 solver (MIT). The installer brings it. A development build downloads the official release once, pinned by version and SHA-256.
 /// Every script runs in a Job Object (D9) with limits for time and memory.
 /// </summary>
-internal sealed class Z3(FormalVerificationOptions options, AppPaths paths, ProcessLauncher launcher, ILogger<Z3> log) : ITool, IDisposable
+internal sealed class Z3(FormalVerificationOptions options, AppPaths paths, BundledTools bundled, ProcessLauncher launcher, ILogger<Z3> log) : ITool, IDisposable
 {
     public const string Version = "5.5.0";
     private static readonly (string Asset, string Hash) Release = OperatingSystem.IsWindows()
@@ -52,7 +52,7 @@ internal sealed class Z3(FormalVerificationOptions options, AppPaths paths, Proc
 
     private string? Find()
     {
-        var path = options.SolverPath ?? Path.Combine(Folder, Program);
+        var path = options.SolverPath ?? bundled.Tool("z3", Version, Program) ?? Path.Combine(Folder, Program);
         return File.Exists(path) ? path : null;
     }
 

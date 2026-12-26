@@ -47,6 +47,7 @@ public static class KanbanShiftHost
 
         var s = builder.Services;
         s.AddSingleton(options.Paths);
+        s.AddSingleton(BundledTools.BesideThisProgram());
         s.AddSingleton(options.Identity);
         s.AddSingleton(options.Time ?? TimeProvider.System);
         s.AddSingleton<SecretRedactor>();

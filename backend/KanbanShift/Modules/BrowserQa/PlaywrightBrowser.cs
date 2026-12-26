@@ -31,14 +31,15 @@ internal sealed class PlaywrightBrowser : IAsyncDisposable
 
     /// <param name="launcher">Starts the CLI.</param>
     /// <param name="command">The CLI.</param>
-    /// <param name="channel">msedge or chrome.</param>
+    /// <param name="channel">msedge, chrome or the downloaded chromium.</param>
+    /// <param name="variables">Where the CLI finds the downloaded browser.</param>
     /// <param name="app">The app under test.</param>
     /// <param name="allowed">Addresses of this computer that its pages may load, with the app's own.</param>
     /// <param name="secrets">Texts that the CLI types when it is given their name. It hides them in everything it prints.</param>
     /// <param name="folder">A private folder for this browser.</param>
     /// <param name="session">Unique name of this browser.</param>
     /// <param name="timeout">Limit of one command.</param>
-    public PlaywrightBrowser(ProcessLauncher launcher, PlaywrightCommand command, string channel, Uri app, IReadOnlyList<Uri> allowed,
+    public PlaywrightBrowser(ProcessLauncher launcher, PlaywrightCommand command, string channel, IReadOnlyDictionary<string, string> variables, Uri app, IReadOnlyList<Uri> allowed,
         IReadOnlyDictionary<string, string> secrets, string folder, string session, TimeSpan timeout)
     {
         _launcher = launcher;
@@ -48,7 +49,7 @@ internal sealed class PlaywrightBrowser : IAsyncDisposable
         Folder = folder;
         // Only the Windows user can read it, because it may hold a password.
         _configFile = PrivateFile.Write(folder, "cli.config", Config(channel, allowed, secrets, folder));
-        _environment = new Dictionary<string, string>
+        _environment = new Dictionary<string, string>(variables)
         {
             // Without this the CLI asks npm for a newer version.
             ["NO_UPDATE_NOTIFIER"] = "1",
@@ -154,6 +155,11 @@ internal sealed class PlaywrightBrowser : IAsyncDisposable
         return opened.Ok || listener.Pending();
     }
 
+    private static readonly JsonSerializerOptions IgnoreNull = new()
+    {
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+    };
+
     private static string Config(string channel, IReadOnlyList<Uri> allowed, IReadOnlyDictionary<string, string> secrets, string folder) => JsonSerializer.Serialize(new
     {
         browser = new
@@ -162,7 +168,8 @@ internal sealed class PlaywrightBrowser : IAsyncDisposable
             isolated = true,
             launchOptions = new
             {
-                channel,
+                // Without a channel Playwright starts its own Chromium.
+                channel = channel == PlaywrightLocator.Chromium ? null : channel,
                 headless = true,
                 args = new[]
                 {
@@ -181,7 +188,7 @@ internal sealed class PlaywrightBrowser : IAsyncDisposable
         },
         outputDir = folder,
         secrets,
-    });
+    }, IgnoreNull);
 
     private static void KillOnly(ManagedProcess process)
     {

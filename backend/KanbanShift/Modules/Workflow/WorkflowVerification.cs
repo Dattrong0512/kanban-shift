@@ -18,6 +18,7 @@ internal sealed partial class WorkflowEngine
 {
     private const int OutputHead = 2_000;
     private const int OutputTail = 18_000;
+    private const int BrowserInstallSeconds = 900;
     private const int FeedbackTailPerCommand = 3_000;
 
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _verifications = new();
@@ -219,6 +220,14 @@ internal sealed partial class WorkflowEngine
 
                 var prepared = await testCollector.PrepareAsync(testRun, command, runs.Count, cts.Token).ConfigureAwait(false);
                 var run = await RunCommandAsync(workspacePath, command, prepared, cts.Token).ConfigureAwait(false);
+                if (await InstallBrowsersAsync(workspacePath, run, cts.Token).ConfigureAwait(false))
+                {
+                    // The first run tested nothing: its report must not count beside the report of the real run.
+                    DeleteEvidence(prepared.EvidenceDirectory);
+                    prepared = await testCollector.PrepareAsync(testRun, command, runs.Count, cts.Token).ConfigureAwait(false);
+                    run = await RunCommandAsync(workspacePath, command, prepared, cts.Token).ConfigureAwait(false);
+                }
+
                 runs.Add(run);
                 var collected = await testCollector.CollectAsync(testRun, command, prepared, run.Output, cts.Token).ConfigureAwait(false);
                 if (collected.RunUnchanged && run is { ExitCode: not null and not 0 } && !cts.IsCancellationRequested)
@@ -368,6 +377,43 @@ internal sealed partial class WorkflowEngine
         }
 
         return b.ToString();
+    }
+
+    /// <summary>D34: downloads the browsers that the project's own Playwright misses. True when the command is worth another run.</summary>
+    private async Task<bool> InstallBrowsersAsync(string workspace, CommandRun run, CancellationToken ct)
+    {
+        if (run is not { ExitCode: not null and not 0 } || !TestFailureRules.MissesPlaywrightBrowser(run.Output)
+            || !KanbanShift.Infrastructure.Security.PathContainment.TryResolveInsideRoot(workspace, run.Command.Cwd.Length == 0 ? "." : run.Command.Cwd,
+                out var directory, allowRoot: true)
+            || PlaywrightBrowserSetup.InstallCommand(run.Output, workspace, directory, bundledTools.Node) is not { } install
+            || !hookPolicy.CanRun(install, workspace))
+        {
+            return false;
+        }
+
+        var installed = await RunCommandAsync(workspace, run.Command with { Name = "Playwright browsers", TimeoutSeconds = BrowserInstallSeconds },
+            new PreparedTestCommand(install, null, ""), ct).ConfigureAwait(false);
+        if (installed.ExitCode != 0)
+        {
+            log.LogWarning("The Playwright browsers could not be installed: {Output}", installed.SpawnError ?? installed.Output);
+        }
+
+        return installed.ExitCode == 0;
+    }
+
+    private void DeleteEvidence(string directory)
+    {
+        try
+        {
+            if (Directory.Exists(directory))
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            log.LogWarning(ex, "The evidence of the first run could not be deleted.");
+        }
     }
 
     private async Task<CommandRun> RunCommandAsync(string workspace, VerificationCommandDto command, PreparedTestCommand prepared, CancellationToken ct)
