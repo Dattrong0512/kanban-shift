@@ -22,6 +22,10 @@ electronFuses:
   enableEmbeddedAsarIntegrityValidation: true
   onlyLoadAppFromAsar: true
   grantFileProtocolExtraPrivileges: false
+# A version with another protocol cannot take over running terminals, so its update waits for them.
+releaseInfo:
+  vendor:
+    terminalProtocol: 1
 publish:
   provider: github
   owner: Dattrong0512

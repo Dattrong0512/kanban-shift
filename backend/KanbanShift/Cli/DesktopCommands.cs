@@ -41,13 +41,14 @@ internal static class DesktopCommands
         return InstancePipeClient.IsOk(started) ? Forward(started!) : Fail("KanbanShift started but does not answer.", $"Details: {logs}");
     }
 
-    public static async Task<int> StopWhenIdleAsync(InstanceIdentity identity)
+    public static async Task<int> StopWhenIdleAsync(CliArgs cli, InstanceIdentity identity)
     {
         using var answer = await InstancePipeClient.SendAsync(identity, new
         {
             command = "stop",
             whenIdle = true,
             keepTerminals = true,
+            terminalProtocol = cli.TerminalProtocol,
         }, TimeSpan.FromSeconds(10)).ConfigureAwait(false);
         if (answer is not null && !InstancePipeClient.IsOk(answer))
         {

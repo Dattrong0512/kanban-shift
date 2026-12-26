@@ -1,12 +1,15 @@
 import { app, BrowserWindow, ipcMain, Notification, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
-import { startBackend, stopBackendWhenIdle, waitUntilGone, type BackendCommand } from './backend'
+import { join } from 'node:path'
+import { PROTOCOL_VERSION } from '../../terminal-daemon/src/protocol'
+import { startBackend, stopBackendWhenIdle, waitUntilGone, type BackendCommand, type RunningBackend } from './backend'
 import { CHANNELS } from './contract'
 import { errorPage, startPage, type PageAction } from './errorPage'
 import { readNote } from './note'
 import { Problem, toProblem } from './problem'
 import { removeOldRuntimes } from './runtimeFiles'
 import { findBackend, runtimeRoot, useDataFolder } from './settings'
-import { findUpdater } from './updater'
+import { isUpdateMode, readUpdateMode, writeUpdateMode } from './updateMode'
+import { canReplaceItself, findUpdater } from './updater'
 import { Updates } from './updates'
 import { bringToFront, openWindow, setMenu } from './window'
 
@@ -48,7 +51,7 @@ async function connect(): Promise<void> {
   connecting = true
   try {
     backend = await findBackend()
-    const running = await startBackend(backend, process.execPath)
+    const running = await startNewest(backend)
     if (window) {
       origin = running.origin
       show(running.url)
@@ -64,6 +67,17 @@ async function connect(): Promise<void> {
     // Also an old backend can still use its folder. Then it stays until a later start.
     removeOldRuntimes(runtimeRoot(), app.getVersion()).catch(() => {})
   }
+}
+
+// After an update the backend of the old version may still run. It gives way as soon as that interrupts nothing.
+async function startNewest(command: BackendCommand): Promise<RunningBackend> {
+  const running = await startBackend(command, process.execPath)
+  if (!app.isPackaged || running.version === app.getVersion()) {
+    return running
+  }
+
+  const { stopped } = await stopBackendWhenIdle(command, PROTOCOL_VERSION).catch(() => ({ stopped: false }))
+  return stopped ? startBackend(command, process.execPath) : running
 }
 
 async function follow(address: string): Promise<void> {
@@ -123,6 +137,22 @@ function serve(updates: Updates): void {
     requirePage(event)
     return updates.install()
   })
+  ipcMain.handle(CHANNELS.cancelUpdate, (event) => {
+    requirePage(event)
+    return updates.cancel()
+  })
+  ipcMain.handle(CHANNELS.getUpdateMode, (event) => {
+    requirePage(event)
+    return updates.mode
+  })
+  ipcMain.handle(CHANNELS.setUpdateMode, (event, mode: unknown) => {
+    requirePage(event)
+    if (isUpdateMode(mode)) {
+      updates.setMode(mode)
+    }
+
+    return updates.mode
+  })
   ipcMain.on(CHANNELS.notify, (event, value: unknown) => {
     const note = isPage(event) ? readNote(value) : null
     if (note && Notification.isSupported()) {
@@ -157,13 +187,17 @@ function requirePage(event: IpcMainInvokeEvent): void {
 }
 
 async function createUpdates(): Promise<Updates> {
-  return new Updates(await findUpdater().catch(() => null), {
-    stopBackend: async () => {
+  const modeFile = join(app.getPath('userData'), 'updates.json')
+  return new Updates(findUpdater(), {
+    mode: readUpdateMode(modeFile),
+    saveMode: (mode) => writeUpdateMode(modeFile, mode),
+    canInstall: await canReplaceItself(),
+    stopBackend: async (terminalProtocol) => {
       if (!backend) {
         return { stopped: true }
       }
 
-      const result = await stopBackendWhenIdle(backend)
+      const result = await stopBackendWhenIdle(backend, terminalProtocol)
       if (result.stopped) {
         // It is gone on purpose, so this is not a problem to show.
         watch?.abort()
@@ -171,14 +205,16 @@ async function createUpdates(): Promise<Updates> {
 
       return result
     },
-    installFailed: () => void connect()
+    startBackend: () => void connect()
   })
 }
 
 async function run(): Promise<void> {
   await app.whenReady()
   setMenu()
-  serve(await createUpdates())
+  const updates = await createUpdates()
+  serve(updates)
+  updates.start()
   app.on('activate', showWindow)
   showWindow()
 }

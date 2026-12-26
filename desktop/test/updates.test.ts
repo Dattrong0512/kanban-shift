@@ -1,12 +1,19 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { test } from 'node:test'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { mock, test } from 'node:test'
 import type { StopResult } from '../src/backend'
-import { hasDeveloper, Updates, type Updater } from '../src/updates'
+import type { UpdateMode } from '../src/contract'
+import { readUpdateMode, writeUpdateMode } from '../src/updateMode'
+import { hasDeveloper, Updates, type UpdateOptions, type Updater } from '../src/updates'
+import { PROTOCOL_VERSION } from '../../terminal-daemon/src/protocol'
 
 class FakeUpdater extends EventEmitter {
   autoDownload = true
   autoInstallOnAppQuit = true
+  vendor: { terminalProtocol?: unknown } | undefined = { terminalProtocol: 3 }
   version: string | null = '2.0.0'
   offline = false
   checks = 0
@@ -19,7 +26,7 @@ class FakeUpdater extends EventEmitter {
       throw new Error('net::ERR_INTERNET_DISCONNECTED https://secret.example')
     }
 
-    return { isUpdateAvailable: this.version !== null, updateInfo: { version: this.version ?? '1.0.0' } }
+    return { isUpdateAvailable: this.version !== null, updateInfo: { version: this.version ?? '1.0.0', vendor: this.vendor } }
   }
 
   async downloadUpdate() {
@@ -35,29 +42,54 @@ class FakeUpdater extends EventEmitter {
   }
 }
 
-function create(stop: () => Promise<StopResult> = async () => ({ stopped: true })) {
+function create({ mode = 'check', canInstall = true, stop = async () => ({ stopped: true }) }: { mode?: UpdateMode; canInstall?: boolean; stop?: () => Promise<StopResult> } = {}) {
   const updater = new FakeUpdater()
-  const calls = { stops: 0, failures: 0 }
-  const updates = new Updates(updater as unknown as Updater, {
-    stopBackend: () => {
-      calls.stops++
+  const calls = { stops: [] as (number | null)[], starts: 0, saved: [] as UpdateMode[] }
+  const options: UpdateOptions = {
+    mode,
+    canInstall,
+    saveMode: (next) => void calls.saved.push(next),
+    stopBackend: (terminalProtocol) => {
+      calls.stops.push(terminalProtocol)
       return stop()
     },
-    installFailed: () => {
-      calls.failures++
-    }
-  })
+    startBackend: () => void calls.starts++
+  }
+  const updates = new Updates(updater as unknown as Updater, options)
   const states: string[] = []
   updates.onChange((update) => states.push('percent' in update ? `${update.state} ${update.percent}` : update.state))
   return { updater, updates, states, calls }
 }
 
 const URL = 'https://github.com/Dattrong0512/kanban-shift/releases/tag/v2.0.0'
+const FOUND = { version: '2.0.0', url: URL }
+
+// Lets everything run that waits for a promise, while the clock stands still.
+async function settle(): Promise<void> {
+  for (let turn = 0; turn < 20; turn++) {
+    await Promise.resolve()
+  }
+}
+
+async function withClock(run: (forward: (ms: number) => Promise<void>) => Promise<void>): Promise<void> {
+  mock.timers.enable({ apis: ['setTimeout'] })
+  try {
+    await run(async (ms) => {
+      mock.timers.tick(ms)
+      await settle()
+    })
+  } finally {
+    mock.timers.reset()
+  }
+}
+
+const HOUR = 60 * 60 * 1000
 
 test('without an updater nothing is supported', async () => {
-  const updates = new Updates(null, { stopBackend: () => assert.fail(), installFailed: () => assert.fail() })
+  const none = () => assert.fail()
+  const updates = new Updates(null, { mode: 'install', canInstall: true, saveMode: none, stopBackend: none, startBackend: none })
   assert.deepEqual(await updates.check(), { state: 'unsupported' })
-  assert.deepEqual(await updates.install(), { installing: false, busy: [] })
+  assert.deepEqual(await updates.install(), { state: 'unsupported' })
 })
 
 test('a check loads nothing by itself', async () => {
@@ -66,12 +98,69 @@ test('a check loads nothing by itself', async () => {
   assert.equal(updater.autoInstallOnAppQuit, false)
   assert.deepEqual(updates.update, { state: 'none' })
   const [first, second] = await Promise.all([updates.check(), updates.check()])
-  assert.deepEqual(first, { state: 'available', version: '2.0.0', url: URL })
+  assert.deepEqual(first, { state: 'available', ...FOUND, manual: false })
   assert.equal(second, first)
   assert.equal(updater.checks, 1)
   assert.equal(updater.downloads, 0)
   assert.deepEqual(states, ['checking', 'available'])
 })
+
+test('Check looks after the start and every six hours, and installs nothing', () =>
+  withClock(async (forward) => {
+    const { updater, updates, states } = create()
+    updates.start()
+    await forward(9_000)
+    assert.equal(updater.checks, 0)
+    await forward(1_000)
+    assert.equal(updater.checks, 1)
+    assert.deepEqual(states, ['available'])
+    await forward(6 * HOUR)
+    assert.equal(updater.checks, 2)
+    assert.equal(updater.downloads, 0)
+    updates.stop()
+    await forward(6 * HOUR)
+    assert.equal(updater.checks, 2)
+  }))
+
+test('Install loads the update, but only quitting or the user installs it', () =>
+  withClock(async (forward) => {
+    const { updater, updates, calls } = create({ mode: 'install' })
+    assert.equal(updater.autoInstallOnAppQuit, true)
+    updates.start()
+    await forward(10_000)
+    assert.deepEqual(updates.update, { state: 'ready', ...FOUND })
+    await forward(12 * HOUR)
+    assert.equal(updater.downloads, 1)
+    assert.equal(calls.stops.length + updater.installs.length, 0)
+  }))
+
+test('Off looks only when the user asks', () =>
+  withClock(async (forward) => {
+    const { updater, updates, calls } = create({ mode: 'off' })
+    updates.start()
+    await forward(24 * HOUR)
+    assert.equal(updater.checks, 0)
+    assert.equal((await updates.check()).state, 'available')
+
+    updates.setMode('install')
+    await forward(0)
+    assert.equal(updates.update.state, 'ready')
+    assert.equal(updater.autoInstallOnAppQuit, true)
+    updates.setMode('off')
+    assert.equal(updater.autoInstallOnAppQuit, false)
+    assert.deepEqual(calls.saved, ['install', 'off'])
+  }))
+
+test('a check in the background fails in silence', () =>
+  withClock(async (forward) => {
+    const { updater, updates, states } = create()
+    updater.offline = true
+    updates.start()
+    await forward(10_000)
+    assert.equal(updater.checks, 1)
+    assert.deepEqual(updates.update, { state: 'none' })
+    assert.deepEqual(states, ['none'])
+  }))
 
 test('no newer version, and no internet', async () => {
   const { updater, updates } = create()
@@ -89,46 +178,92 @@ test('no newer version, and no internet', async () => {
 test('install loads the update, stops the backend and starts the installer once', async () => {
   const { updater, updates, states, calls } = create()
   await updates.check()
-  const results = await Promise.all([updates.install(), updates.install()])
-  assert.deepEqual(results, [{ installing: true, busy: [] }, { installing: true, busy: [] }])
-  assert.deepEqual(states, ['checking', 'available', 'downloading 0', 'downloading 42', 'ready'])
-  assert.equal(calls.stops, 1)
+  await Promise.all([updates.install(), updates.install()])
+  assert.deepEqual(states, ['checking', 'available', 'downloading 0', 'downloading 42', 'ready', 'installing'])
+  assert.deepEqual(calls.stops, [3])
   assert.deepEqual(updater.installs, [[true, true]])
 })
 
-test('while a workflow runs the update waits, and is not loaded again', async () => {
-  let busy = ['SHOP-21: Implement']
-  const { updater, updates } = create(async () => (busy.length > 0 ? { stopped: false, busy } : { stopped: true }))
+test('an update that does not name its terminal protocol counts as unknown', async () => {
+  const { updater, updates, calls } = create()
+  updater.vendor = undefined
   await updates.check()
-  assert.deepEqual(await updates.install(), { installing: false, busy: ['SHOP-21: Implement'] })
-  assert.deepEqual(updates.update, { state: 'ready', version: '2.0.0', url: URL })
-  assert.equal(updater.installs.length, 0)
-  assert.equal((await updates.check()).state, 'ready')
-  busy = []
-  assert.deepEqual(await updates.install(), { installing: true, busy: [] })
-  assert.equal(updater.downloads, 1)
+  await updates.install()
+  assert.deepEqual(calls.stops, [null])
 })
+
+test('the update waits for running work and then goes on by itself', () =>
+  withClock(async (forward) => {
+    let busy = ['SHOP-21: Implement']
+    const { updater, updates, calls } = create({ stop: async () => (busy.length > 0 ? { stopped: false, busy } : { stopped: true }) })
+    await updates.check()
+    assert.deepEqual(await updates.install(), { state: 'waiting', ...FOUND, busy: ['SHOP-21: Implement'] })
+    assert.equal((await updates.check()).state, 'waiting')
+    busy = ['2 terminals']
+    await forward(15_000)
+    assert.deepEqual(updates.update, { state: 'waiting', ...FOUND, busy: ['2 terminals'] })
+    assert.equal(updater.installs.length, 0)
+    busy = []
+    await forward(15_000)
+    assert.equal(updates.update.state, 'installing')
+    assert.equal(updater.installs.length, 1)
+    assert.equal(updater.downloads, 1)
+    assert.equal(calls.stops.length, 3)
+  }))
+
+test('Later ends the wait', () =>
+  withClock(async (forward) => {
+    const { updater, updates, calls } = create({ stop: async () => ({ stopped: false, busy: ['SHOP-21: Implement'] }) })
+    await updates.check()
+    await updates.install()
+    assert.deepEqual(updates.cancel(), { state: 'ready', ...FOUND })
+    await forward(60_000)
+    assert.equal(calls.stops.length, 1)
+    assert.equal(updater.installs.length, 0)
+  }))
+
+test('Later in the moment of the stop brings the backend back', async () => {
+  let answer: (result: StopResult) => void = () => {}
+  const { updater, updates, calls } = create({ stop: () => new Promise((resolve) => (answer = resolve)) })
+  await updates.check()
+  const installing = updates.install()
+  await settle()
+  updates.cancel()
+  answer({ stopped: true })
+  assert.equal((await installing).state, 'ready')
+  assert.equal(calls.starts, 1)
+  assert.equal(updater.installs.length, 0)
+})
+
+test('a copy that cannot replace itself only tells where the new version is', () =>
+  withClock(async (forward) => {
+    const { updater, updates, calls } = create({ mode: 'install', canInstall: false })
+    assert.equal(updater.autoInstallOnAppQuit, false)
+    updates.start()
+    await forward(10_000)
+    assert.deepEqual(updates.update, { state: 'available', ...FOUND, manual: true })
+    await updates.install()
+    assert.equal(updater.downloads + calls.stops.length, 0)
+  }))
 
 test('install without a found update does nothing', async () => {
   const { updater, updates, calls } = create()
-  assert.deepEqual(await updates.install(), { installing: false, busy: [] })
-  assert.equal(calls.stops + updater.downloads, 0)
+  assert.deepEqual(await updates.install(), { state: 'none' })
+  assert.equal(calls.stops.length + updater.downloads, 0)
 })
 
 test('a failed download keeps the backend', async () => {
   const { updater, updates, calls } = create()
   await updates.check()
   updater.offline = true
-  assert.deepEqual(await updates.install(), { installing: false, busy: [] })
-  assert.equal(updates.update.state, 'failed')
-  assert.equal(calls.stops, 0)
+  assert.equal((await updates.install()).state, 'failed')
+  assert.equal(calls.stops.length, 0)
 })
 
 test('a backend that does not answer is not replaced', async () => {
-  const { updater, updates } = create(() => Promise.reject(new Error('no answer')))
+  const { updater, updates } = create({ stop: () => Promise.reject(new Error('no answer')) })
   await updates.check()
-  assert.deepEqual(await updates.install(), { installing: false, busy: [] })
-  assert.equal(updates.update.state, 'failed')
+  assert.equal((await updates.install()).state, 'failed')
   assert.equal(updater.installs.length, 0)
 })
 
@@ -136,12 +271,12 @@ test('when the installer fails the backend starts again', async () => {
   const { updater, updates, calls } = create()
   await updates.check()
   updater.emit('error', new Error('not about the installer'))
-  assert.equal(calls.failures, 0)
+  assert.equal(calls.starts, 0)
   await updates.install()
   updater.emit('error', new Error('blocked'))
   updater.emit('error', new Error('blocked again'))
   assert.equal(updates.update.state, 'failed')
-  assert.equal(calls.failures, 1)
+  assert.equal(calls.starts, 1)
 })
 
 test('a listener can leave', async () => {
@@ -150,6 +285,29 @@ test('a listener can leave', async () => {
   updates.onChange(() => calls++)()
   await updates.check()
   assert.equal(calls, 0)
+})
+
+test('the mode is Check until the user chooses another one', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'ks-mode-'))
+  const file = join(folder, 'updates.json')
+  try {
+    assert.equal(readUpdateMode(file), 'check')
+    writeUpdateMode(file, 'off')
+    assert.equal(readUpdateMode(file), 'off')
+    for (const broken of ['{"mode":"always"}', 'null', '{']) {
+      writeFileSync(file, broken)
+      assert.equal(readUpdateMode(file), 'check', broken)
+    }
+  } finally {
+    rmSync(folder, { recursive: true, force: true })
+  }
+})
+
+test('a release names the protocol of its terminal daemon', () => {
+  const root = join(import.meta.dirname, '..')
+  assert.match(readFileSync(join(root, 'electron-builder.yml'), 'utf8'), new RegExp(`^ +terminalProtocol: ${PROTOCOL_VERSION}$`, 'm'))
+  const backend = readFileSync(join(root, '..', 'backend', 'KanbanShift', 'Infrastructure', 'Terminals', 'DaemonConnection.cs'), 'utf8')
+  assert.match(backend, new RegExp(`const int Protocol = ${PROTOCOL_VERSION};`))
 })
 
 test('only the signature of a known developer counts', () => {

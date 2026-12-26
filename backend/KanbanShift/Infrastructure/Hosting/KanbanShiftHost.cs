@@ -23,7 +23,7 @@ namespace KanbanShift.Infrastructure.Hosting;
 
 public sealed record KanbanShiftHostOptions(AppPaths Paths, int Port, InstanceIdentity Identity, Action<string>? BrowserOpener = null,
     bool RunPipeServer = true, TimeProvider? Time = null, IReadOnlyList<IAppModule>? Modules = null, LaunchContext? Launch = null,
-    Action<IServiceCollection>? ConfigureServices = null, IFileProvider? SpaFiles = null, bool NoBrowser = false, bool InstallTools = false);
+    Action<IServiceCollection>? ConfigureServices = null, IFileProvider? SpaFiles = null, bool InstallTools = false);
 
 /// <summary>Composition root shared by Program and integration tests.</summary>
 public static class KanbanShiftHost
@@ -71,19 +71,6 @@ public static class KanbanShiftHost
         s.AddSingleton(sp => new BrowserLauncher(sp.GetRequiredService<BootstrapTokens>(), sp.GetRequiredService<LocalEndpoint>(), options.BrowserOpener));
         s.AddSingleton(new ExternalBrowser(options.BrowserOpener));
         s.AddSingleton<AppInfo>();
-        s.AddSingleton(new AppUpdaterOptions
-        {
-            NoBrowser = options.NoBrowser,
-            // KanbanShift Desktop replaces this program together with itself.
-            CanApplyOverride = options.Launch?.DesktopExe is null ? null : false,
-        });
-        s.AddSingleton(sp => new AppUpdater(
-            sp.GetRequiredService<AppPaths>(),
-            sp.GetRequiredService<TimeProvider>(),
-            sp.GetRequiredService<RealtimeBatcher>(),
-            sp.GetRequiredService<IHostApplicationLifetime>(),
-            sp.GetRequiredService<ILogger<AppUpdater>>(),
-            sp.GetRequiredService<AppUpdaterOptions>()));
         s.AddSingleton(options.Launch ?? new LaunchContext());
         var modules = options.Modules ?? [];
         foreach (var m in modules)

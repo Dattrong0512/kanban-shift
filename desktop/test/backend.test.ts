@@ -43,7 +43,8 @@ test('a busy backend says what runs', () => {
 test('the program gets the arguments of the contract', async () => {
   const started = await startBackend(fake('arguments'), 'C:\\Program Files\\KanbanShift.exe')
   assert.deepEqual(JSON.parse(decodeURIComponent(new URL(started.url).search.slice(1))), ['--desktop', '--desktop-exe', 'C:\\Program Files\\KanbanShift.exe'])
-  assert.deepEqual(await stopBackendWhenIdle(fake('stop')), { stopped: false, busy: ['--stop', '--when-idle'] })
+  assert.deepEqual(await stopBackendWhenIdle(fake('stop'), 2), { stopped: false, busy: ['--stop', '--when-idle', '--terminal-protocol', '2'] })
+  assert.deepEqual(await stopBackendWhenIdle(fake('stop'), null), { stopped: false, busy: ['--stop', '--when-idle', '--terminal-protocol', '0'] })
 })
 
 test('the answer counts at once, also when the program goes on', async () => {

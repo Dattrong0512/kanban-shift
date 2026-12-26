@@ -4,7 +4,6 @@ import { Button, Card, CardHeader, CardTitle, Chip, FIELD_INPUT_CLASS } from '..
 import { apiErrorMessage } from '../../lib/api'
 import { updateProjectDefaultBaseBranch } from '../projects/projectApi'
 import type { Theme } from '../../lib/theme'
-import { DesktopSettings } from './DesktopSettings'
 import { TerminalChatsCard } from './TerminalChatsCard'
 import type { Project } from '../../lib/types'
 
@@ -101,7 +100,6 @@ export function GeneralSettings({
       </Card>
 
       <TerminalChatsCard />
-      <DesktopSettings />
 
       <section
         id="settings-projects"

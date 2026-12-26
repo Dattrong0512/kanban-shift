@@ -27,8 +27,9 @@ export async function startBackend(command: BackendCommand, desktopExe: string, 
   return readStarted(await ask(command, ['--desktop', '--desktop-exe', desktopExe], limitMs))
 }
 
-export async function stopBackendWhenIdle(command: BackendCommand, limitMs = COMMAND_LIMIT_MS): Promise<StopResult> {
-  return readStopped(await ask(command, ['--stop', '--when-idle'], limitMs))
+// `terminalProtocol` is the one of the version that comes next. Running terminals only go on when it is their own.
+export async function stopBackendWhenIdle(command: BackendCommand, terminalProtocol: number | null, limitMs = COMMAND_LIMIT_MS): Promise<StopResult> {
+  return readStopped(await ask(command, ['--stop', '--when-idle', '--terminal-protocol', String(terminalProtocol ?? 0)], limitMs))
 }
 
 export function readStarted(answer: Record<string, unknown>): RunningBackend {

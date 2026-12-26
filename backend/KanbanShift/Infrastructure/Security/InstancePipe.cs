@@ -10,7 +10,7 @@ namespace KanbanShift.Infrastructure.Security;
 /// <summary>
 /// Named pipe used by later launches / CLI commands to talk to the running instance (D12).
 /// Current-user only (PipeOptions.CurrentUserOnly). Commands: `open-browser` (optional projectPath), `open-desktop` (desktopExe), `status`,
-/// `stop` (optional whenIdle, keepTerminals). Only `open-desktop` returns an address that signs in, once, like the one a browser gets.
+/// `stop` (optional whenIdle, keepTerminals, terminalProtocol). Only `open-desktop` returns an address that signs in, once, like the one a browser gets.
 /// </summary>
 public sealed class InstancePipeServer(InstanceIdentity identity, BrowserLauncher browser, LaunchContext launch, AppInfo info,
     LocalEndpoint endpoint, AppStop stop, ILogger<InstancePipeServer> logger) : BackgroundService
@@ -64,6 +64,7 @@ public sealed class InstancePipeServer(InstanceIdentity identity, BrowserLaunche
         }
         string? command = null, projectPath = null, desktopExe = null;
         bool whenIdle = false, keepTerminals = false;
+        var terminalProtocol = 0;
         try
         {
             using var doc = JsonDocument.Parse(buffer.AsMemory(0, read).ToArray().AsSpan().TrimEnd((byte)'\n').ToArray());
@@ -74,6 +75,7 @@ public sealed class InstancePipeServer(InstanceIdentity identity, BrowserLaunche
                 desktopExe = doc.RootElement.TryGetProperty("desktopExe", out var d) && d.ValueKind == JsonValueKind.String ? d.GetString() : null;
                 whenIdle = doc.RootElement.TryGetProperty("whenIdle", out var idle) && idle.ValueKind == JsonValueKind.True;
                 keepTerminals = doc.RootElement.TryGetProperty("keepTerminals", out var keep) && keep.ValueKind == JsonValueKind.True;
+                terminalProtocol = doc.RootElement.TryGetProperty("terminalProtocol", out var t) && t.ValueKind == JsonValueKind.Number && t.TryGetInt32(out var number) ? number : 0;
             }
         }
         catch (JsonException)
@@ -108,7 +110,7 @@ public sealed class InstancePipeServer(InstanceIdentity identity, BrowserLaunche
                     dataRoot = info.Paths.Root,
                 });
             case "stop":
-                if (whenIdle && await stop.BusyAsync(ct).ConfigureAwait(false) is { Count: > 0 } busy)
+                if (whenIdle && await stop.BusyForUpdateAsync(terminalProtocol, ct).ConfigureAwait(false) is { Count: > 0 } busy)
                 {
                     return JsonSerializer.Serialize(new
                     {

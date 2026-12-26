@@ -17,7 +17,7 @@ internal static class BackgroundStart
 
     /// <summary>`--no-browser` alone stays in the terminal, for scripts and to follow the events.</summary>
     public static bool IsWanted(CliArgs cli, bool hasConsole, bool isChild) =>
-        hasConsole && !isChild && cli.WaitPid is null && (cli.Background || !cli.NoBrowser);
+        hasConsole && !isChild && (cli.Background || !cli.NoBrowser);
 
     /// <summary>True in the process that <see cref="RunAsync"/> started. It must never start another one.</summary>
     public static bool TakeChildMark()
@@ -30,7 +30,6 @@ internal static class BackgroundStart
     /// <returns>The exit code, or null when the system does not allow a separate process here and the caller must run the server itself.</returns>
     public static async Task<int?> RunAsync(CliArgs cli, InstanceIdentity identity, AppPaths paths)
     {
-        var firstStart = !File.Exists(paths.Database);
         string? url;
         try
         {
@@ -49,7 +48,6 @@ internal static class BackgroundStart
 
         Console.WriteLine($"KanbanShift {AppInfo.Version} listening on {url}");
         Console.WriteLine($"You can close this terminal. To stop: {CliArgs.HowToStop}");
-        StartSummary.Write(paths, firstStart, cli.NoBrowser ? null : DesktopShortcut.EnsureForCurrentUser());
         return CliCommands.ExitOk;
     }
 

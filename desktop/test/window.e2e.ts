@@ -126,11 +126,16 @@ test('the window shows the page of the backend and gives it only the agreed inte
     const api = (window as any).kanbanshiftDesktop
     return { keys: Object.keys(api).sort(), platform: api.platform, version: api.version, update: await api.getUpdate(), node: typeof (window as any).require + typeof (window as any).process }
   })
-  assert.deepEqual(seen.keys, ['checkForUpdate', 'getUpdate', 'installUpdate', 'notify', 'onOpenTicket', 'onUpdate', 'platform', 'version'])
+  assert.deepEqual(seen.keys, ['cancelUpdate', 'checkForUpdate', 'getUpdate', 'getUpdateMode', 'installUpdate', 'notify', 'onOpenTicket', 'onUpdate', 'platform', 'setUpdateMode', 'version'])
   assert.equal(seen.platform, process.platform)
   assert.equal(seen.version, JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version)
   assert.deepEqual(seen.update, { state: 'unsupported' })
   assert.equal(seen.node, 'undefinedundefined')
+  const modes = await page.evaluate(async () => {
+    const api = (window as any).kanbanshiftDesktop
+    return [await api.getUpdateMode(), await api.setUpdateMode('install'), await api.setUpdateMode('always'), await api.setUpdateMode('check')]
+  })
+  assert.deepEqual(modes, ['check', 'install', 'install', 'check'])
 })
 
 test('the window stays on the backend, and foreign links go to the browser', { skip }, async () => {

@@ -17,6 +17,23 @@ public sealed class AppStop(IHostApplicationLifetime lifetime, TerminalDaemon da
 {
     private int _asking;
 
+    /// <summary>What stands in the way of a new version. It takes over running terminals only when it speaks their protocol.</summary>
+    /// <param name="terminalProtocol">The one of the new version, or 0 when nobody knows it.</param>
+    /// <param name="ct">Cancels the question.</param>
+    public async Task<IReadOnlyList<string>> BusyForUpdateAsync(int terminalProtocol, CancellationToken ct)
+    {
+        var busy = await BusyAsync(ct).ConfigureAwait(false);
+        return terminalProtocol == DaemonConnection.Protocol
+            ? busy
+            : await CountTerminalsAsync().ConfigureAwait(false) switch
+            {
+                0 => busy,
+                null => [.. busy, "Terminals that do not answer"],
+                1 => [.. busy, "1 open terminal"],
+                var count => [.. busy, $"{count} open terminals"],
+            };
+    }
+
     public async Task<IReadOnlyList<string>> BusyAsync(CancellationToken ct = default)
     {
         List<string> busy = [];
@@ -46,7 +63,7 @@ public sealed class AppStop(IHostApplicationLifetime lifetime, TerminalDaemon da
 
         try
         {
-            var terminals = await CountTerminalsAsync().ConfigureAwait(false);
+            var terminals = await CountTerminalsAsync().ConfigureAwait(false) ?? 0;
             var choice = terminals == 0 ? StopChoice.StopAll : StopDialog.Ask(terminals, await BusyAsync().ConfigureAwait(false));
             if (choice == StopChoice.Cancel)
             {
@@ -62,7 +79,7 @@ public sealed class AppStop(IHostApplicationLifetime lifetime, TerminalDaemon da
         }
     }
 
-    private async Task<int> CountTerminalsAsync()
+    private async Task<int?> CountTerminalsAsync()
     {
         try
         {
@@ -71,7 +88,7 @@ public sealed class AppStop(IHostApplicationLifetime lifetime, TerminalDaemon da
         catch (Exception ex) when (ex is TerminalDaemonException or TimeoutException or IOException)
         {
             log.LogWarning("The terminal service did not say what runs: {Reason}", ex.Message);
-            return 0;
+            return null;
         }
     }
 }

@@ -3,15 +3,17 @@ import { app } from 'electron'
 import { autoUpdater } from 'electron-updater'
 import { hasDeveloper, type Updater } from './updates'
 
-// Null when this app cannot replace itself: in development, and on macOS without a signature of a known developer.
-export async function findUpdater(): Promise<Updater | null> {
-  if (!app.isPackaged || (process.platform === 'darwin' && !(await isSigned()))) {
+// Null when this app is not an installed one.
+export function findUpdater(): Updater | null {
+  if (!app.isPackaged) {
     return null
   }
 
   autoUpdater.logger = null
   return autoUpdater as unknown as Updater
 }
+
+export const canReplaceItself = async (): Promise<boolean> => process.platform !== 'darwin' || (await isSigned())
 
 function isSigned(): Promise<boolean> {
   return new Promise((resolve) => {

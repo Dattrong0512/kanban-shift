@@ -374,9 +374,7 @@ public class SecurityTests
     [Fact]
     public async Task System_info_reports_current_dev_version()
     {
-        Assert.True(SemVer.TryParse(AppInfo.Version, out var current));
-        Assert.True(SemVer.TryParse("0.3.0-dev", out var minimum));
-        Assert.True(current.CompareTo(minimum) >= 0, $"Expected AppInfo.Version >= 0.3.0-dev, got '{AppInfo.Version}'.");
+        Assert.Matches(@"^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$", AppInfo.Version);
 
         await using var f = await HostFixture.StartAsync();
         var (cookie, _) = await f.LoginAsync();

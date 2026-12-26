@@ -50,7 +50,6 @@ import type { ResumeConversationRequest } from '../features/memory/Conversations
 import { NeedsYouNotifier, useOpenFromNote, type TicketPlace } from '../features/feed/notifications'
 import { SetupNotice } from '../features/onboarding/SetupNotice'
 import type { SettingsSection } from '../features/settings/SettingsView'
-import { triggerUpdateAndRestart, useSyncAppUpdate } from '../features/system/useAppUpdate'
 import {
   getTicketsSnapshot,
   refreshTickets,
@@ -196,6 +195,7 @@ const ShellCommandPalette = memo(function ShellCommandPalette({
       { id: 'settings-memory', label: 'Settings: Memory', hint: 'Settings · Project', icon: BookOpen, run: () => onOpenSettingsSection('memory') },
       { id: 'settings-automation', label: 'Settings: Automation', hint: 'Settings · Project', icon: Blocks, run: () => onOpenSettingsSection('automation') },
       { id: 'settings-storage', label: 'Settings: Storage', hint: 'Settings', icon: HardDrive, run: () => onOpenSettingsSection('storage') },
+      { id: 'settings-updates', label: 'Settings: Updates', hint: 'Settings', icon: ArrowUpCircle, run: () => onOpenSettingsSection('updates') },
       { id: 'settings-diagnostics', label: 'Settings: Diagnostics', hint: 'Settings', icon: Activity, run: () => onOpenSettingsSection('diagnostics') },
     )
 
@@ -225,16 +225,6 @@ const ShellCommandPalette = memo(function ShellCommandPalette({
       label: 'Show changes',
       icon: GitCompare,
       run: onShowChanges,
-    })
-
-    list.push({
-      id: 'system-update',
-      label: 'Check for updates & restart',
-      hint: 'System',
-      icon: ArrowUpCircle,
-      run: () => {
-        void triggerUpdateAndRestart()
-      },
     })
 
     if (selectedTicketId) {
@@ -504,7 +494,6 @@ export function AppShell({
   useSyncWorkflowCards(projectId, realtime, workflowRefreshKey)
   useSyncAgentSummaries(projectId, realtime)
   useSyncProjectTerminals(projectId, realtime)
-  useSyncAppUpdate(realtime)
 
   const jira = useJiraConnection(realtime)
   const jiraConnected = jira.connection?.status === 'connected' && Boolean(jira.connection.cloudId)

@@ -25,7 +25,7 @@ internal sealed record DaemonAttachment(DaemonSession Session, long StartOffset,
 /// <summary>One authenticated connection to the terminal daemon (D41). Output and exits arrive in order on one reader.</summary>
 internal sealed class DaemonConnection : IAsyncDisposable
 {
-    private const int Protocol = 1;
+    internal const int Protocol = 1;
     private static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(20);
 

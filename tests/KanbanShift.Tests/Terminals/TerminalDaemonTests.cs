@@ -2,8 +2,10 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
 using KanbanShift.Infrastructure;
+using KanbanShift.Infrastructure.Hosting;
 using KanbanShift.Infrastructure.Terminals;
 using KanbanShift.Infrastructure.Windows;
+using Microsoft.Extensions.Hosting.Internal;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace KanbanShift.Tests;
@@ -115,6 +117,25 @@ public sealed partial class TerminalDaemonTests : IDisposable
 
         Assert.Equal(7, await ended.Task.WaitAsync(TimeSpan.FromSeconds(20), ct));
         Assert.Contains("got:Grüße", Text, StringComparison.Ordinal);
+    }
+
+    [Fact(Skip = "Set KANBANSHIFT_TEST_DAEMON to the folder of the built daemon.", SkipUnless = nameof(HasDaemon))]
+    public async Task An_update_waits_for_terminals_that_it_could_not_take_over()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var daemon = Client();
+        var stop = new AppStop(new ApplicationLifetime(NullLogger<ApplicationLifetime>.Instance), daemon, [], NullLogger<AppStop>.Instance);
+        const int Same = DaemonConnection.Protocol;
+        const int Unknown = 0;
+        Assert.Empty(await stop.BusyForUpdateAsync(Unknown, ct));
+
+        var terminal = await daemon.StartAsync(Ticker(), null, null, plain: false, Collect, null, ct);
+        Assert.Empty(await stop.BusyForUpdateAsync(Same, ct));
+        Assert.Equal(["1 open terminal"], await stop.BusyForUpdateAsync(Same + 1, ct));
+        Assert.Equal(["1 open terminal"], await stop.BusyForUpdateAsync(Unknown, ct));
+
+        await terminal.KillAsync();
+        Assert.Empty(await stop.BusyForUpdateAsync(Same + 1, ct));
     }
 
     public void Dispose()

@@ -1,4 +1,4 @@
-import { Activity, Bot, Cpu, Globe, HardDrive, Plug, SlidersHorizontal } from 'lucide-react'
+import { Activity, ArrowUpCircle, Bot, Cpu, Globe, HardDrive, Plug, SlidersHorizontal } from 'lucide-react'
 import { Card, CardHeader, CardTitle } from '../../shared/ui'
 import type { ConnectionStatus, Realtime, SystemStatus } from '../../lib/realtime'
 import type { Theme } from '../../lib/theme'
@@ -9,9 +9,10 @@ import { EvidenceSettings } from './EvidenceSettings'
 import { GeneralSettings } from './GeneralSettings'
 import { GlobalAgentSettings } from './GlobalAgentSettings'
 import { JiraSettings } from './JiraSettings'
+import { UpdatesSettings } from './UpdatesSettings'
 import { ProjectSettings, isAgentSection, type ProjectSubSection } from './ProjectSettings'
 
-export type SettingsSection = 'general' | 'providers' | 'jira' | 'global' | ProjectSubSection | 'storage' | 'diagnostics'
+export type SettingsSection = 'general' | 'providers' | 'jira' | 'global' | ProjectSubSection | 'storage' | 'updates' | 'diagnostics'
 
 interface Props {
   realtime?: Realtime | null
@@ -31,7 +32,7 @@ interface Props {
 
 /**
  * Unified 2-column Settings view (UI guidelines):
- * Left menu: General · Providers · Jira · Global defaults · AI agent · Storage · Diagnostics.
+ * Left menu: General · Providers · Jira · Global defaults · AI agent · Storage · Updates · Diagnostics.
  * Right column: max-width 720px with clean Cards and Inter headings; expands on demand when "Edit JSON" is toggled on AI agent tabs.
  */
 export function SettingsView({
@@ -150,6 +151,18 @@ export function SettingsView({
               <li>
                 <button
                   type="button"
+                  aria-current={section === 'updates' ? 'location' : undefined}
+                  onClick={() => onSectionChange('updates')}
+                  className={navItemClass(section === 'updates')}
+                >
+                  <ArrowUpCircle aria-hidden="true" className={`size-4 shrink-0 ${section === 'updates' ? 'text-primary' : ''}`} />
+                  <span>Updates</span>
+                </button>
+              </li>
+
+              <li>
+                <button
+                  type="button"
                   aria-current={section === 'diagnostics' ? 'location' : undefined}
                   onClick={() => onSectionChange('diagnostics')}
                   className={navItemClass(section === 'diagnostics')}
@@ -204,6 +217,8 @@ export function SettingsView({
             )}
 
             {section === 'storage' && <EvidenceSettings />}
+
+            {section === 'updates' && <UpdatesSettings />}
 
             {section === 'diagnostics' && <DiagnosticsSettings connection={connection} realtime={realtime} system={system} />}
           </div>
