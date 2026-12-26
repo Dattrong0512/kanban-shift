@@ -159,9 +159,9 @@ internal sealed partial class TeamSessions(ISessions sessions, StepAgents agents
         try
         {
             while (await sessions.GetAsync(id).ConfigureAwait(false) is
-                   {
-                       Status: SessionStatus.Queued or SessionStatus.Starting or SessionStatus.Running or SessionStatus.AwaitingApproval or SessionStatus.Idle,
-                   })
+                {
+                    Status: SessionStatus.Queued or SessionStatus.Starting or SessionStatus.Running or SessionStatus.AwaitingApproval or SessionStatus.Idle,
+                })
             {
                 await sessions.EndAsync(id, status, code).ConfigureAwait(false);
                 if (Environment.TickCount64 > deadline)

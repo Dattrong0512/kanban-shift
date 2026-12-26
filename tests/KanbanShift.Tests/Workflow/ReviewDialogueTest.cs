@@ -502,11 +502,11 @@ public sealed class ReviewDialogueTest
             maxChoices = (int?)2,
         };
         Script(lead switch
-            {
-                "codex" => env.Codex,
-                "geminiCli" => gemini,
-                _ => env.Claude,
-            },
+        {
+            "codex" => env.Codex,
+            "geminiCli" => gemini,
+            _ => env.Claude,
+        },
             Explain,
             PlanWith("- F-1: Empty; Whitespace only", "## Plan\nv2"),
             new

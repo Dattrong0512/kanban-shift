@@ -446,9 +446,9 @@ internal sealed partial class WorkflowEngine
     private async Task AnnounceTicketAsync(SqliteConnection c, SqliteTransaction tx, string ticketId)
     {
         if (await c.QueryFirstOrDefaultAsync<Row>(new CommandDefinition($"SELECT {Columns} FROM ticket_workflow WHERE ticket_id = @ticketId", new
-            {
-                ticketId,
-            }, tx)).ConfigureAwait(false) is { } row)
+        {
+            ticketId,
+        }, tx)).ConfigureAwait(false) is { } row)
         {
             await AnnounceRowAsync(c, tx, row).ConfigureAwait(false);
         }
