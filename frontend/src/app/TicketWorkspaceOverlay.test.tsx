@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { refreshWorkflowCards } from '../features/board/useWorkflowCards'
 import type { EventEnvelope, Realtime } from '../lib/realtime'
 import { resetDiffStore, resetDiffViewPrefs, setTicketChangesSnapshot } from '../features/git/diffStore'
-import { resetWorkspaceLayoutForTests } from '../features/workspace'
+import { getWorkspaceLayoutState, resetWorkspaceLayoutForTests, setLeftSidebarOpen } from '../features/workspace'
 import { TicketWorkspaceOverlay } from './TicketWorkspaceOverlay'
 
 /** A ticket workspace without changed files, as `GET …/git/changes` returns it. */
@@ -55,10 +55,9 @@ describe('TicketWorkspaceOverlay', () => {
     expect(screen.queryByText('Changes body')).not.toBeInTheDocument()
   })
 
-  it('opens the full-viewport workspace with Plan, Changes, Test, Ticket and Terminal tabs, theme toggle, Escape close, and focus restoration', () => {
+  it('opens the workspace beside the sidebar with Plan, Changes, Test, Ticket and Terminal tabs, Escape close, and focus restoration', () => {
     const onOpenCustomTerminalDialog = vi.fn()
     const onOpenAgentCli = vi.fn()
-    const onThemeChange = vi.fn()
 
     function Harness({ nestedOverlayOpen = false }: { nestedOverlayOpen?: boolean }) {
       const [open, setOpen] = useState(false)
@@ -73,8 +72,6 @@ describe('TicketWorkspaceOverlay', () => {
             projectId="p1"
             projectName="kanban-shift"
             ticketId={open ? 't1' : null}
-            theme="light"
-            onThemeChange={onThemeChange}
             nestedOverlayOpen={nestedOverlayOpen}
             onOpenAgentCli={onOpenAgentCli}
             onOpenCustomTerminalDialog={onOpenCustomTerminalDialog}
@@ -92,9 +89,9 @@ describe('TicketWorkspaceOverlay', () => {
     fireEvent.click(card)
 
     const dialog = screen.getByRole('dialog')
-    expect(dialog).toHaveAttribute('aria-modal', 'true')
-    // Full-viewport fixed inset-0 with no wasted rounded-dialog modal frame!
-    expect(dialog.className).toContain('fixed inset-0')
+    // It fills the page area. The rail, the sidebar and the status bar stay usable.
+    expect(dialog).not.toHaveAttribute('aria-modal')
+    expect(dialog.className).toContain('absolute inset-0')
     expect(dialog.className).not.toContain('rounded-dialog')
 
     const backBtn = within(dialog).getByRole('button', { name: 'Back to board' })
@@ -115,10 +112,6 @@ describe('TicketWorkspaceOverlay', () => {
     expect(within(dialog).queryByRole('tab', { name: 'Activity' })).not.toBeInTheDocument()
     expect(within(dialog).queryByRole('tab', { name: 'Logs' })).not.toBeInTheDocument()
     expect(within(dialog).queryByRole('region', { name: 'Agent terminals' })).not.toBeInTheDocument()
-
-    // Light/Dark theme toggle works directly inside workspace navbar!
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Switch to dark theme' }))
-    expect(onThemeChange).toHaveBeenCalledWith('dark')
 
     // The right column holds only Files and Git.
     const sidebar = within(dialog).getByRole('complementary', { name: 'Workspace sidebar' })
@@ -456,102 +449,29 @@ describe('TicketWorkspaceOverlay', () => {
     expect(screen.getByRole('button', { name: 'Collapse README.md' })).toHaveAttribute('aria-expanded', 'true')
   })
 
-  it('keeps WorkspaceLeftSidebar open on ticket switch at <= 1600px', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn((input: string | URL | Request) => {
-        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-
-        if (url.includes('/git/changes')) {
-          return Promise.resolve(Response.json(NO_CHANGES))
-        }
-
-        if (url.includes('/workflows')) {
-          return Promise.resolve(
-            Response.json([
-              {
-                ticketId: 't1',
-                column: 'implement',
-                substate: 'idle',
-                reason: null,
-                revision: 1,
-                branch: 'SHOP-1052-one',
-                codeProvider: 'claudeCode',
-                lastTest: null,
-                lastCodeReview: null,
-                updatedAt: 1000,
-              },
-              {
-                ticketId: 't2',
-                column: 'implement',
-                substate: 'idle',
-                reason: null,
-                revision: 1,
-                branch: 'SHOP-1053-two',
-                codeProvider: 'claudeCode',
-                lastTest: null,
-                lastCodeReview: null,
-                updatedAt: 1001,
-              },
-            ]),
-          )
-        }
-
-        if (url.includes('/terminals') && url.endsWith('/terminals')) {
-          return Promise.resolve(
-            new Response(JSON.stringify({ code: 'shell_failed', message: 'Shell failed on t1' }), {
-              status: 500,
-              headers: { 'Content-Type': 'application/json' },
-            }),
-          )
-        }
-
-        return Promise.resolve(Response.json([]))
-      }),
+  it('keeps the sidebar over a ticket switch and closes it when the window gets narrow', () => {
+    vi.stubGlobal('fetch', vi.fn((input: string) => Promise.resolve(Response.json(String(input).includes('/git/changes') ? NO_CHANGES : []))))
+    const overlay = (ticketId: string) => (
+      <TicketWorkspaceOverlay open projectId="p-nav" ticketId={ticketId} onClose={vi.fn()} chatPane={<div>Chat</div>} changesPanel={<div>Changes</div>} />
     )
+    const resizeTo = (width: number) => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width })
+      fireEvent(window, new Event('resize'))
+    }
 
-    refreshWorkflowCards('p-nav')
+    const { rerender } = render(overlay('t1'))
+    expect(getWorkspaceLayoutState().leftSidebarOpen).toBe(true)
+    rerender(overlay('t2'))
+    expect(getWorkspaceLayoutState().leftSidebarOpen).toBe(true)
 
-    const { rerender } = render(
-      <TicketWorkspaceOverlay
-        open
-        projectId="p-nav"
-        projectName="kanban-shift"
-        ticketId="t1"
-        onClose={vi.fn()}
-        chatPane={<div>Chat</div>}
-        changesPanel={<div>Changes</div>}
-      />,
-    )
+    resizeTo(1300)
+    expect(getWorkspaceLayoutState().leftSidebarOpen).toBe(true)
+    resizeTo(1200)
+    expect(getWorkspaceLayoutState().leftSidebarOpen).toBe(false)
 
-    // At 1440px, left sidebar starts auto-collapsed on initial open.
-    expect(screen.queryByTestId('workspace-left-sidebar')).not.toBeInTheDocument()
-
-    // User opens left sidebar explicitly -> switching ticketId must NOT slam it shut!
-    fireEvent.click(screen.getByRole('button', { name: 'Toggle workspaces sidebar' }))
-    expect(screen.getByTestId('workspace-left-sidebar')).toBeInTheDocument()
-
-    rerender(
-      <TicketWorkspaceOverlay
-        open
-        projectId="p-nav"
-        projectName="kanban-shift"
-        ticketId="t2"
-        onClose={vi.fn()}
-        chatPane={<div>Chat</div>}
-        changesPanel={<div>Changes</div>}
-      />,
-    )
-
-    expect(screen.getByTestId('workspace-left-sidebar')).toBeInTheDocument()
-
-    // Crossing from > 1600px down to <= 1600px on window resize DOES auto-collapse left sidebar.
-    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1700 })
-    fireEvent(window, new Event('resize'))
-    expect(screen.getByTestId('workspace-left-sidebar')).toBeInTheDocument()
-
-    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1500 })
-    fireEvent(window, new Event('resize'))
-    expect(screen.queryByTestId('workspace-left-sidebar')).not.toBeInTheDocument()
+    // Opened by hand in a narrow window, it stays for the next ticket too.
+    act(() => setLeftSidebarOpen(true))
+    rerender(overlay('t1'))
+    expect(getWorkspaceLayoutState().leftSidebarOpen).toBe(true)
   })
 })

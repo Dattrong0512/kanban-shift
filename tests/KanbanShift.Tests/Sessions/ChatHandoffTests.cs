@@ -168,8 +168,8 @@ public sealed class ChatHandoffTests
         var busy = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/sessions", new
         {
             provider = "claudeCode",
-            mode = "ask",
-            text = "How is it going?",
+            mode = "write",
+            text = "Change the title.",
         }, HttpStatusCode.Conflict);
         Assert.Equal("ticket_busy", busy.GetProperty("code").GetString());
         Assert.StartsWith("Explain is running.", busy.GetProperty("error").GetString(), StringComparison.Ordinal);

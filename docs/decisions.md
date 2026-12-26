@@ -14,7 +14,7 @@ Windows x64 and macOS from one code base; use the primitives of each system dire
 
 ## D3. UI/UX and visual identity
 
-White light default with warm surfaces, warm charcoal dark theme, clay accent for actions only, Inter + JetBrains Mono in six text sizes, plan in its own pane, actions always in view, Lucide icons, status = icon + text. → [D03](decisions/D03-ui-ux-and-visual-identity.md)
+Neutral grays with dark as the default, color only for states, diffs and agents, Inter + JetBrains Mono in six text sizes, sidebar of tickets, split panes with tabs, actions always in view, Lucide icons, status = icon + text. → [D03](decisions/D03-ui-ux-and-visual-identity.md)
 
 ## D4. Official agent CLI integration over structured stdio
 
@@ -38,7 +38,7 @@ Chat uses explicit Ask / Change code / Change scope modes; Ask is read-only at t
 
 ## D9. Process management and crash recovery
 
-Every child process runs in a kill-on-close Job Object (a followed process tree on macOS); restart marks sessions `Interrupted`, never auto-resumes. → [D09](decisions/D09-process-management-and-crash-recovery.md)
+Every child process runs in a kill-on-close Job Object (a followed process tree on macOS), except the terminals of the daemon; restart marks other sessions `Interrupted`, never auto-resumes. → [D09](decisions/D09-process-management-and-crash-recovery.md)
 
 ## D10. Verification (Testing)
 
@@ -106,7 +106,7 @@ Hooks run inside KanbanShift, trust is bound to the SHA-256 of the definition, a
 
 ## D26. Done means verified; Git delivery is always user-initiated
 
-Done means verified, or it says **Not verified** when the user skipped Testing or Code Review; commit, push and merge in the product are always explicit user actions. → [D26](decisions/D26-done-means-verified-git-delivery.md)
+Done means verified, or it says **Not verified** when the user skipped Testing or Code Review; commit, push and merge in the product are always explicit user actions. A pull request merges only on a click, for the exact commit on the screen. → [D26](decisions/D26-done-means-verified-git-delivery.md)
 
 ## D27. Four independent version counters
 
@@ -126,7 +126,7 @@ Acceptance criteria are parsed deterministically and keep stable IDs across tick
 
 ## D31. Single-file packaging and pinned native dependencies
 
-Release is one self-contained `kanban-shift.exe`; native libraries pinned and SHA-256 verified; never commit binaries. → [D31](decisions/D31-single-file-packaging-and-pinned.md)
+The backend is one self-contained program inside the desktop installer; native libraries pinned and SHA-256 verified; never commit binaries. → [D31](decisions/D31-single-file-packaging-and-pinned.md)
 
 ## D32. Repository configuration manifests and global-default trust rules
 
@@ -163,3 +163,15 @@ The same agent explains, plans, implements, chats and reworks. The user changes 
 ## D40. Shared context of a ticket
 
 Agents hand over structured, versioned facts in SQLite. Conversations, diffs and logs are never copied between agents. → [D40](decisions/D40-shared-context.md)
+
+## D41. Desktop app, terminal daemon and updates
+
+An Electron window, the C# backend and a Node daemon for terminals, each able to end without the next. GitHub Releases is the only download. An update never interrupts work. → [D41](decisions/D41-desktop-app-and-terminal-daemon.md)
+
+## D42. Chat and Terminal show the same CLI
+
+One process of Claude Code or Codex for both views. Text is typed only when the CLI waits for a prompt; the transcript is the final word. → [D42](decisions/D42-chat-on-the-terminal.md)
+
+## D43. One writer, many readers
+
+While a workflow writes, the chat reads. The user chooses to wait, to pause and take over at a safe point after a checkpoint, or to cancel. → [D43](decisions/D43-one-writer-many-readers.md)

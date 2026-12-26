@@ -29,7 +29,7 @@ describe('SettingsView', () => {
 
     expect(screen.getByRole('heading', { name: 'Settings' })).toHaveClass('font-serif', 'font-medium')
     const nav = screen.getByRole('navigation', { name: 'Settings sections' })
-    for (const label of ['General', 'Providers', 'Jira', 'Global defaults', 'AI agent', 'Diagnostics']) {
+    for (const label of ['General', 'Providers', 'Jira', 'Global defaults', 'AI agent', 'Updates', 'Diagnostics']) {
       expect(within(nav).getByRole('button', { name: label })).toBeInTheDocument()
     }
     expect(within(nav).queryByRole('button', { name: 'Project' })).not.toBeInTheDocument()

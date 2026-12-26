@@ -16,6 +16,19 @@ const fewLanguages: Plugin = {
   },
 }
 
+/** The editor colors the sample files, but does not check them. The language services are ten times the size of the page. */
+const smallEditor: Plugin = {
+  name: 'small-editor',
+  load: (id) => {
+    const file = id.replace(/\\/g, '/')
+    return file.endsWith('/features/editor/monaco.ts')
+      ? readFileSync(file, 'utf8')
+          .replace(/ {6}if \(label === [^{]*\{[^}]*\}\r?\n/g, '')
+          .replace("import('monaco-editor')", "import('../../demo/monaco')")
+      : null
+  },
+}
+
 /** Only the letters of the sample text, in the format that every current browser reads. */
 const fewFonts: Plugin = {
   name: 'few-fonts',
@@ -36,7 +49,7 @@ const removeOldBuild: Plugin = {
 // docs/demo.html: the real app with a recording in place of the server. Build it with `npm run build:demo`.
 export default mergeConfig(app, {
   base: './',
-  plugins: [removeOldBuild, fewLanguages, fewFonts],
+  plugins: [removeOldBuild, fewLanguages, smallEditor, fewFonts],
   resolve: { alias: { '@microsoft/signalr': here('./src/demo/signalr.ts') } },
   build: {
     outDir: '../docs',

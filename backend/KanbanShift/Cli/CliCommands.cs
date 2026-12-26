@@ -1,5 +1,3 @@
-using System.Net.Http.Headers;
-using System.Text.Json;
 using KanbanShift.Infrastructure.Hosting;
 using KanbanShift.Infrastructure.Security;
 using KanbanShift.Modules.Git.Contracts;
@@ -13,7 +11,6 @@ namespace KanbanShift.Cli;
 public static class CliCommands
 {
     public const int ExitOk = 0, ExitProblem = 1, ExitUsage = 2, ExitNotRunning = 3;
-    public const string ReleasesApi = "https://api.github.com/repos/Dattrong0512/kanban-shift/releases/latest";
 
     public static async Task<int> DoctorAsync(TextWriter o, InstanceIdentity identity)
     {
@@ -84,61 +81,13 @@ public static class CliCommands
             o.WriteLine("KanbanShift is not running.");
             return ExitNotRunning;
         }
-        // The server releases its single-instance mutex as it exits; wait for that.
-        for (var i = 0; i < 100; i++)
+        if (await SingleInstance.WaitUntilFreeAsync(identity, TimeSpan.FromSeconds(30)).ConfigureAwait(false))
         {
-            await Task.Delay(100).ConfigureAwait(false);
-            var free = await Task.Factory.StartNew(() => { using var probe = SingleInstance.Acquire(identity); return probe.IsPrimary; },
-                CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).ConfigureAwait(false);
-            if (free)
-            {
-                o.WriteLine("KanbanShift stopped.");
-                return ExitOk;
-            }
-        }
-        o.WriteLine("Stop requested, but the server is still shutting down.");
-        return ExitProblem;
-    }
-
-    public static async Task<int> UpdateAsync(TextWriter o, HttpMessageHandler? handler = null)
-    {
-        o.WriteLine($"Current version: {AppInfo.Version}");
-        string? latestTag;
-        try
-        {
-            using var http = handler is null ? new HttpClient() : new HttpClient(handler, disposeHandler: false);
-            http.Timeout = TimeSpan.FromSeconds(10);
-            http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("kanban-shift-cli", AppInfo.Version));
-            http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
-            using var res = await http.GetAsync(new Uri(ReleasesApi)).ConfigureAwait(false);
-            if (res.StatusCode == System.Net.HttpStatusCode.NotFound)
-            {
-                o.WriteLine("No release has been published yet.");
-                return ExitOk;
-            }
-            res.EnsureSuccessStatusCode();
-            using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync().ConfigureAwait(false));
-            latestTag = doc.RootElement.TryGetProperty("tag_name", out var t) ? t.GetString() : null;
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
-        {
-            o.WriteLine($"Could not reach GitHub Releases ({ex.GetType().Name}). Check your connection and try again.");
-            return ExitProblem;
-        }
-
-        if (!SemVer.TryParse(latestTag, out var latest) || !SemVer.TryParse(AppInfo.Version, out var current))
-        {
-            o.WriteLine($"Latest release: {latestTag ?? "unknown"} (could not compare versions).");
-            return ExitProblem;
-        }
-        o.WriteLine($"Latest release:  {latest}");
-        if (current >= latest)
-        {
-            o.WriteLine("You are up to date.");
+            o.WriteLine("KanbanShift stopped.");
             return ExitOk;
         }
-        o.WriteLine();
-        o.WriteLine(InstallMethod.UpdateInstructions(InstallMethod.Detect(), latest.ToString()));
-        return ExitOk;
+
+        o.WriteLine("Stop requested, but the server is still shutting down.");
+        return ExitProblem;
     }
 }

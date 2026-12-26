@@ -357,7 +357,7 @@ export function NeedsInputSection({
                         value={formalChangeText}
                         onChange={(e) => setFormalChangeText(e.target.value)}
                         placeholder="Describe what to fix before checking the rules again…"
-                        className="w-full rounded-input border border-input bg-background px-2.5 py-1.5 text-ui text-foreground"
+                        className="w-full rounded-input border border-field bg-background px-2.5 py-1.5 text-ui text-foreground"
                       />
                     </Field>
                     <div className="flex flex-wrap justify-end gap-2">
@@ -391,7 +391,7 @@ export function NeedsInputSection({
                           }
                         }}
                         placeholder="Explain why Z3 rules do not apply to this change…"
-                        className="w-full rounded-input border border-input bg-background px-2.5 py-1.5 text-ui text-foreground"
+                        className="w-full rounded-input border border-field bg-background px-2.5 py-1.5 text-ui text-foreground"
                       />
                     </Field>
                     <div className="flex flex-wrap justify-end gap-2">

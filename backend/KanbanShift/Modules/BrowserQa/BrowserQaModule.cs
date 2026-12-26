@@ -28,6 +28,8 @@ public sealed class BrowserQaModule : IAppModule
         services.AddSingleton<QaConnectionTest>();
         services.AddSingleton<QaRunRegistry>();
         services.AddSingleton<QaStore>();
+        services.AddSingleton<IBusyWork>(sp => ActivatorUtilities.CreateInstance<BusyTickets>(sp,
+            "SELECT ticket_id AS TicketId, 'Browser QA' AS What FROM qa_runs WHERE status = 'running'"));
         services.AddSingleton<IEvidenceSource>(sp => sp.GetRequiredService<QaStore>());
         services.AddSingleton<QaEvidence>();
         services.AddSingleton<IAgentStepTools, QaTools>();

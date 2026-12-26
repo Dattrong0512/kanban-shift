@@ -33,17 +33,31 @@ What KanbanShift does today. The [changelog](CHANGELOG.md) lists what changed in
 - Read-only questions, code changes and scope changes in one chat. A message reaches a running turn or step at once.
 - Four permission levels, from Read-only to Full access. A change works at once. Built-in denials always stay.
 - Auto-compact at a context size you choose.
-- Interactive terminals for Claude Code, Codex and PowerShell.
+- **Chat and Terminal are two views of one process** of Claude Code or Codex. Switch at any time. Antigravity CLI and Gemini CLI have a chat without a terminal view.
+- Interactive terminals for Claude Code, Codex and your shell. They go on when you close or update KanbanShift, and idle ones sleep to free memory.
+- **One writer per workspace.** While a workflow writes, the chat reads. Let a change wait for the workflow, or pause it at a safe point, take over and resume it later.
+- **Agents** page and system notifications: what waits for you and what the agents did, for all tickets.
 - Project memory with search over past conversations.
+
+## Workspace
+
+- Tabs for chat, plan, changes, tests, ticket, terminal, files and pull request. Split them, resize them and find the same layout again for each ticket.
+- File explorer with search, new, rename and delete, and a Monaco editor. When an agent changes a file that you edit, you compare, reload or keep yours.
+- **Bring to Local:** take the work of a ticket into your main checkout as a branch, a merge or plain changes, after a preview.
+- **Review comments** on lines, from you, the AI review or the pull request, in one list. Send all of them to the agent at once.
+- **Checkpoints** before each turn that writes. Look at the changes since then, or go back.
 
 ## Git
 
+- One panel for every workspace, with the next step as its main button: resolve, commit, publish, sync, push, update from the base, create the pull request.
+
 - Use a ticket branch in a separate worktree or in the existing checkout.
-- Publish sets the upstream. Track selects an existing remote branch. Sync follows that upstream. Update from the base fetches its tracked remote branch when configured.
+- Publish sets the upstream. Track selects an existing remote branch, and you can change or stop it later. Sync follows that upstream. Update from the base fetches its tracked remote branch when configured.
 - In Git changes, select the target checkout and choose **Merge into**. Filter local branches and click a source to preview committed changes, including conflicts between tickets. Only **Merge locally** integrates that branch. The repository toggle controls local branch merges across worktrees.
 - In the ticket checkout, fetch and choose **Compare tracked base**. For conflicts, **Start base merge and resolve with AI** opens a pending merge and requests Change code. Review the edits, stage resolved files, run tests and commit explicitly. To abandon that merge, stop the agent and run `git merge --abort` in the ticket worktree. Comparing another ticket instead offers compatible edits without merging it.
-- **Create pull request** walks through commit, publish or track, sync and push, then creates a pull request with GitHub CLI or a merge request with GitLab CLI. Check the branches, title, description and screenshots first. Approval and merge stay on GitHub or GitLab.
-- The pull request page shows the description, commits, changes, review and CI checks with links to failed ones.
+- **Create pull request** walks through commit, publish or track, sync and push, then creates a pull request with GitHub CLI or a merge request with GitLab CLI. Check the branches, title, description and screenshots first.
+- The pull request page shows the description, commits, changes, review and CI checks. Edit it, answer and resolve review threads, read the log of a failed check, run it again or let AI fix it.
+- **Merge** with the methods of the repository. KanbanShift first checks the exact commit, the approvals, the required checks and conflicts again, and says what is missing.
 - Side-by-side or unified diffs in Visual Studio colors, with marked words and jumps between changes. Edit a file right in the diff, show one file or all, or open a file with your editor.
 - Stage, undo, commit, amend, stash, push, pull, sync, merge and conflict checks. Nothing is committed, pushed or merged on its own.
 - Commits are refused while files are unresolved or have new conflict markers.
@@ -58,8 +72,9 @@ What KanbanShift does today. The [changelog](CHANGELOG.md) lists what changed in
 
 ## Setup
 
-- One portable program for Windows or macOS, or `npx kanban-shift`. Updates check their SHA-256 sums.
-- Runs in the background with an icon next to the clock. Its menu opens the dashboard or stops KanbanShift.
+- Desktop app for Windows and macOS with everything inside: window, backend, terminals and Node. Or use the same page in your browser.
+- Closing the window stops nothing. The icon next to the clock opens it again or stops KanbanShift.
+- Updates from GitHub Releases: check only, install when you quit, or off. An update waits until it interrupts no work.
 - Installs the Playwright CLI and Z3 at the first start when they are missing.
 - Skills, hooks, MCP servers and rules per project in [`.kanbanshift/`](docs/automation.md).
 - Everything stays on your machine: SQLite for data, Windows Credential Manager or the macOS Keychain for secrets, `127.0.0.1` only.

@@ -299,7 +299,7 @@ internal sealed partial class WorkflowEngine
 
     // ================================================================ helpers
 
-    private static bool IsOpen(SessionStatus status) =>
+    internal static bool IsOpen(SessionStatus status) =>
         status is SessionStatus.Queued or SessionStatus.Starting or SessionStatus.Running or SessionStatus.AwaitingApproval or SessionStatus.Idle;
 
     private static string Name(AgentChoiceDto agent)

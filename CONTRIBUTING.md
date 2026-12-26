@@ -10,6 +10,8 @@ You need Windows x64 or macOS, Git, the .NET SDK from [`global.json`](global.jso
 git clone https://github.com/Dattrong0512/kanban-shift
 cd kanban-shift/frontend
 npm ci
+npm ci --prefix ../terminal-daemon
+npm ci --prefix ../desktop
 npx playwright install --only-shell chromium   # only for browser tests
 cd ..
 pip install pre-commit
@@ -29,10 +31,10 @@ The tests use a temporary repository, a fake Jira and fake agents. You need no a
 
 ```powershell
 .\tools\verify.ps1         # format, lint, types, unit tests, builds, .NET tests
-.\tools\verify.ps1 -E2E    # also the browser tests, for UI and workflow changes
+.\tools\verify.ps1 -E2E    # also the tests in a browser and in the desktop window
 ```
 
-`-Scope web` or `-Scope dotnet` runs one half. `.\tools\clean.ps1` removes build output and never touches tracked files.
+`-Scope web`, `-Scope desktop` or `-Scope dotnet` runs one part. `npm start --prefix desktop` opens the window with the backend from `.artifacts/publish`. `.\tools\clean.ps1` removes build output and never touches tracked files.
 
 ## Open a pull request
 

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { AlertTriangle, ArrowRight, ArrowRightLeft, CheckCircle2, CirclePlay, Hand, Hourglass, Loader2, RotateCcw, Square, X, XCircle } from 'lucide-react'
+import { AlertTriangle, ArrowRight, ArrowRightLeft, CheckCircle2, CirclePlay, Hand, Hourglass, Loader2, Moon, RotateCcw, Square, Terminal, X, XCircle } from 'lucide-react'
 import { Button } from '../../shared/ui/Button'
 import { InlineCodeText } from '../../shared/ui/InlineCodeText'
 import type { ApprovalChoice, PendingApproval } from '../agents/sessionApi'
@@ -20,6 +20,11 @@ export interface ChatDockProps {
   approvalBusyId: string | null
   approvalError: string | null
   failure: ChatFailure | null
+  /** The CLI asks something that only its terminal can answer. */
+  answerInTerminal?: boolean
+  /** The agent was stopped because nothing happened for a while. */
+  asleep?: boolean
+  onOpenTerminal?: () => void
   busy: boolean
   error: string | null
   notice: string | null
@@ -125,7 +130,8 @@ function WorkflowRow({
   const isPlanning = column === 'plan'
   const resultTab: DockTab = isPlanning ? 'plan' : 'changes'
 
-  if (column === 'backlog') {
+  // Who writes in the workspace has its own bar with the way back.
+  if (column === 'backlog' || reason === 'pausedForChat') {
     return null
   }
 
@@ -307,6 +313,16 @@ export function ChatDock(props: ChatDockProps) {
               <X aria-hidden="true" className="size-4" />
             </Button>
           </div>
+        )}
+        {props.answerInTerminal && (
+          <DockRow label="Needs your answer" icon={needsYou} title="The agent asks something in the terminal" detail="KanbanShift does not answer it for you.">
+            <Button variant="primary" onClick={props.onOpenTerminal}>
+              <Terminal aria-hidden="true" className="size-4" /> Answer in terminal
+            </Button>
+          </DockRow>
+        )}
+        {props.asleep && (
+          <DockRow label="Asleep" icon={<Moon aria-hidden="true" className="size-4 text-muted-foreground" />} title="The agent is asleep" detail="It used no agent slot while you were away. Your next message wakes it up." />
         )}
         {pendingApprovals.map(({ sessionId, approval }) => (
           <div key={`${sessionId}:${approval.requestId}`} className="py-2.5">

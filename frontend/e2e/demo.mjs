@@ -1,24 +1,10 @@
 // The public demo (docs/demo.html): one ticket runs from Backlog to a commit, and the page asks no other server for anything.
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
-import http from 'node:http'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
+import { serveDocs } from './serveDocs.mjs'
 
-const root = fileURLToPath(new URL('../../docs/', import.meta.url))
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.wasm': 'application/wasm', '.woff2': 'font/woff2' }
-const server = http.createServer(async (request, response) => {
-  try {
-    const file = path.join(root, decodeURIComponent(new URL(request.url, 'http://localhost').pathname))
-    const body = await readFile(file)
-    response.writeHead(200, { 'Content-Type': types[path.extname(file)] ?? 'application/octet-stream' }).end(body)
-  } catch {
-    response.writeHead(404).end()
-  }
-})
-await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
-const origin = `http://127.0.0.1:${server.address().port}`
+const { origin, close } = await serveDocs()
 const shots = process.env.KANBANSHIFT_DEMO_SHOTS
 
 const browser = await chromium.launch()
@@ -40,7 +26,7 @@ try {
   })
 
   await page.goto(origin + '/demo.html')
-  await page.getByRole('region', { name: 'Backlog' }).waitFor()
+  await page.locator('[data-column="backlog"]').waitFor()
   await shot('board')
   await page.getByRole('button', { name: /^SHOP-21 / }).first().dblclick()
   const workspace = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Back to board' }) })
@@ -65,6 +51,17 @@ try {
   await workspace.getByRole('button', { name: 'Back to board' }).click()
   await page.locator('[data-column="done"] [data-card]').filter({ hasText: 'SHOP-21' }).waitFor()
 
+  await page.getByRole('button', { name: /^SHOP-4 / }).first().dblclick()
+  await workspace.getByRole('tab', { name: 'Files', exact: true }).click()
+  for (const name of ['src', 'auth']) {
+    await workspace.getByRole('tree').getByText(name, { exact: true }).click()
+  }
+
+  await workspace.getByRole('treeitem').filter({ hasText: 'session.ts' }).dblclick()
+  await workspace.locator('.monaco-editor .view-line').first().waitFor()
+  await shot('editor')
+  await workspace.getByRole('button', { name: 'Back to board' }).click()
+
   await page.getByRole('button', { name: 'Usage', exact: true }).click()
   await page.getByRole('region', { name: 'Usage overview' }).waitFor()
   await shot('usage')
@@ -74,5 +71,5 @@ try {
   throw error
 } finally {
   await browser.close()
-  server.close()
+  close()
 }

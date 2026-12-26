@@ -99,6 +99,9 @@ public static class AgentRoles
 
     /// <summary>Tests the application in Browser QA.</summary>
     public const string Evidence = "evidence";
+
+    /// <summary>D43: answers in the chat while a step of the workflow runs. It never writes.</summary>
+    public const string Reader = "reader";
 }
 
 /// <summary>Structured session metadata needed by the Terminals module to resume a session interactively (D33).</summary>
@@ -291,6 +294,15 @@ public static class SessionQueueCodes
     public const string ConcurrencyLimit = "waiting_slot";
 }
 
+public static class SessionStopCodes
+{
+    /// <summary>D43: a step of the workflow stopped because the user took over in the chat.</summary>
+    public const string PausedForChat = "paused_for_chat";
+
+    /// <summary>Nobody used the chat for a while. The next message wakes it up.</summary>
+    public const string Asleep = "idle_timeout";
+}
+
 public sealed class SessionException(string code, string message) : Exception(message)
 {
     public string Code { get; } = code;
@@ -336,6 +348,9 @@ public interface ITicketWorkspaceLookup
     /// </summary>
     Task<bool> IsTeamWorkingAsync(string ticketId, CancellationToken ct) => Task.FromResult(false);
 
+    /// <summary>D43: a step of the workflow runs, so a chat may only read.</summary>
+    Task<bool> IsStepRunningAsync(string ticketId, CancellationToken ct) => Task.FromResult(false);
+
     Task<string?> FindWorkspacePathAsync(string ticketId, CancellationToken ct = default);
 }
 
@@ -369,6 +384,14 @@ public interface ISessions
     /// <summary>Ends a session the caller owns (a finished workflow step: Completed; a superseded one: Cancelled).</summary>
     Task<SessionDto> EndAsync(string sessionId, SessionStatus status, string code, CancellationToken ct = default);
 
+    /// <summary>
+    /// D43: ends the turn of a workflow step where nothing is half done: no tool runs, and no command goes on in the background. No new tool
+    /// starts while this waits. The writer lease goes to <paramref name="heir"/>. Returns false when the session ends by itself first. When
+    /// <paramref name="ct"/> stops the waiting, the turn goes on as if nothing happened.
+    /// </summary>
+    /// <param name="waitingFor">Gets what still runs, each time it changes.</param>
+    Task<bool> PauseAsync(string sessionId, string heir, Action<string> waitingFor, CancellationToken ct = default) => Task.FromResult(false);
+
     Task<SessionDto> ResolveApprovalAsync(string sessionId, string requestId, ApprovalDecision decision, ApprovalScope scope = ApprovalScope.Once,
         CancellationToken ct = default);
 
@@ -378,6 +401,27 @@ public interface ISessions
     Task<IReadOnlyList<ResumableWorkflowSessionInfo>> ListResumableForTicketAsync(string ticketId, CancellationToken ct = default) =>
         Task.FromResult<IReadOnlyList<ResumableWorkflowSessionInfo>>([]);
 
+    /// <summary>D42: takes back the chats whose CLI went on while the app was closed. Every other one ends as interrupted. Called once, at the start.</summary>
+    Task ReattachAsync(CancellationToken ct = default) => Task.CompletedTask;
+
     Task<IReadOnlyList<SessionConversationRecord>> ListRecentConversationsAsync(int limit = 100, CancellationToken ct = default) =>
         Task.FromResult<IReadOnlyList<SessionConversationRecord>>([]);
+}
+
+/// <summary>What happened with a message for the agent of a ticket.</summary>
+public enum TicketMessageOutcome
+{
+    Sent,
+
+    /// <summary>The agent is busy. It gets the message when its turn ends.</summary>
+    Queued,
+
+    /// <summary>D43: the workflow writes the code now, so the user has to choose what happens first.</summary>
+    NeedsDecision,
+}
+
+/// <summary>Sends a message to the chat of a ticket, under the rule of one writer per workspace.</summary>
+public interface ITicketChat
+{
+    Task<TicketMessageOutcome> AskAsync(string ticketId, string text, CancellationToken ct = default);
 }

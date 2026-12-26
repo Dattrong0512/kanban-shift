@@ -140,7 +140,7 @@ internal static class PullRequestEndpoints
         }).WithMetadata(new RequestSizeLimitAttribute(MaxUploadRequestBytes));
     }
 
-    private static async Task<(TicketDetailDto? Ticket, ProjectDto? Project, GitCheckout? Checkout, IResult? Error)> ResolveCheckoutAsync(
+    internal static async Task<(TicketDetailDto? Ticket, ProjectDto? Project, GitCheckout? Checkout, IResult? Error)> ResolveCheckoutAsync(
         string ticketId,
         string checkoutId,
         ITickets tickets,

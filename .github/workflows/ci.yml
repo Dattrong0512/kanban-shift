@@ -27,7 +27,7 @@ jobs:
     outputs:
       web: ${{ steps.diff.outputs.web }}
       dotnet: ${{ steps.diff.outputs.dotnet }}
-      npm: ${{ steps.diff.outputs.npm }}
+      desktop: ${{ steps.diff.outputs.desktop }}
       docs: ${{ steps.diff.outputs.docs }}
     steps:
       - uses: actions/checkout@v7
@@ -75,20 +75,21 @@ jobs:
 
           web=$all
           dotnet=$all
-          npm=$all
+          desktop=$all
           docs=$all
           if has '^frontend/'; then web=true; fi
           if has '^(backend|tests|tools|docs/schema)/'; then dotnet=true; fi
-          if has '^packaging/npm/'; then npm=true; fi
+          if has '^(desktop|terminal-daemon|tools/release)/'; then desktop=true; fi
+          if has '^terminal-daemon/'; then dotnet=true; fi
           if has '(\.md$|^docs/|^LICENSE$)'; then docs=true; fi
 
           {
             echo "web=$web"
             echo "dotnet=$dotnet"
-            echo "npm=$npm"
+            echo "desktop=$desktop"
             echo "docs=$docs"
           } >> "$GITHUB_OUTPUT"
-          echo "web=$web dotnet=$dotnet npm=$npm docs=$docs"
+          echo "web=$web dotnet=$dotnet desktop=$desktop docs=$docs"
 
   web:
     needs: changes
@@ -145,6 +146,14 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           dotnet restore kanban-shift.slnx --locked-mode
           dotnet build kanban-shift.slnx -c Release --no-restore -p:AnalysisLevel=none -p:EnforceCodeStyleInBuild=false
+      # The backend tests also run the real daemon.
+      - name: Terminal daemon
+        working-directory: terminal-daemon
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm ci --no-audit --no-fund
+          npm run build
       # Paths are stored relative to the repo root (common parent of backend/ and tests/), so consumers download into '.'.
       - name: Upload test binaries
         uses: actions/upload-artifact@v7
@@ -154,13 +163,14 @@ jobs:
             backend/KanbanShift/bin/Release/
             tests/KanbanShift.Tests/bin/Release/
             tests/FakeAgents/*/bin/Release/
+            terminal-daemon/dist/
           if-no-files-found: error
           retention-days: 1
 
-  # Lint gate (analyzers + style as errors), license check, performance benchmark and the packaged exe smoke test.
+  # Lint gate (analyzers + style as errors), license check and performance benchmark.
   dotnet:
     needs: changes
-    if: needs.changes.outputs.dotnet == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.npm == 'true'
+    if: needs.changes.outputs.dotnet == 'true' || needs.changes.outputs.web == 'true'
     runs-on: windows-latest
     defaults:
       run:
@@ -169,7 +179,6 @@ jobs:
       CI: "true"
       DOTNET_NOLOGO: "true"
       DOTNET_CLI_TELEMETRY_OPTOUT: "true"
-      FULL_TESTS: ${{ needs.changes.outputs.dotnet == 'true' || needs.changes.outputs.web == 'true' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
@@ -189,7 +198,6 @@ jobs:
         with:
           bundle: 'true'
       - name: Playwright browser for the performance benchmark
-        if: env.FULL_TESTS == 'true'
         working-directory: frontend
         run: npx playwright install --only-shell chromium
       - name: Restore & build
@@ -199,23 +207,43 @@ jobs:
           dotnet restore kanban-shift.slnx --locked-mode
           dotnet build kanban-shift.slnx -c Release --no-restore
       - name: Performance benchmark (warn-only)
-        if: env.FULL_TESTS == 'true'
         working-directory: frontend
         run: node e2e/perf.mjs
       - name: License check (NuGet packages in the exe)
         if: needs.changes.outputs.dotnet == 'true'
         run: ./tools/release/check-nuget-licenses.ps1
-      - name: Publish single-file exe (smoke)
-        run: dotnet publish backend/KanbanShift/KanbanShift.csproj -c Release -o .artifacts/publish -p:SkipWeb=true
-      - name: npm launcher tests & pack check
-        working-directory: packaging/npm
-        env:
-          KANBANSHIFT_E2E_EXE: ${{ github.workspace }}\.artifacts\publish\kanban-shift.exe
+
+  # The daemon and the window on Windows, then the real installer, so that a release never finds a problem first.
+  desktop:
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true' || needs.changes.outputs.dotnet == 'true' || needs.changes.outputs.web == 'true'
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CI: "true"
+      DOTNET_NOLOGO: "true"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - uses: ./.github/actions/frontend
+      - uses: ./.github/actions/desktop
+        with:
+          test: 'true'
+      - name: License check (npm production deps)
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          npm test
-          npm pack --dry-run
+          foreach ($folder in 'terminal-daemon', 'desktop')
+          {
+            npx --yes license-checker-rseidelsohn@5.0.1 --start $folder --production --onlyAllow "MIT;ISC;BSD-2-Clause;BSD-3-Clause;Apache-2.0;0BSD;BlueOak-1.0.0;Python-2.0" --excludePrivatePackages
+          }
+      - name: Installer
+        run: ./tools/release/package.ps1 -Version 0.0.1
 
   # The full suite is split by test class over parallel runners that share the build job's binaries.
   # Shards 1-3 run the classes listed in tools/ci/test-shards.json; the "rest" shard runs every other class
@@ -238,6 +266,7 @@ jobs:
       DOTNET_NOLOGO: "true"
       DOTNET_CLI_TELEMETRY_OPTOUT: "true"
       SHARD: ${{ matrix.shard }}
+      KANBANSHIFT_TEST_DAEMON: ${{ github.workspace }}/terminal-daemon/dist
       TEST_MODULE: tests/KanbanShift.Tests/bin/Release/net11.0-windows/win-x64/KanbanShift.Tests.dll
     steps:
       - uses: actions/checkout@v7
@@ -299,11 +328,11 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # Everything except the browser workflow on both kinds of Mac, then the published program behind the npm launcher.
+  # Everything except the browser workflow on both kinds of Mac, then the real installer.
   # One job per Mac: macOS runners are scarce, so shards would only wait in the queue.
   macos:
     needs: changes
-    if: needs.changes.outputs.dotnet == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.npm == 'true'
+    if: needs.changes.outputs.dotnet == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.desktop == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -327,21 +356,27 @@ jobs:
       - uses: ./.github/actions/frontend
         with:
           bundle: 'true'
+      - uses: ./.github/actions/desktop
+        with:
+          test: 'true'
       - name: Restore & build
         run: |
           dotnet restore kanban-shift.slnx --locked-mode
           dotnet build kanban-shift.slnx -c Release --no-restore -p:AnalysisLevel=none -p:EnforceCodeStyleInBuild=false
       - name: Test
+        env:
+          KANBANSHIFT_TEST_DAEMON: ${{ github.workspace }}/terminal-daemon/dist
         run: >-
           tests/KanbanShift.Tests/bin/Release/net11.0/${{ matrix.rid }}/KanbanShift.Tests
           -class- KanbanShift.Tests.BrowserWorkflowTest -class- KanbanShift.Tests.TestingBrowserTest
           -parallelMode all -longRunning 60 -noColor
-      - name: Program and npm launcher
+      - name: Installer
+        shell: pwsh
         run: |
-          dotnet publish backend/KanbanShift/KanbanShift.csproj -c Release -o out -p:SkipWeb=true
-          codesign --verify out/kanban-shift
-          cd packaging/npm
-          KANBANSHIFT_E2E_EXE="$GITHUB_WORKSPACE/out/kanban-shift" npm test
+          ./tools/release/package.ps1 -Version 0.0.1 -Arch ('${{ matrix.rid }}' -replace 'osx-', '')
+          $app = Get-ChildItem .artifacts/dist/mac* -Filter KanbanShift.app | Select-Object -First 1
+          codesign --verify --deep --strict $app.FullName
+          if ($LASTEXITCODE -ne 0) { throw 'The app has no valid signature.' }
 
   # Docs-only changes: check documentation links and English-only text against the shared binaries.
   docs:

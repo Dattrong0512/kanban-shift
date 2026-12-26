@@ -6,6 +6,7 @@ using Dapper;
 using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Diagnostics;
 using KanbanShift.Infrastructure.Events;
+using KanbanShift.Infrastructure.Hosting;
 using KanbanShift.Infrastructure.Realtime;
 using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Infrastructure.Sqlite;
@@ -29,8 +30,8 @@ public sealed class SessionOptions
     /// <summary>D17: global limit of concurrently running agents (fallback default before saved in <c>app_settings</c>).</summary>
     public int MaxConcurrent { get; set; } = ConcurrencyLimitsBounds.DefaultConcurrentAgents;
 
-    /// <summary>An idle process is stopped after this long; the next message resumes the CLI session.</summary>
-    public TimeSpan IdleTimeout { get; set; } = TimeSpan.FromMinutes(15);
+    /// <summary>D42: an agent that waits for the user this long goes to sleep; the next message resumes its CLI session.</summary>
+    public TimeSpan IdleTimeout { get; set; } = TimeSpan.FromMinutes(30);
 
     /// <summary>In-memory events per session for <c>afterSeq</c> replay.</summary>
     public int RingCapacity { get; set; } = 2000;
@@ -72,7 +73,8 @@ internal sealed partial class SessionManager(
     TimeProvider time,
     ILogger<SessionManager> log,
     ITerminalHandoff? terminalHandoff = null,
-    ObservedSlashCommands? observedSlashCommands = null) : ISessions, IHostedService, IDisposable
+    ObservedSlashCommands? observedSlashCommands = null,
+    ICheckpoints? checkpoints = null) : ISessions, IBusyWork, IHostedService, IDisposable
 {
     private const int FlushBytes = 4096;
     private const int ToolOutputLimit = 4000;
@@ -146,6 +148,9 @@ internal sealed partial class SessionManager(
         public string? StopDetail { get; set; }
         public bool Finished { get; set; }
 
+        /// <summary>The app stops, but the CLI goes on in its terminal (D42).</summary>
+        public bool Leaving { get; set; }
+
         /// <summary>Completes after the end of the session is recorded (not when <see cref="Finished"/> is first set).</summary>
         public TaskCompletionSource Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public string? PartialId { get; set; }
@@ -157,12 +162,26 @@ internal sealed partial class SessionManager(
         public int FlushedLength { get; set; } = -1;
         public ITimer? IdleTimer { get; set; }
 
+        /// <summary>D43: the turn stops at the next moment when nothing is half done. Until then no question of the CLI is answered.</summary>
+        public bool Pausing { get; set; }
+        public List<AgentEvent> HeldApprovals { get; } = [];
+
+        /// <summary>Open questions of the CLI, with the tool that waits for the answer.</summary>
+        public Dictionary<string, string?> AskedCalls { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, string> ToolLabels { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>Who gets the writer lease when the session ends.</summary>
+        public string? LeaseHeir { get; set; }
+
         public void ResetTurnTelemetry(long startedAtMs)
         {
             TurnStartedAtMs = startedAtMs;
             TurnFirstTokenAtMs = null;
             ActiveTools.Clear();
             ActiveToolActions.Clear();
+            ToolLabels.Clear();
+            AskedCalls.Clear();
+            HeldApprovals.Clear();
             ToolIntervals.Clear();
             TurnToolCalls = 0;
             LastErrorCode = null;
@@ -255,9 +274,12 @@ internal sealed partial class SessionManager(
 
     /// <summary>
     /// D17: one active session per ticket. Agents of the same step run are the only exception (D38): they work at the same time, each writer in
-    /// its own worktree. A session without a group never shares the ticket.
+    /// its own worktree. A session without a group never shares the ticket. A reader (D43) shares it with the steps, but not with another chat.
     /// </summary>
-    private const string BusyFilter = "ticket_id = @ticket AND status IN @active AND (@stepGroup IS NULL OR step_group IS NOT @stepGroup)";
+    private const string BusyFilter = """
+        ticket_id = @ticket AND status IN @active AND (@stepGroup IS NULL OR step_group IS NOT @stepGroup)
+            AND NOT (agent_role IS 'reader' AND @step IS NOT NULL) AND NOT (@role IS 'reader' AND workflow_step IS NOT NULL)
+        """;
 
     // ================================================================ hosted service
 
@@ -269,6 +291,7 @@ internal sealed partial class SessionManager(
         await leases.RecoverAsync(cancellationToken).ConfigureAwait(false);
         leases.Released += OnCapacityChanged;
         slots.CapacityChanged += OnCapacityChanged;
+        var running = await launcher.ListRunningAsync(cancellationToken).ConfigureAwait(false);
         var now = Now();
         var recovered = await db.WriteAsync(async (c, tx) =>
         {
@@ -276,10 +299,11 @@ internal sealed partial class SessionManager(
                 """
                 UPDATE agent_sessions SET status = 'interrupted', status_code = 'app_restarted',
                     status_detail = 'KanbanShift stopped while this session was active. Click Retry to continue.', ended_at = @now
-                WHERE status IN ('queued', 'starting', 'running', 'awaitingApproval', 'idle')
+                WHERE status IN ('queued', 'starting', 'running', 'awaitingApproval', 'idle') AND id NOT IN @running
                 """, new
                 {
                     now,
+                    running,
                 }, tx, cancellationToken: cancellationToken)).ConfigureAwait(false);
             await c.ExecuteAsync(new CommandDefinition(
                 "UPDATE approval_requests SET status = 'expired', resolved_at = @now WHERE status = 'pending'", new
@@ -294,12 +318,33 @@ internal sealed partial class SessionManager(
         }
     }
 
+    /// <summary>Chats that work and would end with the app. The steps of the workflow name themselves.</summary>
+    public async Task<IReadOnlyList<string>> BusyAsync(CancellationToken ct)
+    {
+        List<string> busy = [];
+        foreach (var live in _live.Values.Where(l => l is { TurnActive: true, WorkflowStep: null, Agent: not { OutlivesApp: true } }))
+        {
+            var ticket = live.TicketId is null ? null : await tickets.GetAsync(live.TicketId, ct).ConfigureAwait(false);
+            busy.Add($"{ticket?.IssueKey ?? "KanbanShift"}: Chat");
+        }
+
+        return busy;
+    }
+
     public async Task StopAsync(CancellationToken cancellationToken)
     {
         // No new launches; every live session records its end before the database goes away.
         _stopping = true;
         var stops = _live.Values.Select(async live =>
         {
+            if (live.Agent is { OutlivesApp: true } agent && live.StopStatus is null)
+            {
+                live.Leaving = true;
+                await agent.LeaveAsync().ConfigureAwait(false);
+                await WaitFinishedAsync(live, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
             live.StopStatus ??= SessionStatus.Interrupted;
             live.StopCode ??= "app_stopped";
             live.StopDetail ??= "KanbanShift was closed while the agent was working. Click Retry to continue.";
@@ -427,9 +472,12 @@ internal sealed partial class SessionManager(
             throw new SessionException("provider_blocked", "The CLI cannot enforce read-only mode.");
         }
 
+        // D39: a chat is a conversation with the ticket's Lead.
+        var role = string.IsNullOrWhiteSpace(request.AgentRole) ? null : request.AgentRole;
         if (string.IsNullOrWhiteSpace(request.WorkflowStep))
         {
             await CheckChatAsync(ticket.Id, request.Mode, ct).ConfigureAwait(false);
+            role ??= request.Mode == AgentMode.Ask && await IsStepRunningAsync(ticket.Id, ct).ConfigureAwait(false) ? AgentRoles.Reader : AgentRoles.Lead;
         }
 
         var workspace = request.WorkspacePath ?? handoff?.WorkspacePath;
@@ -491,7 +539,8 @@ internal sealed partial class SessionManager(
                 }
 
                 (cliSessionId, prompt) = await ContinueConversationAsync(ticket.Id, provider, profileId, workspace, cliSessionId, prompt,
-                    model, request.ContinueConversation && caps.Resume, request.IncludeSummary, ct).ConfigureAwait(false);
+                    model, request.ContinueConversation && (role == AgentRoles.Reader ? caps.Fork : caps.Resume), request.IncludeSummary, ct)
+                    .ConfigureAwait(false);
             }
         }
         else if (request is { AgentRole: AgentRoles.Lead, StepGroup: null })
@@ -499,6 +548,8 @@ internal sealed partial class SessionManager(
             (cliSessionId, prompt) = await ContinueConversationAsync(ticket.Id, provider, profileId, workspace, cliSessionId, prompt,
                 model, request.ContinueConversation && caps.Resume, request.IncludeSummary, ct).ConfigureAwait(false);
         }
+
+        var workflowStep = string.IsNullOrWhiteSpace(request.WorkflowStep) ? null : request.WorkflowStep.Trim();
 
         // The notice of an automatic compaction comes before the message that triggered it.
         var messageSeq = request.AutoCompactedAt is null ? 1 : 2;
@@ -515,6 +566,8 @@ internal sealed partial class SessionManager(
                         ticket = ticket.Id,
                         active = ActiveStatuses,
                         stepGroup,
+                        step = workflowStep,
+                        role,
                     }, tx, cancellationToken: ct)).ConfigureAwait(false);
                 if (busy is not null)
                 {
@@ -542,7 +595,7 @@ internal sealed partial class SessionManager(
                         approvalMode = ApprovalPreferences.ModeDb(approvalMode),
                         workspace,
                         expectedBranch = string.IsNullOrWhiteSpace(request.ExpectedBranch) ? null : request.ExpectedBranch.Trim(),
-                        workflowStep = string.IsNullOrWhiteSpace(request.WorkflowStep) ? null : request.WorkflowStep.Trim(),
+                        workflowStep,
                         prompt,
                         schema = request.OutputJsonSchema,
                         cliSessionId,
@@ -550,9 +603,7 @@ internal sealed partial class SessionManager(
                         now,
                         stepGroup,
                         agentLabel = string.IsNullOrWhiteSpace(request.AgentLabel) ? null : request.AgentLabel.Trim(),
-                        // D39: a chat is a conversation with the ticket's Lead.
-                        agentRole = !string.IsNullOrWhiteSpace(request.AgentRole) ? request.AgentRole
-                            : string.IsNullOrWhiteSpace(request.WorkflowStep) ? AgentRoles.Lead : null,
+                        agentRole = role,
                     }, tx, cancellationToken: ct)).ConfigureAwait(false);
                 if (request.AutoCompactedAt is { } threshold)
                 {
@@ -570,8 +621,7 @@ internal sealed partial class SessionManager(
 
         outbox.Notify();
         summaryTracker.OnStatusChanged(id, ticket.ProjectId, ticket.Id, provider,
-            model, effort, request.Mode,
-            string.IsNullOrWhiteSpace(request.WorkflowStep) ? null : request.WorkflowStep.Trim(), SessionStatus.Queued, null, null);
+            model, effort, request.Mode, workflowStep, SessionStatus.Queued, null, null);
         await PumpQueueAsync().ConfigureAwait(false);
         return (await GetAsync(id, ct).ConfigureAwait(false))!;
     }
@@ -990,11 +1040,24 @@ internal sealed partial class SessionManager(
                 throw new SessionException("ticket_busy", "Use Ask while planning. Approve the plan before changing code.");
             }
 
-            if (await lookup.IsTeamWorkingAsync(ticketId, ct).ConfigureAwait(false))
+            if (mode != AgentMode.Ask && await lookup.IsTeamWorkingAsync(ticketId, ct).ConfigureAwait(false))
             {
                 throw new SessionException("ticket_busy", "A team of agents is working on this ticket. Wait for it to finish or stop it first.");
             }
         }
+    }
+
+    private async Task<bool> IsStepRunningAsync(string ticketId, CancellationToken ct)
+    {
+        foreach (var lookup in workspaceLookups)
+        {
+            if (await lookup.IsStepRunningAsync(ticketId, ct).ConfigureAwait(false))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public async Task<SessionDto> SendAsync(string sessionId, string text, MessageDelivery delivery, CancellationToken ct = default)
@@ -1016,6 +1079,11 @@ internal sealed partial class SessionManager(
             var intoStep = row.Workflow_Step is not null && delivery == MessageDelivery.Now;
             if (_live.TryGetValue(sessionId, out var live) && !live.Finished)
             {
+                if (live.Pausing)
+                {
+                    throw new SessionException("pausing", "The workflow stops for your chat. Send the message when it is paused.");
+                }
+
                 if (intoStep && (live.StopStatus is not null || (live.Agent is not null && !live.TurnActive)))
                 {
                     // The workflow is closing this session: a message accepted now would be lost with it.
@@ -1502,6 +1570,7 @@ internal sealed partial class SessionManager(
                     now = Now(),
                 }, tx, cancellationToken: ct)), ct).ConfigureAwait(false);
             open--;
+            live.AskedCalls.Remove(requestId);
             await EmitAsync(live, "approvalResolved", new
             {
                 requestId,
@@ -1676,6 +1745,11 @@ internal sealed partial class SessionManager(
                 throw new SessionException("not_running", "The session is not running anymore.");
             }
 
+            if (live.Pausing)
+            {
+                throw new SessionException("pausing", "The workflow stops for your chat, so no new tool starts.");
+            }
+
             (string? Tool, string Payload)? pendingRow;
             await using (var c = await db.OpenReadAsync(ct).ConfigureAwait(false))
             {
@@ -1737,6 +1811,7 @@ internal sealed partial class SessionManager(
             }
 
             live.PendingApproval = null;
+            live.AskedCalls.Remove(requestId);
             await EmitAsync(live, "approvalResolved", new
             {
                 requestId,

@@ -45,7 +45,7 @@ export function AcEditor({ initial, busy, formId, primarySubmit = true, onConfir
                 value={text}
                 rows={1}
                 onChange={(e) => setItems((all) => all.map((x, j) => (j === i ? e.target.value : x)))}
-                className="min-w-0 flex-1 resize-y rounded-input border border-input bg-card px-2.5 py-1.5 text-ui text-foreground"
+                className="min-w-0 flex-1 resize-y rounded-input border border-field bg-card px-2.5 py-1.5 text-ui text-foreground"
               />
               <Button
                 variant="icon"

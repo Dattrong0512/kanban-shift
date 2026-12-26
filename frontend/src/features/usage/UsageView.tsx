@@ -278,7 +278,7 @@ export function UsageView({ realtime = null, onOpenTicket, initialDays }: UsageV
             <div
               role="tablist"
               aria-label="Usage sections"
-              className="inline-flex items-center gap-0.5 rounded-pill border border-border bg-surface p-1"
+              className="inline-flex items-center gap-0.5 rounded-card border border-border bg-surface p-0.5"
             >
               {TABS.map((tab) => {
                 const selected = activeTab === tab.id
@@ -292,9 +292,9 @@ export function UsageView({ realtime = null, onOpenTicket, initialDays }: UsageV
                     aria-selected={selected}
                     aria-controls={`usage-panel-${tab.id}`}
                     onClick={() => setActiveTab(tab.id)}
-                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-pill px-3.5 py-1 text-ui transition-colors duration-150 ease-out ${
+                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-control px-3 py-1 text-ui transition-colors duration-150 ease-out ${
                       selected
-                        ? 'bg-card font-semibold text-foreground shadow-card'
+                        ? 'bg-muted font-medium text-foreground'
                         : 'text-muted-foreground hover:text-foreground'
                     }`}
                   >

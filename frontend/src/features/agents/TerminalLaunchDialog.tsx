@@ -253,7 +253,7 @@ export function TerminalLaunchDialog({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/25 p-4 backdrop-blur-[1px]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4 backdrop-blur-[1px]">
       <section
         ref={dialogRef}
         tabIndex={-1}
@@ -282,7 +282,7 @@ export function TerminalLaunchDialog({
               value={provider}
               disabled={busy}
               onChange={(e) => handleProviderChange(e.target.value as TerminalProvider)}
-              className="h-9 min-w-44 rounded-input border border-input bg-surface px-3 text-ui text-foreground"
+              className="h-9 min-w-44 rounded-input border border-field bg-surface px-3 text-ui text-foreground"
             >
               {providerOptions.map((p) => (
                 <option key={p.kind} value={p.kind}>

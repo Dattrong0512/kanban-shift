@@ -16,9 +16,6 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
 
     private sealed record PublishPlan(PublishPreview Preview, string[] PushArgs);
 
-    public Task<WorkingTreeStatus> GetStatusAsync(string repo, CancellationToken ct = default) =>
-        _cache.CoalesceAsync(repo, "status", innerCt => ComputeStatusAsync(repo, innerCt), ct);
-
     public async Task<string?> GetCurrentBranchAsync(string repo, CancellationToken ct = default)
     {
         if (_cache.TryReadCurrentBranchFast(repo, out var branch))
@@ -35,7 +32,8 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
         return status.Branch;
     }
 
-    private async Task<WorkingTreeStatus> ComputeStatusAsync(string repo, CancellationToken ct)
+    /// <summary>Always a new read: one that already runs may have passed the file that just changed, and commit, switch and merge decide by this.</summary>
+    public async Task<WorkingTreeStatus> GetStatusAsync(string repo, CancellationToken ct = default)
     {
         var generation = _cache.GetGeneration(repo);
         var output = await GitRunner
@@ -372,6 +370,13 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
 
         var (remote, upstreamRemote) = await ResolveRemoteAsync(repo, status, remoteOverride, ct).ConfigureAwait(false);
         var useUpstream = status.Upstream is not null && string.Equals(upstreamRemote, remote, StringComparison.Ordinal);
+        var upstreamGone = false;
+        if (useUpstream)
+        {
+            var (_, upstreamRef) = await ResolveUpstreamTargetAsync(repo, status.Branch, remote, ct).ConfigureAwait(false);
+            upstreamGone = !(await GitRunner.RunAsync(repo, ["show-ref", "--verify", "--quiet", upstreamRef], readOnly: true, ct: ct).ConfigureAwait(false)).Ok;
+            useUpstream = !upstreamGone;
+        }
 
         var remoteRef = $"refs/remotes/{remote}/{status.Branch}";
         var exists = await GitRunner.RunAsync(repo, ["show-ref", "--verify", "--quiet", remoteRef], readOnly: true, ct: ct).ConfigureAwait(false);
@@ -417,7 +422,7 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
                 : $"git push {remote} {status.Branch}:{remoteBranch}";
             pushArgs = ["push", "--", remote, refspec];
         }
-        else if (status.Upstream is null)
+        else if (status.Upstream is null || upstreamGone)
         {
             command = $"git push -u {remote} {status.Branch}";
             pushArgs = ["push", "--set-upstream", "--", remote, refspec];
@@ -853,7 +858,7 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
     public async Task<MergePreview> PreviewMergeAsync(string repo, string sourceBranch, string? expectedTarget = null, CancellationToken ct = default)
     {
         var source = await GitRefs.ValidateBranchNameAsync(repo, sourceBranch, ct).ConfigureAwait(false);
-        var status = await ComputeStatusAsync(repo, ct).ConfigureAwait(false);
+        var status = await GetStatusAsync(repo, ct).ConfigureAwait(false);
 
         if (status.Detached || status.Branch is null)
         {
@@ -996,7 +1001,7 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
     {
         await RequireLocalMergeAsync(repo, ct).ConfigureAwait(false);
         var source = await GitRefs.ValidateBranchNameAsync(repo, sourceBranch, ct).ConfigureAwait(false);
-        var status = await ComputeStatusAsync(repo, ct).ConfigureAwait(false);
+        var status = await GetStatusAsync(repo, ct).ConfigureAwait(false);
 
         if (status.Detached || status.Branch is null)
         {
@@ -1792,8 +1797,9 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
     private static async Task<(string RemoteBranch, string RemoteRef)> ResolveUpstreamTargetAsync(
         string repo, string localBranch, string remote, CancellationToken ct)
     {
+        // It also names an upstream that is gone. "rev-parse @{upstream}" does not.
         var upstream = await GitRunner
-            .RunAsync(repo, ["rev-parse", "--symbolic-full-name", "@{upstream}"], readOnly: true, ct: ct)
+            .RunAsync(repo, ["for-each-ref", "--format=%(upstream)", $"refs/heads/{localBranch}"], readOnly: true, ct: ct)
             .ConfigureAwait(false);
         var expectedPrefix = $"refs/remotes/{remote}/";
         var trackingRef = upstream.Ok ? upstream.Stdout.Trim() : string.Empty;

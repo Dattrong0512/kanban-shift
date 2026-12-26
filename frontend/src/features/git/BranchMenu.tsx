@@ -119,7 +119,7 @@ export function BranchMenu({ projectId, git, compact = false }: Props) {
         aria-expanded={open}
         onClick={() => setOpen(!open)}
         title="Switch branch"
-        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-input bg-card font-mono text-code text-foreground shadow-card transition-colors duration-150 ease-out hover:bg-muted ${
+        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-control border border-transparent font-mono hover:bg-muted text-code text-foreground shadow-card transition-colors duration-150 ease-out hover:bg-muted ${
           compact ? 'h-8 max-w-[200px] px-2.5' : 'h-9 px-3.5'
         }`}
       >
@@ -146,7 +146,7 @@ export function BranchMenu({ projectId, git, compact = false }: Props) {
         <div
           role="dialog"
           aria-label="Branches"
-          className="absolute left-0 top-11 z-20 w-[360px] rounded-card border border-border bg-surface p-3 shadow-card-drag"
+          className="absolute right-0 top-8 z-20 w-[360px] rounded-card border border-border bg-surface p-3 shadow-card-drag"
         >
           <div className="flex items-center gap-2 pb-2">
             <span className="text-meta text-muted-foreground">

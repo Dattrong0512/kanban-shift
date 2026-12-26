@@ -101,29 +101,5 @@ internal static class ApiEndpoints
                 dataRoot = info.Paths.Root,
             });
         });
-
-        app.MapGet("/api/system/update", async (HttpContext ctx, AppUpdater updater) =>
-        {
-            var rawRefresh = ctx.Request.Query["refresh"].ToString();
-            var forceRefresh = string.Equals(rawRefresh, "1", StringComparison.Ordinal)
-                               || string.Equals(rawRefresh, "true", StringComparison.OrdinalIgnoreCase);
-            var status = await updater.CheckAsync(forceRefresh, ctx.RequestAborted).ConfigureAwait(false);
-            return Results.Ok(status);
-        });
-
-        app.MapPost("/api/system/update/apply", async (AppUpdater updater) =>
-        {
-            var result = await updater.StartApplyAsync().ConfigureAwait(false);
-            if (!result.Supported)
-            {
-                return Results.Json(new
-                {
-                    error = $"In-app update is only supported when running packaged {AppInfo.ExecutableName}.",
-                    code = "not_supported",
-                }, statusCode: StatusCodes.Status409Conflict);
-            }
-
-            return Results.Ok(result.Status);
-        });
     }
 }

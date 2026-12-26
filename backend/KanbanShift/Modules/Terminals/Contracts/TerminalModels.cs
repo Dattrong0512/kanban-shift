@@ -3,11 +3,15 @@ using KanbanShift.Modules.Sessions.Contracts;
 
 namespace KanbanShift.Modules.Terminals.Contracts;
 
-/// <summary>Whether an interactive terminal runs an AI provider CLI (<see cref="Agent"/>) or a local workspace shell (<see cref="Shell"/>).</summary>
+/// <summary>
+/// Whether an interactive terminal runs an AI provider CLI (<see cref="Agent"/>), a local workspace shell (<see cref="Shell"/>), or shows the CLI
+/// of a chat (<see cref="Chat"/>, D42).
+/// </summary>
 public enum TerminalKind
 {
     Agent,
     Shell,
+    Chat,
 }
 
 /// <summary>Whether an interactive terminal is working on code or inspecting a read-only review (D33).</summary>
@@ -101,6 +105,9 @@ public sealed record TerminalDescriptor(
     long? EndedAt)
 {
     public TerminalKind Kind { get; init; } = TerminalKind.Agent;
+
+    /// <summary>The chat that this terminal shows.</summary>
+    public string? ChatSessionId { get; init; }
 
     public string? ReplacedTerminalId { get; init; }
 

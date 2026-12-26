@@ -55,7 +55,7 @@ internal static class ConversationHandoff
             SELECT s.id, s.cli_session_id, COALESCE((SELECT MAX(m.rowid) FROM session_messages m WHERE m.session_id = s.id), 0) AS last_message,
                 s.usage_json, s.status_code
             FROM agent_sessions s
-            WHERE s.ticket_id = @ticketId AND (s.workflow_step IS NULL OR s.agent_role = 'lead') AND s.step_group IS NULL AND s.provider_kind = @providerKind AND s.profile_id IS @profileId
+            WHERE s.ticket_id = @ticketId AND ((s.workflow_step IS NULL AND s.agent_role IS NOT 'reader') OR s.agent_role = 'lead') AND s.step_group IS NULL AND s.provider_kind = @providerKind AND s.profile_id IS @profileId
                 AND s.workspace_path = @workspace COLLATE NOCASE AND s.cli_session_id IS NOT NULL
                 AND EXISTS (SELECT 1 FROM session_messages m WHERE m.session_id = s.id AND m.role = 'assistant')
             ORDER BY last_message DESC LIMIT 1

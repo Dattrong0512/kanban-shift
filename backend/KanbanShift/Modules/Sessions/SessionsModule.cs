@@ -1,4 +1,5 @@
 using System.Text.Json;
+using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Hosting;
 using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions.AgentSummaries;
@@ -66,7 +67,11 @@ public sealed class SessionsModule : IAppModule
         services.AddSingleton<ISessions>(sp => sp.GetRequiredService<SessionManager>());
         services.AddSingleton<ISessionUsageQuery>(sp => sp.GetRequiredService<SessionManager>());
         services.AddHostedService(sp => sp.GetRequiredService<SessionManager>());
+        services.AddSingleton<IBusyWork>(sp => sp.GetRequiredService<SessionManager>());
         services.AddSingleton<AgentActivityFeed>();
+        services.AddSingleton<INewsSource, SessionNews>();
+        services.AddSingleton<AgentNews>();
+        services.AddSingleton<IEventHandler>(sp => sp.GetRequiredService<AgentNews>());
         services.AddSingleton<IAgentQuestions, AgentQuestions>();
         services.AddSingleton<IHelperAgents, HelperAgents>();
         services.AddSingleton<AgentSummaryService>();
@@ -115,6 +120,7 @@ public sealed class SessionsModule : IAppModule
         ticketApproval.MapPut("", (string ticketId, UpdateTicketApprovalModeRequest body, SessionManager sessions, CancellationToken ct) =>
             Run(() => sessions.SetTicketApprovalModeAsync(ticketId, body.Provider, body.ApprovalMode, body.ConfirmFullAccess, ct)));
 
+        api.MapAgentNews();
         api.MapGet("/agent-activity/{id}", (string id, AgentActivityFeed activity) => Results.Ok(activity.Events(id)));
 
         var session = api.MapGroup("/sessions/{sessionId}");
@@ -259,6 +265,16 @@ public sealed class SessionsModule : IAppModule
             Results.Ok(await settings.GetAutoCompactAsync(ct).ConfigureAwait(false)));
         autoCompact.MapPut("", (JsonElement body, IAppSettings settings, CancellationToken ct) =>
             Run(() => settings.UpdateAutoCompactAsync(ParseAutoCompactThreshold(body), ct)));
+
+        // D42: chats of Claude Code and Codex run in a terminal.
+        var terminalChats = api.MapGroup("/settings/terminal-chats");
+        terminalChats.MapGet("", async (IAppSettings settings, CancellationToken ct) =>
+            Results.Ok(new TerminalChatsDto(await settings.UsesTerminalChatsAsync(ct).ConfigureAwait(false))));
+        terminalChats.MapPut("", async (TerminalChatsDto body, IAppSettings settings, CancellationToken ct) =>
+        {
+            await settings.SetTerminalChatsAsync(body.Enabled, ct).ConfigureAwait(false);
+            return Results.Ok(body);
+        });
     }
 
     /// <summary>The property must be present: a missing one is a mistake, not "Default".</summary>

@@ -117,7 +117,7 @@ export function StepTeamSection({
                 value={primary.provider}
                 disabled={disabled}
                 onChange={(e) => primary.onProviderChange(e.target.value as ProviderKind)}
-                className="h-9 w-full min-w-0 rounded-control border border-input bg-card px-3 text-ui text-foreground disabled:opacity-50"
+                className="h-9 w-full min-w-0 rounded-control border border-field bg-card px-3 text-ui text-foreground disabled:opacity-50"
               >
                 {!primary.provider && <option value="">No agent ready</option>}
                 {providers.map((p) => (
@@ -161,7 +161,7 @@ export function StepTeamSection({
                   const nextEffort = resolveEffortForModel(nextModel, primary.effort)
                   primary.onModelChange(nextId, nextEffort)
                 }}
-                className="h-9 w-full min-w-0 rounded-control border border-input bg-card px-3 text-ui text-foreground disabled:opacity-60"
+                className="h-9 w-full min-w-0 rounded-control border border-field bg-card px-3 text-ui text-foreground disabled:opacity-60"
               >
                 {visibleModels.length === 0 ? (
                   <option value="">{providerEntry?.modelsUnavailableReason ? 'Models unavailable' : 'Default'}</option>

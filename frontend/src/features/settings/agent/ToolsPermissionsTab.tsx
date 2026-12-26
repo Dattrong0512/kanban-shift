@@ -611,7 +611,7 @@ export function ToolsPermissionsTab({
                     placeholder="https://127.0.0.1:8080/mcp"
                     value={mcpDraft.body}
                     onChange={(e) => setMcpDraft((prev) => ({ ...prev, body: e.target.value }))}
-                    className="w-full rounded-input border border-input bg-card p-3 font-mono text-code text-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                    className="w-full rounded-input border border-field bg-card p-3 font-mono text-code text-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
                   />
                 </Field>
 
@@ -915,7 +915,7 @@ function BuiltInRulesPanel({
                 className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-control border px-3 text-meta font-medium transition-colors duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-50 ${
                   rule.enabled
                     ? 'border-primary bg-primary text-primary-foreground'
-                    : 'border-input bg-surface text-foreground hover:bg-muted'
+                    : 'border-field bg-surface text-foreground hover:bg-muted'
                 }`}
               >
                 <span>{busy ? 'Saving…' : rule.enabled ? 'On' : 'Off'}</span>

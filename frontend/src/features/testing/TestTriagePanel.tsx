@@ -51,7 +51,7 @@ function FailureItem({ failure, disabled, onChange }: { failure: TestFailure; di
             value={known ? failure.cause : 'unknown'}
             disabled={disabled}
             onChange={(e) => onChange(e.target.value as UserTestCause)}
-            className="ml-auto h-8 rounded-input border border-input bg-card px-2 text-ui text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+            className="ml-auto h-8 rounded-input border border-field bg-card px-2 text-ui text-foreground disabled:cursor-not-allowed disabled:opacity-50"
           >
             {CAUSE_OPTIONS.map((option) => (
               <option key={option.value} value={option.value}>

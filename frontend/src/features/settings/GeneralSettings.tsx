@@ -4,11 +4,12 @@ import { Button, Card, CardHeader, CardTitle, Chip, FIELD_INPUT_CLASS } from '..
 import { apiErrorMessage } from '../../lib/api'
 import { updateProjectDefaultBaseBranch } from '../projects/projectApi'
 import type { Theme } from '../../lib/theme'
+import { TerminalChatsCard } from './TerminalChatsCard'
 import type { Project } from '../../lib/types'
 
 const THEME_OPTIONS: { id: Theme; label: string; description: string; icon: LucideIcon }[] = [
-  { id: 'light', label: 'Light', description: 'Clean white surfaces (default).', icon: Sun },
-  { id: 'dark', label: 'Dark', description: 'Warm charcoal surfaces for low-light environments.', icon: Moon },
+  { id: 'light', label: 'Light', description: 'Neutral light grays.', icon: Sun },
+  { id: 'dark', label: 'Dark', description: 'Neutral dark grays (default).', icon: Moon },
   { id: 'system', label: 'System', description: 'Follow your operating system color preference.', icon: Monitor },
 ]
 
@@ -64,7 +65,7 @@ export function GeneralSettings({
         <CardHeader>
           <div className="flex flex-col gap-0.5">
             <CardTitle serif>Appearance</CardTitle>
-            <p className="text-ui text-muted-foreground">Choose how KanbanShift adapts to your workspace lighting.</p>
+            <p className="text-ui text-muted-foreground">Choose the colors of KanbanShift.</p>
           </div>
         </CardHeader>
         <div className="@container p-4">
@@ -82,7 +83,7 @@ export function GeneralSettings({
                   onClick={() => onThemeChange(option.id)}
                   className={`flex min-w-0 cursor-pointer flex-col items-start gap-1.5 rounded-card border p-4 text-left transition-[border-color,background-color,box-shadow] duration-150 ease-out ${
                     selected
-                      ? 'border-primary bg-card shadow-card inset-shadow-[2px_0_0_var(--primary)]'
+                      ? 'border-ring bg-muted'
                       : 'border-border bg-surface hover:bg-muted/60'
                   }`}
                 >
@@ -97,6 +98,8 @@ export function GeneralSettings({
           </div>
         </div>
       </Card>
+
+      <TerminalChatsCard />
 
       <section
         id="settings-projects"
@@ -139,7 +142,7 @@ export function GeneralSettings({
                   <li
                     key={p.id}
                     className={`rounded-card border bg-surface p-3.5 transition-colors duration-150 ease-out ${
-                      active ? 'border-primary' : 'border-border'
+                      active ? 'border-ring' : 'border-border'
                     }`}
                   >
                     <div className="flex flex-wrap items-center gap-2">

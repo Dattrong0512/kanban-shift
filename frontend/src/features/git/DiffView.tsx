@@ -146,7 +146,7 @@ export function DiffView({ diff, highlightLine, onLoadAnyway, loadingAnyway = fa
           deletions={counts.deletions}
         />
         {actions}
-        <div role="group" aria-label="Diff layout" className="inline-flex shrink-0 items-center rounded-pill border border-border bg-muted p-0.5 text-meta">
+        <div role="group" aria-label="Diff layout" className="inline-flex shrink-0 items-center rounded-card border border-border bg-surface p-0.5 text-meta">
           {[false, true].map((s) => (
             <button
               key={String(s)}
@@ -157,10 +157,10 @@ export function DiffView({ diff, highlightLine, onLoadAnyway, loadingAnyway = fa
                 setSplit(s)
                 setDiffViewMode(s ? 'split' : 'unified')
               }}
-              className={`h-6 cursor-pointer rounded-pill border px-2.5 transition-colors duration-150 ease-out ${
+              className={`h-6 cursor-pointer rounded-control px-2.5 transition-colors duration-150 ease-out ${
                 split === s
-                  ? 'border-primary bg-card font-semibold text-foreground shadow-card'
-                  : 'border-transparent text-muted-foreground hover:text-foreground'
+                  ? 'bg-muted font-semibold text-foreground'
+                  : 'text-muted-foreground hover:text-foreground'
               }`}
             >
               {s ? 'Split' : 'Unified'}

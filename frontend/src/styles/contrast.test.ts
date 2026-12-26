@@ -209,51 +209,29 @@ describe('WCAG 2.x design token contrast', () => {
     })
   }
 
-  it('defines the light default, warm dark, diff tokens, radii, shadows, and layout tokens without a status bar', () => {
-    expect(lightTokens['--background']).toBe('#FFFFFF')
-    expect(lightTokens['--surface']).toBe('#FAF9F7')
-    expect(lightTokens['--card']).toBe('#FFFFFF')
-    expect(lightTokens['--muted']).toBe('#F0EEE9')
-    expect(lightTokens['--border']).toBe('#E5E3DC')
-    expect(lightTokens['--foreground']).toBe('#141413')
-    expect(lightTokens['--text-normal']).toBe('#2B2A27')
-    expect(lightTokens['--muted-foreground']).toBe('#5F5D56')
-    expect(lightTokens['--primary']).toBe('#B4532F')
-    expect(lightTokens['--diff-add-bg']).toBe('#DDF3D8')
-    expect(lightTokens['--diff-add-gutter']).toBe('#C5E8BC')
-    expect(lightTokens['--diff-add-word']).toBe('#A9DB9B')
-    expect(lightTokens['--diff-del-bg']).toBe('#FFDEDE')
-    expect(lightTokens['--diff-del-gutter']).toBe('#FFC9C9')
-    expect(lightTokens['--diff-del-word']).toBe('#FFBABA')
+  it('defines neutral grays without an accent color, diff tokens, radii, shadows, and layout tokens', () => {
+    const expected = {
+      light: { '--background': '#FFFFFF', '--surface': '#F6F6F6', '--card': '#FFFFFF', '--muted': '#EBEBEB', '--border': '#E2E2E2', '--foreground': '#171717', '--text-normal': '#262626', '--muted-foreground': '#5A5A5A', '--primary': '#1F1F1F', '--diff-add-bg': '#DDF3D8', '--diff-add-gutter': '#C5E8BC', '--diff-add-word': '#A9DB9B', '--diff-del-bg': '#FFDEDE', '--diff-del-gutter': '#FFC9C9', '--diff-del-word': '#FFBABA' },
+      dark: { '--background': '#171717', '--surface': '#1F1F1F', '--card': '#242424', '--muted': '#2D2D2D', '--border': '#343434', '--foreground': '#EDEDED', '--text-normal': '#D9D9D9', '--muted-foreground': '#A8A8A8', '--primary': '#E6E6E6', '--diff-add-bg': '#20361D', '--diff-add-gutter': '#2A4A26', '--diff-add-word': '#2D4D28', '--diff-del-bg': '#4B1C1C', '--diff-del-gutter': '#5E2323', '--diff-del-word': '#7A2C2C' },
+    }
+    expect(lightTokens).toMatchObject(expected.light)
+    expect(darkTokens).toMatchObject(expected.dark)
 
-    expect(darkTokens['--background']).toBe('#262624')
-    expect(darkTokens['--surface']).toBe('#1F1E1D')
-    expect(darkTokens['--card']).toBe('#30302E')
-    expect(darkTokens['--muted']).toBe('#3A3936')
-    expect(darkTokens['--border']).toBe('#42413D')
-    expect(darkTokens['--foreground']).toBe('#FAF9F5')
-    expect(darkTokens['--text-normal']).toBe('#DAD8D0')
-    expect(darkTokens['--diff-add-bg']).toBe('#20361D')
-    expect(darkTokens['--diff-add-gutter']).toBe('#2A4A26')
-    expect(darkTokens['--diff-add-word']).toBe('#2D4D28')
-    expect(darkTokens['--diff-del-bg']).toBe('#4B1C1C')
-    expect(darkTokens['--diff-del-gutter']).toBe('#5E2323')
-    expect(darkTokens['--diff-del-word']).toBe('#7A2C2C')
+    // A gray has the same red, green and blue.
+    for (const tokens of [lightTokens, darkTokens]) {
+      for (const name of [...SURFACES, '--border', '--foreground', '--primary', '--ring']) {
+        expect(token(tokens, name), name).toMatch(/^#(..)\1\1$/)
+      }
+    }
 
-    expect(lightTokens['--layout-topbar']).toBe('52px')
-    expect(lightTokens['--layout-rail']).toBe('64px')
-    expect(lightTokens['--layout-column']).toBe('296px')
-    expect(lightTokens['--layout-statusbar']).toBeUndefined()
+    expect(lightTokens).toMatchObject({ '--layout-rail': '48px', '--layout-sidebar': '248px', '--layout-column': '280px', '--layout-statusbar': '28px' })
+    expect(lightTokens['--layout-topbar']).toBeUndefined()
 
     expect(themeTokens['--font-sans']).toContain('Inter')
     expect(themeTokens['--font-serif']).toContain('Inter')
     expect(themeTokens['--font-mono']).toContain('JetBrains Mono')
-    expect(themeTokens['--radius-control']).toBe('8px')
-    expect(themeTokens['--radius-card']).toBe('12px')
-    expect(themeTokens['--radius-input']).toBe('10px')
-    expect(themeTokens['--radius-pill']).toBe('9999px')
-    expect(themeTokens['--radius-dialog']).toBe('20px')
-    expect(lightTokens['--shadow-card']).toBe('0 1px 2px rgb(28 27 24 / 0.04)')
-    expect(lightTokens['--shadow-card-drag']).toBe('0 8px 24px rgb(28 27 24 / 0.10)')
+    expect(themeTokens).toMatchObject({ '--radius-control': '6px', '--radius-card': '8px', '--radius-input': '8px', '--radius-pill': '9999px', '--radius-dialog': '12px' })
+    expect(lightTokens['--shadow-card']).toBe('0 1px 2px rgb(0 0 0 / 0.04)')
+    expect(lightTokens['--shadow-card-drag']).toBe('0 8px 24px rgb(0 0 0 / 0.10)')
   })
 })

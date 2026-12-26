@@ -9,7 +9,7 @@
   "shards": {
     "1": [
       "AdditionalCliTest",
-      "AppUpdaterTests",
+      "DetachedProcessTests",
       "BriefDeltaTest",
       "ChatHandoffTests",
       "CodexReview2JiraGitTests",
@@ -38,7 +38,6 @@
       "AcMatcherTests",
       "AgentSummaryServicePausedTests",
       "ApprovalModesTest",
-      "DesktopShortcutTests",
       "FingerprintTests",
       "GitApiTests",
       "GitDiffTests",

@@ -2,12 +2,25 @@
 
 ## Unreleased
 
+- **KanbanShift Desktop** for Windows and macOS. One installer with everything inside. `npx kanban-shift` and the portable program end here: install the desktop app, and your tickets are there.
+- **Work goes on when you close the window.** Workflows keep running, and terminal agents even outlive a crash or an update of KanbanShift.
+- **Updates in the app.** Settings → Updates: Check, Install or Off. The status bar shows a new version with its changelog. An update waits until it interrupts no work.
+- **New look.** Neutral dark and light themes, a sidebar with all tickets, a status bar, and tabs that you can split.
+- **Chat and Terminal show the same process** of Claude Code or Codex, live.
+- **One writer per workspace.** While a workflow writes, the chat reads. Pause it at a safe point, take over, and resume it later.
+- **Files.** Explorer, search and a Monaco editor. A file that changed on disk never replaces your unsaved text.
+- **Agents page and notifications** show what waits for you and what the agents did.
+- **Review comments on lines.** Send all of them to the agent at once.
+- **Checkpoints** before each turn that writes, and **Bring to Local** for your main checkout.
+- **Git in one panel,** with the next step as its main button. Change or stop tracking a remote branch.
+- **Pull requests to the end.** Edit, answer reviews, read and rerun failed checks, fix them with AI, and merge the exact commit you see.
 - **Agent teams.** Implementation and Code Review each work with one agent or with a Lead and up to ten workers. Workers write in parallel in their own worktrees, and KanbanShift merges the parts. Reviewers work without seeing each other's conclusions. One agent stays the default. A team can mix Claude Code, Codex and Antigravity or Gemini CLI.
-- **Calmer look.** Warm surfaces, softer borders, a clay accent, a larger message box, and the mark of each agent where it works.
 - **The chat shows the work in one line,** such as *Edited app.ts, ran 7 commands +12 −3*, which opens every call. Below it a live list has the changed files with their line counts. A file opens in Changes.
 - **No Plan Review step.** The agent that writes the code also explains and plans the ticket, KanbanShift checks the plan, and you approve it. Tickets that were in Plan Review are in Plan and still wait for you.
 - **Change the model in the chat.** Pick provider, model and effort under the chat input at any time. It counts from the next turn, and the conversation, plan and decisions stay.
 - **Newest models only.** The pickers offer the current Claude, GPT and Gemini models that your CLI reports, never a replaced one. When Claude Code is too old for Opus 5.6 and Sonnet 5.6, KanbanShift says which update you need.
+- **Fixed:** the limits of a subscription no longer get lost when they arrive before the first look at its CLI, and the Git status never misses a file that has just changed.
+- **Fixed:** an idle Claude Code session no longer looks busy for good when its CLI starts slowly.
 - **Fixed:** the context meter of agents and terminals counts 1M tokens for current Claude models.
 - **Slash commands.** Type `/` for the commands of the chosen CLI, your project and your skills.
 - **Agents panel.** Every agent of a ticket with its task, status, log, context, tokens and estimated cost.
@@ -16,9 +29,9 @@
 - **Long-lived Claude sign-in.** Paste the token of `claude setup-token` in Settings → Providers and stay signed in for one year.
 - **Full access is the default for Implementation.** KanbanShift asks once per project. Explain, Plan and Code Review stay read-only.
 - **Open a ticket in Jira** from its card and its workspace.
-- **Runs on macOS** 15 or newer, on Apple silicon and Intel: agents, terminals, worktrees, tests, Browser QA and Z3. Its icon is in the menu bar and secrets are in your Keychain. The Mac programs are not notarized yet.
+- **Runs on macOS** 15 or newer, on Apple silicon and Intel: agents, terminals, worktrees, tests, Browser QA and Z3. Its icon is in the menu bar and secrets are in your Keychain. The Mac app is not notarized yet.
 - **No terminal window.** KanbanShift runs in the background. Right-click its icon next to the clock and choose **Stop KanbanShift**. `kanban-shift --no-browser` still runs in the terminal and shows the events.
-- **Starts more than twice as fast:** about 1.5 s instead of 3.3 s. The program is 22 MB larger for it.
+- **Starts more than twice as fast:** about 1.5 s instead of 3.3 s.
 - **See what the agent thinks.** The ticket shows its thinking, commands and file changes live, and keeps them as a log per step.
 - **Every agent can do everything.** Claude Code, Codex, Antigravity CLI and Gemini CLI write code, review and run Browser QA. Antigravity CLI uses the Google sign-in of your computer.
 - **Test a provider** in Settings with one short request. An expired or revoked sign-in says so within seconds and shows how to fix it.
@@ -35,7 +48,7 @@
 - **Merge into the branch you have open.** Pick a local branch, see its commits and conflicts first, then merge locally. This also shows conflicts between two tickets. You can turn local merges off per repository.
 - **Resolve conflicts with AI.** KanbanShift starts the merge from the base branch and the ticket's agent edits the files. You review, stage and commit.
 - **Finish or cancel a conflicted merge in the app.** Start it from the merge preview, edit and stage the files, then **Continue merge** or **Abort merge**. It is still there after a restart.
-- **Quiet terminal output.** Only the address, ticket events and errors. After an install also the main folder and where the desktop icon is. Details stay in the log file.
+- **Quiet terminal output.** Only the address, ticket events and errors. Details stay in the log file.
 - **Retry failed events** under Settings → Diagnostics, and page through all requests and errors in Usage.
 - **Fixed:** updating a ticket from its base now fetches and uses the remote branch, not an old local copy.
 - **Fixed:** files that still have conflict markers can no longer be staged or committed.

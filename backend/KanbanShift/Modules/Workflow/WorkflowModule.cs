@@ -51,6 +51,16 @@ public sealed class WorkflowModule : IAppModule
         services.AddSingleton<IEventHandler>(sp => sp.GetRequiredService<WorkflowEngine>());
         services.AddSingleton<ITicketRemovalHook>(sp => sp.GetRequiredService<WorkflowEngine>());
         services.AddHostedService(sp => sp.GetRequiredService<WorkflowEngine>());
+        services.AddSingleton<WorkspaceWriter>();
+        services.AddSingleton<ITicketChat>(sp => sp.GetRequiredService<WorkspaceWriter>());
+        services.AddSingleton<IEventHandler>(sp => sp.GetRequiredService<WorkspaceWriter>());
+        services.AddHostedService(sp => sp.GetRequiredService<WorkspaceWriter>());
+        services.AddSingleton<INewsSource, WorkflowNews>();
+        services.AddSingleton<IBusyWork>(sp => ActivatorUtilities.CreateInstance<BusyTickets>(sp, """
+            SELECT ticket_id AS TicketId, CASE col WHEN 'explain' THEN 'Explain' WHEN 'plan' THEN 'Plan' WHEN 'planReview' THEN 'Plan review'
+                WHEN 'implement' THEN 'Implement' WHEN 'testing' THEN 'Testing' WHEN 'codeReview' THEN 'Code review' ELSE 'Workflow' END AS What
+            FROM ticket_workflow WHERE substate = 'running'
+            """));
         services.AddSingleton<TicketWatcher>();
         services.AddSingleton<IEventHandler>(sp => sp.GetRequiredService<TicketWatcher>());
         services.AddSingleton<ITicketRemovalHook>(sp => sp.GetRequiredService<TicketWatcher>());
@@ -67,6 +77,7 @@ public sealed class WorkflowModule : IAppModule
     public void MapEndpoints(IEndpointRouteBuilder api)
     {
         api.MapEvidence();
+        api.MapWriter();
 
         // D10: verification commands are project settings; detected ones stay proposed until the user approves them.
         var v = api.MapGroup("/projects/{projectId}/verification");

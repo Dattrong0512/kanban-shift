@@ -53,6 +53,11 @@ export function resolvePrimaryAction({ column, substate, workflow, delivery, sta
     return startFormVisible ? null : ACTIONS.start
   }
 
+  // The chat works in the workspace. Its bar has the way back.
+  if (workflow?.reason === 'pausedForChat') {
+    return null
+  }
+
   if (substate === 'awaitingUser') {
     if (can('confirmAc')) {
       return ACTIONS.confirmAc

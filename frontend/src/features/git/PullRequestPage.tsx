@@ -13,12 +13,11 @@ import {
   GitPullRequestClosed,
   GitPullRequestDraft,
   Loader2,
-  Maximize2,
   MessageSquare,
+  Pencil,
   RefreshCw,
   Tag,
   Users,
-  X,
   XCircle,
 } from 'lucide-react'
 import { apiErrorMessage } from '../../lib/api'
@@ -29,7 +28,6 @@ import { Card } from '../../shared/ui/Card'
 import { Chip, type ChipTone } from '../../shared/ui/Chip'
 import { Markdown } from '../../shared/ui/Markdown'
 import { TabPanel, Tabs, type TabItem } from '../../shared/ui/Tabs'
-import { useModalFocus } from '../../shared/ui/useModalFocus'
 import {
   getPullRequest,
   preparePullRequest,
@@ -43,6 +41,9 @@ import {
 import { checkoutDiffKey, setCheckoutDiffMode } from './checkoutStore'
 import { PullRequestChecks, isSafeHttpsUrl } from './PullRequestChecks'
 import { PullRequestCreateForm } from './PullRequestCreateForm'
+import { MergePanel } from './pr/MergePanel'
+import { PrEditForm } from './pr/PrEditForm'
+import { PrThreads } from './pr/PrThreads'
 
 const LazyMultiFileDiffFeed = lazy(() =>
   import('./MultiFileDiffFeed').then((m) => ({ default: m.MultiFileDiffFeed })),
@@ -60,10 +61,8 @@ export interface PullRequestPageProps {
   initialPrepare?: PullRequestPrepare | null
   /** Start directly in the create form. */
   startCreating?: boolean
-  /** Optional callback to open Files changed in an external Changes pane. */
-  onOpenFilesChanged?: () => void
-  /** Optional expand callback (e.g. from narrow sidebar to full modal). */
-  onExpand?: () => void
+  /** Opens a file of the checkout with its review comments. */
+  onOpenFile?: (path: string) => void
   /** Existing Git delivery helpers offered when behind or diverged. */
   onPull?: () => void
   onSync?: () => void
@@ -151,8 +150,7 @@ export function PullRequestPage({
   initialSnapshot,
   initialPrepare,
   startCreating = false,
-  onOpenFilesChanged,
-  onExpand,
+  onOpenFile,
   onPull,
   onSync,
   onUpdateFromBase,
@@ -171,6 +169,7 @@ export function PullRequestPage({
   const [creating, setCreating] = useState(startCreating)
   const [activeTab, setActiveTab] = useState<PrTabId>('overview')
   const [copiedBranch, setCopiedBranch] = useState(false)
+  const [editing, setEditing] = useState(false)
   const sequenceRef = useRef(0)
 
   const loadCached = useCallback(
@@ -318,7 +317,6 @@ export function PullRequestPage({
     setActiveTab(next)
     if (next === 'files') {
       setCheckoutDiffMode(ticketId, 'base')
-      onOpenFilesChanged?.()
     }
   }
 
@@ -410,12 +408,6 @@ export function PullRequestPage({
               />
               <span>{refreshing ? 'Checking…' : 'Check remote'}</span>
             </Button>
-            {onExpand && (
-              <Button variant="ghost" onClick={onExpand} aria-label="Expand pull request view" title="Expand pull request view">
-                <Maximize2 aria-hidden="true" className="size-4" />
-                <span>Expand</span>
-              </Button>
-            )}
           </div>
         </Card>
       </section>
@@ -431,6 +423,8 @@ export function PullRequestPage({
   const safePrUrl = isSafeHttpsUrl(snapshot.url, snapshot.host) ? snapshot.url : null
   const updatedText = formatDate(snapshot.updatedAt ?? snapshot.createdAt)
   const prPrefix = isGitLab ? '!' : '#'
+  const merged = snapshot.state === 'Merged'
+  const isOpenRequest = !merged && snapshot.state !== 'Closed'
 
   const tabItems: readonly [TabItem<PrTabId>, TabItem<PrTabId>, TabItem<PrTabId>, TabItem<PrTabId>] = isGitLab
     ? [
@@ -478,6 +472,7 @@ export function PullRequestPage({
 
       <PullRequestChecks
         ticketId={ticketId}
+        checkoutId={checkout.id}
         provider={provider}
         host={snapshot.host}
         overallStatus={snapshot.checks}
@@ -505,10 +500,6 @@ export function PullRequestPage({
           </a>
         )}
       </div>
-
-      <p className="text-meta text-muted-foreground">
-        Merging stays on {providerLabel}. KanbanShift never approves or merges remote requests.
-      </p>
     </Card>
   )
 
@@ -546,6 +537,13 @@ export function PullRequestPage({
               <span>Refresh</span>
             </Button>
 
+            {!merged && (
+              <Button variant="secondary" aria-expanded={editing} onClick={() => setEditing((prev) => !prev)} className="h-8 px-2.5 text-meta">
+                <Pencil aria-hidden="true" className="size-3.5" />
+                <span>Edit</span>
+              </Button>
+            )}
+
             {safePrUrl && (
               <a
                 href={safePrUrl}
@@ -558,17 +556,6 @@ export function PullRequestPage({
               </a>
             )}
 
-            {onExpand && (
-              <Button
-                variant="icon"
-                onClick={onExpand}
-                aria-label="Expand pull request view"
-                title="Expand pull request view"
-                className="size-8"
-              >
-                <Maximize2 aria-hidden="true" className="size-3.5" />
-              </Button>
-            )}
           </div>
         </div>
 
@@ -616,6 +603,27 @@ export function PullRequestPage({
         </div>
       </header>
 
+      {editing && (
+        <PrEditForm
+          key={`${snapshot.number}-${snapshot.updatedAt}`}
+          ticketId={ticketId}
+          checkoutId={checkout.id}
+          initialTitle={snapshot.title ?? ''}
+          initialBody={snapshot.body ?? ''}
+          initialReviewers={(snapshot.reviewers ?? [])
+            // GitHub only lists who still has to review as requested.
+            .filter((rev) => isGitLab || rev.state === 'Pending')
+            .map((rev) => rev.login ?? rev.name)}
+          initialDraft={Boolean(snapshot.draft)}
+          initialState={snapshot.state === 'Closed' ? 'closed' : 'open'}
+          onCancel={() => setEditing(false)}
+          onSaved={() => {
+            setEditing(false)
+            void loadCached()
+          }}
+        />
+      )}
+
       <div className="overflow-x-auto">
         <Tabs
           label={isGitLab ? 'Merge request sections' : 'Pull request sections'}
@@ -653,6 +661,10 @@ export function PullRequestPage({
             </Card>
 
             {mergeBox}
+            <PrThreads key={`threads-${snapshot.number}`} ticketId={ticketId} checkoutId={checkout.id} onOpenFile={onOpenFile} />
+            {isOpenRequest && (
+              <MergePanel key={`merge-${snapshot.number}-${snapshot.head}`} ticketId={ticketId} checkoutId={checkout.id} onMerged={() => void loadCached()} />
+            )}
           </div>
 
           <aside aria-label="Metadata" className="flex flex-col gap-3">
@@ -752,6 +764,7 @@ export function PullRequestPage({
         <Card as="section" aria-label={isGitLab ? 'Pipeline' : 'Checks'}>
           <PullRequestChecks
             ticketId={ticketId}
+            checkoutId={checkout.id}
             provider={provider}
             host={snapshot.host}
             overallStatus={snapshot.checks}
@@ -782,40 +795,5 @@ function SidebarList({ title, icon: Icon, children }: { title: string; icon: typ
       </h4>
       {children}
     </section>
-  )
-}
-
-/** Full-width accessible modal container for expanding the Pull Request page from the narrow sidebar. */
-export function PullRequestModal({
-  onClose,
-  ...props
-}: PullRequestPageProps & { onClose: () => void }) {
-  const titleId = useId()
-  const { dialogRef, initialFocusRef } = useModalFocus<HTMLElement, HTMLButtonElement>({ open: true, onCancel: onClose })
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/25 p-3 backdrop-blur-[1px]">
-      <section
-        ref={dialogRef}
-        tabIndex={-1}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        className="flex h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-dialog border border-border bg-background shadow-card-drag focus:outline-none"
-      >
-        <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border bg-surface px-4">
-          <h2 id={titleId} className="flex items-center gap-2 text-title font-semibold text-foreground">
-            <GitPullRequest aria-hidden="true" className="size-4 text-primary" />
-            <span>Pull request</span>
-          </h2>
-          <Button ref={initialFocusRef} variant="icon" aria-label="Close pull request dialog" onClick={onClose} className="size-8">
-            <X aria-hidden="true" className="size-4" />
-          </Button>
-        </header>
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <PullRequestPage {...props} />
-        </div>
-      </section>
-    </div>
   )
 }

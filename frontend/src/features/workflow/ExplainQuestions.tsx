@@ -65,7 +65,7 @@ export function ExplainQuestions({ explain, busy, error, onMoveToPlan }: Props) 
                   disabled={busy}
                   onChange={(e) => update(index, e.target.value)}
                   placeholder="Your answer (optional)"
-                  className="w-full resize-y rounded-input border border-input bg-card px-3 py-1.5 text-ui text-foreground placeholder:text-muted-foreground"
+                  className="w-full resize-y rounded-input border border-field bg-card px-3 py-1.5 text-ui text-foreground placeholder:text-muted-foreground"
                 />
               </li>
             )

@@ -30,6 +30,8 @@ function BoardHost() {
       selectedTicketId={null}
       boardError={null}
       onDismissBoardError={vi.fn()}
+      panelOpen={false}
+      onTogglePanel={vi.fn()}
       jiraConnected
       jiraDisconnected={false}
       onSelectTicket={vi.fn()}

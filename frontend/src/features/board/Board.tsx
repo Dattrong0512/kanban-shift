@@ -37,20 +37,19 @@ const SENSOR_OPTIONS = { activationConstraint: { distance: 6 } } as const
 const EMPTY_TICKETS: readonly TicketCard[] = []
 
 interface ColumnAccent {
-  headerClass: string
   iconClass: string
   icon: LucideIcon
 }
 
 /** Each step has its own tint. Code Review uses amber, and the verified steps share green. */
 const COLUMN_ACCENTS: Record<Column, ColumnAccent> = {
-  backlog: { headerClass: 'bg-muted/60', iconClass: 'text-muted-foreground', icon: Layers },
-  explain: { headerClass: 'bg-tint-blue', iconClass: 'text-column-explain', icon: Search },
-  plan: { headerClass: 'bg-tint-violet', iconClass: 'text-column-plan', icon: FileText },
-  implement: { headerClass: 'bg-tint-teal', iconClass: 'text-running', icon: Code },
-  testing: { headerClass: 'bg-tint-green', iconClass: 'text-success', icon: FlaskConical },
-  codeReview: { headerClass: 'bg-tint-amber', iconClass: 'text-warning', icon: MessageSquare },
-  done: { headerClass: 'bg-tint-green', iconClass: 'text-success', icon: SquareCheck },
+  backlog: { iconClass: 'text-muted-foreground', icon: Layers },
+  explain: { iconClass: 'text-column-explain', icon: Search },
+  plan: { iconClass: 'text-column-plan', icon: FileText },
+  implement: { iconClass: 'text-running', icon: Code },
+  testing: { iconClass: 'text-success', icon: FlaskConical },
+  codeReview: { iconClass: 'text-warning', icon: MessageSquare },
+  done: { iconClass: 'text-success', icon: SquareCheck },
 }
 
 interface Props {
@@ -188,7 +187,7 @@ export const Board = memo(function Board({
       <div
         ref={boardRef}
         onPointerDown={onPan}
-        className="flex h-full cursor-grab gap-3 overflow-x-auto p-3.5"
+        className="flex h-full cursor-grab gap-2.5 overflow-x-auto p-3"
         aria-label="Kanban board"
         aria-describedby="board-help"
       >
@@ -281,17 +280,17 @@ export const BoardColumn = memo(function BoardColumn({
       ref={setNodeRef}
       aria-labelledby={`col-${id}`}
       data-column={id}
-      className={`flex max-h-full w-[var(--layout-column)] shrink-0 flex-col rounded-[12px] border border-border bg-surface/60 transition-[background-color,box-shadow] duration-150 ease-out ${
+      className={`flex max-h-full w-[var(--layout-column)] shrink-0 flex-col rounded-card border border-border bg-surface transition-[background-color,box-shadow] duration-150 ease-out ${
         isOver ? 'ring-2 ring-inset ring-primary/60' : ''
       }`}
     >
-      <header className={`flex h-11 shrink-0 items-center gap-2 rounded-t-[11px] px-3 ${accent.headerClass}`}>
-        <AccentIcon aria-hidden="true" className={`size-4 shrink-0 ${accent.iconClass}`} />
-        <h2 id={`col-${id}`} className="truncate text-ui font-semibold text-foreground">
+      <header className="flex h-9 shrink-0 items-center gap-2 px-3">
+        <AccentIcon aria-hidden="true" className={`size-3.5 shrink-0 ${accent.iconClass}`} />
+        <h2 id={`col-${id}`} className="truncate text-ui font-medium text-foreground">
           {label}
         </h2>
         <span
-          className="ml-auto rounded-control bg-card/70 px-2 py-1 font-mono text-code leading-none text-foreground"
+          className="text-ui tabular-nums text-muted-foreground"
           aria-label={countLabel}
         >
           {tickets.length}
@@ -319,7 +318,7 @@ export const BoardColumn = memo(function BoardColumn({
           <p className="px-3 py-3 text-ui text-muted-foreground">No tickets</p>
         )
       ) : (
-        <ul className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2">
+        <ul className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-1.5 pb-1.5">
           {tickets.map((t) => (
             <li key={t.id}>
               <DraggableCard

@@ -61,6 +61,7 @@ import {
   type ChatHistorySession,
   type ChatTimelineEntry,
 } from './chatStreamModel'
+import { requestWriterTurn } from '../workspace/WriterBar'
 import { formatLeadChoiceLabel } from './providerDisplay'
 
 const WORKFLOW_EVENTS = ['WorkflowChanged', 'WorkflowWaitingChanged', 'WorkflowDeliveryChanged'] as const
@@ -251,6 +252,13 @@ export interface UseTicketChatResult {
   stepMessages: StepMessage[]
   /** The running step that receives the next message, or null when the message goes to the chat. */
   messageStep: string | null
+  /** The next message asks to edit while a workflow step writes. */
+  workflowWrites: boolean
+  writerRevision: number
+  /** Sends text to the agent of the running step; null when no step runs. */
+  tellRunningStep: ((text: string) => Promise<boolean>) | null
+  /** The CLI asks something that only its terminal can answer. */
+  answerInTerminal: boolean
   queuedMessages: QueuedFollowUpMessage[]
   pendingApprovals: Array<{ sessionId: string; approval: PendingApproval }>
   provider: ProviderKind
@@ -329,6 +337,7 @@ export function useTicketChat(
   const [selectedApprovalMode, setSelectedApprovalMode] = useState<ApprovalMode | null>(null)
   const [selectedIntent, setIntent] = useState<ChatIntent>('changeCode')
 
+  const [writerRevision, setWriterRevision] = useState(0)
   const [busy, setBusy] = useState(false)
   const [workflowBusy, setWorkflowBusy] = useState(false)
   const [approvalBusyId, setApprovalBusyId] = useState<string | null>(null)
@@ -1090,8 +1099,11 @@ export function useTicketChat(
 
   const planning = [workflow?.column, workflowCard?.column].some((column) => column === 'plan')
   const intent = planning && selectedIntent === 'changeCode' ? 'ask' : selectedIntent
-  // Every step takes messages. Outside planning, Ask stays a read-only side question that leaves the step alone.
-  const messageStep = runningStep && intent === (planning ? 'ask' : 'changeCode') ? runningStep : null
+  // While planning, questions go to the planner. In every other step, Ask is a read-only side question that leaves the step alone.
+  const messageStep = runningStep && planning && intent === 'ask' ? runningStep : null
+  // D43: one writer per workspace. An edit during a step waits for the choice of the user.
+  const chatWrites = Boolean(session && !session.workflowStep && session.mode === 'write' && session.status !== 'idle' && isActive(session.status))
+  const workflowWrites = !planning && intent === 'changeCode' && !chatWrites && (runningStep !== null || workflow?.substate === 'running')
   const hasStartedBranch = Boolean(workflow?.branch || workflowCard?.branch)
   const effectiveWorkflowColumn = workflowCard?.branch
     ? workflowCard.column
@@ -1120,6 +1132,27 @@ export function useTicketChat(
     setNotice(null)
   }, [])
 
+  const sendToStep = useCallback(
+    async (step: Session, text: string): Promise<boolean> => {
+      try {
+        await sendChatMessage(step.id, { text, delivery: 'now' })
+      } catch (error: unknown) {
+        setStreamError(apiErrorMessage(error, 'Could not send the message to the running step.'))
+        loadSessionsAndApprovals()
+        return false
+      }
+
+      await loadStepMessages()
+      return true
+    },
+    [loadStepMessages, loadSessionsAndApprovals],
+  )
+
+  const tellRunningStep = useMemo(
+    () => (runningStep ? (text: string) => sendToStep(runningStep, text) : null),
+    [runningStep, sendToStep],
+  )
+
   const executeSendMessage = useCallback(
     async (text: string, confirmedFullAccessOverride?: boolean, target?: AgentTarget): Promise<boolean> => {
       const trimmed = text.trim()
@@ -1143,16 +1176,24 @@ export function useTicketChat(
         }
 
         if (messageStep && !target) {
+          return await sendToStep(messageStep, trimmed)
+        }
+
+        if (workflowWrites && !target) {
           try {
-            await sendChatMessage(messageStep.id, { text: trimmed, delivery: 'now' })
+            const { outcome } = await requestWriterTurn(requestTicketId, trimmed)
+            setWriterRevision((revision) => revision + 1)
+
+            // The step can end meanwhile. The server then sends the message at once.
+            if (outcome !== 'needsDecision') {
+              loadSessionsAndApprovals()
+            }
+
+            return true
           } catch (error: unknown) {
-            setStreamError(apiErrorMessage(error, 'Could not send the message to the running step.'))
-            loadSessionsAndApprovals()
+            setStreamError(apiErrorMessage(error, 'Could not send the message.'))
             return false
           }
-
-          await loadStepMessages()
-          return true
         }
 
         const targetMode: 'ask' | 'write' = intent === 'ask' ? 'ask' : 'write'
@@ -1272,7 +1313,8 @@ export function useTicketChat(
     [
       intent,
       messageStep,
-      loadStepMessages,
+      workflowWrites,
+      sendToStep,
       loadSessionsAndApprovals,
       compactSession,
       ticketId,
@@ -1406,6 +1448,10 @@ export function useTicketChat(
     },
     [workflow?.lead, ticketId, projectId, session, loadSessionsAndApprovals],
   )
+
+  const lastEvent = session && activeStream.sessionId === session.id ? activeStream.events.at(-1) : undefined
+  // Anything the agent does after the question means that it was answered.
+  const answerInTerminal = Boolean(session && isActive(session.status) && lastEvent?.type === 'notice' && lastEvent.data?.code === 'answer_in_terminal')
 
   const failure = useMemo((): ChatFailure | null => {
     if (!session || session.status !== 'failed' || nextAgent.provider !== session.provider) {
@@ -1684,6 +1730,10 @@ export function useTicketChat(
     session,
     timeline,
     stepMessages,
+    workflowWrites,
+    writerRevision,
+    tellRunningStep,
+    answerInTerminal,
     messageStep: messageStep?.workflowStep ? columnLabel(messageStep.workflowStep as Column) : null,
     queuedMessages,
     pendingApprovals,

@@ -7,6 +7,18 @@ namespace KanbanShift.Infrastructure.Hosting;
 public sealed class LaunchContext
 {
     private string? _pendingProjectPath;
+    private string? _desktopExe;
+
+    /// <summary>The program of KanbanShift Desktop that uses this server, so the tray can open its window. Null in Browser Mode.</summary>
+    public string? DesktopExe => Volatile.Read(ref _desktopExe) is { } path && File.Exists(path) ? path : null;
+
+    public void UseDesktop(string? path)
+    {
+        if (!string.IsNullOrWhiteSpace(path) && Path.IsPathFullyQualified(path))
+        {
+            Volatile.Write(ref _desktopExe, path);
+        }
+    }
 
     public string? PendingProjectPath => Volatile.Read(ref _pendingProjectPath);
 

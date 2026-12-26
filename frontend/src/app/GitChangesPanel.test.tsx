@@ -126,6 +126,8 @@ function stateOf(checkout: GitCheckout): CheckoutState {
       merge: enabled,
       updateFromBase: enabled,
       removeWorktree: enabled,
+      'change-upstream': enabled,
+      'stop-tracking': enabled,
     },
   }
 }
@@ -170,6 +172,10 @@ function answer(url: string, init?: RequestInit): Response {
 
   if (url.includes('/git/status')) {
     return Response.json(stateOf(primary).status)
+  }
+
+  if (url.includes('/comments')) {
+    return Response.json({ comments: [] })
   }
 
   return Response.json([])

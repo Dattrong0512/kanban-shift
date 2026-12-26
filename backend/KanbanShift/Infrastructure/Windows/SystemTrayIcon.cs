@@ -6,6 +6,14 @@ using Microsoft.Extensions.Logging;
 
 namespace KanbanShift.Infrastructure.Windows;
 
+/// <param name="Open">Also for a double click.</param>
+/// <param name="Stop">Returns false when the user changed their mind.</param>
+internal sealed record TrayActions(Action Open, Func<bool> Stop)
+{
+    /// <summary>Null when <see cref="Open"/> opens the browser already. Read each time the menu opens.</summary>
+    public Func<Action?> OpenInBrowser { get; init; } = static () => null;
+}
+
 /// <summary>
 /// Pure Win32 native Windows system tray icon (D2, zero WinForms/WPF dependencies).
 /// Runs its own hidden window and message loop on a dedicated background thread.
@@ -21,6 +29,7 @@ internal sealed partial class SystemTrayIcon : IDisposable
     private const uint CmdHeader = 1000;
     private const uint CmdOpen = 1001;
     private const uint CmdExit = 1002;
+    private const uint CmdBrowser = 1003;
     private static readonly TimeSpan StartupTimeout = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan ShutdownTimeout = TimeSpan.FromSeconds(2);
 
@@ -29,8 +38,7 @@ internal sealed partial class SystemTrayIcon : IDisposable
 
     private readonly string _displayVersion;
     private readonly string _tooltip;
-    private readonly Action _onOpenBrowser;
-    private readonly Action _onExit;
+    private readonly TrayActions _actions;
     private readonly ILogger? _logger;
     private readonly Thread _thread;
     private readonly Action? _beforePublishWindowForTest;
@@ -42,21 +50,18 @@ internal sealed partial class SystemTrayIcon : IDisposable
     private bool _iconAdded;
     private bool _menuOpen;
     private bool _disposed;
-    private int _exitTriggered;
 
     private SystemTrayIcon(
         string version,
         string endpointOrigin,
-        Action onOpenBrowser,
-        Action onExit,
+        TrayActions actions,
         ILogger? logger,
         TaskCompletionSource<bool> ready,
         Action? beforePublishWindowForTest = null)
     {
         _displayVersion = version.Trim().TrimStart('v', 'V');
         _tooltip = FormatTooltip(version, endpointOrigin);
-        _onOpenBrowser = onOpenBrowser;
-        _onExit = onExit;
+        _actions = actions;
         _logger = logger;
         _beforePublishWindowForTest = beforePublishWindowForTest;
         _thread = new Thread(() => RunMessageLoop(ready))
@@ -119,8 +124,7 @@ internal sealed partial class SystemTrayIcon : IDisposable
     internal static SystemTrayIcon? TryStart(
         string version,
         string endpointOrigin,
-        Action onOpenBrowser,
-        Action onExit,
+        TrayActions actions,
         ILogger? logger = null,
         bool noBrowser = false)
     {
@@ -131,33 +135,30 @@ internal sealed partial class SystemTrayIcon : IDisposable
 
         if (OperatingSystem.IsMacOS())
         {
-            MenuBarIcon.Start(FormatTooltip(version, endpointOrigin), onOpenBrowser, onExit, logger);
+            MenuBarIcon.Start(FormatTooltip(version, endpointOrigin), actions.Open, actions.OpenInBrowser(), () => actions.Stop(), logger);
             return null;
         }
 
-        return TryStartCore(version, endpointOrigin, onOpenBrowser, onExit, logger);
+        return TryStartCore(version, endpointOrigin, actions, logger);
     }
 
     internal static SystemTrayIcon? TryStartCore(
         string version,
         string endpointOrigin,
-        Action onOpenBrowser,
-        Action onExit,
+        TrayActions actions,
         ILogger? logger = null) =>
-        TryStartCore(version, endpointOrigin, onOpenBrowser, onExit, logger, StartupTimeout, null, null);
+        TryStartCore(version, endpointOrigin, actions, logger, StartupTimeout, null, null);
 
     internal static SystemTrayIcon? TryStartCore(
         string version,
         string endpointOrigin,
-        Action onOpenBrowser,
-        Action onExit,
+        TrayActions actions,
         ILogger? logger,
         TimeSpan startupTimeout,
         Action? beforePublishWindowForTest,
         Action<Thread>? onThreadCreatedForTest)
     {
-        ArgumentNullException.ThrowIfNull(onOpenBrowser);
-        ArgumentNullException.ThrowIfNull(onExit);
+        ArgumentNullException.ThrowIfNull(actions);
 
         if (!OperatingSystem.IsWindows())
         {
@@ -165,7 +166,7 @@ internal sealed partial class SystemTrayIcon : IDisposable
         }
 
         var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var tray = new SystemTrayIcon(version, endpointOrigin, onOpenBrowser, onExit, logger, ready, beforePublishWindowForTest);
+        var tray = new SystemTrayIcon(version, endpointOrigin, actions, logger, ready, beforePublishWindowForTest);
         onThreadCreatedForTest?.Invoke(tray._thread);
         try
         {
@@ -612,11 +613,17 @@ internal sealed partial class SystemTrayIcon : IDisposable
             }
 
             uint command;
+            var inBrowser = _actions.OpenInBrowser();
             try
             {
                 _ = Native.AppendMenuW(menu, Native.MF_STRING | Native.MF_DISABLED | Native.MF_GRAYED, CmdHeader, $"KanbanShift v{_displayVersion}");
                 _ = Native.AppendMenuW(menu, Native.MF_STRING, CmdOpen, "Open KanbanShift");
                 _ = Native.SetMenuDefaultItem(menu, CmdOpen, 0);
+                if (inBrowser is not null)
+                {
+                    _ = Native.AppendMenuW(menu, Native.MF_STRING, CmdBrowser, "Open in browser");
+                }
+
                 _ = Native.AppendMenuW(menu, Native.MF_SEPARATOR, 0, null);
                 _ = Native.AppendMenuW(menu, Native.MF_STRING, CmdExit, "Stop KanbanShift");
 
@@ -640,13 +647,15 @@ internal sealed partial class SystemTrayIcon : IDisposable
 
             if (command == CmdOpen)
             {
-                InvokeOpenBrowser();
+                Invoke(_actions.Open);
+            }
+            else if (command == CmdBrowser && inBrowser is not null)
+            {
+                Invoke(inBrowser);
             }
             else if (command == CmdExit)
             {
-                RemoveTrayIcon();
-                InvokeExit();
-                _ = Native.PostMessageW(hwnd, Native.WM_CLOSE, 0, 0);
+                Invoke(Stop);
             }
         }
         finally
@@ -655,41 +664,28 @@ internal sealed partial class SystemTrayIcon : IDisposable
         }
     }
 
-    private void InvokeOpenBrowser()
+    /// <summary>Not on the thread of the menu: an action can take a while, and the stop action can ask.</summary>
+    private void Invoke(Action action)
     {
-        ThreadPool.QueueUserWorkItem(static state =>
+        ThreadPool.QueueUserWorkItem(_ =>
         {
-            var self = (SystemTrayIcon)state!;
             try
             {
-                self._onOpenBrowser();
+                action();
             }
             catch (Exception ex)
             {
-                self._logger?.LogDebug(ex, "Tray open-browser callback failed.");
+                _logger?.LogDebug(ex, "A tray action failed.");
             }
-        }, this);
+        });
     }
 
-    private void InvokeExit()
+    private void Stop()
     {
-        if (Interlocked.Exchange(ref _exitTriggered, 1) != 0)
+        if (_actions.Stop())
         {
-            return;
+            RemoveTrayIcon();
         }
-
-        ThreadPool.QueueUserWorkItem(static state =>
-        {
-            var self = (SystemTrayIcon)state!;
-            try
-            {
-                self._onExit();
-            }
-            catch (Exception ex)
-            {
-                self._logger?.LogDebug(ex, "Tray exit callback failed.");
-            }
-        }, this);
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
@@ -708,7 +704,7 @@ internal sealed partial class SystemTrayIcon : IDisposable
                 var mouseMessage = (uint)((long)lParam & 0xFFFF);
                 if (mouseMessage == Native.WM_LBUTTONDBLCLK)
                 {
-                    instance.InvokeOpenBrowser();
+                    instance.Invoke(instance._actions.Open);
                     return 0;
                 }
 

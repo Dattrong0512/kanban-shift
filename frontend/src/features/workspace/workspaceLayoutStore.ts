@@ -1,16 +1,33 @@
 import { useCallback } from 'react'
 import { createStore, shallowEqual, useStore } from '../../lib/store'
+import {
+  builtinTab,
+  defaultPanes,
+  findTab,
+  listGroups,
+  mainGroup,
+  openTab,
+  parsePanes,
+  withoutTabs,
+  WORKSPACE_TABS,
+  type PaneNode,
+  type PaneTab,
+} from '../panes/paneTree'
 import { normalizeColumn, type Column } from '../workflow/workflowApi'
+import { defaultTabFor, type WorkspaceTab } from './workspaceTabs'
 
-export type WorkspaceTab = 'plan' | 'changes' | 'test' | 'terminal' | 'ticket'
-/** The open tab of the main pane; null = the pane is hidden. */
-export type RightMainMode = WorkspaceTab | null
+export { defaultTabFor, type WorkspaceTab } from './workspaceTabs'
+
+/** The open tab of the main pane. `other` is a file or the pull request; null = the pane is hidden. */
+export type RightMainMode = WorkspaceTab | 'other' | null
 export type DiffViewMode = 'split' | 'unified'
 export type RightSectionKey = 'files' | 'git'
 
 export interface TicketWorkspaceLayout {
-  rightMainMode: RightMainMode
-  isChatVisible: boolean
+  panes: PaneNode
+  /** Hidden tabs stay in `panes`, so they come back to the same place. */
+  chatHidden: boolean
+  mainHidden: boolean
   /** The workflow step the tab was last matched to. */
   step: Column | null
   /** The tab whose change request box is open. */
@@ -21,7 +38,6 @@ export interface WorkspaceLayoutState {
   leftSidebarOpen: boolean
   rightSidebarOpen: boolean
   rightSidebarWidth: number
-  chatSplitPercent: number
   diffViewMode: DiffViewMode
   allDiffsCollapsed: boolean
   rightSectionsExpanded: Record<RightSectionKey, boolean>
@@ -30,10 +46,9 @@ export interface WorkspaceLayoutState {
 
 export const WORKSPACE_LAYOUT_STORAGE_KEY = 'kanbanshift.workspaceLayout.v2'
 const PREVIOUS_STORAGE_KEY = 'kanbanshift.workspaceLayout.v1'
-export const DEFAULT_CHAT_SPLIT_PERCENT = 50
-export const MIN_CHAT_SPLIT_PERCENT = 28
-export const MAX_CHAT_SPLIT_PERCENT = 72
-export const LEFT_SIDEBAR_AUTO_COLLAPSE_WIDTH = 1600
+export const WORKSPACE_PANES_STORAGE_KEY = 'kanbanshift.workspacePanes.v1'
+const MAX_SAVED_TICKETS = 100
+export const LEFT_SIDEBAR_AUTO_COLLAPSE_WIDTH = 1280
 export const RIGHT_SIDEBAR_DEFAULT_OPEN_WIDTH = 1180
 export const RIGHT_SIDEBAR_WIDTH = { min: 240, max: 480, initial: 300 } as const
 
@@ -43,8 +58,9 @@ export const DEFAULT_RIGHT_SECTIONS: Record<RightSectionKey, boolean> = Object.f
 })
 
 export const DEFAULT_TICKET_LAYOUT: TicketWorkspaceLayout = Object.freeze({
-  rightMainMode: 'ticket',
-  isChatVisible: true,
+  panes: defaultPanes(),
+  chatHidden: false,
+  mainHidden: false,
   step: null,
   requestingChanges: null,
 })
@@ -53,7 +69,6 @@ interface PersistedWorkspaceLayout {
   leftSidebarOpen?: boolean
   rightSidebarOpen?: boolean
   rightSidebarWidth?: number
-  chatSplitPercent?: number
   diffViewMode?: DiffViewMode
   /** v1 called the file list "changes". */
   rightSectionsExpanded?: Partial<Record<RightSectionKey | 'changes', boolean>>
@@ -67,33 +82,36 @@ function viewportWidth(): number {
   return window.innerWidth
 }
 
-function clampSplitPercent(value: number): number {
-  if (!Number.isFinite(value)) {
-    return DEFAULT_CHAT_SPLIT_PERCENT
-  }
-
-  return Math.max(MIN_CHAT_SPLIT_PERCENT, Math.min(MAX_CHAT_SPLIT_PERCENT, Math.round(value)))
-}
-
 function clampSidebarWidth(value: number): number {
   return Math.max(RIGHT_SIDEBAR_WIDTH.min, Math.min(RIGHT_SIDEBAR_WIDTH.max, Math.round(value)))
 }
 
-/** What the user looks at in each step: the ticket before a plan exists, then the plan, then the code. */
-export function defaultTabFor(step: Column | string | null): WorkspaceTab {
-  const normalized = step ? normalizeColumn(step) : null
+function readSavedPanes(): Record<string, TicketWorkspaceLayout> {
+  const byTicket: Record<string, TicketWorkspaceLayout> = {}
 
-  switch (normalized) {
-    case 'plan':
-      return 'plan'
-    case 'testing':
-      return 'test'
-    case 'implement':
-    case 'codeReview':
-    case 'done':
-      return 'changes'
-    default:
-      return 'ticket'
+  try {
+    const saved = JSON.parse(localStorage.getItem(WORKSPACE_PANES_STORAGE_KEY) ?? '{}') as Record<string, { panes?: unknown; step?: unknown } | null>
+
+    for (const [ticketId, value] of Object.entries(saved)) {
+      const panes = parsePanes(value?.panes)
+
+      if (panes) {
+        byTicket[ticketId] = { ...DEFAULT_TICKET_LAYOUT, panes, step: typeof value?.step === 'string' ? normalizeColumn(value.step) : null }
+      }
+    }
+  } catch {
+    // The default layout is fine.
+  }
+
+  return byTicket
+}
+
+function savePanes(byTicket: Record<string, TicketWorkspaceLayout>): void {
+  try {
+    const newest = Object.entries(byTicket).slice(-MAX_SAVED_TICKETS)
+    localStorage.setItem(WORKSPACE_PANES_STORAGE_KEY, JSON.stringify(Object.fromEntries(newest.map(([id, { panes, step }]) => [id, { panes, step }]))))
+  } catch {
+    // Storage unavailable.
   }
 }
 
@@ -125,7 +143,7 @@ function computeInitialState(): WorkspaceLayoutState {
     git: typeof persistedSections?.git === 'boolean' ? persistedSections.git : DEFAULT_RIGHT_SECTIONS.git,
   }
 
-  // On <= 1600px viewports, keep the left sidebar auto-collapsed while the main pane is open.
+  // On narrow windows, keep the left sidebar auto-collapsed while the main pane is open.
   const leftSidebarOpen =
     width <= LEFT_SIDEBAR_AUTO_COLLAPSE_WIDTH
       ? false
@@ -141,11 +159,6 @@ function computeInitialState(): WorkspaceLayoutState {
       ? clampSidebarWidth(persisted.rightSidebarWidth)
       : RIGHT_SIDEBAR_WIDTH.initial
 
-  const chatSplitPercent =
-    typeof persisted?.chatSplitPercent === 'number'
-      ? clampSplitPercent(persisted.chatSplitPercent)
-      : DEFAULT_CHAT_SPLIT_PERCENT
-
   const diffViewMode: DiffViewMode =
     persisted?.diffViewMode === 'unified' || persisted?.diffViewMode === 'split'
       ? persisted.diffViewMode
@@ -155,11 +168,10 @@ function computeInitialState(): WorkspaceLayoutState {
     leftSidebarOpen,
     rightSidebarOpen,
     rightSidebarWidth,
-    chatSplitPercent,
     diffViewMode,
     allDiffsCollapsed: false,
     rightSectionsExpanded,
-    byTicket: {},
+    byTicket: readSavedPanes(),
   }
 }
 
@@ -169,7 +181,6 @@ function persistGlobalState(state: WorkspaceLayoutState): void {
       leftSidebarOpen: state.leftSidebarOpen,
       rightSidebarOpen: state.rightSidebarOpen,
       rightSidebarWidth: state.rightSidebarWidth,
-      chatSplitPercent: state.chatSplitPercent,
       diffViewMode: state.diffViewMode,
       rightSectionsExpanded: state.rightSectionsExpanded,
     }
@@ -187,6 +198,10 @@ function updateLayout(updater: (prev: WorkspaceLayoutState) => WorkspaceLayoutSt
 
     if (!Object.is(next, prev)) {
       persistGlobalState(next)
+
+      if (next.byTicket !== prev.byTicket) {
+        savePanes(next.byTicket)
+      }
     }
 
     return next
@@ -209,6 +224,7 @@ export function resetWorkspaceLayoutForTests(): void {
   try {
     localStorage.removeItem(WORKSPACE_LAYOUT_STORAGE_KEY)
     localStorage.removeItem(PREVIOUS_STORAGE_KEY)
+    localStorage.removeItem(WORKSPACE_PANES_STORAGE_KEY)
   } catch {
     // Ignore storage failures in test teardown.
   }
@@ -246,20 +262,6 @@ export function toggleRightSidebar(): void {
 export function setRightSidebarWidth(width: number): void {
   const clamped = clampSidebarWidth(width)
   updateLayout((prev) => (prev.rightSidebarWidth === clamped ? prev : { ...prev, rightSidebarWidth: clamped }))
-}
-
-export function setChatSplitPercent(percent: number): void {
-  const clamped = clampSplitPercent(percent)
-  updateLayout((prev) => {
-    if (prev.chatSplitPercent === clamped) {
-      return prev
-    }
-
-    return {
-      ...prev,
-      chatSplitPercent: clamped,
-    }
-  })
 }
 
 export function toggleRightSection(section: RightSectionKey): void {
@@ -305,31 +307,91 @@ function updateTicketLayout(
       return prev
     }
 
-    const collapseLeft = opensPane && next.rightMainMode !== null && viewportWidth() <= LEFT_SIDEBAR_AUTO_COLLAPSE_WIDTH
+    const collapseLeft = opensPane && !next.mainHidden && viewportWidth() <= LEFT_SIDEBAR_AUTO_COLLAPSE_WIDTH
+    // The newest comes last, so the oldest is the first one that is not saved.
+    const others = { ...prev.byTicket }
+    delete others[ticketId]
     return {
       ...prev,
       leftSidebarOpen: collapseLeft ? false : prev.leftSidebarOpen,
-      byTicket: { ...prev.byTicket, [ticketId]: next },
+      byTicket: { ...others, [ticketId]: next },
     }
   })
 }
 
-export function setRightMainMode(ticketId: string, mode: RightMainMode): void {
+/** The panes on the screen now. */
+export function visiblePanes({ panes, chatHidden, mainHidden }: TicketWorkspaceLayout): PaneNode {
+  const visible = withoutTabs(panes, (tab) => (tab.kind === 'chat' ? chatHidden : mainHidden))
+  return visible ?? { type: 'group', id: 'left', tabs: [builtinTab('chat')], active: 'chat' }
+}
+
+export function isChatVisible(layout: TicketWorkspaceLayout): boolean {
+  return !layout.chatHidden && findTab(layout.panes, 'chat')?.group.active === 'chat'
+}
+
+export function mainModeOf(layout: TicketWorkspaceLayout): RightMainMode {
+  if (layout.mainHidden) {
+    return null
+  }
+
+  const open = listGroups(layout.panes).map((group) => group.tabs.find((tab) => tab.id === group.active))
+  const active = open.find((tab) => tab?.kind === 'changes') ?? activeMainTab(layout.panes)
+  return active ? (WORKSPACE_TABS.find((tab) => tab === active.kind) ?? 'other') : null
+}
+
+/** In a pane with the chat and other tabs, the chat can be the active one. Then no main tab is open. */
+function activeMainTab(panes: PaneNode): PaneTab | null {
+  const group = mainGroup(panes)
+  const active = group?.tabs.find((tab) => tab.id === group.active)
+  return active && active.kind !== 'chat' ? active : null
+}
+
+/** Any change from the panes themselves: another tab, a split, a move, a new size. */
+export function changePanes(ticketId: string, change: (panes: PaneNode) => PaneNode): void {
+  updateTicketLayout(ticketId, (current) => {
+    const panes = change(current.panes)
+
+    if (panes === current.panes) {
+      return current
+    }
+
+    if (findTab(panes, 'chat')) {
+      return { ...current, panes }
+    }
+
+    // Closing the chat only hides it.
+    const withChat: PaneNode = {
+      type: 'split',
+      id: 'chat-split',
+      direction: 'row',
+      sizes: [50, 50],
+      children: [{ type: 'group', id: 'chat-group', tabs: [builtinTab('chat')], active: 'chat' }, panes],
+    }
+    return { ...current, panes: withChat, chatHidden: true }
+  })
+}
+
+export function openPaneTab(ticketId: string, tab: PaneTab): void {
   updateTicketLayout(
     ticketId,
-    (current) => ({
-      ...current,
-      rightMainMode: mode,
-      // Never hide both panes.
-      isChatVisible: mode === null ? true : current.isChatVisible,
-    }),
+    (current) => ({ ...current, panes: openTab(current.panes, tab), mainHidden: tab.kind === 'chat' && current.mainHidden, chatHidden: tab.kind !== 'chat' && current.chatHidden }),
     true,
   )
 }
 
+export function setRightMainMode(ticketId: string, mode: WorkspaceTab | null): void {
+  if (mode === null) {
+    // Never hide both panes.
+    updateTicketLayout(ticketId, (current) => ({ ...current, mainHidden: true, chatHidden: false }))
+    return
+  }
+
+  openPaneTab(ticketId, builtinTab(mode))
+}
+
 /**
  * Opens the tab that fits the step when the ticket moves on. A tab the user picked stays until then, a hidden pane stays
- * hidden, and an open terminal is never taken away.
+ * hidden, and an open terminal or file is never taken away.
  */
 export function syncTicketStep(ticketId: string, step: Column | string): void {
   const normalizedStep = normalizeColumn(step)
@@ -340,8 +402,9 @@ export function syncTicketStep(ticketId: string, step: Column | string): void {
 
     const known = ticketId in layoutStore.getState().byTicket
     const next = { ...current, step: normalizedStep, requestingChanges: null }
+    const mode = mainModeOf(current)
 
-    if (known && (current.rightMainMode === null || current.rightMainMode === 'terminal')) {
+    if (known && (current.step === null || mode === null || mode === 'terminal' || mode === 'other')) {
       return next
     }
 
@@ -349,13 +412,13 @@ export function syncTicketStep(ticketId: string, step: Column | string): void {
       return next
     }
 
-    return { ...next, rightMainMode: known && current.step === null ? current.rightMainMode : defaultTabFor(normalizedStep) }
+    return { ...next, panes: openTab(current.panes, builtinTab(defaultTabFor(normalizedStep))) }
   })
 }
 
 export function toggleRightMain(ticketId: string): void {
   const current = getTicketLayout(layoutStore.getState(), ticketId)
-  setRightMainMode(ticketId, current.rightMainMode === null ? defaultTabFor(current.step) : null)
+  setRightMainMode(ticketId, mainModeOf(current) === null ? defaultTabFor(current.step) : null)
 }
 
 export function setRequestingChanges(ticketId: string, tab: WorkspaceTab | null): void {
@@ -363,14 +426,14 @@ export function setRequestingChanges(ticketId: string, tab: WorkspaceTab | null)
 }
 
 export function toggleChatVisible(ticketId: string): void {
-  updateTicketLayout(ticketId, (current) => {
-    const isChatVisible = !current.isChatVisible
-    return {
-      ...current,
-      isChatVisible,
-      rightMainMode: !isChatVisible && current.rightMainMode === null ? defaultTabFor(current.step) : current.rightMainMode,
-    }
-  })
+  const current = getTicketLayout(layoutStore.getState(), ticketId)
+
+  if (!isChatVisible(current)) {
+    openPaneTab(ticketId, builtinTab('chat'))
+    return
+  }
+
+  updateTicketLayout(ticketId, (layout) => ({ ...layout, chatHidden: true, mainHidden: false }))
 }
 
 /** Opens the Terminal tab. */
@@ -378,7 +441,7 @@ export function promoteTerminal(ticketId: string): void {
   setRightMainMode(ticketId, 'terminal')
 }
 
-/** Applies responsive auto-collapse on viewport resize (<= 1600px collapses Left Sidebar when right-main is open). */
+/** Applies responsive auto-collapse on viewport resize (a narrow window hides the left sidebar when right-main is open). */
 export function syncResponsiveWorkspaceLayout(ticketId: string | null): void {
   const width = viewportWidth()
 
@@ -389,7 +452,7 @@ export function syncResponsiveWorkspaceLayout(ticketId: string | null): void {
   const state = layoutStore.getState()
   const ticketLayout = getTicketLayout(state, ticketId)
 
-  if (ticketLayout.rightMainMode !== null && state.leftSidebarOpen) {
+  if (mainModeOf(ticketLayout) !== null && state.leftSidebarOpen) {
     setLeftSidebarOpen(false)
   }
 }
@@ -404,10 +467,6 @@ export function useRightSidebarOpen(): boolean {
 
 export function useRightSidebarWidth(): number {
   return useStore(layoutStore, (s) => s.rightSidebarWidth)
-}
-
-export function useChatSplitPercent(): number {
-  return useStore(layoutStore, (s) => s.chatSplitPercent)
 }
 
 export function useRightSectionsExpanded(): Record<RightSectionKey, boolean> {

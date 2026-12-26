@@ -341,7 +341,7 @@ export function KnowledgeTab({ projectId, query, refreshKey, onOpenTicket, onCou
           <textarea
             id="new-memory-body"
             aria-label="New memory text"
-            className="min-h-[84px] w-full rounded-input border border-input bg-card p-2.5 text-ui text-foreground placeholder:text-muted-foreground"
+            className="min-h-[84px] w-full rounded-input border border-field bg-card p-2.5 text-ui text-foreground placeholder:text-muted-foreground"
             rows={3}
             maxLength={2000}
             placeholder="Record a reusable project fact or convention…"

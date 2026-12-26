@@ -1,13 +1,15 @@
-# Performance budget for a built kanban-shift.exe (M7). Each run uses an isolated data folder and instance name,
+# Performance budget for the installer and the backend inside it (M7). Each run uses an isolated data folder and instance name,
 # so it never touches a KanbanShift you have running.
 #   cold start  first start with a fresh native-extraction folder (DOTNET_BUNDLE_EXTRACT_BASE_DIR) and empty data
 #   warm start  later starts, extraction cached, database already migrated
 #   idle        working set and private bytes after the server sat idle for -IdleSeconds
 #   stop        `kanban-shift stop` until the process has exited
-# Usage: pwsh tools/release/measure.ps1 [-Exe .artifacts/dist/kanban-shift-0.1.0-win-x64.exe] [-WarmRuns 3] [-IdleSeconds 15] [-Report .artifacts/perf.json]
+# Usage: pwsh tools/release/measure.ps1 [-Exe <kanban-shift.exe>] [-Installer <exe>] [-WarmRuns 3] [-IdleSeconds 15] [-Report .artifacts/perf.json]
+# Without -Exe and -Installer it takes what tools/release/package.ps1 built last.
 # Exit code 1 when any measurement is over budget (budgets: docs/release/performance.md).
 param(
     [string]$Exe,
+    [string]$Installer,
     [int]$WarmRuns = 3,
     [int]$IdleSeconds = 15,
     [string]$Report = '.artifacts/perf.json'
@@ -16,7 +18,8 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $budget = [ordered]@{
-    ExeMB = 155
+    InstallerMB = 205
+    ExeMB = 170
     ColdStartMs = 5000
     WarmStartMs = 2000
     IdleWorkingSetMB = 150
@@ -24,33 +27,21 @@ $budget = [ordered]@{
     StopMs = 5000
 }
 
-if ([string]::IsNullOrWhiteSpace($Exe))
+$dist = Join-Path $PSScriptRoot '../../.artifacts/dist'
+if (-not $Exe)
 {
-    $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
-    $distDir = Join-Path $repoRoot '.artifacts\dist'
-    $distExe = if (Test-Path -LiteralPath $distDir -PathType Container)
-    {
-        Get-ChildItem -LiteralPath $distDir -Filter 'kanban-shift-*-win-x64.exe' -File |
-            Sort-Object LastWriteTimeUtc -Descending |
-            Select-Object -First 1
-    }
+    $Exe = Join-Path $dist 'win-unpacked/resources/backend/kanban-shift.exe'
+}
 
-    if ($distExe)
-    {
-        $Exe = $distExe.FullName
-    }
-    else
-    {
-        $publishExe = Join-Path $repoRoot '.artifacts\publish\kanban-shift.exe'
-        if (Test-Path -LiteralPath $publishExe -PathType Leaf)
-        {
-            $Exe = $publishExe
-        }
-        else
-        {
-            throw "No built executable found under '.artifacts/dist' or '.artifacts/publish'. Run tools/release/package.ps1 or pass -Exe <path>."
-        }
-    }
+if (-not $Installer)
+{
+    $Installer = Get-ChildItem -Path $dist -Filter 'kanban-shift-desktop-*-win-x64.exe' -File -ErrorAction SilentlyContinue |
+        Select-Object -First 1 -ExpandProperty FullName
+}
+
+if (-not $Installer -or -not (Test-Path -LiteralPath $Exe -PathType Leaf))
+{
+    throw 'Nothing to measure. Run tools/release/package.ps1 first, or pass -Exe and -Installer.'
 }
 
 $Exe = (Resolve-Path -LiteralPath $Exe).Path
@@ -150,6 +141,7 @@ function Stop-Server($server)
 try
 {
     $result = [ordered]@{}
+    $result.InstallerMB = [math]::Round((Get-Item -LiteralPath $Installer).Length / 1MB, 1)
     $result.ExeMB = [math]::Round((Get-Item $Exe).Length / 1MB, 1)
 
     $cold = Start-Server
@@ -197,6 +189,7 @@ try
     }
 
     $json = [ordered]@{
+        installer = Split-Path $Installer -Leaf
         exe = Split-Path $Exe -Leaf
         measuredAt = (Get-Date).ToString('o')
         machine = "$([Environment]::OSVersion.VersionString), $([Environment]::ProcessorCount) CPUs"

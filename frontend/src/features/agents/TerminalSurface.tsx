@@ -414,7 +414,7 @@ export function TerminalSurface({
             onKeyDown={handleSearchKeyDown}
             aria-label="Find in terminal"
             placeholder="Find in terminal…"
-            className="h-6 w-[190px] rounded-input border border-input bg-card px-2 text-meta text-foreground placeholder:text-muted-foreground"
+            className="h-6 w-[190px] rounded-input border border-field bg-card px-2 text-meta text-foreground placeholder:text-muted-foreground"
           />
           {searchQuery.length > 0 && searchMatched === false && (
             <span role="status" className="px-1 text-meta text-warning">

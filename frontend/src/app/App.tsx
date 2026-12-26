@@ -5,7 +5,6 @@ import { AppShell } from './AppShell'
 import { SignInRequired } from './SignInRequired'
 import { bootstrapAuth, logout, type AuthState } from '../lib/auth'
 import { getLaunch, listProjects, markProjectOpened, removeProject } from '../features/projects/projectApi'
-import { useRestartingUpdateVersion } from '../features/system/useAppUpdate'
 import { Realtime, RealtimeContext, useConnectionStatus } from '../lib/realtime'
 import type { Project } from '../lib/types'
 
@@ -112,7 +111,6 @@ export function App() {
   }, [rt])
 
   const connection = useConnectionStatus(rt)
-  const restartingToVersion = useRestartingUpdateVersion()
 
   const current = projects?.find((p) => p.id === currentId) ?? projects?.[0] ?? null
 
@@ -130,7 +128,7 @@ export function App() {
   }
 
   if (auth === 'unauthenticated' || connection === 'unauthorized') {
-    return <SignInRequired updatedToVersion={restartingToVersion} />
+    return <SignInRequired />
   }
 
   if (screen === 'onboarding') {

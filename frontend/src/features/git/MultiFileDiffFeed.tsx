@@ -14,6 +14,7 @@ import {
   FileText,
   Info,
   Loader2,
+  MessageSquarePlus,
   Minus,
   Pencil,
   Plus,
@@ -130,6 +131,8 @@ export interface MultiFileDiffFeedProps {
   onStash?: () => Promise<string | null>
   /** Opens a file in another application of this computer. */
   onOpenWith?: (path: string, app: string) => Promise<void>
+  /** Opens a file with its review comments in its own tab. */
+  onReviewFile?: (path: string) => void
   /** Asks the user, then takes these files back to the last commit. */
   onUndo?: (files: readonly WorkspaceFileChangeDto[]) => void
   /** Lets the user edit files in the diff. Writes the text, or throws with the reason. */
@@ -157,6 +160,7 @@ export function MultiFileDiffFeed({
   onStageAll,
   onStash,
   onOpenWith,
+  onReviewFile,
   onUndo,
   onSaveFile,
   onLoadFullDiff,
@@ -779,6 +783,7 @@ export function MultiFileDiffFeed({
                   onToggleStage={handleStageCard}
                   onUndo={onUndo ? handleUndo : undefined}
                   onOpenWith={onOpenWith ? handleOpenWith : undefined}
+                  onReview={onReviewFile}
                   onShowOnly={oneFile || allFiles.length === 1 ? undefined : toggleOneFile}
                   onEdit={onSaveFile ? handleEdit : undefined}
                   onCancelEdit={handleCancelEdit}
@@ -816,6 +821,7 @@ interface DiffFileCardProps {
   onToggleStage: (file: WorkspaceFileChangeDto, nextStaged: boolean) => void
   onUndo?: (file: WorkspaceFileChangeDto) => void
   onOpenWith?: (path: string, app: string) => void
+  onReview?: (path: string) => void
   /** Hides the other files. */
   onShowOnly?: (path: string) => void
   onEdit?: (file: WorkspaceFileChangeDto, line?: number) => void
@@ -884,6 +890,7 @@ function DiffFileCard({
   onToggleStage,
   onUndo,
   onOpenWith,
+  onReview,
   onShowOnly,
   onEdit,
   onCancelEdit,
@@ -1038,6 +1045,12 @@ function DiffFileCard({
           <button type="button" className={ACTION_CLASS} aria-label={`Show only ${file.path}`} title="Show only this file" onClick={() => onShowOnly(file.path)}>
             <FileText aria-hidden="true" className="size-3.5" />
             <span className={LABEL_CLASS}>Only this</span>
+          </button>
+        )}
+        {onReview && file.kind === 'file' && !file.binary && file.status !== 'deleted' && (
+          <button type="button" className={ACTION_CLASS} aria-label={`Review ${file.path}`} title="Open in a tab to edit it and comment on lines" onClick={() => onReview(file.path)}>
+            <MessageSquarePlus aria-hidden="true" className="size-3.5" />
+            <span className={LABEL_CLASS}>Review</span>
           </button>
         )}
         {onOpenWith && file.kind !== 'nestedRepository' && file.status !== 'deleted' && <OpenWith path={file.path} onOpen={onOpenWith} />}

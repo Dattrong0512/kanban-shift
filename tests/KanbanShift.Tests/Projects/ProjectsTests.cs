@@ -234,6 +234,22 @@ public class InstancePipeCommandTests
     }
 
     [Fact]
+    public async Task The_desktop_gets_an_address_that_signs_in_once()
+    {
+        await using var f = await HostFixture.StartAsync();
+        var desktop = Environment.ProcessPath!;
+        using var reply = await InstancePipeClient.SendAsync(f.Identity, new
+        {
+            command = "open-desktop",
+            desktopExe = desktop,
+        }, TimeSpan.FromSeconds(5));
+        Assert.True(InstancePipeClient.IsOk(reply));
+        Assert.StartsWith(f.Origin + "/auth#t=", reply!.RootElement.GetProperty("url").GetString(), StringComparison.Ordinal);
+        Assert.Equal(Environment.ProcessId, reply.RootElement.GetProperty("pid").GetInt32());
+        Assert.Equal(desktop, f.Launch.DesktopExe);
+    }
+
+    [Fact]
     public async Task Stop_shuts_the_host_down()
     {
         await using var f = await HostFixture.StartAsync();

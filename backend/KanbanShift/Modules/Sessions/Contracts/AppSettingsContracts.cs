@@ -37,11 +37,16 @@ public static class AutoCompactChoices
 /// <summary>"Auto-compact at" for every chat; <c>null</c> = the CLI decides.</summary>
 public sealed record AutoCompactDto(long? ThresholdTokens);
 
+/// <summary>D42: whether chats run in a terminal.</summary>
+public sealed record TerminalChatsDto(bool Enabled);
+
 /// <summary>
 /// Public facade for application-wide settings stored in <c>app_settings</c> (owned exclusively by Sessions, D21).
 /// </summary>
 public interface IAppSettings
 {
+    private const string TerminalChatsKey = "terminal_chats";
+
     Task<ConcurrencyLimitsDto> GetConcurrencyLimitsAsync(CancellationToken ct = default);
 
     Task<ConcurrencyLimitsDto> UpdateConcurrencyLimitsAsync(int maxConcurrentAgents, int maxPerSubscription, CancellationToken ct = default);
@@ -50,6 +55,12 @@ public interface IAppSettings
 
     /// <summary>Saves one of <see cref="AutoCompactChoices"/>, or <c>null</c> to let the CLI decide.</summary>
     Task<AutoCompactDto> UpdateAutoCompactAsync(long? thresholdTokens, CancellationToken ct = default);
+
+    /// <summary>D42: true (the default) runs chats in a terminal when the terminal service is there.</summary>
+    async Task<bool> UsesTerminalChatsAsync(CancellationToken ct = default) =>
+        await GetValueAsync(TerminalChatsKey, ct).ConfigureAwait(false) != "off";
+
+    Task SetTerminalChatsAsync(bool enabled, CancellationToken ct = default) => SetValueAsync(TerminalChatsKey, enabled ? "on" : "off", ct);
 
     Task<string?> GetValueAsync(string key, CancellationToken ct = default);
 

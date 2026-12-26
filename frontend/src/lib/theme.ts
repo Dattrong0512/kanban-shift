@@ -1,7 +1,7 @@
 export type Theme = 'light' | 'dark' | 'system'
 export type ResolvedTheme = 'light' | 'dark'
 
-export const DEFAULT_THEME: ResolvedTheme = 'light'
+export const DEFAULT_THEME: ResolvedTheme = 'dark'
 export const THEME_STORAGE_KEY = 'kanbanshift.theme.v2'
 const DARK_MEDIA_QUERY = '(prefers-color-scheme: dark)'
 
@@ -39,6 +39,19 @@ export function resolveTheme(theme: Theme): ResolvedTheme {
   return DEFAULT_THEME
 }
 
+/** The color of the title bar around the page. Without one it follows the system. */
+function setThemeColor(color: string | null): void {
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+
+  if (color === null) {
+    meta?.remove()
+  } else if (meta) {
+    meta.content = color
+  } else {
+    document.head.append(Object.assign(document.createElement('meta'), { name: 'theme-color', content: color }))
+  }
+}
+
 /**
  * Applies `theme` to `document.documentElement`.
  *
@@ -47,13 +60,14 @@ export function resolveTheme(theme: Theme): ResolvedTheme {
  * - `persist === true`: always persists to `localStorage['kanbanshift.theme.v2']`.
  * - `persist === undefined` (backward-compatible default for boot/effect callers):
  *   persists only when choosing a non-default theme or overriding an already-stored v2 preference,
- *   so booting with the default `'light'` theme never stamps `localStorage`.
+ *   so booting with the default theme never stamps `localStorage`.
  */
 export function applyTheme(theme: Theme, persist?: boolean): ResolvedTheme {
   const resolved = resolveTheme(theme)
   const root = document.documentElement
   root.classList.toggle('dark', resolved === 'dark')
   root.dataset.theme = theme
+  setThemeColor(theme === 'system' ? null : theme === 'dark' ? '#171717' : '#ffffff')
 
   if (persist === false) {
     return resolved
@@ -72,7 +86,7 @@ export function applyTheme(theme: Theme, persist?: boolean): ResolvedTheme {
   return resolved
 }
 
-/** Initializes the root theme on app boot without writing default `'light'` into `localStorage`. */
+/** Initializes the root theme on app boot without writing the default into `localStorage`. */
 export function initTheme(): ResolvedTheme {
   return applyTheme(loadTheme(), false)
 }

@@ -3,11 +3,14 @@ import { apiErrorMessage } from '../../lib/api'
 import type { Realtime } from '../../lib/realtime'
 import { FullAccessConfirmDialog } from '../../shared/ui/FullAccessConfirmDialog'
 import { isTerminalActive, type StartTerminalRequest, type TerminalDescriptor } from '../agents/terminalApi'
+import { isActive } from '../agents/sessionApi'
+import { focusProjectTab, useTicketTerminals } from '../agents/useProjectTerminals'
 import { useAgentSummary } from '../board/useAgentSummaries'
 import type { TicketDiffStats } from '../git/gitApi'
 import type { ChangedFile } from './ChangedFilesCard'
 import { SessionStatsTrigger } from '../usage/SessionStatsPopover'
 import type { Column } from '../workflow/workflowApi'
+import { WriterBar } from '../workspace/WriterBar'
 import type { SlashCommand, SlashCommandAppAction } from './chatApi'
 import { ChatComposer, type SessionStatsSlotProps } from './ChatComposer'
 import { ChatDock } from './ChatDock'
@@ -213,6 +216,7 @@ export const TicketChatPane = memo(function TicketChatPane({
   const hasActiveTerminal = Boolean(
     activeTerminal &&
       activeTerminal.kind !== 'shell' &&
+      activeTerminal.kind !== 'chat' &&
       activeTerminal.role !== 'shell' &&
       isTerminalActive(activeTerminal.status),
   )
@@ -228,8 +232,20 @@ export const TicketChatPane = memo(function TicketChatPane({
     setDraft((prev) => (prev.trim().length > 0 ? `${prev.trimEnd()}\n\n${brief}` : brief))
   }, [chat, setDraft])
 
+  const chatSessionId = chat.session?.id
+  const chatTerminal = useTicketTerminals(projectId, ticketId).find(
+    (terminal) => terminal.kind === 'chat' && terminal.chatSessionId === chatSessionId && isTerminalActive(terminal.status),
+  )
+
   const handleOpenChatInTerminal = useCallback(() => {
     setResumeErrorState({ ticketId, message: null })
+
+    // The CLI of this chat already has a terminal: another view of the same program.
+    if (chatTerminal) {
+      focusProjectTab(projectId, chatTerminal.terminalId)
+      ;(onPromoteTerminal ?? onFocusTerminal)()
+      return
+    }
 
     if (chat.session && chat.session.cliSessionId && onResumeSessionInTerminal) {
       if (resumingTerminalRef.current) {
@@ -272,7 +288,7 @@ export const TicketChatPane = memo(function TicketChatPane({
     }
 
     onFocusTerminal()
-  }, [chat.session, onResumeSessionInTerminal, ticketId, onPromoteTerminal, onFocusTerminal])
+  }, [chatTerminal, projectId, chat.session, onResumeSessionInTerminal, ticketId, onPromoteTerminal, onFocusTerminal])
 
   const handleSlashAppAction = useCallback(
     (action: SlashCommandAppAction) => {
@@ -377,6 +393,9 @@ export const TicketChatPane = memo(function TicketChatPane({
         approvalBusyId={chat.approvalBusyId}
         approvalError={chat.approvalError}
         failure={chat.failure}
+        answerInTerminal={chat.answerInTerminal}
+        asleep={chat.session?.statusCode === 'idle_timeout' && !isActive(chat.session.status)}
+        onOpenTerminal={handleOpenChatInTerminal}
         busy={chat.busy}
         error={chat.streamError ?? resumeError}
         notice={chat.notice}
@@ -387,6 +406,14 @@ export const TicketChatPane = memo(function TicketChatPane({
         onDismissNotice={chat.dismissNotice}
         onRetryFailed={() => void chat.retryFailed()}
         onSwitchAfterFailure={() => void chat.switchAfterFailure()}
+      />
+
+      <WriterBar
+        projectId={projectId}
+        ticketId={ticketId}
+        onSendToStep={chat.tellRunningStep ?? undefined}
+        revision={chat.writerRevision}
+        className="mx-auto w-full max-w-[768px] shrink-0 px-5 pb-2"
       />
 
       {pending?.ticketId === ticketId && (
@@ -408,6 +435,7 @@ export const TicketChatPane = memo(function TicketChatPane({
       <ChatComposer
         planning={planning}
         messageStep={chat.messageStep}
+        workflowWrites={chat.workflowWrites}
         ticketId={ticketId}
         sessionId={chat.session?.id ?? summary?.sessionId ?? null}
         provider={chat.provider}

@@ -277,7 +277,7 @@ export function ProjectJsonEditor({
             setApplyError(null)
             setStatusMessage(null)
           }}
-          className="min-h-[340px] w-full resize-y rounded-input border border-input bg-surface p-3 font-mono text-code leading-relaxed text-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
+          className="min-h-[340px] w-full resize-y rounded-input border border-field bg-surface p-3 font-mono text-code leading-relaxed text-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
         />
 
         {!validation.ok && (

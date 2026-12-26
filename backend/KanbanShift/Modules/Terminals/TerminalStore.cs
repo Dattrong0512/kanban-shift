@@ -28,7 +28,8 @@ internal sealed record TerminalSessionRecord(
     long? StartedAt,
     long? EndedAt,
     long? HiddenAt,
-    TerminalKind Kind = TerminalKind.Agent);
+    TerminalKind Kind = TerminalKind.Agent,
+    string? ChatSessionId = null);
 
 /// <summary>
 /// Sole SQLite store for <c>terminal_sessions</c> (D21: owned exclusively by <c>Modules/Terminals</c>).
@@ -45,7 +46,7 @@ internal sealed class TerminalStore(SqliteDatabase db)
     private const string Columns = """
         id, project_id, ticket_id, provider_kind, profile_id, model, effort, role, permission_mode,
         cli_session_id, resumed_from_session_id, replaced_terminal_id, workspace_path, codex_home_path,
-        status, exit_code, error_detail, created_at, started_at, ended_at, hidden_at
+        status, exit_code, error_detail, created_at, started_at, ended_at, hidden_at, chat_session_id
         """;
 
     private sealed record DbRow(
@@ -69,20 +70,22 @@ internal sealed class TerminalStore(SqliteDatabase db)
         long Created_At,
         long? Started_At,
         long? Ended_At,
-        long? Hidden_At);
+        long? Hidden_At,
+        string? Chat_Session_Id);
 
+    /// <summary>A chat that starts its CLI again keeps the id of its terminal, so its row is replaced.</summary>
     public Task InsertAsync(TerminalSessionRecord record, CancellationToken ct = default) =>
         db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
             """
-            INSERT INTO terminal_sessions (
+            INSERT OR REPLACE INTO terminal_sessions (
                 id, project_id, ticket_id, provider_kind, profile_id, model, effort, role, permission_mode,
                 cli_session_id, resumed_from_session_id, replaced_terminal_id, workspace_path, codex_home_path,
-                status, exit_code, error_detail, created_at, started_at, ended_at, hidden_at
+                status, exit_code, error_detail, created_at, started_at, ended_at, hidden_at, chat_session_id
             )
             VALUES (
                 @id, @projectId, @ticketId, @providerKind, @profileId, @model, @effort, @role, @permissionMode,
                 @cliSessionId, @resumedFromSessionId, @replacedTerminalId, @workspacePath, @codexHomePath,
-                @status, @exitCode, @errorDetail, @createdAt, @startedAt, @endedAt, @hiddenAt
+                @status, @exitCode, @errorDetail, @createdAt, @startedAt, @endedAt, @hiddenAt, @chatSessionId
             )
             """, new
             {
@@ -107,6 +110,7 @@ internal sealed class TerminalStore(SqliteDatabase db)
                 startedAt = record.StartedAt,
                 endedAt = record.EndedAt,
                 hiddenAt = record.HiddenAt,
+                chatSessionId = record.ChatSessionId,
             }, tx, cancellationToken: ct)), ct);
 
     public Task UpdateLifecycleAsync(
@@ -163,15 +167,17 @@ internal sealed class TerminalStore(SqliteDatabase db)
                 hiddenAt,
             }, tx, cancellationToken: ct)), ct);
 
-    public Task<int> MarkActiveInterruptedAsync(long now, CancellationToken ct = default) =>
+    /// <param name="alive">Terminals whose programs went on without the app (D41).</param>
+    public Task<int> MarkActiveInterruptedAsync(long now, IReadOnlyCollection<string> alive, CancellationToken ct = default) =>
         db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
             """
             UPDATE terminal_sessions
             SET status = 'interrupted', ended_at = COALESCE(ended_at, @now)
-            WHERE status IN ('queued', 'starting', 'running')
+            WHERE status IN ('queued', 'starting', 'running') AND id NOT IN @alive
             """, new
             {
                 now,
+                alive,
             }, tx, cancellationToken: ct)), ct);
 
     public async Task<TerminalSessionRecord?> GetAsync(string id, CancellationToken ct = default)
@@ -261,7 +267,8 @@ internal sealed class TerminalStore(SqliteDatabase db)
             r.Started_At,
             r.Ended_At,
             r.Hidden_At,
-            isShell ? TerminalKind.Shell : TerminalKind.Agent);
+            isShell ? TerminalKind.Shell : r.Chat_Session_Id is not null ? TerminalKind.Chat : TerminalKind.Agent,
+            r.Chat_Session_Id);
     }
 
     internal static string ProviderDb(ProviderKind kind) => kind switch

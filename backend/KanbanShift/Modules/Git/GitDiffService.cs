@@ -885,7 +885,7 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
         return default;
     }
 
-    private static string MapDiffStatusName(char code) => code switch
+    internal static string MapDiffStatusName(char code) => code switch
     {
         'A' => "added",
         'D' => "deleted",
@@ -895,10 +895,10 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
         _ => "modified",
     };
 
-    private static bool IsBinaryBytes(byte[] bytes) =>
+    internal static bool IsBinaryBytes(byte[] bytes) =>
         bytes.AsSpan(0, Math.Min(bytes.Length, 8000)).IndexOf((byte)0) >= 0;
 
-    private static string DecodeText(byte[] bytes) =>
+    internal static string DecodeText(byte[] bytes) =>
         Encoding.UTF8.GetString(bytes).Replace("\r\n", "\n", StringComparison.Ordinal);
 
     private static bool IsSymlinkLeafInsideRoot(string repo, string fullPath)

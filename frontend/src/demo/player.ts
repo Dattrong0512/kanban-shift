@@ -43,7 +43,9 @@ export class Player {
 
   /** The state now: the last recorded answer, or the first one when the recording asked only later. */
   get(url: string): Answer | null {
-    return this.find((entry) => entry.url === url) ?? this.find((entry) => withoutQuery(entry.url) === withoutQuery(url))
+    const exact = this.find((entry) => entry.url === url)
+    // Another period of the usage page is close enough, another file or folder is not.
+    return exact ?? (/[?&]path=/.test(url) ? null : this.find((entry) => withoutQuery(entry.url) === withoutQuery(url)))
   }
 
   /** The visitor did something. Only the next recorded step moves the story on. */

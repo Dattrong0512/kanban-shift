@@ -301,7 +301,7 @@ describe('AppShell', () => {
     expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith('/api/jira/connection'))).toHaveLength(1)
   })
 
-  it('renders 64px left rail (Board, Jira, Memory, Usage, Settings), Board · Changes toolbar without Chat, search & filter, and removes bottom status bar', async () => {
+  it('renders the icon rail (Board, Agents, Jira, Memory, Usage, Settings), the sidebar, the Board · Changes toolbar with its branch, and the status bar', async () => {
     stubEmptyApiFetch()
     render(<AppShell connection="connected" system={system} projects={sampleProjects} currentProject={sampleProjects[0]} />)
 
@@ -309,9 +309,11 @@ describe('AppShell', () => {
     expect(mainNav.className).toContain('w-[var(--layout-rail)]')
     const navButtons = within(mainNav)
       .getAllByRole('button')
-      .map((b) => b.textContent)
-      .filter((t) => t && t.length > 0)
-    expect(navButtons).toEqual(['Board', 'Jira', 'Memory', 'Usage', 'Settings'])
+      .map((b) => b.getAttribute('aria-label'))
+    expect(navButtons).toEqual(['KanbanShift', 'Board', 'Agents', 'Jira', 'Memory', 'Usage', 'Settings'])
+    for (const button of within(mainNav).getAllByRole('button')) {
+      expect(button).toHaveAttribute('title')
+    }
 
     // Board toolbar has only Board · Changes tabs and Filter button (no Chat tab and no Search board input; global Ctrl+K palette remains).
     const boardTabs = screen.getByRole('tablist', { name: 'Board view' })
@@ -334,16 +336,15 @@ describe('AppShell', () => {
     expect(screen.queryByTestId('running-terminals-pill')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Model ·/ })).not.toBeInTheDocument()
 
-    const header = screen.getByRole('banner', { name: 'Top bar' })
-    const projectSelect = within(header).getByLabelText('Project')
-    expect(projectSelect).toHaveClass('rounded-full')
-    expect(within(header).getByRole('option', { name: 'Manage projects…' })).toBeInTheDocument()
-    expect(await within(header).findByRole('button', { name: /main/ })).toHaveClass('rounded-full')
+    const sidebar = screen.getByRole('complementary', { name: 'Workspaces' })
+    expect(within(sidebar).getByLabelText('Project', { selector: 'select' })).toHaveValue('p1')
+    expect(within(sidebar).getByRole('option', { name: 'Manage projects…' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /main/ })).toBeInTheDocument()
 
-    const indicator = within(header).getByRole('status', { name: 'Connection' })
+    const statusBar = screen.getByRole('contentinfo', { name: 'Status bar' })
+    const indicator = within(statusBar).getByRole('status', { name: 'Connection' })
     expect(indicator).toHaveTextContent('Connected')
     expect(indicator).toHaveAttribute('title', 'Connected')
-    expect(screen.queryByRole('contentinfo')).not.toBeInTheDocument()
     expect(screen.queryByText('RAM 61 MB')).not.toBeInTheDocument()
   })
 
@@ -438,12 +439,12 @@ describe('AppShell', () => {
     expect(within(overlay).getByRole('complementary', { name: 'Ticket panel' })).toBeInTheDocument()
   })
 
-  it('opens Projects management when selecting Manage projects from the top bar', async () => {
+  it('opens Projects management when selecting Manage projects from the sidebar', async () => {
     stubEmptyApiFetch()
     render(<AppShell connection="connected" system={system} projects={sampleProjects} currentProject={sampleProjects[0]} />)
 
     expect(await screen.findByRole('button', { name: /main/ })).toBeInTheDocument()
-    fireEvent.change(screen.getByLabelText('Project'), { target: { value: '__manage' } })
+    fireEvent.change(screen.getByLabelText('Project', { selector: 'select' }), { target: { value: '__manage' } })
 
     expect(await screen.findByRole('heading', { name: 'Settings' })).toBeInTheDocument()
     const projectsCard = screen.getByRole('region', { name: 'Projects' })
@@ -467,7 +468,7 @@ describe('AppShell', () => {
     expect(screen.getByText('v0.1.0')).toBeInTheDocument()
   })
 
-  it('opens the command palette from the top-bar search button and Ctrl+K to reach every page, settings section, theme, and ticket', async () => {
+  it('opens the command palette from the sidebar search button and Ctrl+K to reach every page, settings section, theme, and ticket', async () => {
     stubEmptyApiFetch()
     render(<AppShell connection="connected" system={system} projects={sampleProjects} currentProject={sampleProjects[0]} />)
 
@@ -511,23 +512,17 @@ describe('AppShell', () => {
     fireEvent.keyDown(automationInput, { key: 'Enter' })
     expect(await screen.findByRole('heading', { name: 'Skills' })).toBeInTheDocument()
 
-    // Switch themes via Ctrl+K (light default -> dark -> light -> system).
-    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
-    const darkInput = screen.getByRole('combobox', { name: /command or ticket key/ })
-    fireEvent.change(darkInput, { target: { value: 'dark theme' } })
-    fireEvent.keyDown(darkInput, { key: 'Enter' })
+    // Switch themes via Ctrl+K (dark default -> light -> dark -> system).
+    for (const theme of ['light', 'dark']) {
+      fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+      const input = screen.getByRole('combobox', { name: /command or ticket key/ })
+      fireEvent.change(input, { target: { value: `${theme} theme` } })
+      fireEvent.keyDown(input, { key: 'Enter' })
 
-    expect(screen.queryByRole('dialog', { name: 'Command palette' })).not.toBeInTheDocument()
-    expect(document.documentElement).toHaveClass('dark')
-    expect(document.documentElement.dataset.theme).toBe('dark')
-
-    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
-    const lightInput = screen.getByRole('combobox', { name: /command or ticket key/ })
-    fireEvent.change(lightInput, { target: { value: 'light theme' } })
-    fireEvent.keyDown(lightInput, { key: 'Enter' })
-
-    expect(document.documentElement).not.toHaveClass('dark')
-    expect(document.documentElement.dataset.theme).toBe('light')
+      expect(screen.queryByRole('dialog', { name: 'Command palette' })).not.toBeInTheDocument()
+      expect(document.documentElement.classList.contains('dark')).toBe(theme === 'dark')
+      expect(document.documentElement.dataset.theme).toBe(theme)
+    }
 
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
     const secondInput = screen.getByRole('combobox', { name: /command or ticket key/ })
@@ -558,12 +553,11 @@ describe('AppShell', () => {
     expect(screen.getByRole('complementary', { name: 'Ticket panel' }).style.width).toBe(`${PANEL.min}px`)
   })
 
-  it('shows a visible non-colour cue in the top bar when disconnected', async () => {
+  it('shows a visible non-colour cue in the status bar when disconnected', async () => {
     stubEmptyApiFetch()
     render(<AppShell connection="reconnecting" system={null} />)
     expect(await screen.findByRole('region', { name: 'Setup notice' })).toBeInTheDocument()
-    const header = screen.getByRole('banner', { name: 'Top bar' })
-    const indicator = within(header).getByRole('status', { name: 'Connection' })
+    const indicator = within(screen.getByRole('contentinfo', { name: 'Status bar' })).getByRole('status', { name: 'Connection' })
     expect(indicator).toHaveTextContent('Reconnecting…')
     expect(indicator.querySelector('svg')).not.toBeNull()
   })
@@ -1482,7 +1476,9 @@ describe('AppShell', () => {
     fireEvent.doubleClick(cardBtn)
 
     const overlay = await screen.findByRole('dialog')
-    expect(overlay).toHaveAttribute('aria-modal', 'true')
+    // The sidebar and the status bar stay usable; only the page behind is off.
+    expect(overlay).not.toHaveAttribute('aria-modal')
+    expect(cardBtn.closest('[inert]')).not.toBeNull()
     expect(within(overlay).getByRole('button', { name: 'Back to board' })).toBeInTheDocument()
     // The Changes tab fits a ticket in Implement; no Activity or Logs tabs.
     expect(within(overlay).queryByRole('complementary', { name: 'Ticket panel' })).not.toBeInTheDocument()
@@ -1510,7 +1506,7 @@ describe('AppShell', () => {
     expect(calls.some((c) => c.includes('/stop') || c.startsWith('DELETE '))).toBe(false)
   })
 
-  it('never auto-launches terminals on card double-click, isolates other tickets terminals, toggles theme inside workspace, and launches a workspace shell on demand', async () => {
+  it('never auto-launches terminals on card double-click, isolates other tickets terminals, keeps the theme switch, and launches a workspace shell on demand', async () => {
     const project: Project = { ...sampleProjects[0]!, id: 'p-ws-auto' }
     const startBodies: unknown[] = []
     const otherTicketTerminal: TerminalDescriptor = {
@@ -1729,12 +1725,13 @@ describe('AppShell', () => {
     expect(within(overlay).queryByRole('tab', { name: 'Activity' })).not.toBeInTheDocument()
     expect(within(overlay).queryByRole('tab', { name: 'Logs' })).not.toBeInTheDocument()
 
-    // Light/Dark theme toggle works directly inside workspace navbar.
-    expect(document.documentElement).not.toHaveClass('dark')
-    fireEvent.click(within(overlay).getByRole('button', { name: 'Switch to dark theme' }))
+    // The theme switch of the status bar works over an open workspace: dark -> system -> light -> dark.
     expect(document.documentElement).toHaveClass('dark')
-    fireEvent.click(within(overlay).getByRole('button', { name: 'Switch to light theme' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Use system theme' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to light theme' }))
     expect(document.documentElement).not.toHaveClass('dark')
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to dark theme' }))
+    expect(document.documentElement).toHaveClass('dark')
 
     // The Terminal tab launches a per-ticket workspace shell (kind: 'shell').
     fireEvent.click(within(overlay).getByRole('tab', { name: 'Terminal' }))

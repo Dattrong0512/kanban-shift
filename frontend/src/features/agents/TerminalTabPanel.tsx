@@ -89,7 +89,8 @@ export const TerminalTabPanel = memo(function TerminalTabPanel({
   }, [])
 
   const isEnded = !isTerminalActive(terminal.status)
-  const isShell = terminal.kind === 'shell' || terminal.role === 'shell'
+  // The chat starts, stops and resumes its own CLI, so its terminal has no bar for that.
+  const isShell = terminal.kind === 'shell' || terminal.kind === 'chat' || terminal.role === 'shell'
 
   return (
     <>

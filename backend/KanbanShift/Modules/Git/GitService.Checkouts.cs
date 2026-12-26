@@ -1,3 +1,4 @@
+using System.Globalization;
 using KanbanShift.Modules.Git.Contracts;
 
 namespace KanbanShift.Modules.Git;
@@ -109,6 +110,8 @@ internal sealed partial class GitService
     internal async Task<string?> DefaultRemoteAsync(string repo, CancellationToken ct = default) =>
         DefaultRemote(await GetRemotesAsync(repo, ct).ConfigureAwait(false));
 
+    internal Task<IReadOnlyList<string>> RemotesAsync(string repo, CancellationToken ct) => GetRemotesAsync(repo, ct);
+
     /// <summary>Follows an existing remote branch. Nothing is pushed.</summary>
     public async Task TrackAsync(string repo, string branch, string remoteBranch, CancellationToken ct = default)
     {
@@ -126,6 +129,31 @@ internal sealed partial class GitService
         {
             _cache.InvalidateRepository(repo);
         }
+    }
+
+    /// <summary>Drops what is known about a folder after its files were changed without Git.</summary>
+    internal void Forget(string repo) => _cache.Invalidate(repo);
+
+    /// <summary>Stops following the remote branch. The branch, its commits and the remote stay as they are.</summary>
+    internal async Task StopTrackingAsync(string repo, string branch, CancellationToken ct)
+    {
+        try
+        {
+            await GitRunner.RunCheckedAsync(repo, ["branch", "--unset-upstream", branch], "track_failed", ct: ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _cache.InvalidateRepository(repo);
+        }
+    }
+
+    /// <summary>Commits only here and only there.</summary>
+    internal static async Task<(int Ahead, int Behind)> CompareTipsAsync(string repo, string here, string there, CancellationToken ct)
+    {
+        var output = await GitRunner.RunCheckedAsync(repo, ["rev-list", "--left-right", "--count", "--end-of-options", $"{here}...{there}"],
+            "compare_failed", readOnly: true, ct: ct).ConfigureAwait(false);
+        var counts = output.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        return (int.Parse(counts[0], CultureInfo.InvariantCulture), int.Parse(counts[1], CultureInfo.InvariantCulture));
     }
 
     /// <summary>Fetches the remote of the current upstream and returns the branch with fresh ahead and behind counts.</summary>

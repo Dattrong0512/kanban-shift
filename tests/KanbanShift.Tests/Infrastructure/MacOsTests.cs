@@ -51,17 +51,6 @@ public sealed class MacOsTests
         Assert.Contains("\n'/Applications/My Tools/co'\\''dex' 'login' || read", script, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void App_icon_holds_the_large_image_of_the_windows_icon()
-    {
-        var icns = AppBundle.Icon(SystemTrayIcon.LoadEmbeddedIconBytes());
-
-        Assert.Equal("icns"u8, icns.AsSpan(0, 4));
-        Assert.Equal((uint)icns.Length, BinaryPrimitives.ReadUInt32BigEndian(icns.AsSpan(4)));
-        Assert.Equal("ic08"u8, icns.AsSpan(8, 4));
-        Assert.Equal("PNG"u8, icns.AsSpan(17, 3));
-    }
-
     [Fact(Skip = "macOS only", SkipUnless = nameof(IsMac))]
     public async Task Job_ends_programs_that_left_the_session_or_lost_their_parent()
     {

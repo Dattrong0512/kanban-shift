@@ -266,7 +266,7 @@ foreach ($fullPath in $uniqueSorted)
 
     if (Test-HasTrackedGitFiles -RelativePath $relPath)
     {
-        # Tracked directories (for example packaging/npm/bin) are never removed.
+        # Tracked directories are never removed.
         continue
     }
 

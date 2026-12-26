@@ -373,6 +373,11 @@ internal static class FakeClaude
                 }
             }
 
+            if (scenario?["slowEdit"] is JsonObject slowEdit)
+            {
+                await SlowEditAsync(slowEdit).ConfigureAwait(false);
+            }
+
             if (scenario?["mcp"] is JsonArray mcpCalls)
             {
                 await FakeMcp.CallAllAsync(mcpCalls, args).ConfigureAwait(false);
@@ -555,6 +560,69 @@ internal static class FakeClaude
             }
 
             Result("success", false, sent.ToString(), structured);
+        }
+
+        /// <summary>
+        /// Writes "path" in two halves, "first" and "second", and waits for the release of "between" in the middle. "background" then leaves a
+        /// program running until that name is released. The turn ends when "end" is released.
+        /// </summary>
+        private async Task SlowEditAsync(JsonObject edit)
+        {
+            static Task WaitAsync(JsonObject edit, string key) => edit[key] is null
+                ? Task.CompletedTask
+                : Task.Run(async () =>
+                {
+                    while (FakeIo.Holds(new JsonObject { ["waitFor"] = edit[key]!.GetValue<string>() }, 0))
+                    {
+                        await Task.Delay(50).ConfigureAwait(false);
+                    }
+                });
+
+            var path = edit["path"]!.GetValue<string>();
+            var id = "tool-slow";
+            FakeIo.Send(new JsonObject
+            {
+                ["type"] = "assistant",
+                ["message"] = new JsonObject
+                {
+                    ["id"] = "msg-slow",
+                    ["content"] = new JsonArray(new JsonObject
+                    {
+                        ["type"] = "tool_use",
+                        ["id"] = id,
+                        ["name"] = "Edit",
+                        ["input"] = new JsonObject { ["file_path"] = path },
+                    }),
+                },
+            });
+            await File.WriteAllTextAsync(path, edit["first"]!.GetValue<string>()).ConfigureAwait(false);
+            await WaitAsync(edit, "between").ConfigureAwait(false);
+            await File.AppendAllTextAsync(path, edit["second"]!.GetValue<string>()).ConfigureAwait(false);
+            using var child = edit["background"] is null ? null : System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!, "--sleep-child")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            });
+            FakeIo.Send(new JsonObject
+            {
+                ["type"] = "user",
+                ["message"] = new JsonObject
+                {
+                    ["content"] = new JsonArray(new JsonObject
+                    {
+                        ["type"] = "tool_result",
+                        ["tool_use_id"] = id,
+                        ["content"] = "ok",
+                    }),
+                },
+            });
+            if (child is not null)
+            {
+                await WaitAsync(edit, "background").ConfigureAwait(false);
+                child.Kill();
+            }
+
+            await WaitAsync(edit, "end").ConfigureAwait(false);
         }
 
         /// <summary>Drains stdin without blocking; an interrupt control request ends the turn, other messages wait (queued steering).</summary>

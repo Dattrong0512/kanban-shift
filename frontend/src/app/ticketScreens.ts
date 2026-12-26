@@ -19,6 +19,9 @@ export const TestScreen = preloadable(() =>
   import('../features/testing/TestWorkspace').then((m) => ({ default: m.TestWorkspace })),
 )
 
+export const FileTab = preloadable(() => import('./FileTab').then((m) => ({ default: m.FileTab })))
+export const PullRequestTab = preloadable(() => import('./PullRequestTab').then((m) => ({ default: m.PullRequestTab })))
+
 /** Safari has no idle callback, so a short pause has to do there. */
 function whenIdle(): Promise<void> {
   return new Promise((resolve) => {

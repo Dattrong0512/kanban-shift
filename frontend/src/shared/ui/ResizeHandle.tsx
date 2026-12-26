@@ -124,13 +124,13 @@ export function ResizeHandle({
       onKeyDown={onKeyDown}
       className={
         isHorizontal
-          ? 'group flex h-2 w-full shrink-0 cursor-row-resize items-center justify-center bg-transparent transition-colors duration-150 hover:bg-primary/20 focus-visible:bg-primary/40'
-          : 'group flex w-2 shrink-0 cursor-col-resize items-center justify-center border-x border-border bg-surface transition-colors duration-150 hover:bg-primary/20 focus-visible:bg-primary/40'
+          ? 'group relative z-20 -my-1 flex h-2 w-full shrink-0 cursor-row-resize items-center justify-center'
+          : 'group relative z-20 -mx-1 flex w-2 shrink-0 cursor-col-resize items-center justify-center'
       }
     >
       <span
         aria-hidden="true"
-        className={`rounded-pill bg-subtle-foreground/50 transition-colors duration-150 group-hover:bg-primary ${isHorizontal ? 'h-1 w-10' : 'h-8 w-0.5'}`}
+        className={`bg-border transition-colors duration-150 group-hover:bg-ring group-focus-visible:bg-ring ${isHorizontal ? 'h-px w-full' : 'h-full w-px'}`}
       />
     </div>
   )

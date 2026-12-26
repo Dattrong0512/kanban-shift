@@ -328,7 +328,7 @@ export function SkillsTab({ projectId, externalRefreshKey = 0 }: { projectId: st
                   placeholder="# Skill instructions"
                   value={draft.body}
                   onChange={(e) => updateDraft({ body: e.target.value })}
-                  className="w-full rounded-input border border-input bg-card p-3 font-mono text-code text-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                  className="w-full rounded-input border border-field bg-card p-3 font-mono text-code text-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
                 />
               </Field>
 

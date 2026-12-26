@@ -203,6 +203,7 @@ internal sealed partial class WorkflowEngine(
     public async Task StopAsync(CancellationToken cancellationToken)
     {
         ReleaseAllWorkspaceWatches();
+        await _life.CancelAsync().ConfigureAwait(false);
 
         foreach (var ticketId in _verifications.Keys.Concat(_triages.Keys))
         {
@@ -223,6 +224,7 @@ internal sealed partial class WorkflowEngine(
     {
         ReleaseAllWorkspaceWatches();
 
+        _life.Dispose();
         _locks.Dispose();
     }
 

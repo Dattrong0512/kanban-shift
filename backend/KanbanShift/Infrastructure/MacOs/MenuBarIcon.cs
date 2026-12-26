@@ -10,9 +10,11 @@ internal static partial class MenuBarIcon
     private const nint Accessory = 1; // No icon in the Dock and no menu of its own.
     private const double VariableLength = -1;
     private static Action? _open;
+    private static Action? _browser;
     private static Action? _stop;
 
-    public static void Start(string title, Action onOpenBrowser, Action onExit, ILogger? logger)
+    /// <param name="onOpenBrowser">Null when <paramref name="onOpen"/> opens the browser already.</param>
+    public static void Start(string title, Action onOpen, Action? onOpenBrowser, Action onExit, ILogger? logger)
     {
         if (!HasDesktop())
         {
@@ -20,7 +22,8 @@ internal static partial class MenuBarIcon
             return;
         }
 
-        _open = onOpenBrowser;
+        _open = onOpen;
+        _browser = onOpenBrowser;
         _stop = onExit;
         MainThread.RunUntilExit(() => Run(title));
     }
@@ -46,6 +49,7 @@ internal static partial class MenuBarIcon
 
         var type = ObjectiveC.AllocateClass(ObjectiveC.Class("NSObject"), "KanbanShiftMenu", 0);
         ObjectiveC.AddMethod(type, ObjectiveC.Selector("openKanbanShift:"), (nint)(delegate* unmanaged<nint, nint, nint, void>)&OnOpen, "v@:@");
+        ObjectiveC.AddMethod(type, ObjectiveC.Selector("openInBrowser:"), (nint)(delegate* unmanaged<nint, nint, nint, void>)&OnBrowser, "v@:@");
         ObjectiveC.AddMethod(type, ObjectiveC.Selector("stopKanbanShift:"), (nint)(delegate* unmanaged<nint, nint, nint, void>)&OnStop, "v@:@");
         ObjectiveC.RegisterClass(type);
         var target = ObjectiveC.Call(type, "new");
@@ -54,6 +58,11 @@ internal static partial class MenuBarIcon
         AddItem(menu, title, null, 0);
         ObjectiveC.Call(menu, "addItem:", ObjectiveC.Call(ObjectiveC.Class("NSMenuItem"), "separatorItem"));
         AddItem(menu, "Open KanbanShift", "openKanbanShift:", target);
+        if (_browser is not null)
+        {
+            AddItem(menu, "Open in browser", "openInBrowser:", target);
+        }
+
         AddItem(menu, "Stop KanbanShift", "stopKanbanShift:", target);
 
         var bar = ObjectiveC.Call(ObjectiveC.Class("NSStatusBar"), "systemStatusBar");
@@ -76,6 +85,9 @@ internal static partial class MenuBarIcon
 
     [UnmanagedCallersOnly]
     private static void OnOpen(nint self, nint selector, nint sender) => Task.Run(() => _open?.Invoke());
+
+    [UnmanagedCallersOnly]
+    private static void OnBrowser(nint self, nint selector, nint sender) => Task.Run(() => _browser?.Invoke());
 
     [UnmanagedCallersOnly]
     private static void OnStop(nint self, nint selector, nint sender) => Task.Run(() => _stop?.Invoke());

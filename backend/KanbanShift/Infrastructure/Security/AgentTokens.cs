@@ -52,6 +52,22 @@ public sealed class AgentTokens(TimeProvider time)
         return token;
     }
 
+    /// <summary>D41: a CLI in the terminal daemon still has the token of an earlier run of this app. It gets the same rights again,
+    /// until it ends: such a CLI can be idle for days, and its token is revoked with it.</summary>
+    public bool Restore(string token, AgentGrant grant)
+    {
+        if (!token.StartsWith(Prefix, StringComparison.Ordinal) || token.Length > 128)
+        {
+            return false;
+        }
+
+        _grants[Hash(token)] = grant with
+        {
+            ExpiresAt = DateTimeOffset.MaxValue,
+        };
+        return true;
+    }
+
     public AgentGrant? Validate(string? token)
     {
         if (string.IsNullOrEmpty(token) || !token.StartsWith(Prefix, StringComparison.Ordinal) || token.Length > 128)

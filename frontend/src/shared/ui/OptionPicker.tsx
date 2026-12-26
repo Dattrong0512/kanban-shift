@@ -4,7 +4,7 @@ import { Check, ChevronDown, type LucideIcon } from 'lucide-react'
 
 /** The quiet bordered look of the pickers in Git Changes. */
 export const PICKER_BUTTON_CLASS =
-  'cursor-pointer rounded-control border border-input bg-card px-1.5 py-1 text-meta text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:text-muted-foreground'
+  'cursor-pointer rounded-control border border-field bg-card px-1.5 py-1 text-meta text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:text-muted-foreground'
 
 export interface PickerOption {
   id: string

@@ -68,6 +68,7 @@ internal sealed partial class SessionManager
                 var redactedInput = RedactJson(e.Input);
                 var actionType = ToolActionClassifier.Classify(e.ToolName, redactedInput);
                 live.ActiveToolActions[toolKey] = actionType;
+                live.ToolLabels[toolKey] = ToolLabel(e.ToolName, redactedInput?.ToJsonString());
                 if (live.Agent?.Capabilities.ApprovalRequests == false
                     || (live.Kind == ProviderKind.GeminiCli && live.ApprovalMode == ApprovalMode.ReadOnly))
                 {
@@ -120,6 +121,12 @@ internal sealed partial class SessionManager
             case AgentEventKind.ApprovalRequested:
                 await OnApprovalRequestedAsync(live, e).ConfigureAwait(false);
                 break;
+            case AgentEventKind.ApprovalAnswered when e.RequestId is { } answered:
+                await OnApprovalAnsweredAsync(live, answered).ConfigureAwait(false);
+                break;
+            case AgentEventKind.TurnRequested:
+                await OnTurnRequestedAsync(live, e.Text ?? string.Empty).ConfigureAwait(false);
+                break;
             case AgentEventKind.Usage:
                 var usageNode = RedactJson(e.Usage);
                 await EmitAsync(live, "usage", new
@@ -139,6 +146,7 @@ internal sealed partial class SessionManager
             case AgentEventKind.Notice:
                 await EmitAsync(live, "notice", new
                 {
+                    code = e.Code,
                     text = redactor.Redact(e.Text),
                 }, persist: false, default).ConfigureAwait(false);
                 break;
@@ -366,6 +374,13 @@ internal sealed partial class SessionManager
     private async Task OnApprovalRequestedAsync(Live live, AgentEvent e)
     {
         var requestId = e.RequestId ?? Ulid.NewUlid(time.GetUtcNow());
+        if (live.Pausing)
+        {
+            live.HeldApprovals.Add(e);
+            live.AskedCalls[requestId] = e.CallId;
+            return;
+        }
+
         var input = RedactJson(e.Input);
         var context = await PolicyContextAsync(live, default).ConfigureAwait(false);
         var policy = PermissionPolicy.Evaluate(e.ToolName, e.Input, context);
@@ -381,6 +396,7 @@ internal sealed partial class SessionManager
         var canRemember = rememberPatterns.Count > 0 && rememberPatterns.All(p => PermissionRules.CanStore(rememberKind, p, context.DisabledBuiltInRules));
         var redactedDescription = e.Description is null ? null : redactor.Redact(e.Description);
         var redactedReason = redactor.Redact(policy.Reason);
+        live.AskedCalls[requestId] = e.CallId;
         live.PendingApproval = new PendingApprovalDto(
             requestId,
             e.ToolName,
@@ -864,6 +880,7 @@ internal sealed partial class SessionManager
         live.ResetTurnTelemetry(Now());
         _lastAssistantText.Remove(live);
         await SetLiveStatusAsync(live, SessionStatus.Running, null, null, ct).ConfigureAwait(false);
+        await SaveCheckpointAsync(live).ConfigureAwait(false);
         try
         {
             await agent.SendAsync(string.Join("\n\n", next.Select(m => m.Content)), ct).ConfigureAwait(false);
@@ -932,9 +949,17 @@ internal sealed partial class SessionManager
                 return;
             }
 
+            // Not while anything goes on or somebody waits: a command in the background, a question or a message.
+            if (live.Agent is { HasBackgroundWork: true } || live.PendingApproval is not null || live.WaitingForLease
+                || await HasQueuedMessagesAsync(live.Id).ConfigureAwait(false))
+            {
+                ArmIdleTimer(live);
+                return;
+            }
+
             live.StopStatus = SessionStatus.Completed;
-            live.StopCode = "idle_timeout";
-            live.StopDetail = "Stopped after being idle. Click Retry or open in a terminal to continue.";
+            live.StopCode = SessionStopCodes.Asleep;
+            live.StopDetail = "Asleep to free memory and an agent slot. The next message wakes it up.";
         }
         finally
         {
@@ -1094,6 +1119,8 @@ internal sealed partial class SessionManager
                         id = row.Id,
                         active = ActiveStatuses,
                         stepGroup = row.Step_Group,
+                        step = row.Workflow_Step,
+                        role = row.Agent_Role,
                     }, tx, cancellationToken: ct)).ConfigureAwait(false);
                 if (busy is not null)
                 {

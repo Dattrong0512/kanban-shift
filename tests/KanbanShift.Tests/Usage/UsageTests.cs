@@ -423,6 +423,21 @@ public sealed class UsageTests
     }
 
     [Fact]
+    public async Task A_quota_that_arrives_before_the_first_look_at_the_cli_is_kept()
+    {
+        await using var env = await CreateEnvAsync();
+        var db = env.Host.App.Services.GetRequiredService<SqliteDatabase>();
+        await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition("DELETE FROM providers WHERE kind = 'codex'", transaction: tx)));
+
+        await env.Host.App.Services.GetRequiredService<IProviderRegistry>().ReportQuotaAsync(ProviderKind.Codex, new ProviderQuotaDto(
+            [new QuotaWindowDto("5h", 42, FixedNow.AddHours(2).ToUnixTimeMilliseconds(), false)], false, null, false, "pro", FixedNow.ToUnixTimeMilliseconds()));
+
+        var quota = (await env.GetUsageAsync()).GetProperty("quotas").EnumerateArray()
+            .Single(q => q.GetProperty("provider").GetString() == "codex").GetProperty("quota");
+        Assert.Equal(42, quota.GetProperty("windows")[0].GetProperty("usedPercent").GetDouble());
+    }
+
+    [Fact]
     public async Task GetUsage_aggregates_structured_sessions_claude_only_cost_deltas_live_counts_and_quotas()
     {
         await using var env = await CreateEnvAsync();

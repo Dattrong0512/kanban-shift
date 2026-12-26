@@ -72,7 +72,7 @@ function CommandPaletteDialog({ commands, onClose }: Omit<Props, 'open'>) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-foreground/20 pt-[12vh] backdrop-blur-[1px]" onMouseDown={onClose}>
+    <div className="fixed inset-0 z-50 flex items-start justify-center bg-scrim pt-[12vh] backdrop-blur-[1px]" onMouseDown={onClose}>
       <div
         role="dialog"
         aria-modal="true"

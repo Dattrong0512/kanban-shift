@@ -83,7 +83,7 @@ export function ReviewQuestions({ review, busy, formId, primarySubmit = true, on
             {q.rationale && <p className="text-meta text-muted-foreground">{q.rationale}</p>}
             {q.format === 'select' ? (
               <select aria-label={q.text} value={ids[0] ?? ''} disabled={busy} onChange={(e) => choose(e.target.value)}
-                className="rounded-input border border-input bg-card p-2">
+                className="rounded-input border border-field bg-card p-2">
                 <option value="">Choose an answer</option>
                 {options.map((o) => <option key={o.id} value={o.id}>{o.label}{o.recommended ? ' (recommended)' : ''}</option>)}
               </select>
@@ -111,7 +111,7 @@ export function ReviewQuestions({ review, busy, formId, primarySubmit = true, on
                 optionIds: q.format === 'multiple' ? ids.filter((x) => !options.some((o) => o.id === x && o.exclusive)) : options.length ? [] : undefined,
               })}
               placeholder={options.length ? 'Other…' : q.kind === 'disagreement' ? 'Fix it, or accept it as it is (and why)…' : 'Your answer…'}
-              className="w-full resize-y rounded-input border border-input bg-card px-2.5 py-1.5 text-ui text-foreground placeholder:text-muted-foreground"
+              className="w-full resize-y rounded-input border border-field bg-card px-2.5 py-1.5 text-ui text-foreground placeholder:text-muted-foreground"
             />
             </>}
           </div>

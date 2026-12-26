@@ -12,4 +12,6 @@
 
 Each run records its provider, model, effort and usage. The Agents panel shows them with the history of changes.
 
+**While a step writes,** the chat only reads until the user chooses who writes (D43).
+
 **Permissions follow the step, not the model.** Explain, Plan and Code Review are read-only. Implement uses the approval level of the ticket (D15).

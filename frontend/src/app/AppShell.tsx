@@ -37,7 +37,7 @@ import {
   useSyncProjectTerminals,
   useTicketTerminal,
 } from '../features/agents/useProjectTerminals'
-import { promoteTerminal, setRightMainMode, type WorkspaceTab } from '../features/workspace/workspaceLayoutStore'
+import { promoteTerminal, setLeftSidebarOpen, setRightMainMode, toggleLeftSidebar, useLeftSidebarOpen, type WorkspaceTab } from '../features/workspace/workspaceLayoutStore'
 import type { TicketDiffStats, WorkspaceFileChangeDto } from '../features/git/gitApi'
 import { refreshTicket, removeTicket } from '../features/jira/jiraApi'
 import { announcement } from '../features/board/announce'
@@ -45,10 +45,11 @@ import { useSyncAgentSummaries } from '../features/board/useAgentSummaries'
 import { getWorkflowCardSnapshot, refreshWorkflowCards, useSyncWorkflowCards, useWorkflowCard, useWorkflowCardsMap } from '../features/board/useWorkflowCards'
 import { useSyncGitStatus } from '../features/git/useGitStatus'
 import { useJiraConnection } from '../features/jira/useJiraConnection'
+import { isInteractiveInputTarget } from '../features/workspace/workspaceActions'
 import type { ResumeConversationRequest } from '../features/memory/ConversationsTab'
+import { NeedsYouNotifier, useOpenFromNote, type TicketPlace } from '../features/feed/notifications'
 import { SetupNotice } from '../features/onboarding/SetupNotice'
 import type { SettingsSection } from '../features/settings/SettingsView'
-import { triggerUpdateAndRestart, useSyncAppUpdate } from '../features/system/useAppUpdate'
 import {
   getTicketsSnapshot,
   refreshTickets,
@@ -62,13 +63,15 @@ import type { ConnectionStatus, Realtime, SystemStatus } from '../lib/realtime'
 import { isTerminalActive, type StartTerminalRequest, type TerminalDescriptor } from '../features/agents/terminalApi'
 import { applyTheme, loadTheme, subscribeSystemTheme, type Theme } from '../lib/theme'
 import type { Project } from '../lib/types'
+import { desktop } from '../lib/desktop'
 import { canConfirmSkip, dragTicket, getWorkflow, stepsBetween, type Column, type StartTicketBody, type Workflow } from '../features/workflow/workflowApi'
 import { BoardWorkspace, type MainTab } from './BoardWorkspace'
 import { DockContainer } from './DockContainer'
 import { ALL_NAV, IconRail, TOP_NAV, type View } from './IconRail'
 import { PANEL, TicketPanelContainer } from './TicketPanelContainer'
 import { preloadTicketScreens, StartTicketScreen, TicketChatScreen, TicketWorkspaceScreen } from './ticketScreens'
-import { TopBar } from './TopBar'
+import { Sidebar } from './Sidebar'
+import { StatusBar } from './StatusBar'
 
 export { PANEL }
 export type { View }
@@ -78,11 +81,12 @@ export const RIGHT_PANEL_OPEN_KEY = 'kanbanshift.rightPanelOpen'
 const LazyTerminalLaunchDialog = lazy(() => import('../features/agents/TerminalLaunchDialog').then((m) => ({ default: m.TerminalLaunchDialog })))
 
 const DialogLoadingFallback = (
-  <div className="fixed inset-0 z-50 grid place-items-center bg-foreground/25">
+  <div className="fixed inset-0 z-50 grid place-items-center bg-scrim">
     <p role="status" className="rounded-card bg-card px-4 py-3 text-ui text-muted-foreground">Loading dialog…</p>
   </div>
 )
 
+const LazyAgentsView = lazy(() => import('../features/feed/AgentsView').then((m) => ({ default: m.AgentsView })))
 const LazyJiraView = lazy(() => import('../features/jira/JiraView').then((m) => ({ default: m.JiraView })))
 const LazyMemoryView = lazy(() => import('../features/memory/MemoryView').then((m) => ({ default: m.MemoryView })))
 const LazyUsageView = lazy(() => import('../features/usage/UsageView').then((m) => ({ default: m.UsageView })))
@@ -191,6 +195,7 @@ const ShellCommandPalette = memo(function ShellCommandPalette({
       { id: 'settings-memory', label: 'Settings: Memory', hint: 'Settings · Project', icon: BookOpen, run: () => onOpenSettingsSection('memory') },
       { id: 'settings-automation', label: 'Settings: Automation', hint: 'Settings · Project', icon: Blocks, run: () => onOpenSettingsSection('automation') },
       { id: 'settings-storage', label: 'Settings: Storage', hint: 'Settings', icon: HardDrive, run: () => onOpenSettingsSection('storage') },
+      { id: 'settings-updates', label: 'Settings: Updates', hint: 'Settings', icon: ArrowUpCircle, run: () => onOpenSettingsSection('updates') },
       { id: 'settings-diagnostics', label: 'Settings: Diagnostics', hint: 'Settings', icon: Activity, run: () => onOpenSettingsSection('diagnostics') },
     )
 
@@ -220,16 +225,6 @@ const ShellCommandPalette = memo(function ShellCommandPalette({
       label: 'Show changes',
       icon: GitCompare,
       run: onShowChanges,
-    })
-
-    list.push({
-      id: 'system-update',
-      label: 'Check for updates & restart',
-      hint: 'System',
-      icon: ArrowUpCircle,
-      run: () => {
-        void triggerUpdateAndRestart()
-      },
     })
 
     if (selectedTicketId) {
@@ -499,7 +494,6 @@ export function AppShell({
   useSyncWorkflowCards(projectId, realtime, workflowRefreshKey)
   useSyncAgentSummaries(projectId, realtime)
   useSyncProjectTerminals(projectId, realtime)
-  useSyncAppUpdate(realtime)
 
   const jira = useJiraConnection(realtime)
   const jiraConnected = jira.connection?.status === 'connected' && Boolean(jira.connection.cloudId)
@@ -869,6 +863,20 @@ export function AppShell({
     [openTicketWorkspace],
   )
 
+  const openTicketOf = useCallback(
+    ({ projectId: ticketProjectId, ticketId }: TicketPlace) => {
+      if (ticketProjectId !== projectId) {
+        onSelectProject?.(ticketProjectId)
+      }
+
+      setView('board')
+      setSelection({ projectId: ticketProjectId, ticketId })
+      openWorkspaceOverlayForTicket(ticketProjectId, ticketId)
+    },
+    [projectId, onSelectProject, openWorkspaceOverlayForTicket],
+  )
+  useOpenFromNote(openTicketOf)
+
   const openTicketWorkspaceFromKeyboard = useCallback(
     (ticketId: string) => {
       openTicketWorkspace(ticketId, { keyboardEnter: true })
@@ -1205,9 +1213,20 @@ export function AppShell({
     })
   }, [theme])
 
+  const sidebarOpen = useLeftSidebarOpen()
+  const openSidebar = useCallback(() => setLeftSidebarOpen(true), [])
+  const closeSidebar = useCallback(() => setLeftSidebarOpen(false), [])
+  const openUsage = useCallback(() => handleSelectView('usage'), [handleSelectView])
+
   // UI guidelines: Ctrl+K opens the command palette from anywhere, including text fields.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b' && !isInteractiveInputTarget(e.target)) {
+        e.preventDefault()
+        toggleLeftSidebar()
+        return
+      }
+
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') {
         e.preventDefault()
         setPaletteOpen((o) => !o)
@@ -1280,37 +1299,39 @@ export function AppShell({
         />
       )}
       <BoardLiveAnnouncer projectId={projectId} />
-      <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[var(--layout-topbar)_minmax(0,1fr)]">
-        <TopBar
-          connection={connection}
-          theme={theme}
-          onThemeChange={setTheme}
-          isBoardView={isBoardView}
-          panelOpen={panelOpen}
-          onTogglePanel={toggleRightPanel}
-          projects={projects}
-          currentProject={currentProject}
-          onGoHome={goHome}
-          onManageProjects={openManageProjects}
-          onSelectProject={onSelectProject}
-          onAddProject={onAddProject}
-          onOpenPalette={openPalette}
-          onLogout={onLogout}
-        />
-
+      {projects.map((project) => (
+        <NeedsYouNotifier key={project.id} projectId={project.id} realtime={realtime} onOpen={openTicketOf} />
+      ))}
+      <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_var(--layout-statusbar)]">
         <div className="flex min-h-0">
           <IconRail
             view={view}
             projectId={projectId}
+            sidebarOpen={sidebarOpen}
             onSelectView={handleSelectView}
+            onGoHome={goHome}
+            onOpenSidebar={openSidebar}
           />
+          {sidebarOpen && (
+            <Sidebar
+              projects={projects}
+              currentProject={currentProject}
+              activeTicketId={workspaceTicketId}
+              onSelectProject={onSelectProject}
+              onAddProject={onAddProject}
+              onManageProjects={openManageProjects}
+              onOpenPalette={openPalette}
+              onSelectTicket={selectTicket}
+              onClose={closeSidebar}
+            />
+          )}
 
-          <main className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label={current.label}>
+          <main className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background" aria-label={current.label}>
             <SetupNotice realtime={realtime} jiraStatus={jiraLoaded ? (jira.connection?.status ?? null) : undefined} onOpenProviders={openProvidersSettings} onOpenJira={openJiraSettings} />
             <div className="min-h-0 flex-1">
               {view === 'board' ? (
                 <div data-dock-workspace className="flex h-full min-h-0 flex-col">
-                  <div className="flex min-h-0 flex-1 flex-col">
+                  <div inert={workspaceOpen} className="flex min-h-0 flex-1 flex-col">
                     <BoardWorkspace
                       projectId={projectId}
                       currentProject={currentProject}
@@ -1328,6 +1349,8 @@ export function AppShell({
                       onLoadFromJira={openJiraBoardSource}
                       onConnectJira={openJiraSettings}
                       onAddProject={onAddProject}
+                      panelOpen={panelOpen}
+                      onTogglePanel={toggleRightPanel}
                     />
                   </div>
                   {workspaceOpen && (
@@ -1338,11 +1361,8 @@ export function AppShell({
                         projectName={currentProject?.name ?? null}
                         ticketId={workspaceTicketId}
                         realtime={realtime}
-                        theme={theme}
-                        onThemeChange={setTheme}
                         autoLaunchNotice={currentAutoLaunchNotice}
                         onDismissAutoLaunchNotice={dismissAutoLaunchNotice}
-                        onSelectTicket={selectTicket}
                         onOpenAgentCli={openTicketTerminal}
                         onOpenQaSettings={openQaSettings}
                         onOpenVerificationSettings={openVerificationSettings}
@@ -1416,6 +1436,10 @@ export function AppShell({
                     />
                   )}
                 </div>
+              ) : view === 'agents' ? (
+                <Suspense fallback={ViewLoadingFallback}>
+                  <LazyAgentsView project={currentProject} onOpenTicket={selectTicket} />
+                </Suspense>
               ) : view === 'jira' ? (
                 <JiraWorkspace
                   project={currentProject}
@@ -1479,6 +1503,14 @@ export function AppShell({
             />
           )}
         </div>
+        <StatusBar
+          connection={connection}
+          theme={theme}
+          onThemeChange={setTheme}
+          onOpenUsage={openUsage}
+          // The window has no other way to sign in again.
+          onLogout={desktop() ? undefined : onLogout}
+        />
       </div>
     </>
   )

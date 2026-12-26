@@ -92,9 +92,12 @@ public sealed class SessionStore(TimeProvider time, SecretRedactor redactor)
 /// <summary>Opens the default browser on a fresh single-use bootstrap URL. Tests replace the opener.</summary>
 public sealed class BrowserLauncher(BootstrapTokens tokens, LocalEndpoint endpoint, Action<string>? opener = null)
 {
+    /// <summary>An address that signs one window in, once.</summary>
+    public string NewSessionUrl() => $"{endpoint.Origin}/auth#t={tokens.Issue()}";
+
     public string OpenNewSession()
     {
-        var url = $"{endpoint.Origin}/auth#t={tokens.Issue()}";
+        var url = NewSessionUrl();
         (opener ?? DefaultOpen)(url);
         return url;
     }
@@ -127,6 +130,7 @@ public sealed class ExternalBrowser(Action<string>? opener = null)
 public sealed class LocalEndpoint
 {
     private int _port;
+    public int Port => _port;
     public string Host => $"127.0.0.1:{_port}";
     public string Origin => $"http://127.0.0.1:{_port}";
     public void SetPort(int port) => Interlocked.Exchange(ref _port, port);

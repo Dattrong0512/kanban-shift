@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using KanbanShift.Infrastructure.Processes;
 using KanbanShift.Infrastructure.Redaction;
+using KanbanShift.Modules.Providers.Agents;
 using Microsoft.Extensions.Logging;
 
 namespace KanbanShift.Modules.Providers.Gemini;
@@ -38,10 +39,13 @@ internal sealed class GeminiAcpRpc : IAsyncDisposable
     private GeminiAcpRpc(ManagedProcess process, SecretRedactor redactor, ILogger log)
     {
         _process = process;
+        Background = BackgroundProcesses.Of(process);
         _redactor = redactor;
         _log = log;
         _stderrReader = Task.Run(DrainStderrAsync);
     }
+
+    public BackgroundProcesses Background { get; }
 
     /// <summary>Starts reading stdout JSON-RPC frames in strict arrival order.</summary>
     public void StartReading(Action<JsonObject> onIncoming, Action<int?>? onClosed = null)

@@ -91,7 +91,7 @@ function StatusPill({ status }: { status: CardStatus }) {
     >
       <span
         aria-hidden="true"
-        className={`size-2 shrink-0 rounded-pill ${tone.dot} ${status.live ? 'animate-pulse motion-reduce:animate-none' : ''}`}
+        className={`size-1.5 shrink-0 rounded-pill ${tone.dot} ${status.live ? 'animate-pulse motion-reduce:animate-none' : ''}`}
       />
       <span className="truncate">{status.label}</span>
     </span>
@@ -226,14 +226,14 @@ export const TicketCardView = memo(function TicketCardView({
         aria-pressed={selected}
         aria-label={ariaLabel}
         title={tooltip}
-        className="flex w-full cursor-grab flex-col gap-2 rounded-card p-3 text-left active:cursor-grabbing"
+        className="flex w-full cursor-grab flex-col gap-1.5 rounded-card px-3 py-2.5 text-left active:cursor-grabbing"
       >
         <span className={`flex w-full items-center gap-1.5 text-muted-foreground ${cardJiraUrl ? 'pr-14' : 'pr-7'}`}>
           <span className="font-mono text-code leading-none">{ticket.issueKey}</span>
           <TypeGlyph type={ticket.type} />
           {priority && <priority.icon aria-label={`Priority ${ticket.priority}`} className={`size-3.5 shrink-0 ${priority.tone}`} />}
         </span>
-        <span className="line-clamp-2 text-ui font-semibold leading-snug text-foreground">{ticket.title}</span>
+        <span className="line-clamp-2 text-ui font-medium text-foreground">{ticket.title}</span>
         {status && <StatusPill status={status} />}
         {agentLabel && (
           <span className="flex w-full min-w-0 items-center gap-1.5 text-meta text-muted-foreground">

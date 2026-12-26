@@ -1401,7 +1401,7 @@ async function main() {
 
     // 5. Measure workspace split drag ResizeTerminal calls (240px horizontal drag in 16 smooth steps).
     mock.resetResizeTerminalCalls()
-    const separator = workspace.getByRole('separator', { name: 'Resize chat and workspace panes' })
+    const separator = workspace.getByRole('separator', { name: 'Resize the panes side by side' })
     const box = await separator.boundingBox()
 
     if (!box) {

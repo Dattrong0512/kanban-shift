@@ -7,7 +7,9 @@ import { TerminalSession } from '../agents/terminalSession'
 import { TerminalSurface } from '../agents/TerminalSurface'
 import { refreshWorkflowCards } from '../board/useWorkflowCards'
 import {
+  getTicketLayout,
   getWorkspaceLayoutState,
+  mainModeOf,
   promoteTerminal,
   resetWorkspaceLayoutForTests,
   RightSidebarGitCard,
@@ -15,7 +17,6 @@ import {
   setRightSidebarWidth,
   syncTicketStep,
   WORKSPACE_LAYOUT_STORAGE_KEY,
-  WorkspaceLeftSidebar,
   WorkspaceNavbar,
   WorkspaceRightSidebar,
   WorkspaceTerminalPanel,
@@ -163,7 +164,7 @@ describe('4-Zone Workspace modules', () => {
   })
 
   it('opens the tab that fits the step, keeps the tab the user picked until the step group changes, and never takes a terminal away', () => {
-    const tab = () => getWorkspaceLayoutState().byTicket['t1']?.rightMainMode
+    const tab = () => mainModeOf(getTicketLayout(getWorkspaceLayoutState(), 't1'))
     syncTicketStep('t1', 'explain')
     expect(tab()).toBe('ticket')
     syncTicketStep('t1', 'plan')
@@ -186,9 +187,8 @@ describe('4-Zone Workspace modules', () => {
 
   it('keeps the saved widths and moves the v1 layout over', () => {
     const state = getWorkspaceLayoutState()
-    expect(state.leftSidebarOpen).toBe(false)
+    expect(state.leftSidebarOpen).toBe(true)
     expect(state.rightSidebarOpen).toBe(true)
-    expect(state.chatSplitPercent).toBe(50)
     expect(state.rightSidebarWidth).toBe(300)
     expect(state.rightSectionsExpanded).toEqual({ files: true, git: true })
 
@@ -198,24 +198,23 @@ describe('4-Zone Workspace modules', () => {
     expect(getWorkspaceLayoutState().rightSidebarWidth).toBe(240)
     expect(JSON.parse(localStorage.getItem(WORKSPACE_LAYOUT_STORAGE_KEY)!)).toMatchObject({ rightSidebarWidth: 240 })
 
-    // On > 1600px viewports, the left sidebar opens by default.
-    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1720 })
+    // A narrow window starts without the left sidebar.
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1200 })
     resetWorkspaceLayoutForTests()
-    expect(getWorkspaceLayoutState().leftSidebarOpen).toBe(true)
+    expect(getWorkspaceLayoutState().leftSidebarOpen).toBe(false)
   })
 
   it('reads the v1 layout once there is no v2 layout', async () => {
     localStorage.setItem(
       'kanbanshift.workspaceLayout.v1',
-      JSON.stringify({ chatSplitPercent: 40, rightSectionsExpanded: { changes: false, git: true, terminal: true, ticket: true } }),
+      JSON.stringify({ rightSidebarWidth: 320, rightSectionsExpanded: { changes: false, git: true, terminal: true, ticket: true } }),
     )
     vi.resetModules()
     const fresh = await import('./workspaceLayoutStore')
-    expect(fresh.getWorkspaceLayoutState()).toMatchObject({ chatSplitPercent: 40, rightSectionsExpanded: { files: false, git: true } })
+    expect(fresh.getWorkspaceLayoutState()).toMatchObject({ rightSidebarWidth: 320, rightSectionsExpanded: { files: false, git: true } })
   })
 
-  it('renders WorkspaceNavbar with theme toggle, contextual diff controls (including Wrap toggle) only in changes mode, single-line title, 4 pane toggles, and overflow actions', () => {
-    const onThemeChange = vi.fn()
+  it('renders WorkspaceNavbar with contextual diff controls (including Wrap toggle) only in changes mode, single-line title, 3 pane toggles, and overflow actions', () => {
     const onDiffViewModeChange = vi.fn()
     const onToggleWrapDiffLines = vi.fn()
     const onToggleCollapseAllDiffs = vi.fn()
@@ -228,16 +227,12 @@ describe('4-Zone Workspace modules', () => {
         ticketId="t1"
         titleId="ws-title"
         backButtonRef={{ current: null }}
-        theme="light"
-        onThemeChange={onThemeChange}
-        leftSidebarOpen={false}
         rightSidebarOpen
         isChatVisible
         rightMainMode="changes"
         diffViewMode="split"
         wrapDiffLines
         allDiffsCollapsed={false}
-        onToggleLeftSidebar={vi.fn()}
         onToggleChat={vi.fn()}
         onToggleMainPane={vi.fn()}
         onToggleRightSidebar={vi.fn()}
@@ -267,9 +262,12 @@ describe('4-Zone Workspace modules', () => {
     fireEvent.click(within(diffGroup).getByRole('button', { name: 'Collapse all diffs' }))
     expect(onToggleCollapseAllDiffs).toHaveBeenCalledTimes(1)
 
-    // Direct Light/Dark theme toggle inside workspace navbar switches light -> dark.
-    fireEvent.click(screen.getByRole('button', { name: 'Switch to dark theme' }))
-    expect(onThemeChange).toHaveBeenCalledWith('dark')
+    const panes = screen.getByRole('group', { name: 'Workspace panes' })
+    expect(within(panes).getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual([
+      'Toggle chat pane',
+      'Toggle main pane',
+      'Toggle right sidebar',
+    ])
 
     // Overflow menu exposes Open in CLI.
     fireEvent.click(screen.getByRole('button', { name: 'More actions' }))
@@ -283,15 +281,11 @@ describe('4-Zone Workspace modules', () => {
         ticketId="t1"
         titleId="ws-title"
         backButtonRef={{ current: null }}
-        theme="dark"
-        onThemeChange={onThemeChange}
-        leftSidebarOpen={false}
         rightSidebarOpen
         isChatVisible
         rightMainMode="terminal"
         diffViewMode="split"
         allDiffsCollapsed={false}
-        onToggleLeftSidebar={vi.fn()}
         onToggleChat={vi.fn()}
         onToggleMainPane={vi.fn()}
         onToggleRightSidebar={vi.fn()}
@@ -304,8 +298,6 @@ describe('4-Zone Workspace modules', () => {
     )
 
     expect(screen.queryByRole('group', { name: 'Diff view controls' })).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Switch to light theme' }))
-    expect(onThemeChange).toHaveBeenCalledWith('light')
   })
 
   it('shows Open in Jira and Agents controls in WorkspaceNavbar when provided, and hides Open in Jira for unsafe or missing URLs', () => {
@@ -316,8 +308,6 @@ describe('4-Zone Workspace modules', () => {
         ticketId="t1"
         titleId="ws-title"
         backButtonRef={{ current: null }}
-        theme="light"
-        leftSidebarOpen={false}
         rightSidebarOpen={false}
         isChatVisible
         rightMainMode="plan"
@@ -325,7 +315,6 @@ describe('4-Zone Workspace modules', () => {
         allDiffsCollapsed={false}
         jiraUrl="https://acme.atlassian.net/browse/PROJ-1"
         onOpenAgents={onOpenAgents}
-        onToggleLeftSidebar={vi.fn()}
         onToggleChat={vi.fn()}
         onToggleMainPane={vi.fn()}
         onToggleRightSidebar={vi.fn()}
@@ -349,15 +338,12 @@ describe('4-Zone Workspace modules', () => {
         ticketId="t1"
         titleId="ws-title"
         backButtonRef={{ current: null }}
-        theme="light"
-        leftSidebarOpen={false}
         rightSidebarOpen={false}
         isChatVisible
         rightMainMode="plan"
         diffViewMode="split"
         allDiffsCollapsed={false}
         jiraUrl="javascript:alert(1)"
-        onToggleLeftSidebar={vi.fn()}
         onToggleChat={vi.fn()}
         onToggleMainPane={vi.fn()}
         onToggleRightSidebar={vi.fn()}
@@ -384,21 +370,17 @@ describe('4-Zone Workspace modules', () => {
     }
 
     render(<ShortcutHarness />)
-    const before = getWorkspaceLayoutState().leftSidebarOpen
+    const rightBefore = getWorkspaceLayoutState().rightSidebarOpen
 
-    // Inside <input>: Ctrl+Shift+B is ignored.
-    fireEvent.keyDown(screen.getByLabelText('Search field'), { key: 'B', ctrlKey: true, shiftKey: true })
-    expect(getWorkspaceLayoutState().leftSidebarOpen).toBe(before)
+    // Inside <input>: Ctrl+Shift+I is ignored.
+    fireEvent.keyDown(screen.getByLabelText('Search field'), { key: 'I', ctrlKey: true, shiftKey: true })
+    expect(getWorkspaceLayoutState().rightSidebarOpen).toBe(rightBefore)
 
     // Inside .xterm: Ctrl+Shift+I is ignored.
-    const rightBefore = getWorkspaceLayoutState().rightSidebarOpen
     fireEvent.keyDown(screen.getByLabelText('Xterm helper'), { key: 'I', ctrlKey: true, shiftKey: true })
     expect(getWorkspaceLayoutState().rightSidebarOpen).toBe(rightBefore)
 
-    // Outside interactive inputs: Ctrl+Shift+B and Ctrl+Shift+I toggle sidebars.
-    fireEvent.keyDown(screen.getByRole('button', { name: 'Outside' }), { key: 'B', ctrlKey: true, shiftKey: true })
-    expect(getWorkspaceLayoutState().leftSidebarOpen).toBe(!before)
-
+    // Outside interactive inputs: Ctrl+Shift+I toggles the right sidebar.
     fireEvent.keyDown(screen.getByRole('button', { name: 'Outside' }), { key: 'I', ctrlKey: true, shiftKey: true })
     expect(getWorkspaceLayoutState().rightSidebarOpen).toBe(!rightBefore)
   })
@@ -469,6 +451,8 @@ describe('4-Zone Workspace modules', () => {
         onWidthChange={vi.fn()}
         onToggleSection={vi.fn()}
         onSelectFile={vi.fn()}
+        onOpenFile={vi.fn()}
+        onOpenPullRequest={vi.fn()}
       />,
     )
 
@@ -482,23 +466,6 @@ describe('4-Zone Workspace modules', () => {
 
     expect(screen.queryByRole('tab', { name: 'Activity' })).not.toBeInTheDocument()
     expect(screen.queryByRole('tab', { name: 'Logs' })).not.toBeInTheDocument()
-  })
-
-  it('renders WorkspaceLeftSidebar search box and close action', () => {
-    const onClose = vi.fn()
-    render(
-      <WorkspaceLeftSidebar
-        projectId="p-empty"
-        activeTicketId="t1"
-        onSelectTicket={vi.fn()}
-        onClose={onClose}
-      />,
-    )
-
-    expect(screen.getByRole('complementary', { name: 'Workspaces' })).toBeInTheDocument()
-    expect(screen.getByLabelText('Search workspaces')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Close workspaces sidebar' }))
-    expect(onClose).toHaveBeenCalledTimes(1)
   })
 
   it('resets RightSidebarGitCard and FileTree state on ticket switch, renders read-only base branch, and shows secret warnings above push confirmation', async () => {
@@ -596,6 +563,8 @@ describe('4-Zone Workspace modules', () => {
         onWidthChange={vi.fn()}
         onToggleSection={vi.fn()}
         onSelectFile={vi.fn()}
+        onOpenFile={vi.fn()}
+        onOpenPullRequest={vi.fn()}
       />,
     )
 
@@ -636,6 +605,8 @@ describe('4-Zone Workspace modules', () => {
         onWidthChange={vi.fn()}
         onToggleSection={vi.fn()}
         onSelectFile={vi.fn()}
+        onOpenFile={vi.fn()}
+        onOpenPullRequest={vi.fn()}
       />,
     )
 

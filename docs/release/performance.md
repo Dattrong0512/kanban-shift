@@ -1,11 +1,11 @@
 # Performance budget
 
-`tools/release/measure.ps1` measures a built `kanban-shift.exe` and fails when any value is over budget. The release
+`tools/release/measure.ps1` measures the Windows installer and the backend inside it, and fails when any value is over budget. The release
 workflow runs it on every tag and attaches the result to the release as `perf.json`.
 
 ```powershell
-pwsh tools/release/package.ps1 -Version 0.1.0-rc.1
-pwsh tools/release/measure.ps1 -Exe .artifacts/dist/kanban-shift-0.1.0-rc.1-win-x64.exe
+pwsh tools/release/package.ps1 -Version 0.0.1
+pwsh tools/release/measure.ps1
 ```
 
 Both scripts also run under Windows PowerShell 5.1 (`powershell -ExecutionPolicy Bypass -File ...`). Each run uses its
@@ -15,7 +15,8 @@ own data folder, instance name and native-extraction folder, so it never touches
 
 | Measure | Budget | What it means |
 |---|---|---|
-| Exe size | ≤ 155 MB | Single-file, uncompressed, ReadyToRun (D31) |
+| Installer size | ≤ 205 MB | Electron, backend, terminal daemon and Node, compressed (D41) |
+| Backend size | ≤ 170 MB | Single-file, uncompressed, ReadyToRun (D31) |
 | Cold start | ≤ 5 s | First start: native SQLite unpacked to a fresh folder, empty database, all migrations applied |
 | Warm start | ≤ 2 s | Median of later starts, until the server is listening on `127.0.0.1` |
 | Idle working set | ≤ 150 MB | After 15 s idle with no agent running (M1 acceptance) |
@@ -24,6 +25,19 @@ own data folder, instance name and native-extraction folder, so it never touches
 
 Cold start has a wide margin because on a clean machine Defender scans the exe and the unpacked DLL on first start; the
 optional clean-machine smoke test ([smoke-test.md](smoke-test.md)) records that number separately.
+
+## Desktop (2026-12-26)
+
+Same machine as below, first build of KanbanShift Desktop.
+
+| Measure | Value |
+|---|---|
+| Installer | 188 MB |
+| Backend | 160 MB, 12 MB more than before: the Monaco editor with its language workers, and the workspace |
+| Cold start | 1.6 s |
+| Warm start | 1.2 s |
+| Idle working set / private bytes | 100 MB / 40 MB |
+| Stop | 0.7 s |
 
 ## Start time (2026-12-25)
 

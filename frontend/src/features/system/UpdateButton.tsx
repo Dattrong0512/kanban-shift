@@ -1,226 +1,170 @@
-import { memo, useEffect, useRef, type ReactNode } from 'react'
-import { AlertTriangle, ArrowUpCircle, CheckCircle2, Loader2, RefreshCw, X } from 'lucide-react'
-import { useRealtime, type Realtime } from '../../lib/realtime'
-import type { AppUpdateState } from './updateApi'
-import {
-  formatVersion,
-  registerNavbarUpdateButton,
-  shouldRenderFeedbackForVariant,
-  useAppUpdate,
-  type AppUpdateSource,
-} from './useAppUpdate'
+import { useEffect, useRef, useState } from 'react'
+import { AlertTriangle, ArrowUpCircle, Clock, Download, ExternalLink, Loader2 } from 'lucide-react'
+import type { DesktopUpdate } from '../../lib/desktop'
+import { Button } from '../../shared/ui/Button'
+import { checkDesktopUpdate, installDesktopUpdate, isPostponed, postponeDesktopUpdate, useDesktopUpdate } from './useDesktopUpdate'
 
-export interface UpdateButtonProps {
-  variant?: AppUpdateSource
-  realtime?: Realtime | null
+function labelOf(update: DesktopUpdate): string | null {
+  switch (update.state) {
+    case 'available':
+    case 'ready':
+      return 'Update available'
+    case 'downloading':
+      return `Updating ${update.percent}%`
+    case 'waiting':
+      return 'Update waits'
+    case 'installing':
+      return 'Restarting…'
+    case 'failed':
+      return 'Update failed'
+    default:
+      return null
+  }
 }
 
-const PILL_BASE =
-  'inline-flex shrink-0 items-center rounded-pill border border-primary/35 bg-primary/10 px-2 text-meta font-medium text-primary'
-
-function activeMeta(
-  state: AppUpdateState,
-  progressPercent: number | null,
-  latestVersion: string | null,
-): [string, string] {
-  if (state === 'checking') {
-    return ['Checking…', 'Checking for updates']
-  }
-
-  if (state === 'verifying') {
-    return ['Verifying…', 'Verifying update']
-  }
-
-  if (state === 'restarting') {
-    const version = formatVersion(latestVersion)
-    return ['Restarting…', version ? `Restarting to apply ${version}` : 'Restarting to apply update']
-  }
-
-  if (typeof progressPercent === 'number' && Number.isFinite(progressPercent)) {
-    const pct = Math.max(0, Math.min(100, Math.round(progressPercent)))
-    return [`${pct}%`, `Downloading update (${pct}%)`]
-  }
-
-  return ['Updating…', 'Downloading update']
-}
-
-/**
- * Compact top-right one-click Update & Restart button.
- * Leaf memo component backed by an external store so TopBar, WorkspaceNavbar, and AppShell never re-render on update ticks.
- */
-export const UpdateButton = memo(function UpdateButton({ variant = 'topbar', realtime }: UpdateButtonProps) {
-  const contextRealtime = useRealtime()
-  const { status, state, busy, feedback, feedbackSource, triggerUpdateAndRestart, dismissFeedback } = useAppUpdate(
-    realtime ?? contextRealtime,
-  )
-
-  const containerRef = useRef<HTMLDivElement>(null)
-  const triggerRef = useRef<HTMLButtonElement>(null)
+/** The update of KanbanShift Desktop in the status bar. Hidden while there is nothing to tell, and in a browser. */
+export function UpdateButton() {
+  const { update, later } = useDesktopUpdate()
+  const [open, setOpen] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const label = isPostponed({ update, later }) ? null : labelOf(update)
+  const shown = open && label !== null
 
   useEffect(() => {
-    if (variant !== 'navbar') {
-      return undefined
-    }
-
-    return registerNavbarUpdateButton()
-  }, [variant])
-
-  const showPopover = feedback !== null && shouldRenderFeedbackForVariant(variant, feedbackSource)
-
-  useEffect(() => {
-    if (!showPopover) {
+    if (!shown) {
       return undefined
     }
 
     const onMouseDown = (event: MouseEvent) => {
-      if (!containerRef.current?.contains(event.target as Node)) {
-        dismissFeedback()
+      if (!box.current?.contains(event.target as Node)) {
+        setOpen(false)
       }
     }
-
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        event.preventDefault()
         event.stopPropagation()
-        dismissFeedback()
-        triggerRef.current?.focus()
+        setOpen(false)
+        trigger.current?.focus()
       }
     }
-
     window.addEventListener('mousedown', onMouseDown)
     window.addEventListener('keydown', onKeyDown, true)
-
     return () => {
       window.removeEventListener('mousedown', onMouseDown)
       window.removeEventListener('keydown', onKeyDown, true)
     }
-  }, [showPopover, dismissFeedback])
+  }, [shown])
 
-  const isTopbar = variant === 'topbar'
-  const pillSize = isTopbar ? 'h-7' : 'h-6'
-  const pillIcon = isTopbar ? 'size-3.5 shrink-0' : 'size-3 shrink-0'
-  const latestLabel = formatVersion(status?.latestVersion)
-  const currentLabel = formatVersion(status?.currentVersion)
-  const showAvailablePill = !busy && Boolean(status?.updateAvailable)
-  const safeReleaseUrl = feedback?.releaseUrl?.startsWith('https://') ? feedback.releaseUrl : null
-
-  const handleClick = () => {
-    void triggerUpdateAndRestart(variant)
+  if (!label) {
+    return null
   }
 
-  let ariaLabel: string
-  let title: string
-  let className: string
-  let content: ReactNode
-
-  if (busy) {
-    const [label, aria] = activeMeta(state, status?.progressPercent ?? null, status?.latestVersion ?? null)
-    ariaLabel = aria
-    title = aria
-    className = `${PILL_BASE} ${pillSize} cursor-wait gap-1.5`
-    content = (
-      <>
-        <Loader2 aria-hidden="true" className={`${pillIcon} animate-spin`} />
-        <span>{label}</span>
-      </>
-    )
-  } else if (showAvailablePill) {
-    const label = latestLabel ? `Update to ${latestLabel} and restart` : 'Update and restart'
-    ariaLabel = label
-    title = label
-    className = `${PILL_BASE} ${pillSize} cursor-pointer gap-1 transition-colors duration-150 hover:bg-primary/15`
-    content = (
-      <>
-        <ArrowUpCircle aria-hidden="true" className={pillIcon} />
-        <span>Update</span>
-      </>
-    )
-  } else {
-    ariaLabel = 'Check for updates'
-    title =
-      status?.state === 'upToDate' && currentLabel ? `Up to date (${currentLabel})` : 'Check for updates & restart'
-    className = isTopbar
-      ? 'inline-flex h-9 w-9 md:w-auto gap-1 px-2 text-meta shrink-0 cursor-pointer items-center justify-center rounded-control text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground'
-      : 'inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground'
-    content = (
-      <>
-        <ArrowUpCircle aria-hidden="true" className={isTopbar ? 'size-4' : 'size-3.5'} />
-        {isTopbar && <span className="hidden md:inline">Check for updates</span>}
-      </>
-    )
-  }
+  const working = update.state === 'downloading' || update.state === 'installing'
+  const failed = update.state === 'failed'
+  const Icon = working ? Loader2 : failed ? AlertTriangle : update.state === 'waiting' ? Clock : ArrowUpCircle
 
   return (
-    <div ref={containerRef} className="relative inline-flex items-center">
+    <div ref={box} className="relative inline-flex items-center">
       <button
-        ref={triggerRef}
+        ref={trigger}
         type="button"
-        disabled={busy}
-        aria-busy={busy ? 'true' : undefined}
-        aria-label={ariaLabel}
-        title={title}
-        data-testid="app-update-button"
-        onClick={busy ? undefined : handleClick}
-        className={className}
+        aria-haspopup="dialog"
+        aria-expanded={shown}
+        onClick={() => setOpen((prev) => !prev)}
+        className={`inline-flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded-control px-1.5 text-meta font-medium tabular-nums hover:bg-muted ${failed ? 'text-danger' : 'text-link'}`}
       >
-        {content}
+        <Icon aria-hidden="true" className={`size-3.5 shrink-0 ${working ? 'animate-spin motion-reduce:animate-none' : ''}`} />
+        <span>{label}</span>
       </button>
-
-      {showPopover && feedback && (
-        <div
-          role={feedback.kind === 'error' ? 'alert' : 'status'}
-          data-testid="app-update-popover"
-          className="absolute top-full right-0 z-50 mt-1.5 w-64 rounded-lg border border-border bg-card p-2.5 text-left text-meta text-foreground shadow-card-drag"
-        >
-          <div className="flex items-start gap-2">
-            {feedback.kind === 'error' ? (
-              <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-danger" />
-            ) : feedback.kind === 'manual' ? (
-              <ArrowUpCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" />
-            ) : (
-              <CheckCircle2 aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-success" />
-            )}
-
-            <p className="min-w-0 flex-1 leading-snug text-foreground">{feedback.message}</p>
-
-            <button
-              type="button"
-              aria-label="Dismiss update notice"
-              title="Dismiss"
-              onClick={dismissFeedback}
-              className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
-            >
-              <X aria-hidden="true" className="size-3.5" />
-            </button>
-          </div>
-
-          {feedback.kind === 'error' && (
-            <div className="mt-2 flex justify-end">
-              <button
-                type="button"
-                onClick={handleClick}
-                className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 text-meta font-medium text-foreground transition-colors duration-150 hover:bg-muted"
-              >
-                <RefreshCw aria-hidden="true" className="size-3 shrink-0" />
-                <span>Retry</span>
-              </button>
-            </div>
-          )}
-
-          {feedback.kind === 'manual' && safeReleaseUrl && (
-            <div className="mt-2 flex justify-end">
-              <a
-                href={safeReleaseUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-meta font-medium text-link underline-offset-2 hover:underline"
-              >
-                View release
-              </a>
-            </div>
-          )}
+      {shown && (
+        <div role="dialog" aria-label="Update" className="absolute bottom-full right-0 z-50 mb-1.5 w-80 rounded-card border border-border bg-card p-3 text-ui shadow-card-drag">
+          <UpdateNotice update={update} onClose={() => setOpen(false)} />
         </div>
       )}
     </div>
   )
-})
+}
+
+function UpdateNotice({ update, onClose }: { update: DesktopUpdate; onClose: () => void }) {
+  if (update.state === 'failed') {
+    return (
+      <>
+        <p role="alert" className="text-foreground">
+          {update.message}
+        </p>
+        <div className="mt-3 flex justify-end gap-2">
+          <Button variant="ghost" className="h-7" onClick={onClose}>
+            Close
+          </Button>
+          <Button className="h-7" onClick={checkDesktopUpdate}>
+            Try again
+          </Button>
+        </div>
+      </>
+    )
+  }
+
+  if (!('version' in update)) {
+    return null
+  }
+
+  const manual = update.state === 'available' && update.manual
+  const canStart = update.state === 'available' || update.state === 'ready'
+
+  return (
+    <>
+      <p className="font-medium text-foreground">KanbanShift {update.version}</p>
+      {update.state === 'waiting' ? (
+        <div role="status" className="mt-1 text-muted-foreground">
+          <p>The update starts when this work is done:</p>
+          <ul className="mt-1.5 flex max-h-40 flex-col gap-1 overflow-y-auto text-foreground">
+            {update.busy.map((work) => (
+              <li key={work} className="truncate" title={work}>
+                {work}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        <p className="mt-1 text-muted-foreground">
+          {manual ? 'This copy cannot replace itself. Load the new version from the release page.' : 'Agents in a terminal go on. The update waits for running work.'}
+        </p>
+      )}
+      <div className="mt-3 flex items-center gap-2">
+        <a href={update.url} target="_blank" rel="noreferrer noopener" className="mr-auto inline-flex items-center gap-1 text-link hover:underline">
+          View changelog
+          <ExternalLink aria-hidden="true" className="size-3" />
+        </a>
+        {(canStart || update.state === 'waiting') && (
+          <Button
+            variant="ghost"
+            className="h-7"
+            onClick={() => {
+              postponeDesktopUpdate(update.version)
+              onClose()
+            }}
+          >
+            Later
+          </Button>
+        )}
+        {manual && (
+          <a
+            href={update.url}
+            target="_blank"
+            rel="noreferrer noopener"
+            className="inline-flex h-7 items-center gap-1.5 rounded-control bg-primary px-3 font-medium text-primary-foreground hover:opacity-90"
+          >
+            <Download aria-hidden="true" className="size-3.5" />
+            Download
+          </a>
+        )}
+        {canStart && !manual && (
+          <Button variant="primary" className="h-7" onClick={installDesktopUpdate}>
+            Update &amp; Restart
+          </Button>
+        )}
+      </div>
+    </>
+  )
+}

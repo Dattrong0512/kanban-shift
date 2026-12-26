@@ -55,6 +55,8 @@ export interface ChatComposerProps {
   planning?: boolean
   /** The running workflow step that gets the next message. */
   messageStep?: string | null
+  /** A workflow step writes, so an edit waits for the choice of the user. */
+  workflowWrites?: boolean
   intent: ChatIntent
   diffStats: TicketDiffStats
   tokenUsage: AgentTokenUsage | null
@@ -293,6 +295,7 @@ export function ChatComposer({
   approvalMode,
   planning,
   messageStep = null,
+  workflowWrites = false,
   intent,
   diffStats,
   tokenUsage,
@@ -620,6 +623,8 @@ export function ChatComposer({
       ? disabledHint
       : messageStep
       ? `Message ${messageStep} while it runs...`
+      : workflowWrites
+      ? 'Ask for an edit. You choose when it runs...'
       : intent === 'ask'
         ? planning ? 'Ask about the plan (read-only)...' : 'Ask about this ticket (read-only)...'
         : intent === 'changeScope'
@@ -666,7 +671,7 @@ export function ChatComposer({
         <div
           ref={cardRef}
           data-testid="chat-composer-card"
-          className="relative flex flex-col overflow-visible rounded-2xl border border-border bg-card shadow-composer transition-colors duration-150 focus-within:border-input"
+          className="relative flex flex-col overflow-visible rounded-2xl border border-border bg-card shadow-composer transition-colors duration-150 focus-within:border-field"
         >
           {slashMenuOpen && (
             <SlashCommandMenu

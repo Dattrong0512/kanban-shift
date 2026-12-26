@@ -109,19 +109,22 @@ internal sealed partial class WorkflowEngine
         }
     }
 
-    /// <summary>The workspace content of the latest test run or code review. The two differ when files changed while it ran.</summary>
+    /// <summary>
+    /// The workspace content of the latest test run or code review. The two differ when files changed while it ran.
+    /// At the same time the test run counts: it comes after the review whose findings it checks.
+    /// </summary>
     private async Task<CheckedContent?> LastCheckedContentAsync(string ticketId, CancellationToken ct)
     {
         await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
         return await c.QueryFirstOrDefaultAsync<CheckedContent>(new CommandDefinition(
             """
             SELECT fingerprint_start, fingerprint_end FROM (
-                SELECT fingerprint_start, fingerprint_end, COALESCE(ended_at, started_at) AS at FROM test_results
+                SELECT fingerprint_start, fingerprint_end, COALESCE(ended_at, started_at) AS at, 1 AS tests, rowid AS nr FROM test_results
                 WHERE ticket_id = @ticketId AND fingerprint_end IS NOT NULL
                 UNION ALL
-                SELECT fingerprint_start, fingerprint_end, created_at FROM review_results
+                SELECT fingerprint_start, fingerprint_end, created_at, 0, rowid FROM review_results
                 WHERE ticket_id = @ticketId AND kind = 'code' AND fingerprint_end IS NOT NULL
-            ) ORDER BY at DESC LIMIT 1
+            ) ORDER BY at DESC, tests DESC, nr DESC LIMIT 1
             """, new
             {
                 ticketId,

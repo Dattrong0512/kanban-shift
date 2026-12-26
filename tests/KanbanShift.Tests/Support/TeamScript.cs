@@ -228,7 +228,9 @@ internal static class TeamScript
         env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification", new
         {
             name = "check",
-            command = string.Join(" & ", files.Select(f => $"(if not exist {f.Replace('/', '\\')} exit /b 1)")),
+            command = TestOs.IsWindows
+                ? string.Join(" & ", files.Select(f => $"(if not exist {f.Replace('/', '\\')} exit /b 1)"))
+                : string.Join(" && ", files.Select(f => $"test -e {f}")),
             timeoutSeconds = 30,
             required = true,
         });
@@ -367,7 +369,9 @@ internal static class TeamScript
             left.AddRange((await c.QueryAsync<string>("SELECT label FROM step_agents WHERE status = 'running'")).Select(a => "running agent " + a));
         }
 
-        left.AddRange(Lines(await env.Repo.GitAsync("for-each-ref", "--format=%(refname)", "refs/kanbanshift")).Select(r => "ref " + r));
+        left.AddRange(Lines(await env.Repo.GitAsync("for-each-ref", "--format=%(refname)", "refs/kanbanshift"))
+            // D41: checkpoints stay on purpose.
+            .Where(r => !r.StartsWith("refs/kanbanshift/checkpoints/", StringComparison.Ordinal)).Select(r => "ref " + r));
         left.AddRange(Lines(await env.Repo.GitAsync("worktree", "list", "--porcelain"))
             .Where(l => l.StartsWith("worktree ", StringComparison.Ordinal))
             .Select(l => Path.GetFullPath(l["worktree ".Length..]))

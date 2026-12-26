@@ -351,7 +351,7 @@ internal sealed partial class SessionManager
 
     private static string KindDb(ProviderKind kind) => JsonNamingPolicy.CamelCase.ConvertName(kind.ToString());
 
-    private static ProviderKind KindOf(string value) => Enum.Parse<ProviderKind>(value, ignoreCase: true);
+    internal static ProviderKind KindOf(string value) => Enum.Parse<ProviderKind>(value, ignoreCase: true);
 
     private static string ModeDb(AgentMode mode) => mode switch
     {

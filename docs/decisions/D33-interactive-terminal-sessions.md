@@ -2,6 +2,8 @@
 
 [Back to the decision index](../decisions.md)
 
+**Where terminals run.** In KanbanShift Desktop a daemon holds them, so they go on when the window or the backend ends (D41). The chat of a ticket can use the same process (D42).
+
 **Hand back to workflow** releases the editing terminal and starts the current idle step if its prerequisites are met. **Stop agent** and natural exit leave idle steps ready for an explicit **Run** action. Testing uses the verification runner. **Insert ticket brief** fills the CLI input only on request and leaves submission to the user.
 
 Active hidden terminals remain discoverable in project and ticket listings. The dock uses `hiddenAt` for visibility and `POST /api/terminals/{id}/show` to restore the same PTY. Sessions offers Open for an active conversation. After restart, ended tabs may show the last ten redacted transcript turns read-only. Raw PTY output is never saved.

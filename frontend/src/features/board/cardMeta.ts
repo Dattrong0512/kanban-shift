@@ -46,6 +46,7 @@ const REASON_LABEL: Record<WorkflowReason, string> = {
   testOutdated: 'Test outdated',
   testCauseUnknown: 'Test cause unclear',
   testEnvironment: 'Test setup problem',
+  pausedForChat: 'Paused for chat',
   formalRunning: 'Checking rules',
   formalDecision: 'Formal verification',
 }

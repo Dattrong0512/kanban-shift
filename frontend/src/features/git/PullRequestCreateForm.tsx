@@ -762,7 +762,7 @@ export function PullRequestCreateForm({
                       aria-label={`Alt text for ${img.fileName}`}
                       value={img.alt}
                       onChange={(e) => updateAlt(img.localId, e.target.value)}
-                      className="h-7 min-w-0 flex-1 rounded-control border border-input bg-background px-2 text-meta text-foreground"
+                      className="h-7 min-w-0 flex-1 rounded-control border border-field bg-background px-2 text-meta text-foreground"
                     />
                   </label>
                 </div>

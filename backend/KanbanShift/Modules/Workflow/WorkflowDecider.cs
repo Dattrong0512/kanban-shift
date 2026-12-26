@@ -100,6 +100,9 @@ internal sealed record ConfirmAcCommand : WorkflowCommand;
 
 internal sealed record RetryCommand : WorkflowCommand;
 
+/// <summary>D43: goes on after the user took over. Unchanged code keeps its results; changed code is tested and reviewed again.</summary>
+internal sealed record ResumeCommand(bool CodeChanged, string? Note = null) : WorkflowCommand;
+
 internal sealed record RunStepCommand(bool HandBack = false) : WorkflowCommand;
 
 internal sealed record CancelCommand : WorkflowCommand;
@@ -235,7 +238,9 @@ internal static class WorkflowDecider
         StartCommand start => Start(s, start, ctx),
         StepCompletedCommand c => StepCompleted(s, c, ctx),
         ConfirmAcCommand => ConfirmAc(s),
+        RetryCommand when IsPaused(s) => Resume(s, new ResumeCommand(CodeChanged: true), ctx),
         RetryCommand => Retry(s, ctx),
+        ResumeCommand resume => Resume(s, resume, ctx),
         RunStepCommand run => RunStep(s, ctx, run.HandBack),
         CancelCommand => Cancel(s),
         ReworkCommand r => Rework(s, r, ctx),
@@ -293,7 +298,11 @@ internal static class WorkflowDecider
             actions.Add("startPlan");
         }
 
-        if (open && s.Substate is Substate.Blocked or Substate.Interrupted && s.Reason != WorkflowReasons.RetryBudgetExhausted && s.Column != Column.Done)
+        if (open && IsPaused(s))
+        {
+            actions.Add("resume");
+        }
+        else if (open && s.Substate is Substate.Blocked or Substate.Interrupted && s.Reason != WorkflowReasons.RetryBudgetExhausted && s.Column != Column.Done)
         {
             actions.Add("retry");
         }
@@ -606,6 +615,24 @@ internal static class WorkflowDecider
         return StepGate(s, ctx.HasScope, ctx.HasApprovedPlan) ?? Run(s with { InvalidRetries = 0 }, s.Column);
     }
 
+    internal static bool IsPaused(WorkflowState s) => s is { Substate: Substate.Interrupted, Reason: WorkflowReasons.PausedForChat };
+
+    private static Decision Resume(WorkflowState s, ResumeCommand resume, DecideContext ctx)
+    {
+        if (!IsPaused(s))
+        {
+            return Decision.Reject(s, "not_paused", "This workflow is not paused.");
+        }
+
+        var next = s with { InvalidRetries = 0 };
+        if (resume.CodeChanged && s.Column is Column.Testing or Column.CodeReview)
+        {
+            return new Decision(next.To(Column.Testing, Substate.Running), [new InvalidateResultsEffect(), new StartStepEffect(Column.Testing)]);
+        }
+
+        return StepGate(s, ctx.HasScope, ctx.HasApprovedPlan) ?? Run(next, s.Column, resume.Note);
+    }
+
     private static Decision Cancel(WorkflowState s)
     {
         if (s.Substate != Substate.Running)
@@ -861,7 +888,8 @@ internal static class WorkflowDecider
             return Decision.Ignore(s);
         }
 
-        if (s is { Column: Column.Testing, Substate: Substate.AwaitingUser, Reason: WorkflowReasons.ManualChanges })
+        // D43: Resume compares the code itself, so the changes of the chat do not end the pause.
+        if (s is { Column: Column.Testing, Substate: Substate.AwaitingUser, Reason: WorkflowReasons.ManualChanges } || IsPaused(s))
         {
             return Decision.Ignore(s);
         }
@@ -920,7 +948,7 @@ internal static class WorkflowDecider
 
     /// <summary>Commands that would go on with work for an older ticket version. Explain and Backlog start over, so they stay possible.</summary>
     private static bool BuildsOnActiveWork(WorkflowCommand command) =>
-        command is ApproveImplementationCommand or AnswerCommand or RetryCommand or RunStepCommand or ReworkCommand or RunTestsCommand
+        command is ApproveImplementationCommand or AnswerCommand or RetryCommand or ResumeCommand or RunStepCommand or ReworkCommand or RunTestsCommand
             or ApproveTestChangesCommand or FixTestsCommand or TestCauseChangedCommand or PlanEditedCommand or ConfirmAcCommand or DragCommand { Target: not (Column.Backlog or Column.Explain) };
 
     /// <summary>D27: applying the newest ticket version is one new revision, however many versions arrived.</summary>
