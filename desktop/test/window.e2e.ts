@@ -63,13 +63,9 @@ function answer(value: object): void {
 
 const works = () => answer({ ok: true, url: `http://127.0.0.1:${port}/signin?code=1`, version: '1.0.0', pid: 1 })
 
-// A real mouse click. The locators of Playwright would wait for the navigation, which the window stops here.
+// Activate the link in the renderer so a runner's window focus cannot swallow the click.
 async function click(selector: string): Promise<void> {
-  const { x, y } = await page.evaluate((target) => {
-    const box = document.querySelector(target)!.getBoundingClientRect()
-    return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
-  }, selector)
-  await page.mouse.click(x, y)
+  await page.evaluate((target) => document.querySelector<HTMLAnchorElement>(target)!.click(), selector)
 }
 
 // For states of the app that Playwright cannot wait for.
