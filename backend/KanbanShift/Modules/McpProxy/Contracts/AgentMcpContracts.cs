@@ -40,6 +40,11 @@ public interface IAgentMcpProxy
 {
     AgentMcpAccess Grant(string sessionId, string projectId, string? ticketId, string? workflowStep = null, string? provider = null);
 
+    /// <summary>D41: gives the token of an agent that outlived the app its rights back.</summary>
+    void Restore(string token, string sessionId, string projectId, string? ticketId, string? workflowStep = null, string? provider = null)
+    {
+    }
+
     int Revoke(string sessionId);
 }
 

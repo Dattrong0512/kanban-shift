@@ -58,6 +58,8 @@ public static class KanbanShiftHost
         s.AddSingleton<ProcessRegistry>();
         s.AddSingleton<ProcessLauncher>();
         s.AddSingleton<KanbanShift.Infrastructure.Windows.ConPtyLauncher>();
+        s.AddSingleton<KanbanShift.Infrastructure.Terminals.TerminalDaemon>();
+        s.AddSingleton<KanbanShift.Infrastructure.Terminals.TerminalHost>();
         s.AddSingleton(_ => new CredentialStore());
         s.AddSingleton<LocalEndpoint>();
         s.AddSingleton<BootstrapTokens>();

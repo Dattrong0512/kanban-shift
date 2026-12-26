@@ -74,6 +74,14 @@ internal sealed class AgentMcpProxy(AgentTokens tokens, LocalEndpoint endpoint, 
         };
     }
 
+    public void Restore(string token, string sessionId, string projectId, string? ticketId, string? workflowStep = null, string? provider = null)
+    {
+        if (tokens.Restore(token, new AgentGrant(sessionId, projectId, ticketId, default, Step: workflowStep, Provider: provider)))
+        {
+            redactor.RegisterScope("mcp:" + sessionId, token);
+        }
+    }
+
     public int Revoke(string sessionId)
     {
         redactor.UnregisterScope("mcp:" + sessionId);

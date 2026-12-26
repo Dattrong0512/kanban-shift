@@ -6,6 +6,7 @@ using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Realtime;
 using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Infrastructure.Security;
+using KanbanShift.Infrastructure.Terminals;
 using KanbanShift.Infrastructure.Windows;
 using KanbanShift.Modules.McpProxy.Contracts;
 using KanbanShift.Modules.Projects.Contracts;
@@ -54,8 +55,9 @@ public sealed class TerminalOptions
 /// Codex rollout ID capture (B06), server-side resume assessment, atomic terminal replacement, 1 writable + 3 read-only
 /// terminals per ticket (B24), ~2 MB in-memory scrollback, scoped SignalR streaming, MCP grants, and D17/D33 leases.
 /// </summary>
-internal sealed class TerminalManager(
-    ConPtyLauncher conPtyLauncher,
+internal sealed partial class TerminalManager(
+    TerminalHost host,
+    TerminalDaemon daemon,
     TerminalStore store,
     TerminalResumeAssessor resumeAssessor,
     IProviderRegistry providers,
@@ -145,7 +147,8 @@ internal sealed class TerminalManager(
             Output = new TerminalOutputBuffer(id);
         }
 
-        public static LiveTerminal FromPersisted(TerminalSessionRecord row, string ticketKey, int scrollbackCapacityBytes)
+        /// <param name="running">The program outlived the app (D41).</param>
+        public static LiveTerminal FromPersisted(TerminalSessionRecord row, string ticketKey, int scrollbackCapacityBytes, bool running = false)
         {
             var isReadOnly = row.Kind == TerminalKind.Agent
                              && (row.Role == TerminalRole.Review || row.PermissionMode == TerminalPermissionMode.ReadOnly);
@@ -179,9 +182,13 @@ internal sealed class TerminalManager(
                 Status = row.Status,
                 ExitCode = row.ExitCode,
                 ErrorDetail = row.ErrorDetail,
-                FinishedFlag = 1,
+                FinishedFlag = running ? 0 : 1,
             };
-            live.Done.TrySetResult();
+            if (!running)
+            {
+                live.Done.TrySetResult();
+            }
+
             return live;
         }
 
@@ -220,7 +227,8 @@ internal sealed class TerminalManager(
         public string? StopReason { get; set; }
         public string? McpConfigPath { get; set; }
         public bool HasMcpGrant { get; set; }
-        public ConPtyProcess? Process { get; set; }
+        public string? McpToken { get; set; }
+        public ITerminalProcess? Process { get; set; }
         public ScrollbackRingBuffer Scrollback { get; }
         public TerminalOutputBuffer Output { get; }
         private long _lastInputUtcTicks;
@@ -324,7 +332,8 @@ internal sealed class TerminalManager(
         slots.CapacityChanged += _onCapacityChanged;
         leases.Released += _onLeaseReleased;
 
-        var recovered = await store.MarkActiveInterruptedAsync(Now(), cancellationToken).ConfigureAwait(false);
+        await AdoptSurvivorsAsync(cancellationToken).ConfigureAwait(false);
+        var recovered = await store.MarkActiveInterruptedAsync(Now(), [.. _terminals.Keys], cancellationToken).ConfigureAwait(false);
         if (recovered > 0)
         {
             log.LogInformation("Marked {Count} interactive terminal session(s) interrupted after restart.", recovered);
@@ -362,7 +371,9 @@ internal sealed class TerminalManager(
         UnsubscribeEvents();
 
         var active = _terminals.Values.Where(t => t.IsActive).ToList();
-        var tasks = active.Select(t => StopInternalAsync(t, "app_stopped", cancellationToken));
+        var tasks = active.Select(t => t.Process is { OutlivesApp: true } process
+            ? process.LeaveAsync()
+            : StopInternalAsync(t, "app_stopped", cancellationToken));
         try
         {
             await Task.WhenAll(tasks).WaitAsync(TimeSpan.FromSeconds(10), cancellationToken).ConfigureAwait(false);
@@ -1116,7 +1127,7 @@ internal sealed class TerminalManager(
             throw new TerminalException("not_found", "Terminal not found.");
         }
 
-        ConPtyProcess? process;
+        ITerminalProcess? process;
         TerminalStatus status;
         lock (_stateLock)
         {
@@ -1144,7 +1155,7 @@ internal sealed class TerminalManager(
 
         var clampedCols = (short)Math.Clamp(cols, 20, 500);
         var clampedRows = (short)Math.Clamp(rows, 5, 200);
-        ConPtyProcess? process;
+        ITerminalProcess? process;
         lock (_stateLock)
         {
             live.Cols = clampedCols;
@@ -1704,12 +1715,11 @@ internal sealed class TerminalManager(
                 throw new TerminalException("start_failed", "Resolved provider profile is missing.");
             }
 
-            var providerWire = live.Provider == ProviderKind.Codex ? "codex" : "claudeCode";
-            var stepTag = live.Role == TerminalRole.Review ? "terminal_review" : "terminal";
-            var access = mcp.Grant(live.Id, live.ProjectId, live.TicketId, stepTag, providerWire);
+            var access = mcp.Grant(live.Id, live.ProjectId, live.TicketId, StepOf(live), WireOf(live.Provider));
             lock (_stateLock)
             {
                 live.HasMcpGrant = true;
+                live.McpToken = access.BearerToken;
             }
 
             var plan = TerminalCommandBuilder.Build(new TerminalCommandInput(
@@ -1744,8 +1754,9 @@ internal sealed class TerminalManager(
 
             live.OutputFlushTask = Task.Run(() => FlushOutputLoopAsync(live));
 
-            var process = await conPtyLauncher.StartAsync(
+            var process = await host.StartAsync(
                 spec,
+                MetaOf(live),
                 bytes => OnProcessOutput(live, bytes),
                 exitCode => _ = Task.Run(() => FinishTerminalAsync(live, exitCode, errorDetail: null)),
                 CancellationToken.None).ConfigureAwait(false);
@@ -1825,8 +1836,9 @@ internal sealed class TerminalManager(
 
             live.OutputFlushTask = Task.Run(() => FlushOutputLoopAsync(live));
 
-            var process = await conPtyLauncher.StartAsync(
+            var process = await host.StartAsync(
                 spec,
+                MetaOf(live),
                 bytes => OnProcessOutput(live, bytes),
                 exitCode => _ = Task.Run(() => FinishTerminalAsync(live, exitCode, errorDetail: null)),
                 CancellationToken.None).ConfigureAwait(false);
@@ -2144,7 +2156,7 @@ internal sealed class TerminalManager(
 
     private async Task<TerminalDescriptor> StopInternalAsync(LiveTerminal live, string reason, bool handBack, CancellationToken ct)
     {
-        ConPtyProcess? process;
+        ITerminalProcess? process;
         bool wasQueued;
         lock (_stateLock)
         {
@@ -2252,7 +2264,7 @@ internal sealed class TerminalManager(
             }
         }
 
-        ConPtyProcess? process;
+        ITerminalProcess? process;
         string? mcpConfigPath;
         bool hadGrant;
         bool heldLease;

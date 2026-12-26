@@ -163,15 +163,17 @@ internal sealed class TerminalStore(SqliteDatabase db)
                 hiddenAt,
             }, tx, cancellationToken: ct)), ct);
 
-    public Task<int> MarkActiveInterruptedAsync(long now, CancellationToken ct = default) =>
+    /// <param name="alive">Terminals whose programs went on without the app (D41).</param>
+    public Task<int> MarkActiveInterruptedAsync(long now, IReadOnlyCollection<string> alive, CancellationToken ct = default) =>
         db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
             """
             UPDATE terminal_sessions
             SET status = 'interrupted', ended_at = COALESCE(ended_at, @now)
-            WHERE status IN ('queued', 'starting', 'running')
+            WHERE status IN ('queued', 'starting', 'running') AND id NOT IN @alive
             """, new
             {
                 now,
+                alive,
             }, tx, cancellationToken: ct)), ct);
 
     public async Task<TerminalSessionRecord?> GetAsync(string id, CancellationToken ct = default)

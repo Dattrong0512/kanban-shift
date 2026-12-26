@@ -5,6 +5,7 @@ using System.Text;
 using KanbanShift.Infrastructure.MacOs;
 using KanbanShift.Infrastructure.Processes;
 using KanbanShift.Infrastructure.Redaction;
+using KanbanShift.Infrastructure.Terminals;
 using Microsoft.Win32.SafeHandles;
 
 namespace KanbanShift.Infrastructure.Windows;
@@ -26,7 +27,7 @@ public sealed record ConPtySpec(
 /// Output bytes stream via <paramref name="onOutput"/>; input bytes are never logged or stored.
 /// Disposing terminates the entire process tree, closes the ConPTY, and updates the Process Registry.
 /// </summary>
-public sealed class ConPtyProcess : IAsyncDisposable
+public sealed class ConPtyProcess : ITerminalProcess
 {
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
@@ -125,6 +126,10 @@ public sealed class ConPtyProcess : IAsyncDisposable
     public int? ExitCode => _exitCode;
 
     public bool HasExited => _processExited.Task.IsCompleted;
+
+    public bool OutlivesApp => false;
+
+    public Task LeaveAsync() => KillAsync();
 
     /// <summary>Writes raw terminal input (keystrokes/paste) to the ConPTY input pipe. Never logged.</summary>
     public Task WriteInputAsync(string text, CancellationToken ct = default)
