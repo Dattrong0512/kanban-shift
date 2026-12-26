@@ -139,19 +139,26 @@ test('the window shows the page of the backend and gives it only the agreed inte
 })
 
 test('the window stays on the backend, and foreign links go to the browser', { skip }, async () => {
-  await click('#foreign')
-  await click('#blank')
-  await click('#file')
-  await page.evaluate(() => void window.open('https://example.com/script'))
-  await page.evaluate(() => void window.open('about:blank'))
-  await page.evaluate(() => void (location.href = '/leave'))
   const expected = ['https://example.com/issue', 'https://example.com/blank', 'https://example.com/script', 'https://example.com/redirected']
-  await until('all links', async () => (await outside()).length >= expected.length)
-  assert.deepEqual(await outside(), expected)
+  const steps = [
+    () => click('#foreign'),
+    () => click('#blank'),
+    () => page.evaluate(() => void window.open('https://example.com/script')),
+    () => page.evaluate(() => void (location.href = '/leave'))
+  ]
+  // One after the other: a new navigation replaces one that has not started yet.
+  for (const [index, step] of steps.entries()) {
+    await step()
+    await until(expected[index], async () => (await outside()).length > index)
+  }
+
+  await click('#file')
+  await page.evaluate(() => void window.open('about:blank'))
   assert.equal(app.windows().length, 1)
   assert.ok(page.url().startsWith(`http://127.0.0.1:${port}/`))
   await click('#own')
   await page.waitForURL('**/other')
+  assert.deepEqual(await outside(), expected)
 })
 
 test('a file of the backend opens in a window without the interface of the page', { skip }, async () => {
