@@ -23,6 +23,7 @@ KanbanShift is licensed under Apache-2.0. It includes or depends on the followin
 | shiki, @shikijs/* 4.8.2 (with the grammars of @shikijs/langs), oniguruma-to-es, lru_map, hast-util-to-html | MIT |
 | diff 9.0.0 | BSD-3-Clause |
 | lucide-react | ISC |
+| [lobe-icons](https://github.com/lobehub/lobe-icons) 1.107.0 (LobeHub, the marks of the agents in the app and the README) | MIT |
 | @dnd-kit/core, @dnd-kit/accessibility, @dnd-kit/utilities | MIT |
 | tslib (dependency of @dnd-kit) | 0BSD |
 | react-markdown, remark-gfm and their unified/remark/micromark/mdast/hast dependencies | MIT (some ISC) |

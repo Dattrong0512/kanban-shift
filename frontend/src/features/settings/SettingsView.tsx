@@ -53,7 +53,7 @@ export function SettingsView({
   const splitLayoutActive = agentActive && currentProject !== null
 
   const navItemClass = (active: boolean) =>
-    `flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-pill px-3 text-left text-ui transition-colors duration-150 ease-out ${
+    `flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-control px-3 text-left text-ui transition-colors duration-150 ease-out ${
       active ? 'bg-muted font-semibold text-foreground' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
     }`
 

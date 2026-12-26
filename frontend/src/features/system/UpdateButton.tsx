@@ -140,7 +140,7 @@ export const UpdateButton = memo(function UpdateButton({ variant = 'topbar', rea
     title =
       status?.state === 'upToDate' && currentLabel ? `Up to date (${currentLabel})` : 'Check for updates & restart'
     className = isTopbar
-      ? 'inline-flex h-9 w-9 md:w-auto gap-1 px-2 text-meta shrink-0 cursor-pointer items-center justify-center rounded-pill text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground'
+      ? 'inline-flex h-9 w-9 md:w-auto gap-1 px-2 text-meta shrink-0 cursor-pointer items-center justify-center rounded-control text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground'
       : 'inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground'
     content = (
       <>

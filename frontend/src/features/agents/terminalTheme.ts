@@ -7,8 +7,7 @@ interface FallbackPalette {
   muted: string
   mutedForeground: string
   subtleForeground: string
-  primary: string
-  primaryForeground: string
+  blue: string
   success: string
   danger: string
   warning: string
@@ -17,7 +16,7 @@ interface FallbackPalette {
 
 /*
  * In browsers, `readTerminalTheme` reads live CSS custom properties from `index.css`
- * (`--surface`: `#F3F3F1` light / `#181818` dark, `--foreground`: `#0F0F0E` light / `#F5F5F4` dark).
+ * (such as `--surface` and `--foreground`).
  * These jsdom `css: false` fallbacks remain compatible with `TerminalView.test.tsx`.
  */
 const LIGHT_FALLBACK: FallbackPalette = {
@@ -27,8 +26,7 @@ const LIGHT_FALLBACK: FallbackPalette = {
   muted: '#E7E6E2',
   mutedForeground: '#5B5953',
   subtleForeground: '#74716A',
-  primary: '#4B4FC0',
-  primaryForeground: '#FFFFFF',
+  blue: '#1F5BBF',
   success: '#2A7044',
   danger: '#B4382F',
   warning: '#8C5810',
@@ -42,8 +40,7 @@ const DARK_FALLBACK: FallbackPalette = {
   muted: '#2C2C2C',
   mutedForeground: '#A8A6A0',
   subtleForeground: '#85837D',
-  primary: '#8E92F0',
-  primaryForeground: '#16152A',
+  blue: '#7FB0F5',
   success: '#7BC496',
   danger: '#F08A80',
   warning: '#E3B25C',
@@ -56,8 +53,7 @@ function readToken(style: CSSStyleDeclaration, name: string, fallback: string): 
 }
 
 /**
- * Reads computed Light (`#F3F3F1` bg / `#0F0F0E` fg) and Neutral Dark (`#181818` bg / `#F5F5F4` fg)
- * CSS custom properties from the document root and maps them to an xterm.js `ITheme`.
+ * Reads the light or dark CSS custom properties from the document root and maps them to an xterm.js `ITheme`.
  * Re-calling after `.dark` toggles yields live dark/light colors.
  */
 export function readTerminalTheme(root: HTMLElement = document.documentElement): ITheme {
@@ -70,7 +66,7 @@ export function readTerminalTheme(root: HTMLElement = document.documentElement):
   const textNormal = readToken(style, '--text-normal', fb.textNormal)
   const mutedForeground = readToken(style, '--muted-foreground', fb.mutedForeground)
   const subtleForeground = readToken(style, '--subtle-foreground', fb.subtleForeground)
-  const primary = readToken(style, '--primary', fb.primary)
+  const blue = readToken(style, '--column-explain', fb.blue)
   const success = readToken(style, '--status-success', fb.success)
   const danger = readToken(style, '--status-danger', fb.danger)
   const warning = readToken(style, '--status-warning', fb.warning)
@@ -82,13 +78,13 @@ export function readTerminalTheme(root: HTMLElement = document.documentElement):
       foreground,
       cursor: foreground,
       cursorAccent: surface,
-      selectionBackground: '#494C7A',
+      selectionBackground: '#5A3E31',
       selectionForeground: foreground,
       black: surface,
       red: danger,
       green: success,
       yellow: warning,
-      blue: primary,
+      blue,
       magenta: '#D29CE8',
       cyan: running,
       white: textNormal,
@@ -96,7 +92,7 @@ export function readTerminalTheme(root: HTMLElement = document.documentElement):
       brightRed: '#FF9F96',
       brightGreen: '#96DBAF',
       brightYellow: '#F5CA78',
-      brightBlue: '#A9ADFA',
+      brightBlue: '#A3C8FA',
       brightMagenta: '#E3B4F5',
       brightCyan: '#8CD9EC',
       brightWhite: foreground,
@@ -108,13 +104,13 @@ export function readTerminalTheme(root: HTMLElement = document.documentElement):
     foreground,
     cursor: foreground,
     cursorAccent: surface,
-    selectionBackground: '#DCE0FC',
+    selectionBackground: '#F3DDD2',
     selectionForeground: foreground,
     black: foreground,
     red: danger,
     green: success,
     yellow: warning,
-    blue: primary,
+    blue,
     magenta: '#84389C',
     cyan: running,
     white: mutedForeground,
@@ -122,7 +118,7 @@ export function readTerminalTheme(root: HTMLElement = document.documentElement):
     brightRed: '#C93B31',
     brightGreen: '#237A45',
     brightYellow: '#9E620D',
-    brightBlue: '#4347B8',
+    brightBlue: '#2A62C4',
     brightMagenta: '#9A44B3',
     brightCyan: '#1A7690',
     brightWhite: foreground,

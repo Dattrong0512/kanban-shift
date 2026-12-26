@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { AgentIcon } from '../../shared/ui/AgentIcon'
 import { InlineCodeText } from '../../shared/ui/InlineCodeText'
 import { QuotaMeter } from './QuotaMeter'
 import { ProviderSignIn } from './ProviderSignIn'
@@ -7,7 +8,7 @@ import { ProviderTest } from './ProviderTest'
 import { ConcurrencyLimitsCard } from './ConcurrencyLimitsCard'
 import { filterVisibleModels, formatModelOptionLabel } from './ModelEffortPicker'
 import { ModelNotice } from './ModelNotice'
-import { AlertTriangle, Bot, CheckCircle2, CircleHelp, KeyRound, Loader2, LogIn, Plus, RefreshCw, Star, Trash2, XCircle, type LucideIcon } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, CircleHelp, KeyRound, Loader2, LogIn, Plus, RefreshCw, Star, Trash2, XCircle, type LucideIcon } from 'lucide-react'
 import { apiErrorMessage } from '../../lib/api'
 import {
   addProfile,
@@ -196,7 +197,7 @@ function ProviderCard({
   return (
     <section aria-label={p.displayName} className={`min-w-0 rounded-card border border-border ${compact ? 'bg-card' : 'bg-surface'}`}>
       <h2 className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2 text-ui font-semibold">
-        <Bot aria-hidden="true" className="size-4 shrink-0" /> {p.displayName}
+        <AgentIcon provider={p.kind} className="size-4 shrink-0" /> {p.displayName}
         <span className="ml-auto">
           <button type="button" className={secondaryButton} disabled={busy !== null} onClick={() => void refresh()}>
             {busy === 'refresh' ? (
@@ -593,7 +594,7 @@ function AdditionalCliCard({
       className={`flex min-w-0 flex-col gap-2 rounded-card border border-border ${compact ? 'bg-surface p-3' : 'bg-background p-3'}`}
     >
       <div className="flex flex-wrap items-center gap-2">
-        <Bot aria-hidden="true" className="size-4" />
+        <AgentIcon provider="geminiCli" name={entry.name} className="size-4" />
         <strong className="text-ui font-semibold">
           {entry.name}
           {entry.version ? ` ${entry.version}` : ''}

@@ -759,7 +759,7 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
           label="More Git actions"
           items={more}
           direction="up"
-          className="ml-auto inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-pill px-2 text-ui font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+          className="ml-auto inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-control px-2 text-ui font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
         >
           <MoreHorizontal aria-hidden="true" className="size-4" />
           More

@@ -615,7 +615,7 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running, realti
           <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-2">
             {ticketId ? (
               <span
-                className="inline-flex h-8 max-w-[200px] items-center gap-1.5 rounded-pill border border-border bg-card px-2.5 font-mono text-code text-foreground"
+                className="inline-flex h-8 max-w-[200px] items-center gap-1.5 rounded-control border border-border bg-card px-2.5 font-mono text-code text-foreground"
                 title={activeBranch ?? 'Detached HEAD'}
               >
                 <GitBranch aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
@@ -633,7 +633,7 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running, realti
                   role="radio"
                   aria-checked={mode === m}
                   onClick={() => setMode(m)}
-                  className={`h-7 cursor-pointer rounded-pill border px-2.5 text-meta transition-colors duration-150 ease-out ${
+                  className={`h-7 cursor-pointer rounded-control border px-2.5 text-meta transition-colors duration-150 ease-out ${
                     mode === m
                       ? 'border-border bg-muted font-semibold text-foreground'
                       : 'border-transparent text-muted-foreground hover:text-foreground'

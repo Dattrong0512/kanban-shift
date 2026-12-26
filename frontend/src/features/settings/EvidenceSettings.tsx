@@ -8,7 +8,7 @@ import { EvidenceRules } from './EvidenceRules'
 import { canDelete, EvidenceTable, resultOf, type SizeSort } from './EvidenceTable'
 import { countOf, deleteEvidence, formatBytes, getEvidence, type EvidenceEntry, type EvidenceOverview } from './evidenceApi'
 
-const FILTER_CLASS = 'h-9 cursor-pointer rounded-pill border bg-card px-3.5 text-ui font-medium text-foreground hover:bg-muted'
+const FILTER_CLASS = 'h-9 cursor-pointer rounded-control border bg-card px-3.5 text-ui font-medium text-foreground hover:bg-muted'
 const ALL = 'all'
 const NONE = 'none'
 

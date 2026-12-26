@@ -189,7 +189,7 @@ export function JiraConnectPanel({
                 href={connection.authorizeUrl}
                 target="_blank"
                 rel="noreferrer noopener"
-                className="inline-flex h-9 items-center gap-2 rounded-pill border border-border bg-card px-4 text-ui font-medium text-foreground shadow-card transition-colors duration-150 ease-out hover:bg-muted"
+                className="inline-flex h-9 items-center gap-2 rounded-control border border-border bg-card px-4 text-ui font-medium text-foreground shadow-card transition-colors duration-150 ease-out hover:bg-muted"
               >
                 <ExternalLink aria-hidden="true" className="size-4" />
                 Open sign-in page

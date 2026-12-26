@@ -60,7 +60,7 @@ const PROVIDER_OPTIONS: ReadonlyArray<{ id: ProviderKind | 'all'; label: string 
 ]
 
 const FILTER_CLASS =
-  'h-9 cursor-pointer rounded-pill border bg-card px-3.5 text-ui font-medium text-foreground shadow-card hover:bg-muted'
+  'h-9 cursor-pointer rounded-control border bg-card px-3.5 text-ui font-medium text-foreground shadow-card hover:bg-muted'
 
 const REFRESH_EVENTS = ['SessionChanged', 'ProviderChanged', 'TerminalChanged'] as const
 

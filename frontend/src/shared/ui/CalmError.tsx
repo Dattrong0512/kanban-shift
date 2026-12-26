@@ -84,7 +84,7 @@ export function CalmError({
             type="button"
             onClick={onAction}
             disabled={actionDisabled}
-            className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-pill px-3 text-ui font-medium transition-[background-color,border-color,color,opacity] duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-50 ${
+            className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-control px-3 text-ui font-medium transition-[background-color,border-color,color,opacity] duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-50 ${
               actionPrimary
                 ? 'bg-primary text-primary-foreground hover:opacity-92'
                 : 'border border-border bg-card text-foreground shadow-card hover:bg-muted'

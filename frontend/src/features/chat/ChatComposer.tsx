@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import {
   ArrowRightLeft,
+  ArrowUp,
   BarChart3,
   Check,
   Clock,
@@ -277,12 +278,7 @@ function DefaultCompactStatsPill({
   )
 }
 
-/**
- * Unified 2-tier bordered composer card (`rounded-lg border border-border bg-surface`):
- * - Tier 1: clickable diff summary (`2 files changed +61 -3` / `No changes`) and compact Open in CLI icon.
- * - Tier 2: borderless auto-growing textarea with `/` slash command autocomplete, and a compact toolbar below with
- *   `+`, Model selector (with optional pending Next badge), Permission mode, Context usage, and Send / Stop.
- */
+/** One rounded card for the message with its `+` menu, model, permissions, context and send button. The changed files and Open in CLI are in a quiet row below. */
 export function ChatComposer({
   ticketId,
   sessionId,
@@ -667,11 +663,10 @@ export function ChatComposer({
           </div>
         )}
 
-        {/* ONE crisp bordered 2-tier unified composer card */}
         <div
           ref={cardRef}
           data-testid="chat-composer-card"
-          className="relative flex flex-col overflow-visible rounded-lg border border-border bg-surface transition-colors duration-150 focus-within:border-primary/70 focus-within:ring-2 focus-within:ring-ring/20"
+          className="relative flex flex-col overflow-visible rounded-2xl border border-border bg-card shadow-composer transition-colors duration-150 focus-within:border-input"
         >
           {slashMenuOpen && (
             <SlashCommandMenu
@@ -685,46 +680,7 @@ export function ChatComposer({
             />
           )}
 
-          {/* Tier 1: Slim top header — clickable diff summary · compact Open in CLI icon */}
-          <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-1.5">
-            <button
-              type="button"
-              onClick={onFocusChanges}
-              aria-label={
-                diffStats.filesChanged > 0
-                  ? `View ${diffStats.filesChanged} ${diffStats.filesChanged === 1 ? 'file' : 'files'} changed`
-                  : 'View workspace changes'
-              }
-              className="inline-flex h-6 min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1 text-meta text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
-            >
-              <FileDiff aria-hidden="true" className="size-3.5 shrink-0" />
-              <span className={`truncate ${diffStats.filesChanged > 0 ? 'font-medium text-foreground' : ''}`}>
-                {diffStats.filesChanged > 0 ? fileCountLabel : 'No changes'}
-              </span>
-              {diffStats.filesChanged > 0 && hasLineCounts && (
-                <span className="inline-flex shrink-0 items-center gap-1 font-mono tabular-nums">
-                  <span className="text-success">+{diffStats.linesAdded ?? 0}</span>
-                  <span className="text-danger">-{diffStats.linesRemoved ?? 0}</span>
-                </span>
-              )}
-              {nestedRepositories > 0 && <span className="truncate">· {nestedLabel}</span>}
-            </button>
-
-            <div className="flex shrink-0 items-center gap-1">
-              <button
-                type="button"
-                onClick={onFocusTerminal}
-                aria-label="Open in CLI"
-                title="Open in CLI"
-                className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
-              >
-                <Terminal aria-hidden="true" className="size-3.5 shrink-0" />
-              </button>
-            </div>
-          </div>
-
-          {/* Tier 2: Borderless auto-growing textarea + unified compact toolbar below */}
-          <div className="flex flex-col gap-1.5 px-3 py-2">
+          <div className="flex flex-col gap-2 px-3.5 pt-3 pb-2.5">
             <label htmlFor={`chat-composer-${ticketId}`} className="sr-only">
               Message to agent
             </label>
@@ -750,7 +706,7 @@ export function ChatComposer({
               onChange={(e) => setText(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder={placeholder}
-              className="max-h-[180px] min-h-[28px] w-full resize-none border-0 bg-transparent py-0.5 text-ui leading-snug text-foreground placeholder:text-muted-foreground focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+              className="max-h-[180px] min-h-[44px] w-full resize-none border-0 bg-transparent text-ui text-foreground placeholder:text-muted-foreground focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60"
             />
 
             <div className="flex flex-wrap items-center justify-between gap-x-1.5 gap-y-1.5 pt-0.5">
@@ -903,10 +859,9 @@ export function ChatComposer({
                     onClick={onStop}
                     aria-label="Stop response"
                     title="Stop response"
-                    className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-meta font-medium text-danger transition-colors duration-150 hover:bg-danger/10"
+                    className="inline-flex size-8 cursor-pointer items-center justify-center rounded-md border border-border bg-card text-foreground transition-colors duration-150 hover:bg-muted"
                   >
                     <Square aria-hidden="true" className="size-3 fill-current" />
-                    <span>Stop</span>
                   </button>
                 )}
 
@@ -917,13 +872,51 @@ export function ChatComposer({
                     onClick={submit}
                     aria-label="Send message"
                     title={streaming || messageStep ? 'Send now (Enter). The agent reads it right away.' : 'Send message (Enter)'}
-                    className="inline-flex h-7 cursor-pointer items-center justify-center rounded-md bg-primary px-3 text-meta font-medium text-primary-foreground transition-opacity duration-150 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="inline-flex size-8 cursor-pointer items-center justify-center rounded-md bg-primary text-primary-foreground transition-opacity duration-150 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
                   >
-                    <span>Send</span>
+                    <ArrowUp aria-hidden="true" className="size-4" />
                   </button>
                 )}
               </div>
             </div>
+          </div>
+        </div>
+
+        {/* What the workspace looks like now */}
+        <div className="flex items-center justify-between gap-2 px-2">
+          <button
+            type="button"
+            onClick={onFocusChanges}
+            aria-label={
+              diffStats.filesChanged > 0
+                ? `View ${diffStats.filesChanged} ${diffStats.filesChanged === 1 ? 'file' : 'files'} changed`
+                : 'View workspace changes'
+            }
+            className="inline-flex h-6 min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1 text-meta text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
+          >
+            <FileDiff aria-hidden="true" className="size-3.5 shrink-0" />
+            <span className={`truncate ${diffStats.filesChanged > 0 ? 'font-medium text-foreground' : ''}`}>
+              {diffStats.filesChanged > 0 ? fileCountLabel : 'No changes'}
+            </span>
+            {diffStats.filesChanged > 0 && hasLineCounts && (
+              <span className="inline-flex shrink-0 items-center gap-1 font-mono tabular-nums">
+                <span className="text-success">+{diffStats.linesAdded ?? 0}</span>
+                <span className="text-danger">-{diffStats.linesRemoved ?? 0}</span>
+              </span>
+            )}
+            {nestedRepositories > 0 && <span className="truncate">· {nestedLabel}</span>}
+          </button>
+
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={onFocusTerminal}
+              aria-label="Open in CLI"
+              title="Open in CLI"
+              className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
+            >
+              <Terminal aria-hidden="true" className="size-3.5 shrink-0" />
+            </button>
           </div>
         </div>
       </div>

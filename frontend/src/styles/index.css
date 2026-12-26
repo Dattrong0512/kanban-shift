@@ -1,23 +1,23 @@
 @import 'tailwindcss';
 
-/* Design tokens — D3, UI guidelines. Crisp 3-surface pure white light (`:root`) is the primary default; `.dark` provides clean neutral engineering dark. */
+/* Design tokens — D3, UI guidelines. White canvas with warm off-white surfaces and a clay accent (`:root`, the default); `.dark` is the same in warm charcoal. */
 
 :root {
   --background: #FFFFFF;
-  --surface: #F3F3F1;
+  --surface: #FAF9F7;
   --card: #FFFFFF;
-  --muted: #E7E6E2;
-  --border: #DCDBD6;
-  --input: #76746E;
-  --foreground: #0F0F0E;
+  --muted: #F0EEE9;
+  --border: #E5E3DC;
+  --input: #7A7871;
+  --foreground: #141413;
   --text-normal: #2B2A27;
-  --muted-foreground: #5B5953;
+  --muted-foreground: #5F5D56;
   /* Icons or non-essential text >= 14px only. */
-  --subtle-foreground: #74716A;
-  --primary: #4B4FC0;
-  --ring: #4B4FC0;
+  --subtle-foreground: #76746C;
+  --primary: #B4532F;
+  --ring: #B4532F;
   --primary-foreground: #FFFFFF;
-  --link: #4B4FC0;
+  --link: #A34724;
   --status-success: #1C7541;
   --status-danger: #BF2C2C;
   --status-warning: #95570A;
@@ -45,6 +45,7 @@
 
   --shadow-card: 0 1px 2px rgb(28 27 24 / 0.04);
   --shadow-card-drag: 0 8px 24px rgb(28 27 24 / 0.10);
+  --shadow-composer: 0 2px 14px rgb(28 27 24 / 0.07);
 
   --layout-topbar: 52px;
   --layout-rail: 64px;
@@ -53,21 +54,21 @@
 }
 
 .dark {
-  --background: #1E1E1E;
-  --surface: #181818;
-  --card: #242424;
-  --muted: #2C2C2C;
-  --border: #333333;
-  --input: #7C7C7C;
-  --foreground: #F5F5F4;
-  --text-normal: #D4D3CE;
-  --muted-foreground: #A8A6A0;
+  --background: #262624;
+  --surface: #1F1E1D;
+  --card: #30302E;
+  --muted: #3A3936;
+  --border: #42413D;
+  --input: #918F87;
+  --foreground: #FAF9F5;
+  --text-normal: #DAD8D0;
+  --muted-foreground: #B0AEA5;
   /* Icons or non-essential text >= 14px only. */
-  --subtle-foreground: #85837D;
-  --primary: #8E92F0;
-  --ring: #8E92F0;
-  --primary-foreground: #16152A;
-  --link: #8E92F0;
+  --subtle-foreground: #8F8D85;
+  --primary: #DF8463;
+  --ring: #DF8463;
+  --primary-foreground: #241510;
+  --link: #E39A80;
   --status-success: #7BC496;
   --status-danger: #F08A80;
   --status-warning: #E3B25C;
@@ -141,15 +142,19 @@
   --text-code: 13.5px;
   --text-code--line-height: 20px;
 
-  --radius-control: 6px;
-  --radius-card: 8px;
-  --radius-input: 8px;
+  /* `rounded-md` and `rounded-lg` follow the control and the card. */
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-control: 8px;
+  --radius-card: 12px;
+  --radius-input: 10px;
   --radius-pill: 9999px;
   --radius-badge: 9999px;
-  --radius-dialog: 16px;
+  --radius-dialog: 20px;
 
   --shadow-card: 0 1px 2px rgb(28 27 24 / 0.04);
   --shadow-card-drag: 0 8px 24px rgb(28 27 24 / 0.10);
+  --shadow-composer: 0 2px 14px rgb(28 27 24 / 0.07);
 }
 
 @layer base {
@@ -213,7 +218,7 @@
     border-color: var(--border);
   }
 
-  /* UI guidelines: visible indigo focus ring, never removed. */
+  /* UI guidelines: visible focus ring, never removed. */
   :focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
@@ -242,7 +247,7 @@ input[type='radio'] {
   accent-color: var(--primary);
 }
 
-/* Board cards: warning edge when the ticket needs the user, light indigo tint when selected. */
+/* Board cards: warning edge when the ticket needs the user, light accent tint when selected. */
 .card-needs-user {
   box-shadow: inset 3px 0 0 var(--status-warning), var(--shadow-card);
 }

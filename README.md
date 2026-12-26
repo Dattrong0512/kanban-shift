@@ -10,6 +10,13 @@
 ![Platform](https://img.shields.io/badge/platform-Windows%20x64%20%7C%20macOS-0078D6)
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue)
 
+**Works with**
+
+<kbd><img src="docs/media/agents/claude-code.svg" alt="" width="16" height="16" /> Claude Code</kbd> &nbsp;
+<kbd><img src="docs/media/agents/codex.svg" alt="" width="16" height="16" /> Codex</kbd> &nbsp;
+<kbd><img src="docs/media/agents/antigravity.svg" alt="" width="16" height="16" /> Antigravity</kbd> &nbsp;
+<kbd><img src="docs/media/agents/gemini-cli.svg" alt="" width="16" height="16" /> Gemini CLI</kbd>
+
 </div>
 
 ## Why
@@ -20,7 +27,7 @@
 - **One agent or a team.** Workers write independent parts in parallel, each in its own worktree. Several reviewers check the result without seeing each other's conclusions.
 - **Isolated local worktrees.** Use a ticket branch in a separate worktree or work in the existing checkout.
 - **Your agent, your machine.** Runs Claude Code, Codex, Antigravity CLI or Gemini CLI with the sign-in of your computer, for code, reviews and Browser QA. Jira tickets are read-only.
-- **See what the agent thinks.** Its thinking, commands and file changes appear live in the ticket.
+- **See the work as it happens.** Thinking, commands and output appear live in the ticket, next to the changed files with their line counts.
 
 "Verified" means that these checks passed on this exact code. It does not prove that the code is correct: tests can miss a case, and the review is done by an AI agent. Read the diff before you merge.
 

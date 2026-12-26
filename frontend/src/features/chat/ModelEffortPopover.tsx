@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, Clock } from 'lucide-react'
+import { AgentIcon } from '../../shared/ui/AgentIcon'
 import { formatShortModel } from '../agents/agentApi'
 import { terminalProviderLabel } from '../agents/terminalApi'
 import { effortLabel, filterVisibleModels } from '../providers/ModelEffortPicker'
 import { ModelNotice } from '../providers/ModelNotice'
 import { isProviderReady, type ProviderKind, type ProviderModel, type ProviderStatus } from '../providers/providerApi'
 import type { AgentChoice } from '../workflow/workflowApi'
-import { formatPendingAgentLabel, ProviderIcon, resolveShortModelLabel } from './providerDisplay'
+import { formatPendingAgentLabel, resolveShortModelLabel } from './providerDisplay'
 
 export interface ModelEffortPopoverProps {
   provider: ProviderKind
@@ -313,11 +314,11 @@ export function ModelEffortPopover({
             setOpen(!isOpen)
           }
         }}
-        className={`inline-flex h-7 max-w-full cursor-pointer items-center gap-1.5 rounded-[8px] px-2 text-meta transition-colors duration-150 hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50 ${
+        className={`inline-flex h-7 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-meta transition-colors duration-150 hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50 ${
           isOpen ? 'bg-muted text-foreground' : 'text-foreground'
         }`}
       >
-        <ProviderIcon provider={provider} className="size-3.5 shrink-0 text-muted-foreground" />
+        <AgentIcon provider={provider} name={providers.find((p) => p.kind === provider)?.displayName} className="size-3.5 shrink-0" />
         <span className="truncate font-medium text-foreground">{modelDisplayName}</span>
         {effortDisplay && (
           <>
@@ -342,7 +343,7 @@ export function ModelEffortPopover({
         <div
           role="dialog"
           aria-label="Model and reasoning"
-          className="absolute bottom-full left-0 z-40 mb-2 flex w-[312px] max-w-[calc(100vw-24px)] flex-col gap-3 rounded-[16px] border border-border bg-card p-3.5 shadow-card-drag"
+          className="absolute bottom-full left-0 z-40 mb-2 flex w-[312px] max-w-[calc(100vw-24px)] flex-col gap-3 rounded-2xl border border-border bg-card p-3.5 shadow-card-drag"
         >
           {/* Provider selector */}
           <div className="flex flex-col gap-1.5">
@@ -361,13 +362,13 @@ export function ModelEffortPopover({
                     disabled={provDisabled}
                     title={provDisabled ? `${prov.displayName} is not signed in` : prov.displayName}
                     onClick={() => handleSelectProvider(prov.kind)}
-                    className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] border px-2.5 text-meta font-medium transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50 ${
+                    className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-meta font-medium transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50 ${
                       isSelected
                         ? 'border-primary bg-primary/10 text-foreground'
                         : 'border-border bg-surface text-muted-foreground hover:bg-muted hover:text-foreground'
                     }`}
                   >
-                    <ProviderIcon provider={prov.kind} className="size-3.5 shrink-0" />
+                    <AgentIcon provider={prov.kind} name={prov.displayName} className="size-3.5 shrink-0" />
                     <span>{prov.displayName}</span>
                   </button>
                 )
@@ -394,7 +395,7 @@ export function ModelEffortPopover({
                       role="radio"
                       aria-checked={isSelected}
                       onClick={() => handleSelectModel(item)}
-                      className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-[8px] px-2.5 py-1.5 text-left transition-colors duration-150 hover:bg-muted ${
+                      className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left transition-colors duration-150 hover:bg-muted ${
                         isSelected ? 'bg-muted text-foreground' : 'text-foreground'
                       }`}
                     >
@@ -431,7 +432,7 @@ export function ModelEffortPopover({
                       role="radio"
                       aria-checked={isSelected}
                       onClick={() => handleSelectEffort(item)}
-                      className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-[8px] border px-2.5 text-meta font-medium transition-colors duration-150 ${
+                      className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2.5 text-meta font-medium transition-colors duration-150 ${
                         isSelected
                           ? 'border-primary bg-primary/10 text-foreground'
                           : 'border-border bg-surface text-muted-foreground hover:bg-muted hover:text-foreground'

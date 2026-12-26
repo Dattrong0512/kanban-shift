@@ -94,8 +94,8 @@ const CODE_SURFACES = ['--background', '--card', ...DIFF_SURFACES, '--diff-add-w
 const STATUS_TOKENS = ['--status-success', '--status-danger', '--status-warning', '--status-running', '--column-explain', '--column-plan'] as const
 
 const THEMES = [
-  { name: 'light (3-surface Claude white :root)', tokens: lightTokens, code: CODE_COLORS.light },
-  { name: 'dark (neutral engineering .dark)', tokens: darkTokens, code: CODE_COLORS.dark },
+  { name: 'light (:root)', tokens: lightTokens, code: CODE_COLORS.light },
+  { name: 'dark (.dark)', tokens: darkTokens, code: CODE_COLORS.dark },
 ] as const
 
 describe('WCAG 2.x design token contrast', () => {
@@ -209,16 +209,16 @@ describe('WCAG 2.x design token contrast', () => {
     })
   }
 
-  it('defines crisp 3-surface light default, neutral dark, diff tokens, radii, shadows, and layout tokens without a status bar', () => {
+  it('defines the light default, warm dark, diff tokens, radii, shadows, and layout tokens without a status bar', () => {
     expect(lightTokens['--background']).toBe('#FFFFFF')
-    expect(lightTokens['--surface']).toBe('#F3F3F1')
+    expect(lightTokens['--surface']).toBe('#FAF9F7')
     expect(lightTokens['--card']).toBe('#FFFFFF')
-    expect(lightTokens['--muted']).toBe('#E7E6E2')
-    expect(lightTokens['--border']).toBe('#DCDBD6')
-    expect(lightTokens['--foreground']).toBe('#0F0F0E')
+    expect(lightTokens['--muted']).toBe('#F0EEE9')
+    expect(lightTokens['--border']).toBe('#E5E3DC')
+    expect(lightTokens['--foreground']).toBe('#141413')
     expect(lightTokens['--text-normal']).toBe('#2B2A27')
-    expect(lightTokens['--muted-foreground']).toBe('#5B5953')
-    expect(lightTokens['--primary']).toBe('#4B4FC0')
+    expect(lightTokens['--muted-foreground']).toBe('#5F5D56')
+    expect(lightTokens['--primary']).toBe('#B4532F')
     expect(lightTokens['--diff-add-bg']).toBe('#DDF3D8')
     expect(lightTokens['--diff-add-gutter']).toBe('#C5E8BC')
     expect(lightTokens['--diff-add-word']).toBe('#A9DB9B')
@@ -226,13 +226,13 @@ describe('WCAG 2.x design token contrast', () => {
     expect(lightTokens['--diff-del-gutter']).toBe('#FFC9C9')
     expect(lightTokens['--diff-del-word']).toBe('#FFBABA')
 
-    expect(darkTokens['--background']).toBe('#1E1E1E')
-    expect(darkTokens['--surface']).toBe('#181818')
-    expect(darkTokens['--card']).toBe('#242424')
-    expect(darkTokens['--muted']).toBe('#2C2C2C')
-    expect(darkTokens['--border']).toBe('#333333')
-    expect(darkTokens['--foreground']).toBe('#F5F5F4')
-    expect(darkTokens['--text-normal']).toBe('#D4D3CE')
+    expect(darkTokens['--background']).toBe('#262624')
+    expect(darkTokens['--surface']).toBe('#1F1E1D')
+    expect(darkTokens['--card']).toBe('#30302E')
+    expect(darkTokens['--muted']).toBe('#3A3936')
+    expect(darkTokens['--border']).toBe('#42413D')
+    expect(darkTokens['--foreground']).toBe('#FAF9F5')
+    expect(darkTokens['--text-normal']).toBe('#DAD8D0')
     expect(darkTokens['--diff-add-bg']).toBe('#20361D')
     expect(darkTokens['--diff-add-gutter']).toBe('#2A4A26')
     expect(darkTokens['--diff-add-word']).toBe('#2D4D28')
@@ -248,11 +248,11 @@ describe('WCAG 2.x design token contrast', () => {
     expect(themeTokens['--font-sans']).toContain('Inter')
     expect(themeTokens['--font-serif']).toContain('Inter')
     expect(themeTokens['--font-mono']).toContain('JetBrains Mono')
-    expect(themeTokens['--radius-control']).toBe('6px')
-    expect(themeTokens['--radius-card']).toBe('8px')
-    expect(themeTokens['--radius-input']).toBe('8px')
+    expect(themeTokens['--radius-control']).toBe('8px')
+    expect(themeTokens['--radius-card']).toBe('12px')
+    expect(themeTokens['--radius-input']).toBe('10px')
     expect(themeTokens['--radius-pill']).toBe('9999px')
-    expect(themeTokens['--radius-dialog']).toBe('16px')
+    expect(themeTokens['--radius-dialog']).toBe('20px')
     expect(lightTokens['--shadow-card']).toBe('0 1px 2px rgb(28 27 24 / 0.04)')
     expect(lightTokens['--shadow-card-drag']).toBe('0 8px 24px rgb(28 27 24 / 0.10)')
   })

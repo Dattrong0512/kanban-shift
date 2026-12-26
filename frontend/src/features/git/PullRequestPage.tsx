@@ -498,7 +498,7 @@ export function PullRequestPage({
             href={safePrUrl}
             target="_blank"
             rel="noreferrer noopener"
-            className="inline-flex h-8 items-center gap-1.5 rounded-pill border border-border bg-primary px-3 text-meta font-medium text-primary-foreground transition-opacity duration-150 hover:opacity-90"
+            className="inline-flex h-8 items-center gap-1.5 rounded-control border border-border bg-primary px-3 text-meta font-medium text-primary-foreground transition-opacity duration-150 hover:opacity-90"
           >
             <span>Open on {providerLabel}</span>
             <ExternalLink aria-hidden="true" className="size-3.5 shrink-0" />
@@ -551,7 +551,7 @@ export function PullRequestPage({
                 href={safePrUrl}
                 target="_blank"
                 rel="noreferrer noopener"
-                className="inline-flex h-8 items-center gap-1.5 rounded-pill border border-border bg-card px-2.5 text-meta font-medium text-foreground transition-colors duration-150 hover:bg-muted"
+                className="inline-flex h-8 items-center gap-1.5 rounded-control border border-border bg-card px-2.5 text-meta font-medium text-foreground transition-colors duration-150 hover:bg-muted"
               >
                 <span>Open on {providerLabel}</span>
                 <ExternalLink aria-hidden="true" className="size-3.5 shrink-0" />

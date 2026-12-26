@@ -23,6 +23,7 @@ import {
 import { formatAgentRole } from '../../lib/agentLabels'
 import { apiErrorMessage } from '../../lib/api'
 import { useRealtimeEvents, type EventEnvelope, type Realtime } from '../../lib/realtime'
+import { AgentIcon } from '../../shared/ui/AgentIcon'
 import { Button } from '../../shared/ui/Button'
 import { Chip, type ChipTone } from '../../shared/ui/Chip'
 import { useModalFocus } from '../../shared/ui/useModalFocus'
@@ -251,7 +252,10 @@ function AgentRowButton({
       </div>
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-meta text-muted-foreground">
-        <span className="break-words">{choiceLabel}</span>
+        <span className="flex min-w-0 items-center gap-1.5 break-words">
+          <AgentIcon provider={agent.provider} className="size-3.5 shrink-0" />
+          {choiceLabel}
+        </span>
         {agent.contextPercent !== null && <ContextBar percent={agent.contextPercent} />}
         {agent.totalTokens > 0 && (
           <span className="font-mono text-code tabular-nums">{formatTokensCompact(agent.totalTokens)} tok</span>

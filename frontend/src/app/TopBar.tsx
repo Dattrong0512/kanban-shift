@@ -53,7 +53,7 @@ const ConnectionIndicator = memo(function ConnectionIndicator({ status }: { stat
         role="status"
         aria-label="Connection"
         title={text}
-        className="inline-flex h-8 items-center justify-center rounded-pill px-2 text-ui text-muted-foreground"
+        className="inline-flex h-8 items-center justify-center rounded-control px-2 text-ui text-muted-foreground"
       >
         <span aria-hidden="true" className="size-2.5 rounded-full bg-success" />
         <span className="sr-only">{text}</span>
@@ -66,7 +66,7 @@ const ConnectionIndicator = memo(function ConnectionIndicator({ status }: { stat
       role="status"
       aria-label="Connection"
       title={text}
-      className="inline-flex h-8 items-center gap-1.5 rounded-pill border border-border bg-muted px-2.5 text-ui font-medium text-foreground"
+      className="inline-flex h-8 items-center gap-1.5 rounded-control border border-border bg-muted px-2.5 text-ui font-medium text-foreground"
     >
       <WifiOff aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
       <span>{text}</span>

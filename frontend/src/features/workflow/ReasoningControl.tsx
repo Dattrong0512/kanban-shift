@@ -32,7 +32,7 @@ export function ReasoningSegmented({
             role="radio"
             aria-checked={true}
             disabled
-            className="h-8 rounded-pill bg-muted px-3 text-meta font-semibold text-muted-foreground opacity-80"
+            className="h-8 rounded-control bg-muted px-3 text-meta font-semibold text-muted-foreground opacity-80"
           >
             Default
           </button>
@@ -83,7 +83,7 @@ export function ReasoningSelect({ id, ariaLabel, efforts, value, disabled = fals
           value={effectiveValue}
           disabled={disabled}
           onChange={(e) => onChange(e.target.value)}
-          className="h-8 rounded-pill border border-input bg-card px-3 text-meta text-foreground disabled:opacity-50"
+          className="h-8 rounded-control border border-input bg-card px-3 text-meta text-foreground disabled:opacity-50"
         >
           {efforts.map((effort) => (
             <option key={effort} value={effort}>
@@ -97,7 +97,7 @@ export function ReasoningSelect({ id, ariaLabel, efforts, value, disabled = fals
           aria-label={ariaLabel ?? 'Reasoning'}
           value=""
           disabled
-          className="h-8 rounded-pill border border-input bg-card px-3 text-meta text-muted-foreground opacity-70"
+          className="h-8 rounded-control border border-input bg-card px-3 text-meta text-muted-foreground opacity-70"
         >
           <option value="">Default</option>
         </select>

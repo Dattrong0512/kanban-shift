@@ -1,21 +1,8 @@
-import { Code2, Gem, Sparkles } from 'lucide-react'
 import { formatShortModel } from '../agents/agentApi'
 import { terminalProviderLabel } from '../agents/terminalApi'
 import { effortLabel, filterVisibleModels } from '../providers/ModelEffortPicker'
 import type { ProviderKind, ProviderStatus } from '../providers/providerApi'
 import type { AgentChoice } from '../workflow/workflowApi'
-
-export function ProviderIcon({ provider, className }: { provider: ProviderKind; className?: string }) {
-  if (provider === 'codex') {
-    return <Code2 aria-hidden="true" className={className} />
-  }
-
-  if (provider === 'geminiCli') {
-    return <Gem aria-hidden="true" className={className} />
-  }
-
-  return <Sparkles aria-hidden="true" className={className} />
-}
 
 /** Short human label for one model id using the provider catalog when available. */
 export function resolveShortModelLabel(

@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- **Agent teams.** Implementation and Code Review each work with one agent or with a Lead and up to ten workers. Workers write in parallel in their own worktrees, and KanbanShift merges the parts. Reviewers work without seeing each other's conclusions. One agent stays the default.
+- **Agent teams.** Implementation and Code Review each work with one agent or with a Lead and up to ten workers. Workers write in parallel in their own worktrees, and KanbanShift merges the parts. Reviewers work without seeing each other's conclusions. One agent stays the default. A team can mix Claude Code, Codex and Antigravity or Gemini CLI.
+- **Calmer look.** Warm surfaces, softer borders, a clay accent, a larger message box, and the mark of each agent where it works.
+- **The chat shows the work in one line,** such as *Edited app.ts, ran 7 commands +12 −3*, which opens every call. Below it a live list has the changed files with their line counts. A file opens in Changes.
 - **No Plan Review step.** The agent that writes the code also explains and plans the ticket, KanbanShift checks the plan, and you approve it. Tickets that were in Plan Review are in Plan and still wait for you.
 - **Change the model in the chat.** Pick provider, model and effort under the chat input at any time. It counts from the next turn, and the conversation, plan and decisions stay.
 - **Newest models only.** The pickers offer the current Claude, GPT and Gemini models that your CLI reports, never a replaced one. When Claude Code is too old for Opus 5.6 and Sonnet 5.6, KanbanShift says which update you need.

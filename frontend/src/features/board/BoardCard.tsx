@@ -2,13 +2,13 @@ import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent as React
 import { useDraggable } from '@dnd-kit/core'
 import {
   BookOpen,
-  Bot,
   Bug,
   CheckSquare,
   MoreHorizontal,
   Ticket,
   Zap,
 } from 'lucide-react'
+import { AgentIcon } from '../../shared/ui/AgentIcon'
 import type { ChipTone } from '../../shared/ui/Chip'
 import { OpenInJiraLink, sanitizeJiraUrl } from '../../shared/ui/OpenInJiraLink'
 import { formatAgentFooter, type AgentSummary } from '../agents/agentApi'
@@ -237,7 +237,10 @@ export const TicketCardView = memo(function TicketCardView({
         {status && <StatusPill status={status} />}
         {agentLabel && (
           <span className="flex w-full min-w-0 items-center gap-1.5 text-meta text-muted-foreground">
-            <Bot role="img" aria-label={`Agent ${provider ?? agentLabel}`} className="size-3.5 shrink-0" />
+            <AgentIcon
+              provider={workflow?.codeProvider ?? agentSummary?.provider}
+              label={`Agent ${provider ?? agentLabel}`}
+              className="size-3.5 shrink-0" />
             <span className="truncate">{agentLabel}</span>
           </span>
         )}

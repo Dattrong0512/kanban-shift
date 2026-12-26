@@ -74,7 +74,7 @@ export function SegmentedToggle<T extends string>({
             disabled={disabled}
             onClick={() => onChange(option.value)}
             onKeyDown={(event) => onKeyDown(event, index)}
-            className={`h-8 cursor-pointer rounded-pill px-3 text-meta transition-colors duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-50 ${
+            className={`h-8 cursor-pointer rounded-control px-3 text-meta transition-colors duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-50 ${
               selected
                 ? 'bg-muted font-semibold text-foreground'
                 : 'font-medium text-muted-foreground hover:bg-muted/60 hover:text-foreground'

@@ -133,7 +133,7 @@ export function MemoryCard({ projectId, externalRefreshKey = 0 }: { projectId: s
               aria-label="Index agent conversations"
               disabled={busy}
               onClick={() => void handleToggleIndexing()}
-              className={`inline-flex h-7 w-12 shrink-0 items-center rounded-pill border transition-colors ${
+              className={`inline-flex h-7 w-12 shrink-0 items-center rounded-control border transition-colors ${
                 enabled ? 'border-primary bg-primary justify-end' : 'border-input bg-muted justify-start'
               } px-0.5`}
             >

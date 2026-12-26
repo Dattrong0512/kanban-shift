@@ -27,6 +27,7 @@ What KanbanShift does today. The [changelog](CHANGELOG.md) lists what changed in
 - Workers write independent parts in their own worktrees. KanbanShift merges the parts, and the Lead resolves conflicts.
 - Change provider, model and effort in the chat at any time. The conversation, plan and decisions stay.
 - The Agents panel shows each agent with its task, status, log, context, tokens and estimated cost.
+- One line for each stretch of agent work, with every call inside, and a live list of the changed files with their line counts.
 - Type `/` in the chat for the commands of the chosen CLI, your project and your skills.
 - Live log of each step: thinking, commands, file changes and results.
 - Read-only questions, code changes and scope changes in one chat. A message reaches a running turn or step at once.
