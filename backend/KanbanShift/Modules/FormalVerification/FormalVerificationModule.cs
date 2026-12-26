@@ -20,6 +20,8 @@ public sealed class FormalVerificationModule : IAppModule
         services.AddSingleton<Z3>();
         services.AddSingleton<ITool>(sp => sp.GetRequiredService<Z3>());
         services.AddSingleton<FormalStore>();
+        services.AddSingleton<IBusyWork>(sp => ActivatorUtilities.CreateInstance<BusyTickets>(sp,
+            "SELECT ticket_id AS TicketId, 'Formal verification' AS What FROM formal_runs WHERE status = 'running'"));
         services.AddSingleton<FormalVerificationService>();
         services.AddSingleton<IFormalVerification>(sp => sp.GetRequiredService<FormalVerificationService>());
         services.AddSingleton<IEventHandler>(sp => sp.GetRequiredService<FormalVerificationService>());

@@ -55,6 +55,12 @@ public sealed class WorkflowModule : IAppModule
         services.AddSingleton<ITicketChat>(sp => sp.GetRequiredService<WorkspaceWriter>());
         services.AddSingleton<IEventHandler>(sp => sp.GetRequiredService<WorkspaceWriter>());
         services.AddHostedService(sp => sp.GetRequiredService<WorkspaceWriter>());
+        services.AddSingleton<INewsSource, WorkflowNews>();
+        services.AddSingleton<IBusyWork>(sp => ActivatorUtilities.CreateInstance<BusyTickets>(sp, """
+            SELECT ticket_id AS TicketId, CASE col WHEN 'explain' THEN 'Explain' WHEN 'plan' THEN 'Plan' WHEN 'planReview' THEN 'Plan review'
+                WHEN 'implement' THEN 'Implement' WHEN 'testing' THEN 'Testing' WHEN 'codeReview' THEN 'Code review' ELSE 'Workflow' END AS What
+            FROM ticket_workflow WHERE substate = 'running'
+            """));
         services.AddSingleton<TicketWatcher>();
         services.AddSingleton<IEventHandler>(sp => sp.GetRequiredService<TicketWatcher>());
         services.AddSingleton<ITicketRemovalHook>(sp => sp.GetRequiredService<TicketWatcher>());

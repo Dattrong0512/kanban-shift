@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using Dapper;
@@ -354,12 +355,32 @@ public sealed class CodexReviewJiraGitTests
     public async Task F18_Failed_outgoing_count_throws_rev_list_failed_instead_of_zero()
     {
         using var repo = await GitTestRepo.CreateAsync();
+        await repo.GitAsync("commit", "-q", "--allow-empty", "-m", "lost");
+        await repo.GitAsync("commit", "-q", "--allow-empty", "-m", "last");
+        var lost = (await repo.GitAsync("rev-parse", "HEAD~1")).Trim();
+        await repo.GitAsync("branch", "--unset-upstream");
         await repo.GitAsync("update-ref", "-d", "refs/remotes/origin/main");
+        var file = Path.Combine(repo.Path, ".git", "objects", lost[..2], lost[2..]);
+        File.SetAttributes(file, FileAttributes.Normal);
+        File.Delete(file);
 
         var git = new GitService(new SecretRedactor());
         var ex = await Assert.ThrowsAsync<GitOperationException>(() => git.PreviewPublishAsync(repo.Path, null));
 
         Assert.Equal("rev_list_failed", ex.Code);
+    }
+
+    [Fact]
+    public async Task An_upstream_that_is_gone_is_published_again()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        await repo.GitAsync("commit", "-q", "--allow-empty", "-m", "new");
+        await repo.GitAsync("update-ref", "-d", "refs/remotes/origin/main");
+
+        var preview = await new GitService(new SecretRedactor()).PreviewPublishAsync(repo.Path, null);
+
+        Assert.Equal("git push -u origin main", preview.Command);
+        Assert.Equal(int.Parse(await repo.GitAsync("rev-list", "--count", "HEAD"), CultureInfo.InvariantCulture), preview.CommitsToPush);
     }
 
     [Fact]
@@ -376,13 +397,13 @@ public sealed class CodexReviewJiraGitTests
         var workspace = workflow.GetProperty("workspacePath").GetString()!;
         var branch = workflow.GetProperty("branch").GetString()!;
 
-        // Configure upstream tracking to a missing remote-tracking ref so rev-list --count @{upstream}..HEAD fails.
+        // The branch follows one that is gone on the remote.
         await GitTestRepo.RunAsync(workspace, "config", $"branch.{branch}.remote", "origin");
         await GitTestRepo.RunAsync(workspace, "config", $"branch.{branch}.merge", $"refs/heads/{branch}");
 
         var delivery = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{env.Tickets[0]}/workflow/delivery");
         Assert.Equal(JsonValueKind.Null, delivery.GetProperty("status").ValueKind);
-        Assert.False(string.IsNullOrWhiteSpace(delivery.GetProperty("pushProblem").GetString()));
+        Assert.Equal($"git push -u origin {branch}", delivery.GetProperty("pushCommand").GetString());
     }
 
     [Fact]

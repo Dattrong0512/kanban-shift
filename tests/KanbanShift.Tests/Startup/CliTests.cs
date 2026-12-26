@@ -200,6 +200,74 @@ public class CliTests
         Assert.False(pending.GetProperty("alreadyAdded").GetBoolean());
     }
 
+    [Fact]
+    public async Task The_desktop_starts_the_server_once_and_stops_it_when_idle()
+    {
+        var home = Directory.CreateTempSubdirectory("ks-desktop-").FullName;
+        var instance = "test-" + Guid.NewGuid().ToString("N");
+        var desktop = Environment.ProcessPath!;
+        var started = 0;
+        try
+        {
+            var first = await AskAsync("--desktop", "--desktop-exe", desktop);
+            Assert.True(first.GetProperty("ok").GetBoolean(), first.GetRawText());
+            started = first.GetProperty("pid").GetInt32();
+            var url = first.GetProperty("url").GetString()!;
+            Assert.StartsWith("http://127.0.0.1:", url, StringComparison.Ordinal);
+
+            var second = await AskAsync("--desktop", "--desktop-exe", desktop);
+            Assert.Equal(started, second.GetProperty("pid").GetInt32());
+            Assert.NotEqual(url, second.GetProperty("url").GetString());
+
+            Assert.True((await AskAsync("--stop", "--when-idle")).GetProperty("stopped").GetBoolean());
+            Assert.DoesNotContain(Process.GetProcesses(), p => p.Id == started && !p.WaitForExit(5000));
+            started = 0;
+            Assert.True((await AskAsync("--stop", "--when-idle")).GetProperty("stopped").GetBoolean());
+        }
+        finally
+        {
+            if (started != 0)
+            {
+                using var process = Process.GetProcessById(started);
+                process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync();
+            }
+
+            Directory.Delete(home, recursive: true);
+        }
+
+        async Task<JsonElement> AskAsync(params string[] args)
+        {
+            var start = new ProcessStartInfo(FindRepoAndExe().Exe, args)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+            };
+            start.Environment["KANBANSHIFT_HOME"] = home;
+            start.Environment["KANBANSHIFT_INSTANCE"] = instance;
+            start.Environment["KANBANSHIFT_NO_TRAY"] = "1";
+            using var process = Process.Start(start)!;
+            // One line, and the pipe closes: the server does not hold it open.
+            var output = await process.StandardOutput.ReadToEndAsync().WaitAsync(TimeSpan.FromSeconds(60));
+            await process.WaitForExitAsync();
+            return JsonElement.Parse(Assert.Single(output.Split('\n', StringSplitOptions.RemoveEmptyEntries)));
+        }
+    }
+
+    [Fact]
+    public void The_background_process_learns_about_the_desktop()
+    {
+        var desktop = Environment.ProcessPath!;
+        var cli = CliArgs.Parse(["--desktop", "--desktop-exe", desktop], Cwd);
+
+        Assert.Equal(CliCommand.Desktop, cli.Command);
+        Assert.Equal(["--background", "--no-browser", "--desktop-exe", desktop], BackgroundStart.Arguments(cli with { NoBrowser = true }));
+        Assert.Equal(CliCommand.Launch, CliArgs.Parse(["--background", "--no-browser", "--desktop-exe", desktop], Cwd).Command);
+        Assert.Equal(CliCommand.StopWhenIdle, CliArgs.Parse(["--stop", "--when-idle"], Cwd).Command);
+        Assert.NotNull(CliArgs.Parse(["--desktop-exe", "relative.exe"], Cwd).Error);
+    }
+
     private static (string Root, string Exe) FindRepoAndExe()
     {
         var bin = new DirectoryInfo(AppContext.BaseDirectory);

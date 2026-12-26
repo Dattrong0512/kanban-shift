@@ -84,18 +84,12 @@ public static class CliCommands
             o.WriteLine("KanbanShift is not running.");
             return ExitNotRunning;
         }
-        // The server releases its single-instance mutex as it exits; wait for that.
-        for (var i = 0; i < 100; i++)
+        if (await SingleInstance.WaitUntilFreeAsync(identity, TimeSpan.FromSeconds(30)).ConfigureAwait(false))
         {
-            await Task.Delay(100).ConfigureAwait(false);
-            var free = await Task.Factory.StartNew(() => { using var probe = SingleInstance.Acquire(identity); return probe.IsPrimary; },
-                CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).ConfigureAwait(false);
-            if (free)
-            {
-                o.WriteLine("KanbanShift stopped.");
-                return ExitOk;
-            }
+            o.WriteLine("KanbanShift stopped.");
+            return ExitOk;
         }
+
         o.WriteLine("Stop requested, but the server is still shutting down.");
         return ExitProblem;
     }

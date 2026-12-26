@@ -98,6 +98,29 @@ public sealed class SingleInstance : IDisposable
         return new SingleInstance(mutex, null, owned);
     }
 
+    /// <summary>The app lets go of its lock when it ends.</summary>
+    /// <returns>False when it still runs after <paramref name="limit"/>.</returns>
+    public static async Task<bool> WaitUntilFreeAsync(InstanceIdentity identity, TimeSpan limit)
+    {
+        var deadline = Environment.TickCount64 + (long)limit.TotalMilliseconds;
+        while (Environment.TickCount64 < deadline)
+        {
+            await Task.Delay(100).ConfigureAwait(false);
+            // The mutex belongs to a thread, so take and release it on the same one.
+            var free = await Task.Factory.StartNew(() =>
+            {
+                using var probe = Acquire(identity);
+                return probe.IsPrimary;
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).ConfigureAwait(false);
+            if (free)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public void Dispose()
     {
         _lockFile?.Dispose();

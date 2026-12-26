@@ -9,11 +9,11 @@ namespace KanbanShift.Infrastructure.Security;
 
 /// <summary>
 /// Named pipe used by later launches / CLI commands to talk to the running instance (D12).
-/// Current-user only (PipeOptions.CurrentUserOnly). Commands: `open-browser` (optional projectPath), `status`, `stop`.
-/// It never returns a token, cookie or anything that grants access to the web UI.
+/// Current-user only (PipeOptions.CurrentUserOnly). Commands: `open-browser` (optional projectPath), `open-desktop` (desktopExe), `status`,
+/// `stop` (optional whenIdle, keepTerminals). Only `open-desktop` returns an address that signs in, once, like the one a browser gets.
 /// </summary>
 public sealed class InstancePipeServer(InstanceIdentity identity, BrowserLauncher browser, LaunchContext launch, AppInfo info,
-    LocalEndpoint endpoint, IHostApplicationLifetime lifetime, ILogger<InstancePipeServer> logger) : BackgroundService
+    LocalEndpoint endpoint, AppStop stop, ILogger<InstancePipeServer> logger) : BackgroundService
 {
     public const int MaxRequestBytes = 1024;
 
@@ -62,7 +62,8 @@ public sealed class InstancePipeServer(InstanceIdentity identity, BrowserLaunche
                 break;
             }
         }
-        string? command = null, projectPath = null;
+        string? command = null, projectPath = null, desktopExe = null;
+        bool whenIdle = false, keepTerminals = false;
         try
         {
             using var doc = JsonDocument.Parse(buffer.AsMemory(0, read).ToArray().AsSpan().TrimEnd((byte)'\n').ToArray());
@@ -70,6 +71,9 @@ public sealed class InstancePipeServer(InstanceIdentity identity, BrowserLaunche
             {
                 command = doc.RootElement.TryGetProperty("command", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString() : null;
                 projectPath = doc.RootElement.TryGetProperty("projectPath", out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() : null;
+                desktopExe = doc.RootElement.TryGetProperty("desktopExe", out var d) && d.ValueKind == JsonValueKind.String ? d.GetString() : null;
+                whenIdle = doc.RootElement.TryGetProperty("whenIdle", out var idle) && idle.ValueKind == JsonValueKind.True;
+                keepTerminals = doc.RootElement.TryGetProperty("keepTerminals", out var keep) && keep.ValueKind == JsonValueKind.True;
             }
         }
         catch (JsonException)
@@ -82,6 +86,15 @@ public sealed class InstancePipeServer(InstanceIdentity identity, BrowserLaunche
                 launch.SuggestProject(projectPath);
                 browser.OpenNewSession();
                 return """{"ok":true}""";
+            case "open-desktop":
+                launch.UseDesktop(desktopExe);
+                return JsonSerializer.Serialize(new
+                {
+                    ok = true,
+                    url = browser.NewSessionUrl(),
+                    version = info.Snapshot().Version,
+                    pid = Environment.ProcessId,
+                });
             case "status":
                 var snap = info.Snapshot();
                 return JsonSerializer.Serialize(new
@@ -95,9 +108,18 @@ public sealed class InstancePipeServer(InstanceIdentity identity, BrowserLaunche
                     dataRoot = info.Paths.Root,
                 });
             case "stop":
-                logger.LogInformation("Stop requested over the instance pipe.");
-                _ = Task.Delay(200, CancellationToken.None).ContinueWith(_ => lifetime.StopApplication(), TaskScheduler.Default);
-                return """{"ok":true}""";
+                if (whenIdle && await stop.BusyAsync(ct).ConfigureAwait(false) is { Count: > 0 } busy)
+                {
+                    return JsonSerializer.Serialize(new
+                    {
+                        ok = true,
+                        stopped = false,
+                        busy = busy.Take(20),
+                    });
+                }
+
+                _ = Task.Delay(200, CancellationToken.None).ContinueWith(_ => stop.Stop(keepTerminals), TaskScheduler.Default);
+                return """{"ok":true,"stopped":true}""";
             default:
                 return """{"ok":false,"error":"unsupported command"}""";
         }

@@ -4,7 +4,13 @@ namespace KanbanShift.Cli;
 
 public enum CliCommand
 {
-    Launch, Help, Version, Doctor, Status, Stop, Update
+    Launch, Help, Version, Doctor, Status, Stop, Update,
+
+    /// <summary>For KanbanShift Desktop: start the server when needed and write its address as one line of JSON.</summary>
+    Desktop,
+
+    /// <summary>For KanbanShift Desktop: stop the server unless something works, and write the result as one line of JSON. Terminal agents go on.</summary>
+    StopWhenIdle,
 }
 
 public sealed record CliArgs(
@@ -14,7 +20,8 @@ public sealed record CliArgs(
     string? Error,
     int? WaitPid = null,
     string? ReplaceExePath = null,
-    bool Background = false)
+    bool Background = false,
+    string? DesktopExe = null)
 {
     private static readonly Dictionary<string, CliCommand> Words = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -29,6 +36,8 @@ public sealed record CliArgs(
         ["status"] = CliCommand.Status,
         ["stop"] = CliCommand.Stop,
         ["update"] = CliCommand.Update,
+        ["--desktop"] = CliCommand.Desktop,
+        ["--stop"] = CliCommand.StopWhenIdle,
     };
 
     /// <summary>
@@ -42,6 +51,7 @@ public sealed record CliArgs(
         string? path = null;
         int? waitPid = null;
         string? replaceExePath = null;
+        string? desktopExe = null;
 
         for (var i = 0; i < args.Count; i++)
         {
@@ -55,6 +65,22 @@ public sealed record CliArgs(
             if (string.Equals(a, "--background", StringComparison.OrdinalIgnoreCase))
             {
                 background = true;
+                continue;
+            }
+
+            if (command == CliCommand.StopWhenIdle && string.Equals(a, "--when-idle", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (string.Equals(a, "--desktop-exe", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 >= args.Count || !Path.IsPathFullyQualified(args[i + 1]))
+                {
+                    return new CliArgs(CliCommand.Help, null, noBrowser, "Option '--desktop-exe' requires a full path.");
+                }
+
+                desktopExe = args[++i];
                 continue;
             }
 
@@ -134,7 +160,7 @@ public sealed record CliArgs(
             path = Path.TrimEndingDirectorySeparator(full);
         }
 
-        return new CliArgs(command ?? CliCommand.Launch, path, noBrowser, null, waitPid, replaceExePath, background);
+        return new CliArgs(command ?? CliCommand.Launch, path, noBrowser, null, waitPid, replaceExePath, background, desktopExe);
     }
 
     public static string HowToStop { get; } = OperatingSystem.IsWindows()

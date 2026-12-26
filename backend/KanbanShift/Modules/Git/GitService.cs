@@ -1799,8 +1799,9 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
     private static async Task<(string RemoteBranch, string RemoteRef)> ResolveUpstreamTargetAsync(
         string repo, string localBranch, string remote, CancellationToken ct)
     {
+        // It also names an upstream that is gone. "rev-parse @{upstream}" does not.
         var upstream = await GitRunner
-            .RunAsync(repo, ["rev-parse", "--symbolic-full-name", "@{upstream}"], readOnly: true, ct: ct)
+            .RunAsync(repo, ["for-each-ref", "--format=%(upstream)", $"refs/heads/{localBranch}"], readOnly: true, ct: ct)
             .ConfigureAwait(false);
         var expectedPrefix = $"refs/remotes/{remote}/";
         var trackingRef = upstream.Ok ? upstream.Stdout.Trim() : string.Empty;

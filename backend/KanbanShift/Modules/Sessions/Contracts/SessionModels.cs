@@ -298,6 +298,9 @@ public static class SessionStopCodes
 {
     /// <summary>D43: a step of the workflow stopped because the user took over in the chat.</summary>
     public const string PausedForChat = "paused_for_chat";
+
+    /// <summary>Nobody used the chat for a while. The next message wakes it up.</summary>
+    public const string Asleep = "idle_timeout";
 }
 
 public sealed class SessionException(string code, string message) : Exception(message)

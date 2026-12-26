@@ -2,6 +2,7 @@ using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Hosting;
 using KanbanShift.Modules.Git.Contracts;
 using KanbanShift.Modules.Projects.Contracts;
+using KanbanShift.Modules.Sessions.Contracts;
 using KanbanShift.Modules.Tickets.Contracts;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
@@ -21,6 +22,7 @@ public sealed class GitModule : IAppModule
         services.AddSingleton<PullRequestEvidence>();
         services.AddSingleton<PullRequestTracker>();
         services.AddSingleton<PullRequestFlowService>();
+        services.AddSingleton<INewsSource, PullRequestNews>();
         services.AddSingleton<ITicketRemovalHook>(sp => sp.GetRequiredService<PullRequestTracker>());
         services.AddSingleton<IProjectRemovalHook>(sp => sp.GetRequiredService<PullRequestTracker>());
         services.AddHostedService(sp => sp.GetRequiredService<PullRequestTracker>());

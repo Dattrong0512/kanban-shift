@@ -29,6 +29,15 @@ internal static class AppleScript
         end run
         """;
 
+    private const string ChooseButton =
+        """
+        on run arguments
+            tell current application to activate
+            set answer to display dialog (item 1 of arguments) with title "KanbanShift" buttons {"Cancel", item 3 of arguments, item 2 of arguments} default button 3 cancel button 1
+            return button returned of answer
+        end run
+        """;
+
     /// <returns>Null when the user cancelled.</returns>
     public static Task<string?> ChooseFolderAsync(string prompt, CancellationToken ct) => RunAsync(ChooseFolder, prompt, ct);
 
@@ -37,7 +46,12 @@ internal static class AppleScript
 
     public static void Error(string text) => RunAsync(ShowError, text, CancellationToken.None).GetAwaiter().GetResult();
 
-    private static async Task<string?> RunAsync(string script, string text, CancellationToken ct)
+    /// <returns>The text of the button, or null when the user cancelled. The first button is the default.</returns>
+    public static string? Choose(string text, string first, string second) => RunAsync(ChooseButton, [text, first, second], CancellationToken.None).GetAwaiter().GetResult();
+
+    private static Task<string?> RunAsync(string script, string text, CancellationToken ct) => RunAsync(script, [text], ct);
+
+    private static async Task<string?> RunAsync(string script, string[] texts, CancellationToken ct)
     {
         var start = new ProcessStartInfo("/usr/bin/osascript")
         {
@@ -47,7 +61,11 @@ internal static class AppleScript
         };
         start.ArgumentList.Add("-e");
         start.ArgumentList.Add(script);
-        start.ArgumentList.Add(text);
+        foreach (var text in texts)
+        {
+            start.ArgumentList.Add(text);
+        }
+
         using var process = Process.Start(start)!;
         process.StandardInput.Close();
         using var stop = ct.Register(static p => ((Process)p!).Kill(), process);

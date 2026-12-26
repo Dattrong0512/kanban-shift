@@ -166,7 +166,8 @@ internal sealed class Checkpoints(SqliteDatabase database, FingerprintService fi
     /// <summary>The row goes first: a ref without a row is only a little space, a row without its ref is a checkpoint that cannot be restored.</summary>
     private async Task RemoveAsync(string ticketId, int keep, IReadOnlyCollection<string> protectedIds, CancellationToken ct)
     {
-        foreach (var row in (await RowsAsync(ticketId, ct).ConfigureAwait(false)).Skip(keep).Where(r => !protectedIds.Contains(r.Id)))
+        var rows = await RowsAsync(ticketId, ct).ConfigureAwait(false);
+        foreach (var row in rows.OrderByDescending(r => protectedIds.Contains(r.Id)).Skip(keep))
         {
             await database.WriteAsync((connection, transaction) => connection.ExecuteAsync(new CommandDefinition(
                 "DELETE FROM checkpoints WHERE id = @Id", new { row.Id }, transaction, cancellationToken: ct)), ct).ConfigureAwait(false);

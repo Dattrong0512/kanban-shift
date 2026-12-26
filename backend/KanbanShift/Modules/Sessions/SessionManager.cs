@@ -6,6 +6,7 @@ using Dapper;
 using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Diagnostics;
 using KanbanShift.Infrastructure.Events;
+using KanbanShift.Infrastructure.Hosting;
 using KanbanShift.Infrastructure.Realtime;
 using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Infrastructure.Sqlite;
@@ -73,7 +74,7 @@ internal sealed partial class SessionManager(
     ILogger<SessionManager> log,
     ITerminalHandoff? terminalHandoff = null,
     ObservedSlashCommands? observedSlashCommands = null,
-    ICheckpoints? checkpoints = null) : ISessions, IHostedService, IDisposable
+    ICheckpoints? checkpoints = null) : ISessions, IBusyWork, IHostedService, IDisposable
 {
     private const int FlushBytes = 4096;
     private const int ToolOutputLimit = 4000;
@@ -315,6 +316,19 @@ internal sealed partial class SessionManager(
         {
             log.LogInformation("Marked {Count} agent session(s) interrupted after restart.", recovered);
         }
+    }
+
+    /// <summary>Chats that work and would end with the app. The steps of the workflow name themselves.</summary>
+    public async Task<IReadOnlyList<string>> BusyAsync(CancellationToken ct)
+    {
+        List<string> busy = [];
+        foreach (var live in _live.Values.Where(l => l is { TurnActive: true, WorkflowStep: null, Agent: not { OutlivesApp: true } }))
+        {
+            var ticket = live.TicketId is null ? null : await tickets.GetAsync(live.TicketId, ct).ConfigureAwait(false);
+            busy.Add($"{ticket?.IssueKey ?? "KanbanShift"}: Chat");
+        }
+
+        return busy;
     }
 
     public async Task StopAsync(CancellationToken cancellationToken)

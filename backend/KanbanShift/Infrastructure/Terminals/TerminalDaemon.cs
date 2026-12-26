@@ -9,7 +9,8 @@ namespace KanbanShift.Infrastructure.Terminals;
 /// Starts and finds the terminal daemon (D41): a Node program that owns the terminals, so they go on when this app stops, crashes or updates.
 /// It is there only in KanbanShift Desktop; without its files terminals run in this process.
 /// </summary>
-public sealed class TerminalDaemon(AppPaths paths, ILogger<TerminalDaemon> log) : IAsyncDisposable
+/// <param name="folder">Where the daemon is. Null: look at <see cref="FolderVariable"/>, then next to the folder of this program.</param>
+public sealed class TerminalDaemon(AppPaths paths, ILogger<TerminalDaemon> log, string? folder = null) : IAsyncDisposable
 {
     /// <summary>The folder with <c>daemon.cjs</c>. For development and tests; an installed app finds it next to its own folder.</summary>
     public const string FolderVariable = "KANBANSHIFT_TERMINAL_DAEMON";
@@ -18,7 +19,7 @@ public sealed class TerminalDaemon(AppPaths paths, ILogger<TerminalDaemon> log) 
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly ConcurrentDictionary<string, DaemonTerminal> _terminals = new(StringComparer.Ordinal);
-    private readonly Files? _files = Locate();
+    private readonly Files? _files = Locate(folder ?? Environment.GetEnvironmentVariable(FolderVariable));
     private DaemonConnection? _connection;
     private bool _disposed;
 
@@ -26,6 +27,9 @@ public sealed class TerminalDaemon(AppPaths paths, ILogger<TerminalDaemon> log) 
 
     /// <summary>False means: run terminals in this process.</summary>
     public bool IsInstalled => _files is not null;
+
+    /// <summary>True: the terminals end when this app ends.</summary>
+    internal bool EndWithApp { get; set; }
 
     private string StateFolder => Path.Combine(paths.Runtime, "terminals");
 
@@ -152,6 +156,18 @@ public sealed class TerminalDaemon(AppPaths paths, ILogger<TerminalDaemon> log) 
 
     public async ValueTask DisposeAsync()
     {
+        if (EndWithApp && !_disposed)
+        {
+            try
+            {
+                await StopAllAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is TerminalDaemonException or TimeoutException or IOException)
+            {
+                log.LogWarning("The terminal service did not stop: {Reason}", ex.Message);
+            }
+        }
+
         await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
@@ -306,14 +322,14 @@ public sealed class TerminalDaemon(AppPaths paths, ILogger<TerminalDaemon> log) 
             return (spec.FileName, new JsonArray([.. spec.Arguments.Select(a => (JsonNode)a)]));
         }
 
-        var file = application ?? spec.FileName;
+        // Windows looks a bare name up in the folders of PATH. The daemon does not.
+        var file = application ?? (Path.IsPathRooted(spec.FileName) ? spec.FileName : Diagnostics.CommandProbe.Find(Path.GetFileNameWithoutExtension(spec.FileName)) ?? spec.FileName);
         var quoted = application is null ? ConPtyLauncher.BuildCommandLine(spec.FileName, []) : $"\"{application}\"";
         return (file, commandLine[quoted.Length..].TrimStart(' '));
     }
 
-    private static Files? Locate()
+    private static Files? Locate(string? folder)
     {
-        var folder = Environment.GetEnvironmentVariable(FolderVariable);
         if (string.IsNullOrWhiteSpace(folder))
         {
             var own = Path.GetDirectoryName(Environment.ProcessPath);

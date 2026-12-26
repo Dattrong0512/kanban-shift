@@ -1,4 +1,5 @@
 using System.Text.Json;
+using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Hosting;
 using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions.AgentSummaries;
@@ -66,7 +67,11 @@ public sealed class SessionsModule : IAppModule
         services.AddSingleton<ISessions>(sp => sp.GetRequiredService<SessionManager>());
         services.AddSingleton<ISessionUsageQuery>(sp => sp.GetRequiredService<SessionManager>());
         services.AddHostedService(sp => sp.GetRequiredService<SessionManager>());
+        services.AddSingleton<IBusyWork>(sp => sp.GetRequiredService<SessionManager>());
         services.AddSingleton<AgentActivityFeed>();
+        services.AddSingleton<INewsSource, SessionNews>();
+        services.AddSingleton<AgentNews>();
+        services.AddSingleton<IEventHandler>(sp => sp.GetRequiredService<AgentNews>());
         services.AddSingleton<IAgentQuestions, AgentQuestions>();
         services.AddSingleton<IHelperAgents, HelperAgents>();
         services.AddSingleton<AgentSummaryService>();
@@ -115,6 +120,7 @@ public sealed class SessionsModule : IAppModule
         ticketApproval.MapPut("", (string ticketId, UpdateTicketApprovalModeRequest body, SessionManager sessions, CancellationToken ct) =>
             Run(() => sessions.SetTicketApprovalModeAsync(ticketId, body.Provider, body.ApprovalMode, body.ConfirmFullAccess, ct)));
 
+        api.MapAgentNews();
         api.MapGet("/agent-activity/{id}", (string id, AgentActivityFeed activity) => Results.Ok(activity.Events(id)));
 
         var session = api.MapGroup("/sessions/{sessionId}");

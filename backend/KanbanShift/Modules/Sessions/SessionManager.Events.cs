@@ -958,7 +958,7 @@ internal sealed partial class SessionManager
             }
 
             live.StopStatus = SessionStatus.Completed;
-            live.StopCode = "idle_timeout";
+            live.StopCode = SessionStopCodes.Asleep;
             live.StopDetail = "Asleep to free memory and an agent slot. The next message wakes it up.";
         }
         finally

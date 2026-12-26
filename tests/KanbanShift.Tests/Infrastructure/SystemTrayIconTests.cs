@@ -106,8 +106,7 @@ public sealed class SystemTrayIconTests
         using var tray = SystemTrayIcon.TryStart(
             "0.7.1",
             "http://127.0.0.1:54321",
-            onOpenBrowser: static () => { },
-            onExit: static () => { },
+            new TrayActions(static () => { }, static () => true),
             logger: NullLogger.Instance,
             noBrowser: true);
 
@@ -125,8 +124,7 @@ public sealed class SystemTrayIconTests
             using var suppressed = SystemTrayIcon.TryStart(
                 "0.7.1",
                 "http://127.0.0.1:54321",
-                onOpenBrowser: static () => { },
-                onExit: static () => { },
+                new TrayActions(static () => { }, static () => true),
                 logger: NullLogger.Instance);
             Assert.Null(suppressed);
         }
@@ -145,8 +143,7 @@ public sealed class SystemTrayIconTests
         var tray = SystemTrayIcon.TryStartCore(
             "0.7.1",
             "http://127.0.0.1:54321",
-            onOpenBrowser: () => opened.Set(),
-            onExit: static () => { },
+            new TrayActions(() => opened.Set(), static () => true),
             logger: NullLogger.Instance);
 
         if (SystemTrayIcon.HasExplorerTaskbar())
@@ -160,7 +157,7 @@ public sealed class SystemTrayIconTests
                 SystemTrayIcon.TrayCallbackMessage,
                 0,
                 (nint)SystemTrayIcon.WmLeftButtonDoubleClick));
-            Assert.True(opened.Wait(TimeSpan.FromSeconds(2)), "Expected double-click message to invoke onOpenBrowser.");
+            Assert.True(opened.Wait(TimeSpan.FromSeconds(2)), "Expected double-click message to open the app.");
 
             var taskbarCreated = SystemTrayIcon.RegisterTaskbarCreatedMessage();
             if (taskbarCreated != 0)
@@ -194,8 +191,7 @@ public sealed class SystemTrayIconTests
             var tray = SystemTrayIcon.TryStartCore(
                 "0.8.0",
                 "http://127.0.0.1:54321",
-                onOpenBrowser: static () => { },
-                onExit: static () => { },
+                new TrayActions(static () => { }, static () => true),
                 logger: NullLogger.Instance,
                 startupTimeout: TimeSpan.FromMilliseconds(150),
                 beforePublishWindowForTest: () =>

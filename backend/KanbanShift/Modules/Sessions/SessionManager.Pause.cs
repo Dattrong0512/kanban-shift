@@ -135,7 +135,8 @@ internal sealed partial class SessionManager
     }
 
     /// <summary>The first line of a command, or the name of a tool, for "waiting for …".</summary>
-    private string ToolLabel(string? tool, string? input)
+    /// <param name="input">Already without secrets.</param>
+    internal static string ToolLabel(string? tool, string? input)
     {
         if (input is not null)
         {
@@ -145,7 +146,7 @@ internal sealed partial class SessionManager
                 if (json.RootElement.ValueKind == JsonValueKind.Object
                     && json.RootElement.TryGetProperty("command", out var command) && command.ValueKind == JsonValueKind.String)
                 {
-                    var line = redactor.Redact(command.GetString()!).Trim().Split('\n', 2)[0].Trim();
+                    var line = command.GetString()!.Trim().Split('\n', 2)[0].Trim();
                     return line.Length <= 80 ? line : line[..79] + "…";
                 }
             }

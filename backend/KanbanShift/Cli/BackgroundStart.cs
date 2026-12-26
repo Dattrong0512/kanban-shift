@@ -31,22 +31,17 @@ internal static class BackgroundStart
     public static async Task<int?> RunAsync(CliArgs cli, InstanceIdentity identity, AppPaths paths)
     {
         var firstStart = !File.Exists(paths.Database);
-        int pid;
+        string? url;
         try
         {
-            Environment.SetEnvironmentVariable(ChildVariable, "1");
-            pid = DetachedProcessLauncher.StartInBackground(Environment.ProcessPath!, Arguments(cli), Environment.CurrentDirectory);
+            url = await StartAsync(cli, identity).ConfigureAwait(false);
         }
         catch (Win32Exception)
         {
             return null;
         }
-        finally
-        {
-            Environment.SetEnvironmentVariable(ChildVariable, null);
-        }
 
-        if (await WaitForUrlAsync(pid, identity).ConfigureAwait(false) is not { } url)
+        if (url is null)
         {
             Console.Error.WriteLine($"KanbanShift did not start. Details: {paths.Logs}");
             return CliCommands.ExitProblem;
@@ -58,12 +53,36 @@ internal static class BackgroundStart
         return CliCommands.ExitOk;
     }
 
+    /// <returns>The address of the server, or null when it did not start.</returns>
+    /// <exception cref="Win32Exception">The system does not allow a separate process here.</exception>
+    public static async Task<string?> StartAsync(CliArgs cli, InstanceIdentity identity)
+    {
+        int pid;
+        try
+        {
+            Environment.SetEnvironmentVariable(ChildVariable, "1");
+            pid = DetachedProcessLauncher.StartInBackground(Environment.ProcessPath!, Arguments(cli), Environment.CurrentDirectory);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(ChildVariable, null);
+        }
+
+        return await WaitForUrlAsync(pid, identity).ConfigureAwait(false);
+    }
+
     internal static IReadOnlyList<string> Arguments(CliArgs cli)
     {
         List<string> arguments = ["--background"];
         if (cli.NoBrowser)
         {
             arguments.Add("--no-browser");
+        }
+
+        if (cli.DesktopExe is not null)
+        {
+            arguments.Add("--desktop-exe");
+            arguments.Add(cli.DesktopExe);
         }
 
         if (cli.ProjectPath is not null)

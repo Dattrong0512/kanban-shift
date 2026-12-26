@@ -3,8 +3,6 @@
 // → Kestrel 127.0.0.1 → browser.
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Net;
-using System.Net.Sockets;
 using System.Text;
 using KanbanShift;
 using KanbanShift.Cli;
@@ -57,6 +55,10 @@ static async Task<int> RunAsync(string[] args)
             return await CliCommands.StatusAsync(Console.Out, identity);
         case CliCommand.Stop:
             return await CliCommands.StopAsync(Console.Out, identity);
+        case CliCommand.Desktop:
+            return await DesktopCommands.StartAsync(cli, identity);
+        case CliCommand.StopWhenIdle:
+            return await DesktopCommands.StopWhenIdleAsync(identity);
         case CliCommand.Update:
             return await CliCommands.UpdateAsync(Console.Out);
     }
@@ -117,14 +119,16 @@ static async Task<int> RunAsync(string[] args)
     {
         paths.EnsureCreated();
         var config = AppConfig.Load(paths.ConfigFile);
-        var port = PortIsFree(config.PreferredPort) ? config.PreferredPort : 0;
+        var port = LastPort.Choose(paths, config.PreferredPort);
         var launch = new LaunchContext();
         launch.SuggestProject(cli.ProjectPath);
+        launch.UseDesktop(cli.DesktopExe);
 
         app = KanbanShiftHost.Build(new KanbanShiftHostOptions(paths, port, identity, Modules: AppModules.All(), Launch: launch, NoBrowser: cli.NoBrowser,
             InstallTools: string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("KANBANSHIFT_HOME"))), args);
         await KanbanShiftHost.InitializeAsync(app);
         await app.StartAsync();
+        LastPort.Save(paths, app.Services.GetRequiredService<LocalEndpoint>().Port);
     }
     catch (Exception ex)
     {
@@ -162,6 +166,8 @@ static async Task<int> RunAsync(string[] args)
     await using var running = app;
     var endpoint = app.Services.GetRequiredService<LocalEndpoint>();
     var browserLauncher = app.Services.GetRequiredService<BrowserLauncher>();
+    var launchContext = app.Services.GetRequiredService<LaunchContext>();
+    var stop = app.Services.GetRequiredService<AppStop>();
     var trayLogger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("KanbanShift.Tray");
     // The npm launcher test and tools/release/*.ps1 wait for "listening on".
     Console.WriteLine($"KanbanShift {AppInfo.Version} listening on {endpoint.Origin}  (stop: Ctrl+C)");
@@ -169,8 +175,10 @@ static async Task<int> RunAsync(string[] args)
         ? SystemTrayIcon.TryStart(
             AppInfo.Version,
             endpoint.Origin,
-            onOpenBrowser: () => browserLauncher.OpenNewSession(),
-            onExit: () => app.Lifetime.StopApplication(),
+            new TrayActions(() => DesktopCommands.OpenWindow(launchContext, browserLauncher), () => stop.AskAndStopAsync().GetAwaiter().GetResult())
+            {
+                OpenInBrowser = () => launchContext.DesktopExe is null ? null : () => browserLauncher.OpenNewSession(),
+            },
             logger: trayLogger)
         : null;
     if (!cli.NoBrowser)
@@ -309,23 +317,4 @@ static SingleInstance AcquireSingleInstance(InstanceIdentity identity, bool retr
     }
 
     return instance;
-}
-
-static bool PortIsFree(int port)
-{
-    if (port is <= 0 or > 65535)
-    {
-        return false;
-    }
-
-    try
-    {
-        using var l = new TcpListener(IPAddress.Loopback, port);
-        l.Start();
-        return true;
-    }
-    catch (SocketException)
-    {
-        return false;
-    }
 }
