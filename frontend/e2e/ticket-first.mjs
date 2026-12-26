@@ -72,18 +72,10 @@ try {
 
   await page.goto(origin)
 
-  // Default theme is pure-white light (no .dark class) and never stamps theme.v2 on boot.
-  assert.equal(await page.locator('html.dark').count(), 0, 'Default theme should be light')
-  assert.equal(await page.evaluate(() => localStorage.getItem('kanbanshift.theme.v2')), null, 'Booting default light must not stamp kanbanshift.theme.v2')
-
-  // Legacy kanbanshift.theme='dark' users migrate immediately to pure-white light via kanbanshift.theme.v2.
-  await page.evaluate(() => {
-    localStorage.setItem('kanbanshift.theme', 'dark')
-    localStorage.removeItem('kanbanshift.theme.v2')
-  })
-  await page.reload()
-  assert.equal(await page.locator('html.dark').count(), 0, 'Legacy kanbanshift.theme=dark must migrate to light default')
-  assert.equal(await page.evaluate(() => localStorage.getItem('kanbanshift.theme.v2')), null, 'Migrated default light must not stamp kanbanshift.theme.v2')
+  // The dark theme is the default, and a start never stores it.
+  const storedTheme = () => page.evaluate(() => localStorage.getItem('kanbanshift.theme.v2'))
+  await page.locator('html.dark').waitFor()
+  assert.equal(await storedTheme(), null, 'A start must not store the default theme')
 
   // 1. Jira view must not show the removed "Requirements from Jira" settings card.
   await button('Jira').click()
@@ -99,21 +91,24 @@ try {
   await page.getByLabel('Import results').getByRole('button', { name: 'Open' }).click()
   await workspace.waitFor()
 
-  // 2. Verify slim 36px WorkspaceNavbar, Light/Dark toggle inside workspace, and the Ticket tab a Backlog ticket opens on.
+  // 2. Verify the slim header, the theme button, and the Ticket tab a Backlog ticket opens on.
   const navbar = workspace.locator('header[aria-label="Workspace navigation"]')
   const navbarBox = await navbar.boundingBox()
-  assert.ok(navbarBox && navbarBox.height <= 40, `Expected slim 36px WorkspaceNavbar, got height=${navbarBox?.height}`)
+  assert.ok(navbarBox && navbarBox.height <= 40, `Expected a slim header of at most 40px, got height=${navbarBox?.height}`)
 
   assert.equal(await workspaceTab('Ticket').getAttribute('aria-selected'), 'true')
   assert.equal(await workspace.getByRole('tab', { name: 'Activity' }).count(), 0, 'Workspace must not show Activity tab')
   assert.equal(await workspace.getByRole('tab', { name: 'Logs' }).count(), 0, 'Workspace must not show Logs tab')
 
-  await navbar.getByRole('button', { name: 'Switch to dark theme' }).click()
-  await page.locator('html.dark').waitFor()
-  assert.equal(await page.evaluate(() => localStorage.getItem('kanbanshift.theme.v2')), 'dark')
-  await navbar.getByRole('button', { name: 'Switch to light theme' }).click()
+  // The status bar stays in view under the workspace: dark, system, light and dark again.
+  const statusBar = page.getByRole('contentinfo')
+  await statusBar.getByRole('button', { name: 'Use system theme' }).click()
+  await statusBar.getByRole('button', { name: 'Switch to light theme' }).click()
   assert.equal(await page.locator('html.dark').count(), 0)
-  assert.equal(await page.evaluate(() => localStorage.getItem('kanbanshift.theme.v2')), 'light')
+  assert.equal(await storedTheme(), 'light')
+  await statusBar.getByRole('button', { name: 'Switch to dark theme' }).click()
+  await page.locator('html.dark').waitFor()
+  assert.equal(await storedTheme(), 'dark')
 
   const panel = workspace.getByRole('complementary', { name: 'Ticket panel' })
   await panel.getByRole('button', { name: 'Show more' }).click()

@@ -1,4 +1,4 @@
-// Wire format of the terminal daemon, protocol version 1 (docs/plans/desktop-workspace.md, section 2).
+// Wire format of the terminal daemon, protocol version 1 (PROTOCOL.md).
 // A frame is: u32 LE length, u8 type, body. The length counts the type byte and the body.
 
 export const PROTOCOL_VERSION = 1

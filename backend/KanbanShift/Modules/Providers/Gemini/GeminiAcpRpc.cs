@@ -39,7 +39,7 @@ internal sealed class GeminiAcpRpc : IAsyncDisposable
     private GeminiAcpRpc(ManagedProcess process, SecretRedactor redactor, ILogger log)
     {
         _process = process;
-        Background = new BackgroundProcesses(process);
+        Background = BackgroundProcesses.Of(process);
         _redactor = redactor;
         _log = log;
         _stderrReader = Task.Run(DrainStderrAsync);

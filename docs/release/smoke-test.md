@@ -1,6 +1,6 @@
 # Clean-machine smoke test (D31, optional)
 
-Optional, not a release gate. Use this guide to confirm a GitHub Release executable starts cleanly on Windows x64 with **no .NET and no Node.js** installed, and that SmartScreen, Defender, and native-library errors behave as documented.
+Optional, not a release gate. Use this guide to confirm that KanbanShift Desktop from a GitHub Release starts cleanly on Windows x64 with **no .NET and no Node.js** installed, and that SmartScreen, Defender, and native-library errors behave as documented.
 
 ## Machine setup
 
@@ -15,11 +15,13 @@ Use a fresh VM, Windows Sandbox (Pro/Enterprise), or reset PC with Defender on a
 
 ## 1. Automated checks
 
-Download `kanban-shift-<v>-win-x64.exe`, `.zip`, `SHA256SUMS.txt` **in a browser** (adds Mark-of-the-Web), plus `tools/release/smoke-test.ps1` from the same tag, then run in PowerShell 5.1 or 7:
+Download `kanban-shift-desktop-<v>-win-x64.exe` and `SHA256SUMS.txt` **in a browser** (adds Mark-of-the-Web), plus `tools/release/smoke-test.ps1` from the same tag. Install KanbanShift, choose **Stop KanbanShift** in the menu of its icon, then run in PowerShell 5.1 or 7:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\smoke-test.ps1 -Exe .\kanban-shift-<v>-win-x64.exe -Sums .\SHA256SUMS.txt -Report .\smoke-results.md
+powershell -ExecutionPolicy Bypass -File .\smoke-test.ps1 -Installer .\kanban-shift-desktop-<v>-win-x64.exe -Sums .\SHA256SUMS.txt -Report .\smoke-results.md
 ```
+
+It tests the backend of the installed app. `-Exe` names another one.
 
 | Check | Expected |
 |---|---|
@@ -42,14 +44,14 @@ No case may hang, crash with an unhandled exception, or exit 0 on failure.
 
 | # | Step | Expected |
 |---|---|---|
-| M1 | Double-click downloaded exe | Unsigned: SmartScreen → **More info → Run anyway** starts it; signed: runs directly |
-| M2 | Extract zip with Explorer and run | Same SmartScreen behavior |
-| M3 | First start | Opens `http://127.0.0.1:<port>/`, auto-signs in; Windows, SQLite, Git ok |
-| M4 | Run exe again | Opens a new tab of the same instance |
+| M1 | Double-click the downloaded installer | Unsigned: SmartScreen → **More info → Run anyway** starts it; signed: runs directly. No question for administrator rights |
+| M2 | First start | The window opens and is signed in; Windows, SQLite and Git ok |
+| M3 | Close the window, then start KanbanShift again | The icon next to the clock stayed; the same page opens |
+| M4 | Uninstall, install again | Tickets are still there |
 | M5 | Add repo, import ticket, start with CLI | Moves through Explain and Plan |
 | M6 | Kill `kanban-shift.exe` during a run | No orphan child processes (Job Object, D9); step marked Interrupted |
 | M7 | Defender scan exe & `%TEMP%\.net\kanban-shift\` | No threats |
-| M8 | `kanban-shift stop` | Server and agents exit |
+| M8 | **Stop KanbanShift**, **Stop all** | Backend, terminal daemon and agents exit |
 
 ## 3. Results
 

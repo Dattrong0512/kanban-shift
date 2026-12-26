@@ -65,7 +65,6 @@ logs/
 # --- build output / generated binaries (D31: never commit) ---
 .artifacts/
 **/bin/
-!packaging/npm/bin/
 **/obj/
 **/node_modules/
 dist/

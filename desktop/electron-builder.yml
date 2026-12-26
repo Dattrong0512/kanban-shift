@@ -1,4 +1,4 @@
-# KanbanShift Desktop. First: npm run build, then node scripts/prepare-resources.mjs, once for each processor.
+# KanbanShift Desktop. tools/release/package.ps1 does every step.
 appId: io.github.dattrong0512.kanbanshift
 productName: KanbanShift
 copyright: Copyright © KanbanShift contributors
@@ -13,6 +13,12 @@ files:
 extraResources:
   - from: resources/${arch}
     to: .
+  - from: ../LICENSE
+    to: LICENSE.txt
+  - from: ../THIRD_PARTY_NOTICES.md
+    to: THIRD_PARTY_NOTICES.md
+# The texts of KanbanShift are English. The other languages of Chromium would add 48 MB.
+electronLanguages: [en-US]
 asar: true
 npmRebuild: false
 electronFuses:
@@ -26,6 +32,8 @@ electronFuses:
 releaseInfo:
   vendor:
     terminalProtocol: 1
+# Always latest.yml, also for a release candidate.
+detectUpdateChannel: false
 publish:
   provider: github
   owner: Dattrong0512

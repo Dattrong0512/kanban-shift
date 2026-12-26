@@ -406,7 +406,7 @@ try {
 
   await workspace.getByRole('button', { name: 'Back to board' }).click()
   await workspace.waitFor({ state: 'detached' })
-  await page.getByRole('region', { name: 'Done' }).getByText('Committed', { exact: true }).waitFor()
+  await page.locator('[data-column="done"]').getByText('Committed', { exact: true }).waitFor()
 
   // Verify Board Changes & Filter remain usable at compact viewports.
   await setWindowSize({ width: 1024, height: 720 })

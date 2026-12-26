@@ -228,7 +228,9 @@ internal static class TeamScript
         env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification", new
         {
             name = "check",
-            command = string.Join(" & ", files.Select(f => $"(if not exist {f.Replace('/', '\\')} exit /b 1)")),
+            command = TestOs.IsWindows
+                ? string.Join(" & ", files.Select(f => $"(if not exist {f.Replace('/', '\\')} exit /b 1)"))
+                : string.Join(" && ", files.Select(f => $"test -e {f}")),
             timeoutSeconds = 30,
             required = true,
         });

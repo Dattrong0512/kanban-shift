@@ -1,0 +1,37 @@
+name: desktop
+description: >
+  Installs and builds the terminal daemon and the desktop window, with the Node that is on PATH.
+  With test it also checks and tests both, the window in a real Electron.
+inputs:
+  test:
+    description: Also type check and test.
+    required: false
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Terminal daemon and desktop window
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $PSNativeCommandUseErrorActionPreference = $true
+        foreach ($folder in 'terminal-daemon', 'desktop')
+        {
+          npm ci --prefix $folder --no-audit --no-fund
+          npm run build --prefix $folder
+        }
+    - name: Typecheck and test
+      if: inputs.test == 'true'
+      shell: pwsh
+      env:
+        KANBANSHIFT_E2E: '1'
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $PSNativeCommandUseErrorActionPreference = $true
+        foreach ($folder in 'terminal-daemon', 'desktop')
+        {
+          npm run typecheck --prefix $folder
+          npm test --prefix $folder
+        }
+
+        npm run test:e2e --prefix desktop

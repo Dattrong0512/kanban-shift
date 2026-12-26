@@ -92,7 +92,7 @@ try {
   }
 
   await page.goto(origin)
-  await page.getByRole('region', { name: 'Backlog' }).waitFor()
+  await page.locator('[data-column="backlog"]').waitFor()
   await pause(1500)
 
   // Every ticket with its tabs. A single click shows the preview.
@@ -106,8 +106,8 @@ try {
   }
 
   // The other pages of the project.
-  for (const name of ['Jira', 'Memory', 'Board']) {
-    await page.getByRole('navigation').getByRole('button', { name: new RegExp(`^${name}`) }).first().click()
+  for (const name of ['Agents', 'Jira', 'Memory', 'Board']) {
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: new RegExp(`^${name}`) }).click()
     await pause()
   }
   await page.getByRole('tab', { name: 'Changes' }).or(page.getByRole('button', { name: 'Changes', exact: true })).first().click()
@@ -132,7 +132,7 @@ try {
   }
 
   await page.goto(origin)
-  await page.getByRole('region', { name: 'Backlog' }).waitFor()
+  await page.locator('[data-column="backlog"]').waitFor()
   await pause(1500)
   await Promise.all(waiting)
   entries.push({ at: Date.now(), kind: 'start' })
@@ -152,7 +152,7 @@ try {
   await pause(2000)
   await eachTab(workspace)
   await workspace.getByRole('tab', { name: /^Changes/ }).click()
-  await workspace.getByRole('tab', { name: 'Local changes' }).click()
+  await workspace.getByRole('tab', { name: 'Git', exact: true }).click()
   await workspace.getByPlaceholder(/^Commit message/).fill('SHOP-21: Remember me on the sign-in form')
   await workspace.getByRole('button', { name: 'Commit All' }).click()
   await pause(2500)

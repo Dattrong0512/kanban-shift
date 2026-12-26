@@ -25,7 +25,6 @@ public sealed partial class ReadmeLinksTest
         "docs/release/checklist.md",
         "docs/release/performance.md",
         "docs/release/smoke-test.md",
-        "packaging/npm/README.md",
     ];
 
     [Fact]

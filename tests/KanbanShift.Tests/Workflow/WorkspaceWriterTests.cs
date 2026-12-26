@@ -185,6 +185,7 @@ public sealed class WorkspaceWriterTests
         await FileAsync(file, "one\n");
         var request = await AskAsync(env);
         await PostAsync(env, "decide", new { requestId = request, choice = "takeOver" });
+        await UntilAsync(() => WriterAsync(env), w => w.GetProperty("waitingFor").GetString() == "Edit", "waiting for the edit");
         env.Claude.Release("between");
 
         await WaitAsync(env, "testing/blocked");

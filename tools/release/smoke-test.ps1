@@ -1,11 +1,11 @@
-# Optional clean-machine smoke test helper (D31, docs/release/smoke-test.md). Run it on a clean Windows x64 machine against the
-# exe downloaded from the GitHub Release, next to SHA256SUMS.txt. It automates what can be checked from a script and
+# Optional clean-machine smoke test helper (D31, docs/release/smoke-test.md). Run it on a clean Windows x64 machine after the
+# installation of KanbanShift Desktop, against the backend inside it. It automates what can be checked from a script and
 # writes a Markdown table to -Report; SmartScreen and the browser sign-in are checked by hand (see the checklist).
 # Every scenario uses its own data folder, instance name and extraction folder.
-# Usage: pwsh -File smoke-test.ps1 -Exe .\kanban-shift-0.1.0-win-x64.exe [-Sums .\SHA256SUMS.txt] [-Report smoke-results.md]
+# Usage: pwsh -File smoke-test.ps1 [-Exe <kanban-shift.exe>] [-Installer <downloaded installer> -Sums .\SHA256SUMS.txt] [-Report smoke-results.md]
 param(
-    [Parameter(Mandatory = $true)]
-    [string]$Exe,
+    [string]$Exe = "$env:LOCALAPPDATA\Programs\kanban-shift-desktop\resources\backend\kanban-shift.exe",
+    [string]$Installer,
     [string]$Sums,
     [string]$Report = 'smoke-results.md'
 )
@@ -192,20 +192,21 @@ try
     Add-Result 'No Node.js on PATH' ($(if ($node) { 'FAIL' } else { 'PASS' })) ($(if ($node) { $node.Source } else { 'node not found' }))
 
     # --- Download integrity and Mark-of-the-Web ---
+    $download = if ($Installer) { (Resolve-Path $Installer).Path } else { $Exe }
     if ($Sums)
     {
-        $name = Split-Path $Exe -Leaf
+        $name = Split-Path $download -Leaf
         $line = Get-Content $Sums | Where-Object { $_ -match "\s\*?$([regex]::Escape($name))$" } | Select-Object -First 1
-        $hash = (Get-FileHash $Exe -Algorithm SHA256).Hash.ToLowerInvariant()
+        $hash = (Get-FileHash $download -Algorithm SHA256).Hash.ToLowerInvariant()
         $ok = $line -and $line.StartsWith($hash)
         Add-Result 'SHA-256 matches SHA256SUMS.txt' ($(if ($ok) { 'PASS' } else { 'FAIL' })) $hash
     }
 
-    $zone = Get-Content -Path $Exe -Stream Zone.Identifier -ErrorAction SilentlyContinue
+    $zone = Get-Content -Path $download -Stream Zone.Identifier -ErrorAction SilentlyContinue
     $zoneId = ($zone | Where-Object { $_ -match '^ZoneId=' }) -replace 'ZoneId=', ''
-    Add-Result 'Mark-of-the-Web on exe' 'INFO' ($(if ($zoneId) { "ZoneId=$zoneId (3 = Internet: SmartScreen applies)" } else { 'none (not downloaded through a browser, or unblocked)' }))
-    $signature = Get-AuthenticodeSignature $Exe
-    Add-Result 'Authenticode signature' 'INFO' "$($signature.Status) (unsigned is expected for 0.1)"
+    Add-Result 'Mark-of-the-Web' 'INFO' ($(if ($zoneId) { "ZoneId=$zoneId (3 = Internet: SmartScreen applies)" } else { 'none (not downloaded through a browser, or unblocked)' }))
+    $signature = Get-AuthenticodeSignature $download
+    Add-Result 'Authenticode signature' 'INFO' "$($signature.Status) (NotSigned until there is a certificate)"
 
     # --- Normal start ---
     $s = New-Scenario 'normal'

@@ -153,7 +153,7 @@ internal sealed class ClaudeCodeAgent : IAgentSession
         SecretRedactor redactor, ILogger log)
     {
         _process = process;
-        _background = new BackgroundProcesses(process);
+        _background = BackgroundProcesses.Of(process);
         _mcpConfigPath = mcpConfigPath;
         _settingsPath = settingsPath;
         _spec = spec;
@@ -396,7 +396,6 @@ internal sealed class ClaudeCodeAgent : IAgentSession
 
     public Task SendAsync(string text, CancellationToken ct = default)
     {
-        _background.Observe();
         _interruptRequested = false;
         _turnResultSeen = false;
         _turnAssistantError = null;
@@ -659,6 +658,7 @@ internal sealed class ClaudeCodeAgent : IAgentSession
         switch (Str(msg["type"]))
         {
             case "system" when Str(msg["subtype"]) == "init":
+                _background.Answered();
                 CliSessionId = Str(msg["session_id"]) ?? CliSessionId;
                 _initModel = Str(msg["model"]) ?? _initModel;
                 Emit(new AgentEvent(AgentEventKind.Started)
@@ -984,7 +984,7 @@ internal sealed class ClaudeCodeAgent : IAgentSession
 
         foreach (var tool in parts.OfType<JsonObject>().Where(p => Str(p["type"]) == "tool_use"))
         {
-            _background.Observe();
+            _background.ToolStarts();
             Emit(new AgentEvent(AgentEventKind.ToolStarted)
             {
                 CallId = Str(tool["id"]),
@@ -1032,6 +1032,7 @@ internal sealed class ClaudeCodeAgent : IAgentSession
     private void HandleResult(JsonObject msg)
     {
         _turnResultSeen = true;
+        _background.Answered();
         var stderrLines = DrainCapturedStderr();
         var isError = msg["is_error"] is JsonValue v && v.TryGetValue<bool>(out var e) && e;
         var text = ProviderSignals.ExtractClaudeErrorMessage(msg);

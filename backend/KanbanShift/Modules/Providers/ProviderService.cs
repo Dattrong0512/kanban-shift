@@ -1240,27 +1240,8 @@ internal sealed partial class ProviderService(
             ? JsonSerializer.Deserialize<ProviderQuotaDto>(json, Json)
             : null;
 
-        // Only tell the UI when something visible changed (limit state or a whole percent), not on every report.
-        var visible = !LooksSame(previous, quota);
-        await db.WriteAsync(async (c, tx) =>
-        {
-            await c.ExecuteAsync(new CommandDefinition("UPDATE providers SET quota_json = @quota WHERE kind = @kind", new
-            {
-                kind = ProviderCatalog.Db(kind),
-                quota = JsonSerializer.Serialize(quota, Json),
-            }, tx, cancellationToken: ct)).ConfigureAwait(false);
-            if (visible)
-            {
-                await EventStore.AppendAsync(c, tx, EventEnvelope.Create(ProviderEvents.Changed, new
-                {
-                    kind = ProviderCatalog.Db(kind),
-                }, at: time.GetUtcNow()), ct).ConfigureAwait(false);
-            }
-        }, ct).ConfigureAwait(false);
-        if (visible)
-        {
-            outbox.Notify();
-        }
+        // Also adds the row: the first report can come before the first look at the CLI.
+        await SaveQuotaUpsertAsync(kind, quota, previous, ct).ConfigureAwait(false);
     }
 
     // ---------------------------------------------------------------- settings & login

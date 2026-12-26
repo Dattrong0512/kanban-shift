@@ -789,7 +789,7 @@ internal sealed partial class GeminiCliAgent : IAgentSession
 
             _turnInterrupted = false;
             ResetTurnText();
-            _rpc.Background.Observe();
+            _rpc.Background.Answered();
             Volatile.Write(ref _acpTurnActive, 1);
             Volatile.Write(ref _activeAcpTurn, Task.Run(() => RunAcpPromptAsync(_rpc, CliSessionId, text), CancellationToken.None));
         }
@@ -991,6 +991,7 @@ internal sealed partial class GeminiCliAgent : IAgentSession
                 }
             case "tool_call":
                 {
+                    _rpc?.Background.ToolStarts();
                     FlushAcpMessage();
                     var (toolName, input, _) = MapAcpToolCall(update);
                     Emit(new AgentEvent(AgentEventKind.ToolStarted)

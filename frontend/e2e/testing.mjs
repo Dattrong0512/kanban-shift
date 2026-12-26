@@ -23,7 +23,7 @@ try {
   await page.goto(origin)
 
   // Hold empty board space and drag: the columns move. A click there must not start anything.
-  const backlog = page.getByRole('region', { name: 'Backlog' })
+  const backlog = page.locator('[data-column="backlog"]')
   await backlog.waitFor()
   const left = async () => (await backlog.boundingBox()).x
   const before = await left()

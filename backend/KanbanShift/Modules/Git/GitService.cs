@@ -16,9 +16,6 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
 
     private sealed record PublishPlan(PublishPreview Preview, string[] PushArgs);
 
-    public Task<WorkingTreeStatus> GetStatusAsync(string repo, CancellationToken ct = default) =>
-        _cache.CoalesceAsync(repo, "status", innerCt => ComputeStatusAsync(repo, innerCt), ct);
-
     public async Task<string?> GetCurrentBranchAsync(string repo, CancellationToken ct = default)
     {
         if (_cache.TryReadCurrentBranchFast(repo, out var branch))
@@ -35,7 +32,8 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
         return status.Branch;
     }
 
-    private async Task<WorkingTreeStatus> ComputeStatusAsync(string repo, CancellationToken ct)
+    /// <summary>Always a new read: one that already runs may have passed the file that just changed, and commit, switch and merge decide by this.</summary>
+    public async Task<WorkingTreeStatus> GetStatusAsync(string repo, CancellationToken ct = default)
     {
         var generation = _cache.GetGeneration(repo);
         var output = await GitRunner
@@ -860,7 +858,7 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
     public async Task<MergePreview> PreviewMergeAsync(string repo, string sourceBranch, string? expectedTarget = null, CancellationToken ct = default)
     {
         var source = await GitRefs.ValidateBranchNameAsync(repo, sourceBranch, ct).ConfigureAwait(false);
-        var status = await ComputeStatusAsync(repo, ct).ConfigureAwait(false);
+        var status = await GetStatusAsync(repo, ct).ConfigureAwait(false);
 
         if (status.Detached || status.Branch is null)
         {
@@ -1003,7 +1001,7 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
     {
         await RequireLocalMergeAsync(repo, ct).ConfigureAwait(false);
         var source = await GitRefs.ValidateBranchNameAsync(repo, sourceBranch, ct).ConfigureAwait(false);
-        var status = await ComputeStatusAsync(repo, ct).ConfigureAwait(false);
+        var status = await GetStatusAsync(repo, ct).ConfigureAwait(false);
 
         if (status.Detached || status.Branch is null)
         {
