@@ -1,0 +1,127 @@
+import { app, BrowserWindow, Menu, nativeTheme, screen, shell, type MenuItemConstructorOptions, type Session } from 'electron'
+import { join } from 'node:path'
+import { VERSION_ARGUMENT } from './contract'
+import { readAction, type PageAction } from './errorPage'
+import { decideNavigation, decideNewWindow, isPermissionAllowed, type Decision } from './navigation'
+import { MIN_SIZE, readWindowState, writeWindowState } from './windowState'
+
+export interface WindowHooks {
+  // The address that the window may show. Null while no backend is known.
+  origin(): string | null
+  action(action: PageAction): void
+  // The page could not be shown or crashed.
+  broken(): void
+}
+
+export function openWindow(hooks: WindowHooks): BrowserWindow {
+  const stateFile = join(app.getPath('userData'), 'window.json')
+  const state = readWindowState(stateFile, screen.getAllDisplays().map((display) => display.workArea))
+  const window = new BrowserWindow({
+    ...state.bounds,
+    minWidth: MIN_SIZE.width,
+    minHeight: MIN_SIZE.height,
+    title: 'KanbanShift',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1b1b1b' : '#ffffff',
+    webPreferences: {
+      preload: join(import.meta.dirname, 'preload.cjs'),
+      additionalArguments: [`${VERSION_ARGUMENT}${app.getVersion()}`],
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      webSecurity: true,
+      webviewTag: false,
+      devTools: !app.isPackaged
+    }
+  })
+  if (state.maximized) {
+    window.maximize()
+  }
+
+  window.on('close', () => writeWindowState(stateFile, { bounds: window.getNormalBounds(), maximized: window.isMaximized() }))
+  guardPage(window, hooks)
+  guardPermissions(window.webContents.session, hooks)
+  return window
+}
+
+function guardPage(window: BrowserWindow, hooks: WindowHooks): void {
+  const page = window.webContents
+  const guard = (event: { url: string; isMainFrame: boolean; preventDefault(): void }) => {
+    const action = hooks.origin() === null ? readAction(event.url) : null
+    const decision = decideNavigation(event.url, hooks.origin())
+    if (decision === 'allow') {
+      return
+    }
+
+    event.preventDefault()
+    if (action) {
+      hooks.action(action)
+    } else if (event.isMainFrame) {
+      openOutside(decision, event.url)
+    }
+  }
+  page.on('will-frame-navigate', guard)
+  page.on('will-redirect', guard)
+  page.on('will-attach-webview', (event) => event.preventDefault())
+  page.setWindowOpenHandler(({ url }) => {
+    openOutside(decideNewWindow(url, hooks.origin()), url)
+    return { action: 'deny' }
+  })
+  page.on('did-fail-load', (_event, code, _text, _url, isMainFrame) => {
+    // -3 is a load that something newer replaced.
+    if (isMainFrame && code !== -3) {
+      hooks.broken()
+    }
+  })
+  page.on('render-process-gone', (_event, { reason }) => {
+    if (reason !== 'clean-exit') {
+      hooks.broken()
+    }
+  })
+}
+
+function guardPermissions(session: Session, hooks: WindowHooks): void {
+  session.setPermissionRequestHandler((_page, permission, answer, details) => {
+    answer(isPermissionAllowed(permission, details.requestingUrl, hooks.origin()))
+  })
+  session.setPermissionCheckHandler((_page, permission, requestingOrigin) => isPermissionAllowed(permission, requestingOrigin, hooks.origin()))
+  session.setDevicePermissionHandler(() => false)
+}
+
+function openOutside(decision: Decision, url: string): void {
+  if (decision === 'external') {
+    shell.openExternal(url).catch(() => {
+      // There is no browser. Nothing else can be done with the link.
+    })
+  }
+}
+
+export function bringToFront(window: BrowserWindow): void {
+  if (window.isMinimized()) {
+    window.restore()
+  }
+
+  window.show()
+  window.focus()
+}
+
+// The menu stays out of sight on Windows, but its shortcuts work. Ctrl+R and Ctrl+W are not among them: they belong to the terminal.
+export function setMenu(): void {
+  const mac = process.platform === 'darwin'
+  const view: MenuItemConstructorOptions[] = [
+    { role: 'reload', accelerator: mac ? 'Cmd+R' : 'F5' },
+    { type: 'separator' },
+    { role: 'resetZoom' },
+    { role: 'zoomIn' },
+    { role: 'zoomOut' },
+    { type: 'separator' },
+    { role: 'togglefullscreen' }
+  ]
+  if (!app.isPackaged) {
+    view.push({ type: 'separator' }, { role: 'toggleDevTools' })
+  }
+
+  const template: MenuItemConstructorOptions[] = mac
+    ? [{ role: 'appMenu' }, { role: 'editMenu' }, { label: 'View', submenu: view }, { role: 'windowMenu' }]
+    : [{ label: 'View', submenu: view }]
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+}

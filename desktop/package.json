@@ -10,6 +10,7 @@
     "build": "node build.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --test --import tsx test/*.test.ts",
+    "test:e2e": "npm run build && node --test --import tsx test/window.e2e.ts",
     "start": "npm run build && electron .",
     "dist": "npm run build && electron-builder --publish never"
   },
