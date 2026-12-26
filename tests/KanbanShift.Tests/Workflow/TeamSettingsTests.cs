@@ -96,8 +96,8 @@ public sealed class TeamSettingsTests
             new("opus", "Opus", true, ["low", "high"], ResolvedId: "claude-opus-5-6"),
             new("haiku", "Haiku", false, [], ResolvedId: "claude-haiku-5-5"),
         ];
-        var status = new ProviderStatusDto(ProviderKind.ClaudeCode, "Claude Code", true, "claude.exe", false, "2", "2", true, null!, models, [], "claude", "", null, null, null, null);
-        string? Problem(string? model, string? effort) => AgentChoices.ModelProblem(status, new AgentChoiceDto(ProviderKind.ClaudeCode, null, model, effort));
+        var agent = new AgentModelsDto(ProviderKind.ClaudeCode, "Claude Code", models);
+        string? Problem(string? model, string? effort) => AgentChoices.ModelProblem(agent, new AgentChoiceDto(ProviderKind.ClaudeCode, null, model, effort));
 
         Assert.Null(Problem(null, "high"));
         Assert.Null(Problem("opus[1m]", "low"));

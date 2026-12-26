@@ -1556,6 +1556,18 @@ internal sealed partial class ProviderService(
         return true;
     }
 
+    public async Task<AgentModelsDto> ModelsAsync(ProviderKind kind, CancellationToken ct = default)
+    {
+        if (kind == ProviderKind.GeminiCli)
+        {
+            var gemini = (await additional.ListAsync(ct).ConfigureAwait(false)).First(c => c.Kind == kind);
+            return new AgentModelsDto(kind, gemini.Name, gemini.Models ?? []);
+        }
+
+        var status = await GetAsync(kind, ct).ConfigureAwait(false);
+        return new AgentModelsDto(kind, status.DisplayName, status.Models);
+    }
+
     public async Task<ResolvedProfile> ResolveAsync(ProviderKind kind, string? profileId, CancellationToken ct = default)
     {
         if (kind == ProviderKind.GeminiCli)

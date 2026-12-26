@@ -1,8 +1,11 @@
 using System.Text.Json;
 using Dapper;
 using KanbanShift.Infrastructure.Sqlite;
+using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions;
 using KanbanShift.Modules.Sessions.Contracts;
+using KanbanShift.Modules.Workflow.Contracts;
+using KanbanShift.Modules.Workflow.Team;
 using Microsoft.Extensions.DependencyInjection;
 using static KanbanShift.Tests.WorkflowTests;
 
@@ -117,6 +120,44 @@ public sealed class TeamImplementTests
 
         var workspace = Workspace(await WaitAsync(env, "done/idle"));
         Assert.Equal(("changed by worker 2", "from worker 2"), (Read(workspace, "one/a.txt"), Read(workspace, "two/b.txt")));
+        await TeamScript.AssertNothingLeftAsync(env);
+    }
+
+    /// <summary>Gemini has no provider status of its own, so the Lead's list once left it out.</summary>
+    [Fact]
+    public async Task The_lead_can_give_a_task_to_antigravity()
+    {
+        await using var env = await SetupAsync();
+        using var gemini = FakeAgent.Create(ProviderKind.GeminiCli);
+        await env.Ctx.JsonAsync(HttpMethod.Put, "/api/providers/additional/geminiCli/path", new
+        {
+            path = gemini.AsAntigravity(),
+        });
+        await env.Ctx.JsonAsync(HttpMethod.Put, $"/api/tickets/{env.Tickets[0]}/approval-mode", new
+        {
+            approvalMode = "fullAccess",
+            confirmFullAccess = true,
+        });
+        var choices = env.Ctx.F.App.Services.GetRequiredService<AgentChoices>();
+        var offer = Assert.Single(await choices.OffersAsync(write: true), o => o.Provider == ProviderKind.GeminiCli);
+        Assert.Contains("Antigravity", offer.Name, StringComparison.Ordinal);
+        Assert.NotEmpty(offer.Models);
+        Assert.DoesNotContain(offer.Models, m => m.Older);
+        Assert.Contains("does not offer the model gemini-0", await choices.ProblemAsync(new AgentChoiceDto(ProviderKind.GeminiCli, null, "gemini-0", null), write: true),
+            StringComparison.Ordinal);
+
+        await TeamScript.VerifyAsync(env, "one/a.txt", "two/b.txt");
+        Script(env.Claude,
+            TeamScript.Split(TeamScript.ChosenPart(1, "geminiCli", ["one/"]), TeamScript.ChosenPart(2, "codex", ["two/"])),
+            TeamScript.Finish(),
+            TeamScript.CodeReview(TeamScript.Approved));
+        Script(gemini, TeamScript.Worker(1, "one/a.txt", "from antigravity"));
+        Script(env.Codex, TeamScript.Worker(2, "two/b.txt", "from codex"));
+
+        await TeamScript.StartAsync(env, TeamScript.Team(TeamScript.Auto(2)));
+        var workspace = Workspace(await WaitAsync(env, "done/idle"));
+        Assert.Equal(("from antigravity", "from codex"), (Read(workspace, "one/a.txt"), Read(workspace, "two/b.txt")));
+        Assert.Single(gemini.Scripted("worker-1"));
         await TeamScript.AssertNothingLeftAsync(env);
     }
 

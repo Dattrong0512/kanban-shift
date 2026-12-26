@@ -4,7 +4,7 @@
 
 **One agent is the default.** Implementation and Code Review each work with a single agent or a team, set independently. A team is one Lead and up to ten workers (two by default, without the Lead). A project keeps default agents with their provider, model and effort (Settings → AI agent), and a ticket can have its own. The choices of a ticket never change defaults that the user saved. The team of a step can change until that step starts.
 
-**Who picks the workers.** In **Auto** the Lead picks how many workers it needs, and the provider, model, effort and task of each, within the maximum. It can also do the work alone. In **Manual** the user lists the workers and the Lead only assigns tasks to them. The host checks every choice against the providers that are signed in, their models and effort levels, and the concurrency limits. It never replaces a model silently.
+**Who picks the workers.** In **Auto** the Lead picks how many workers it needs, and the provider, model, effort and task of each, within the maximum. It can also do the work alone. In **Manual** the user lists the workers and the Lead only assigns tasks to them. The list has every provider that is ready: Claude Code, Codex, and Antigravity or Gemini CLI. The host checks every choice against the providers that are signed in, their models and effort levels, and the concurrency limits. It never replaces a model silently.
 
 **Implementation is hub and spoke.** Agents never talk to each other, only through the host.
 - The Lead divides the approved plan into tasks with an owner, paths and dependencies. The host checks the division: known criteria, no cycles, no path with two owners at a time.

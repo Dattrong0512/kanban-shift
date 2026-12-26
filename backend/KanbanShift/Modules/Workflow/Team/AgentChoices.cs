@@ -31,31 +31,28 @@ internal sealed class AgentChoices(IProviderRegistry providers, IHelperAgents he
         }
 
         var status = (known ?? await providers.ListAsync(ct).ConfigureAwait(false)).FirstOrDefault(p => p.Kind == choice.Provider);
-        if (status is null)
-        {
-            return null;
-        }
-
-        if (Limited(status, choice.ProfileId))
+        if (status is not null && Limited(status, choice.ProfileId))
         {
             return $"The {status.DisplayName} usage limit is reached.";
         }
 
-        return ModelProblem(status, choice);
+        return ModelProblem(status is null
+            ? await providers.ModelsAsync(choice.Provider, ct).ConfigureAwait(false)
+            : new AgentModelsDto(status.Kind, status.DisplayName, status.Models), choice);
     }
 
     /// <summary>The model and the effort against what the CLI lists. A CLI that lists nothing decides by itself when it starts.</summary>
-    internal static string? ModelProblem(ProviderStatusDto status, AgentChoiceDto choice)
+    internal static string? ModelProblem(AgentModelsDto agent, AgentChoiceDto choice)
     {
-        if (status.Models.Count == 0)
+        if (agent.Models.Count == 0)
         {
             return null;
         }
 
-        var model = choice.Model is null ? status.Models.FirstOrDefault(m => m.IsDefault) : Find(status.Models, choice.Model);
+        var model = choice.Model is null ? agent.Models.FirstOrDefault(m => m.IsDefault) : Find(agent.Models, choice.Model);
         if (choice.Model is not null && model is null)
         {
-            return $"{status.DisplayName} does not offer the model {choice.Model}.";
+            return $"{agent.Name} does not offer the model {choice.Model}.";
         }
 
         return choice.Effort is { } effort && model?.Efforts is { Count: > 0 } efforts && !efforts.Contains(effort, StringComparer.OrdinalIgnoreCase)
@@ -67,13 +64,16 @@ internal sealed class AgentChoices(IProviderRegistry providers, IHelperAgents he
     public async Task<IReadOnlyList<Offer>> OffersAsync(bool write, CancellationToken ct = default)
     {
         var offers = new List<Offer>();
-        foreach (var status in await providers.ListAsync(ct).ConfigureAwait(false))
+        var known = await providers.ListAsync(ct).ConfigureAwait(false);
+        foreach (var kind in Enum.GetValues<ProviderKind>())
         {
-            var can = launcher.CapabilitiesOf(status.Kind);
+            var can = launcher.CapabilitiesOf(kind);
+            var status = known.FirstOrDefault(p => p.Kind == kind);
             if (can.BlockedReason is null && can.SupportsStructuredOutput && (write ? can.ApprovalRequests : can.ReadOnly)
-                && !Limited(status, null) && await helpers.ProblemAsync(status.Kind, null, ct).ConfigureAwait(false) is null)
+                && (status is null || !Limited(status, null)) && await helpers.ProblemAsync(kind, null, ct).ConfigureAwait(false) is null)
             {
-                offers.Add(new Offer(status.Kind, status.DisplayName, [.. status.Models.Where(m => !m.Older)]));
+                var agent = await providers.ModelsAsync(kind, ct).ConfigureAwait(false);
+                offers.Add(new Offer(kind, agent.Name, [.. agent.Models.Where(m => !m.Older)]));
             }
         }
 

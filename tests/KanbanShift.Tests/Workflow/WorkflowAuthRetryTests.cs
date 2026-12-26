@@ -187,6 +187,8 @@ public sealed class WorkflowAuthRetryTests
     {
         public Task<IReadOnlyList<ProviderStatusDto>> ListAsync(CancellationToken ct = default) => inner.ListAsync(ct);
 
+        public Task<AgentModelsDto> ModelsAsync(ProviderKind kind, CancellationToken ct = default) => inner.ModelsAsync(kind, ct);
+
         public Task<ProviderStatusDto> RefreshAsync(ProviderKind kind, CancellationToken ct = default) => inner.RefreshAsync(kind, ct);
 
         public Task<ResolvedProfile> ResolveAsync(ProviderKind kind, string? profileId, CancellationToken ct = default) =>

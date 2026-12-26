@@ -79,6 +79,9 @@ public sealed record ProviderStatusDto(
     public string? ModelNotice { get; init; }
 }
 
+/// <summary>An agent and the models that its CLI lists, for every provider. A CLI that lists nothing has no models here.</summary>
+public sealed record AgentModelsDto(ProviderKind Kind, string Name, IReadOnlyList<ModelDto> Models);
+
 /// <summary>One usage window of a subscription (e.g. 5h, 7d); <see cref="ResetsAt"/> in Unix ms.</summary>
 public sealed record QuotaWindowDto(string Name, double UsedPercent, long? ResetsAt, bool Limited);
 
@@ -113,6 +116,9 @@ public sealed record ResolvedProfile(
 public interface IProviderRegistry
 {
     Task<IReadOnlyList<ProviderStatusDto>> ListAsync(CancellationToken ct = default);
+
+    /// <summary>The models of the agent, also for Gemini, which has no <see cref="ProviderStatusDto"/>.</summary>
+    Task<AgentModelsDto> ModelsAsync(ProviderKind kind, CancellationToken ct = default);
 
     Task<ProviderStatusDto> RefreshAsync(ProviderKind kind, CancellationToken ct = default);
 
