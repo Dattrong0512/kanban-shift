@@ -1,11 +1,17 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentSummary } from '../features/agents/agentApi'
 import { getAgentSummariesStore } from '../features/board/useAgentSummaries'
 import type { TicketCard } from '../features/jira/jiraApi'
 import { getTicketsStore } from '../features/tickets/useTickets'
+import { ticketStatusMeta } from '../features/workflow/WorkflowBadge'
 import type { Project } from '../lib/types'
 import { Sidebar } from './Sidebar'
+
+vi.mock('../features/workflow/WorkflowBadge', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../features/workflow/WorkflowBadge')>()
+  return { ...actual, ticketStatusMeta: vi.fn(actual.ticketStatusMeta) }
+})
 
 const PROJECTS: Project[] = [
   { id: 'side', name: 'shop-api', repoPath: 'C:\\src\\shop-api', currentBranch: 'main', inSyncedFolder: false, createdAt: 1, lastOpenedAt: 2 },
@@ -76,6 +82,14 @@ describe('Sidebar', () => {
     expect(waiting.querySelectorAll('svg')).toHaveLength(3)
     fireEvent.click(waiting)
     expect(onSelectTicket).toHaveBeenCalledWith('4')
+  })
+
+  it('draws only the ticket that an agent reports about', () => {
+    setup()
+    vi.mocked(ticketStatusMeta).mockClear()
+    const running = { ticketId: '2', projectId: 'side', needsUser: false, codeProvider: 'claudeCode', updatedAt: 2 } as AgentSummary
+    act(() => getAgentSummariesStore('side').setState((prev) => ({ summaries: new Map(prev.summaries).set('2', running) })))
+    expect(ticketStatusMeta).toHaveBeenCalledTimes(1)
   })
 
   it('keeps Done closed until asked', () => {

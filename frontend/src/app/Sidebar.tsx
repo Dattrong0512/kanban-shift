@@ -183,8 +183,8 @@ export const Sidebar = memo(function Sidebar({
               </button>
               {open && (
                 <ul className="flex flex-col gap-px">
-                  {rows.map((row) => (
-                    <TicketRow key={row.ticket.id} row={row} selected={row.ticket.id === activeTicketId} onSelect={onSelectTicket} />
+                  {rows.map(({ updatedAt, ...row }) => (
+                    <TicketRow key={row.ticket.id} {...row} age={shortAge(updatedAt)} selected={row.ticket.id === activeTicketId} onSelect={onSelectTicket} />
                   ))}
                 </ul>
               )}
@@ -196,8 +196,14 @@ export const Sidebar = memo(function Sidebar({
   )
 })
 
-function TicketRow({ row, selected, onSelect }: { row: Row; selected: boolean; onSelect: (ticketId: string) => void }) {
-  const { ticket, workflow, summary, column, substate, updatedAt } = row
+interface TicketRowProps extends Omit<Row, 'updatedAt'> {
+  age: string
+  selected: boolean
+  onSelect: (ticketId: string) => void
+}
+
+/** Agents report all the time, so only the row that changed is drawn again. */
+const TicketRow = memo(function TicketRow({ ticket, workflow, summary, column, substate, age, selected, onSelect }: TicketRowProps) {
   const status = ticketStatusMeta(column, summary?.needsUser && substate !== 'blocked' ? 'awaitingUser' : substate, Boolean(workflow?.waiting), workflow?.skippedSteps)
   const StatusIcon = status.icon
   const code = summary?.codeProvider ?? workflow?.codeProvider ?? null
@@ -216,7 +222,7 @@ function TicketRow({ row, selected, onSelect }: { row: Row; selected: boolean; o
       >
         <span className="flex w-full items-baseline gap-2">
           <span className={`min-w-0 flex-1 truncate text-ui ${selected ? 'font-medium text-foreground' : 'text-text-normal'}`}>{ticket.title}</span>
-          <span className="shrink-0 text-meta tabular-nums text-subtle-foreground">{shortAge(updatedAt)}</span>
+          <span className="shrink-0 text-meta tabular-nums text-subtle-foreground">{age}</span>
         </span>
         <span className="flex w-full items-center gap-1.5 text-meta text-muted-foreground">
           <span className="shrink-0 font-mono text-code">{ticket.issueKey}</span>
@@ -233,4 +239,4 @@ function TicketRow({ row, selected, onSelect }: { row: Row; selected: boolean; o
       </button>
     </li>
   )
-}
+})

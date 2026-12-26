@@ -91,6 +91,22 @@ try {
     }
   }
 
+  /** Opens all folders and one file. */
+  const browse = async (area) => {
+    await area.getByRole('tab', { name: 'Files', exact: true }).click()
+    const files = area.getByRole('region', { name: 'File explorer' })
+    const closed = files.locator('[role="treeitem"][aria-expanded="false"]')
+    await files.getByRole('treeitem').first().waitFor()
+    while (await closed.count() > 0) {
+      await closed.first().click()
+      await pause(400)
+    }
+
+    await files.getByRole('treeitem').filter({ hasText: /\.ts$/ }).first().dblclick()
+    await area.locator('.monaco-editor').first().waitFor()
+    await pause()
+  }
+
   await page.goto(origin)
   await page.locator('[data-column="backlog"]').waitFor()
   await pause(1500)
@@ -101,6 +117,11 @@ try {
     await pause()
     const workspace = await open(key)
     await eachTab(workspace)
+    // An open file asks for changes on disk again and again, which would stop the story of this ticket.
+    if (key !== TICKET) {
+      await browse(workspace)
+    }
+
     await workspace.getByRole('button', { name: 'Back to board' }).click()
     await pause(300)
   }
@@ -156,6 +177,7 @@ try {
   await workspace.getByPlaceholder(/^Commit message/).fill('SHOP-21: Remember me on the sign-in form')
   await workspace.getByRole('button', { name: 'Commit All' }).click()
   await pause(2500)
+  await browse(workspace)
   await workspace.getByRole('button', { name: 'Back to board' }).click()
   await page.locator('[data-column="done"] [data-card]').filter({ hasText: TICKET }).waitFor()
   await pause(1500)

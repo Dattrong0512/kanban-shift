@@ -42,3 +42,10 @@ it('repeats harmless earlier requests and ignores other query values', () => {
   expect(player.get('/api/usage?days=30')?.body).toBe('{"usage":1}')
   expect(player.get('/api/unknown')).toBeNull()
 })
+
+it('never answers for one folder with another one', () => {
+  const root: Entry = { at: AT - 5, kind: 'get', url: '/api/files?path=', status: 200, body: 4 }
+  const player = new Player({ ...recording, entries: [root, ...recording.entries] }, vi.fn())
+  expect(player.get('/api/files?path=')?.body).toBe('{"usage":1}')
+  expect(player.get('/api/files?path=src')).toBeNull()
+})

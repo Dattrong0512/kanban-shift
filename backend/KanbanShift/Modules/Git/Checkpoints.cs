@@ -147,19 +147,19 @@ internal sealed class Checkpoints(SqliteDatabase database, FingerprintService fi
             INSERT INTO checkpoints (id, ticket_id, workspace, commit_sha, tree, reason, label, files, additions, deletions, created_at)
             VALUES (@Id, @TicketId, @Workspace, @CommitSha, @Tree, @Reason, @Label, @Files, @Additions, @Deletions, @CreatedAt)
             """, new
-            {
-                TicketId = ticketId,
-                row.Id,
-                row.Workspace,
-                row.CommitSha,
-                row.Tree,
-                row.Reason,
-                row.Label,
-                row.Files,
-                row.Additions,
-                row.Deletions,
-                row.CreatedAt,
-            }, transaction)), CancellationToken.None).ConfigureAwait(false);
+        {
+            TicketId = ticketId,
+            row.Id,
+            row.Workspace,
+            row.CommitSha,
+            row.Tree,
+            row.Reason,
+            row.Label,
+            row.Files,
+            row.Additions,
+            row.Deletions,
+            row.CreatedAt,
+        }, transaction)), CancellationToken.None).ConfigureAwait(false);
         return row;
     }
 

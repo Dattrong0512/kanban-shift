@@ -51,6 +51,17 @@ try {
   await workspace.getByRole('button', { name: 'Back to board' }).click()
   await page.locator('[data-column="done"] [data-card]').filter({ hasText: 'SHOP-21' }).waitFor()
 
+  await page.getByRole('button', { name: /^SHOP-4 / }).first().dblclick()
+  await workspace.getByRole('tab', { name: 'Files', exact: true }).click()
+  for (const name of ['src', 'auth']) {
+    await workspace.getByRole('tree').getByText(name, { exact: true }).click()
+  }
+
+  await workspace.getByRole('treeitem').filter({ hasText: 'session.ts' }).dblclick()
+  await workspace.locator('.monaco-editor .view-line').first().waitFor()
+  await shot('editor')
+  await workspace.getByRole('button', { name: 'Back to board' }).click()
+
   await page.getByRole('button', { name: 'Usage', exact: true }).click()
   await page.getByRole('region', { name: 'Usage overview' }).waitFor()
   await shot('usage')
