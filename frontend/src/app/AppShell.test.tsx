@@ -941,6 +941,9 @@ describe('AppShell', () => {
     await waitFor(() => expect(branchInput.value).toBe('PROJ-42-Add-audit-trail'))
     const startBtn = within(setupDialog).getByRole('button', { name: 'Start Explain' })
     await waitFor(() => expect(startBtn).not.toBeDisabled())
+    const terminalToggle = within(setupDialog).getByRole('checkbox', { name: 'Open live interactive terminal' })
+    expect(terminalToggle).toBeChecked()
+    fireEvent.click(terminalToggle)
     fireEvent.click(startBtn)
 
     await waitFor(() => expect(screen.queryByRole('dialog', { name: /Start PROJ-42/ })).not.toBeInTheDocument())
@@ -1391,6 +1394,7 @@ describe('AppShell', () => {
 
     const startBtn = within(compactDialog).getByRole('button', { name: 'Start Explain' })
     await waitFor(() => expect(startBtn).not.toBeDisabled())
+    fireEvent.click(within(compactDialog).getByRole('checkbox', { name: 'Open live interactive terminal' }))
     fireEvent.click(startBtn)
 
     await waitFor(() => expect(startBodies).toHaveLength(1))

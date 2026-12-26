@@ -1,4 +1,4 @@
-import { Loader2, Lock, RefreshCw } from 'lucide-react'
+import { FileCode, Loader2, Lock, RefreshCw, ShieldCheck } from 'lucide-react'
 import { filterVisibleModels, formatModelName } from '../providers/ModelEffortPicker'
 import { ModelNotice } from '../providers/ModelNotice'
 import type { ProviderKind } from '../providers/providerApi'
@@ -48,6 +48,7 @@ export function StepTeamSection({
 }: Props) {
   const isReview = kind === 'codeReview'
   const title = isReview ? 'Code Review' : 'Implementation'
+  const Icon = isReview ? ShieldCheck : FileCode
   const isMulti = team.mode === 'multi'
   const agentLabel = isReview
     ? isMulti
@@ -75,9 +76,12 @@ export function StepTeamSection({
     : null
 
   return (
-    <section aria-label={title} className="@container flex flex-col gap-3">
+    <section aria-label={title} className="@container flex min-w-0 flex-col gap-3 rounded-card border border-border bg-surface p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-ui font-semibold text-foreground">{title}</h3>
+        <h3 className="flex items-center gap-2 text-heading font-semibold text-foreground">
+          <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+          {title}
+        </h3>
         {isReview && (
           <span className="inline-flex items-center gap-1 rounded-pill bg-muted px-2.5 py-0.5 text-meta font-medium text-foreground">
             <Lock aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
@@ -101,12 +105,12 @@ export function StepTeamSection({
         <div className="flex flex-col gap-2.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-ui font-semibold text-foreground">{agentLabel}</span>
-            <span className="rounded-pill bg-tint-blue px-2.5 py-0.5 text-meta font-medium text-column-explain">
-              Primary
-            </span>
+            {isMulti && (
+              <span className="rounded-pill bg-muted px-2.5 py-0.5 text-meta font-medium text-foreground">Primary</span>
+            )}
           </div>
 
-          <div className="grid grid-cols-1 gap-2.5 @[420px]:grid-cols-2">
+          <div className="grid grid-cols-1 gap-2.5 @[360px]:grid-cols-2">
             <div className="flex min-w-0 flex-col gap-1">
               <label htmlFor={`${idPrefix}-provider`} className="text-meta font-medium text-muted-foreground">
                 Provider
@@ -133,9 +137,10 @@ export function StepTeamSection({
                 <label htmlFor={`${idPrefix}-model`} className="text-meta font-medium text-muted-foreground">
                   Model
                 </label>
-                {visibleModels.length === 0 && primary.provider && primary.onRefreshModels && (
+                {primary.provider && primary.onRefreshModels && (
                   <button
                     type="button"
+                    aria-label={`Refresh ${agentLabel.toLowerCase()} models`}
                     disabled={disabled || primary.refreshing}
                     onClick={() => primary.onRefreshModels?.(primary.provider as ProviderKind)}
                     className="inline-flex cursor-pointer items-center gap-1 text-meta text-link hover:underline disabled:opacity-50"

@@ -69,53 +69,11 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
             ct);
     }
 
-    internal static readonly string[] DefaultBaseNames = ["main", "master", "origin/main", "origin/master"];
-
-    /// <summary>Default base branch: optional project override, else remote HEAD (e.g. origin/main), else main, else master.</summary>
     public static Task<string> DetectDefaultBaseAsync(string repo, CancellationToken ct) =>
         DetectDefaultBaseAsync(repo, null, ct);
 
-    /// <summary>Default base branch: <paramref name="preferredBase"/> if set and valid in Git, else origin/HEAD, else main, else master.</summary>
-    public static async Task<string> DetectDefaultBaseAsync(string repo, string? preferredBase, CancellationToken ct)
-    {
-        if (!string.IsNullOrWhiteSpace(preferredBase))
-        {
-            var candidate = preferredBase.Trim();
-            if (!candidate.StartsWith('-') && candidate.Length <= 250)
-            {
-                var exists = await GitRunner
-                    .RunAsync(repo, ["rev-parse", "--verify", "--quiet", "--end-of-options", candidate + "^{commit}"], readOnly: true, ct: ct)
-                    .ConfigureAwait(false);
-                if (exists.Ok)
-                {
-                    return candidate;
-                }
-            }
-        }
-
-        var originHead = await GitRunner
-            .RunAsync(repo, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], readOnly: true, ct: ct)
-            .ConfigureAwait(false);
-
-        if (originHead.Ok && originHead.Stdout.Trim().Length > 0)
-        {
-            return originHead.Stdout.Trim();
-        }
-
-        foreach (var candidate in DefaultBaseNames)
-        {
-            var exists = await GitRunner
-                .RunAsync(repo, ["rev-parse", "--verify", "--quiet", candidate + "^{commit}"], readOnly: true, ct: ct)
-                .ConfigureAwait(false);
-
-            if (exists.Ok)
-            {
-                return candidate;
-            }
-        }
-
-        return "main";
-    }
+    public static async Task<string> DetectDefaultBaseAsync(string repo, string? preferredBase, CancellationToken ct) =>
+        (await GitService.ComputeBranchesAsync(repo, preferredBase, ct).ConfigureAwait(false)).DefaultBase ?? "HEAD";
 
     private async Task<DiffSummary> ComputeSummaryAsync(string repo, DiffMode mode, string? baseRef, CancellationToken ct)
     {

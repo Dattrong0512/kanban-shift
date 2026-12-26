@@ -123,7 +123,8 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
         }
 
         var branchTask = GitRefs.ValidateBranchNameAsync(repo, rawBranch, ct);
-        var baseTask = ResolveBaseAsync(repo, string.IsNullOrWhiteSpace(request.BaseBranch) ? branches.DefaultBase ?? "main" : request.BaseBranch.Trim(), ct);
+        var explicitBase = string.IsNullOrWhiteSpace(request.BaseBranch) ? null : request.BaseBranch.Trim();
+        var baseTask = ResolveBaseAsync(repo, explicitBase ?? branches.DefaultBase ?? "HEAD", ct);
         await Task.WhenAll(branchTask, baseTask).ConfigureAwait(false);
 
         var branch = await branchTask.ConfigureAwait(false);
@@ -131,9 +132,11 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
         var problems = new List<string>();
         var existing = branches.Local.FirstOrDefault(b => b.Name == branch);
 
-        if (existing is null && baseSha is null)
+        if (baseSha is null && (explicitBase is not null || existing is null))
         {
-            problems.Add($"Base branch '{baseBranch}' does not exist. Refresh (fetch) or choose another base.");
+            problems.Add(explicitBase is null
+                ? "No commit is available as a starting point. Make an initial commit or fetch a branch."
+                : $"Base branch '{baseBranch}' does not exist. Refresh (fetch) or choose another base.");
         }
 
         // New worktrees live next to the project; a ticket started before that keeps its worktree under the app data folder.
@@ -202,8 +205,9 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
             }
         }
 
-        return new WorkspacePreview(branch, path, request.Mode, baseBranch, existing is not null, pathExists, checkedOutAt, canReuse,
-            mainDirty, commands, problems, baseSha);
+        var trackedBase = baseSha is not null && baseBranch != "HEAD" && baseBranch != branch ? baseBranch : null;
+        return new WorkspacePreview(branch, path, request.Mode, trackedBase, existing is not null, pathExists, checkedOutAt, canReuse,
+            mainDirty, commands, problems, baseSha ?? existing?.Sha);
     }
 
     private static async Task<(string Branch, string? Sha)> ResolveBaseAsync(string repo, string baseBranch, CancellationToken ct)
@@ -225,6 +229,11 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
     {
         var preview = await PreviewAsync(repo, worktreeRoot, projectShortId, request, ct).ConfigureAwait(false);
 
+        if (preview.Problems.Count > 0)
+        {
+            throw new GitOperationException("preview_problems", preview.Problems[0], string.Join('\n', preview.Problems));
+        }
+
         if (preview.CanReuse)
         {
             if (!request.ReuseExisting)
@@ -235,13 +244,8 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
             return new WorkspaceResult(preview.Branch, preview.Path, preview.Mode, Reused: true, preview.BaseBranch, preview.BaseSha);
         }
 
-        if (preview.Problems.Count > 0)
-        {
-            throw new GitOperationException("preview_problems", preview.Problems[0], string.Join('\n', preview.Problems));
-        }
-
         // The commit the preview found, not the name: a fetch in between may move the branch.
-        var start = preview.BaseSha ?? preview.BaseBranch;
+        var start = preview.BaseSha!;
 
         if (preview.Mode == WorkspaceMode.Worktree)
         {

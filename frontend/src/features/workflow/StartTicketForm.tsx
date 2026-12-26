@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { AlertTriangle, Folder, FolderGit2, GitBranch, Loader2, Play, RotateCcw, Terminal, XCircle } from 'lucide-react'
 import { Button } from '../../shared/ui/Button'
 import { Card } from '../../shared/ui/Card'
@@ -35,7 +35,7 @@ import {
 } from './workflowApi'
 import { terminalPermissionFor } from '../agents/terminalPermissions'
 import { BaseBranchCombobox, resolveRecommendedBase } from '../git/BaseBranchCombobox'
-import { DEFAULT_CHOICE, type ModelChoice } from '../providers/ModelEffortPicker'
+import { DEFAULT_CHOICE, formatModelName, type ModelChoice } from '../providers/ModelEffortPicker'
 import { ProviderSignIn } from '../providers/ProviderSignIn'
 import { StepTeamSection } from './StepTeamSection'
 import {
@@ -94,7 +94,7 @@ export function StartTicketForm({
   embedded = false,
   previewRefreshKey = 0,
   startError = null,
-  defaultOpenTerminal,
+  defaultOpenTerminal = true,
   targetColumn,
   onStart,
   onCancel,
@@ -103,6 +103,7 @@ export function StartTicketForm({
   const [providers, setProviders] = useState<ProviderOption[]>([])
   const [reviewProviders, setReviewProviders] = useState<ProviderOption[]>([])
   const [refreshingKind, setRefreshingKind] = useState<ProviderKind | null>(null)
+  const [modelRefreshError, setModelRefreshError] = useState<string | null>(null)
   const [mode, setMode] = useState<WorkspaceMode>('worktree')
   const modeBeforeReuse = useRef<WorkspaceMode>('worktree')
   const [baseBranch, setBaseBranch] = useState('')
@@ -126,17 +127,16 @@ export function StartTicketForm({
   const [confirmingAccess, setConfirmingAccess] = useState(false)
   const [savingAccess, setSavingAccess] = useState(false)
   const [accessError, setAccessError] = useState<string | null>(null)
-  const [openTerminal, setOpenTerminal] = useState<boolean>(defaultOpenTerminal ?? false)
+  const [openTerminal, setOpenTerminal] = useState(defaultOpenTerminal)
   const [preview, setPreview] = useState<StartPreview | null>(null)
   const [previewError, setPreviewError] = useState<string | null>(null)
-  const [agentOptionsOpen, setAgentOptionsOpen] = useState(false)
+  const [agentOptionsOpen, setAgentOptionsOpen] = useState(embedded)
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const userToggledAgentOptionsRef = useRef(false)
   const userPickedCodeRef = useRef(false)
   const userPickedReviewRef = useRef(false)
   const userEditedTeamRef = useRef(false)
 
-  const showTerminalToggle = defaultOpenTerminal !== undefined
   const canOpenInteractiveTerminal = code === 'claudeCode' || code === 'codex'
 
   useEffect(() => {
@@ -227,6 +227,7 @@ export function StartTicketForm({
     }
 
     setRefreshingKind(kind)
+    setModelRefreshError(null)
 
     try {
       if (kind === 'geminiCli') {
@@ -246,6 +247,8 @@ export function StartTicketForm({
             )
           setProviders(updateList)
           setReviewProviders(updateList)
+        } else {
+          setModelRefreshError('Could not refresh the Gemini model list.')
         }
       } else {
         const updated = await refreshProvider(kind)
@@ -258,57 +261,15 @@ export function StartTicketForm({
         setProviders(updateList)
         setReviewProviders(updateList)
       }
-    } catch {
-      // Keep current list on transient refresh failure; user can retry.
+    } catch (e) {
+      setModelRefreshError(apiErrorMessage(e, 'Could not refresh the model list.'))
     } finally {
       setRefreshingKind(null)
     }
   }
 
-  const currentRepoBranch = (() => {
-    const current = branches?.current?.trim()
-
-    if (current) {
-      return current
-    }
-
-    const flagged = branches?.local?.find((b) => b.isCurrent)?.name?.trim()
-
-    if (flagged) {
-      return flagged
-    }
-
-    const mainBranch = branches?.local?.find((b) => b.name === 'main')?.name
-
-    if (mainBranch) {
-      return mainBranch
-    }
-
-    return branches?.local?.[0]?.name ?? 'main'
-  })()
-
-  const localBranchNames = (() => {
-    const seen = new Set<string>()
-    const names: string[] = []
-
-    if (currentRepoBranch) {
-      seen.add(currentRepoBranch)
-      names.push(currentRepoBranch)
-    }
-
-    for (const b of branches?.local ?? []) {
-      if (b.name && !seen.has(b.name)) {
-        seen.add(b.name)
-        names.push(b.name)
-      }
-    }
-
-    if (!seen.has('main')) {
-      names.push('main')
-    }
-
-    return names
-  })()
+  const currentRepoBranch = branches?.current ?? branches?.local?.find((b) => b.isCurrent)?.name ?? ''
+  const localBranchNames = branches?.local?.map((b) => b.name) ?? []
 
   const fetchBranches = async () => {
     setFetching(true)
@@ -317,23 +278,23 @@ export function StartTicketForm({
 
     try {
       await gitFetch(projectId)
-      setBranches(await gitBranches(projectId))
     } catch (e) {
       setBranchError(e instanceof Error ? e.message : 'Fetch failed.')
+    }
+
+    try {
+      setBranches(await gitBranches(projectId))
+    } catch (e) {
+      setBranchError(apiErrorMessage(e, 'Could not list branches.'))
     } finally {
       setFetching(false)
     }
   }
 
-  const [lastPreviewBase, setLastPreviewBase] = useState<string | null>(null)
-  const branchesRecommendedBase = useMemo(() => resolveRecommendedBase(branches), [branches])
-  const recommendedBase = branchesRecommendedBase ?? lastPreviewBase
+  const branchesRecommendedBase = resolveRecommendedBase(branches)
+  const recommendedBase = !baseEdited && preview ? preview.baseBranch : branchesRecommendedBase
   const displayedBaseBranch = baseEdited ? baseBranch : (recommendedBase ?? '')
-  const effectiveBaseParam = reuse
-    ? undefined
-    : baseEdited
-      ? baseBranch.trim() || undefined
-      : branchesRecommendedBase || undefined
+  const effectiveBaseParam = !reuse && baseEdited ? baseBranch.trim() || undefined : undefined
   const effectiveBranchParam = branchEdited && branchName.trim().length > 0 ? branchName.trim() : undefined
 
   useEffect(() => {
@@ -361,10 +322,6 @@ export function StartTicketForm({
           setPreview(p)
           setPreviewError(null)
 
-          if (!baseEdited && p.baseBranch) {
-            setLastPreviewBase(p.baseBranch)
-          }
-
           if (!effectiveBranchParam && p.branch) {
             setRecommendedBranch(p.branch)
           }
@@ -383,7 +340,7 @@ export function StartTicketForm({
       clearTimeout(timer)
       controller.abort()
     }
-  }, [ticketId, mode, effectiveBaseParam, baseEdited, effectiveBranchParam, reuse, fetching, previewRefreshKey])
+  }, [ticketId, mode, baseBranch, baseEdited, branchName, effectiveBaseParam, effectiveBranchParam, reuse, fetching, previewRefreshKey])
 
   const problems = previewError ? [previewError] : (preview?.problems ?? [])
   const autoReused = useRef(false)
@@ -470,6 +427,10 @@ export function StartTicketForm({
   }
 
   const handleBaseBranchChange = (nextValue: string) => {
+    if (nextValue === displayedBaseBranch) {
+      return
+    }
+
     setPreview(null)
 
     if (recommendedBase && nextValue.trim() === recommendedBase) {
@@ -514,22 +475,23 @@ export function StartTicketForm({
   const reviewProviderEntry =
     reviewProviders.find((p) => p.kind === effectiveReviewKind) ?? providers.find((p) => p.kind === effectiveReviewKind)
 
-  const resolvedCodeEffort = resolveEffortForModel(
-    codeProviderEntry ? resolveEffectiveModel(codeProviderEntry.models, codeChoice.model) : undefined,
-    codeChoice.effort,
-  )
-  const resolvedReviewEffort = resolveEffortForModel(
-    reviewProviderEntry ? resolveEffectiveModel(reviewProviderEntry.models, reviewChoice.model) : undefined,
-    reviewChoice.effort,
-  )
+  const resolvedCodeModel = resolveEffectiveModel(codeProviderEntry?.models ?? [], codeChoice.model)
+  const resolvedReviewModel = resolveEffectiveModel(reviewProviderEntry?.models ?? [], reviewChoice.model)
+  const resolvedCodeEffort = resolveEffortForModel(resolvedCodeModel, codeChoice.effort)
+  const resolvedReviewEffort = resolveEffortForModel(resolvedReviewModel, reviewChoice.effort)
 
   const skipped = targetColumn ? stepsBetween('backlog', targetColumn) : []
 
   const approvalLevels = code ? supportedApprovalModesFor(code, approvals).filter((level) => level !== 'readOnly') : []
   const approvalLevel = startApprovalLevel(code, pickedLevel, approvals, approvalLevels)
+  const canStart = Boolean(code && preview && problems.length === 0 && !fetching && !busy && refreshingKind === null)
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
+    if (!canStart) {
+      return
+    }
+
 
     if (approvalLevel === 'fullAccess' && !approvals?.fullAccessConfirmed) {
       setAccessError(null)
@@ -567,12 +529,12 @@ export function StartTicketForm({
   }
 
   const start = () => {
-    if (!code || !preview || problems.length > 0 || fetching || busy) {
+    if (!code || !preview || !canStart) {
       return
     }
 
-    const launchLiveTerminal = showTerminalToggle && openTerminal && canOpenInteractiveTerminal
-    const submittedBase = reuse ? undefined : (displayedBaseBranch.trim() || undefined)
+    const launchLiveTerminal = openTerminal && canOpenInteractiveTerminal
+    const submittedBase = effectiveBaseParam ?? (reuse ? undefined : preview.baseBranch ?? undefined)
 
     void onStart({
       workspaceMode: mode,
@@ -583,9 +545,9 @@ export function StartTicketForm({
       codeProfileId: codeProfileId ?? undefined,
       reviewProvider: review || undefined,
       reviewProfileId: review ? (reviewProfileId ?? undefined) : undefined,
-      codeModel: codeChoice.model || undefined,
+      codeModel: resolvedCodeModel?.id,
       codeEffort: resolvedCodeEffort || undefined,
-      reviewModel: reviewChoice.model || undefined,
+      reviewModel: resolvedReviewModel?.id,
       reviewEffort: resolvedReviewEffort || undefined,
       openTerminal: launchLiveTerminal ? true : undefined,
       permissionMode: canOpenInteractiveTerminal && approvalLevel ? terminalPermissionFor(code, approvalLevel) : undefined,
@@ -595,8 +557,6 @@ export function StartTicketForm({
       team,
     })
   }
-
-  const hasAdvancedOptions = approvalLevel !== null || showTerminalToggle
 
   const agentOptionsSummary = (() => {
     if (!code) {
@@ -610,8 +570,8 @@ export function StartTicketForm({
     if (team.implementation.mode === 'multi' || team.codeReview.mode === 'multi') {
       parts.push(agentCountSummary(team.implementation, 'code'))
       parts.push(agentCountSummary(team.codeReview, 'review'))
-    } else if (codeChoice.model) {
-      parts.push(codeChoice.model)
+    } else if (resolvedCodeModel) {
+      parts.push(formatModelName(resolvedCodeModel))
     }
 
     return parts.join(' · ')
@@ -620,8 +580,8 @@ export function StartTicketForm({
   const submitLabel =
     targetColumn && targetColumn !== 'explain' ? `Start ${columnLabel(targetColumn)}` : 'Start Explain'
 
-  const formContent = (
-    <form onSubmit={submit} aria-label="Start ticket" className="flex flex-col gap-3 text-ui">
+  const fields = (
+    <>
       {startError && (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-meta text-danger">
           <p className="flex min-w-0 flex-1 items-start gap-1.5">
@@ -771,7 +731,17 @@ export function StartTicketForm({
         </label>
       </div>
 
-      {/* 3. Collapsed Agent & options disclosure (auto-expands if no ready provider) */}
+      <label className="flex items-center gap-2 rounded-card border border-border bg-surface px-3 py-2.5 text-ui font-medium text-foreground">
+        <input
+          type="checkbox"
+          checked={openTerminal && canOpenInteractiveTerminal}
+          disabled={busy || !canOpenInteractiveTerminal}
+          onChange={(e) => setOpenTerminal(e.target.checked)}
+        />
+        <Terminal aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+        <span>Open live interactive terminal</span>
+      </label>
+
       <Disclosure
         title="Agent & options"
         summary={agentOptionsSummary}
@@ -780,50 +750,31 @@ export function StartTicketForm({
           userToggledAgentOptionsRef.current = true
           setAgentOptionsOpen(next)
         }}
-        className="bg-card"
+        className="@container bg-card"
       >
         <div className="flex flex-col gap-4">
-          <StepTeamSection
-            kind="implementation"
-            idPrefix={`start-${ticketId}-impl`}
-            team={team.implementation}
-            providers={providers}
-            disabled={busy}
-            onTeamChange={(implementation) => {
-              userEditedTeamRef.current = true
-              setTeam((prev) => ({ ...prev, implementation }))
-            }}
-            primary={{
-              provider: code,
-              model: codeChoice.model,
-              effort: resolvedCodeEffort,
-              refreshing: refreshingKind === code,
-              onRefreshModels: (kind) => void refreshProviderModels(kind),
-              onProviderChange: handleCodeProviderChange,
-              onModelChange: (model, effort) => setCodeChoice({ model, effort }),
-              onEffortChange: (effort) => setCodeChoice((prev) => ({ ...prev, effort })),
-            }}
-          />
-
-          {providers.filter((p) => p.needsSignIn).map((p) => (
-            <ProviderSignIn
-              key={p.kind}
-              kind={p.kind}
-              label={p.displayName}
-              onSignedIn={(status) => {
-                const updateList = (prev: ProviderOption[]) =>
-                  prev.map((entry) => (entry.kind === status.kind ? { ...entry, needsSignIn: false, models: status.models } : entry))
-                setProviders(updateList)
-                setReviewProviders(updateList)
-
-                if (!code) {
-                  handleCodeProviderChange(status.kind)
-                }
+          <div className="grid grid-cols-1 items-start gap-3 @[660px]:grid-cols-2">
+            <StepTeamSection
+              kind="implementation"
+              idPrefix={`start-${ticketId}-impl`}
+              team={team.implementation}
+              providers={providers}
+              disabled={busy}
+              onTeamChange={(implementation) => {
+                userEditedTeamRef.current = true
+                setTeam((prev) => ({ ...prev, implementation }))
+              }}
+              primary={{
+                provider: code,
+                model: codeChoice.model,
+                effort: resolvedCodeEffort,
+                refreshing: refreshingKind === code,
+                onRefreshModels: (kind) => void refreshProviderModels(kind),
+                onProviderChange: handleCodeProviderChange,
+                onModelChange: (model, effort) => setCodeChoice({ model, effort }),
+                onEffortChange: (effort) => setCodeChoice((prev) => ({ ...prev, effort })),
               }}
             />
-          ))}
-
-          <div className="border-t border-border pt-4">
             <StepTeamSection
               kind="codeReview"
               idPrefix={`start-${ticketId}-review`}
@@ -847,11 +798,31 @@ export function StartTicketForm({
             />
           </div>
 
+          {modelRefreshError && <p role="alert" className="text-meta text-danger">{modelRefreshError}</p>}
+
+          {providers.filter((p) => p.needsSignIn).map((p) => (
+            <ProviderSignIn
+              key={p.kind}
+              kind={p.kind}
+              label={p.displayName}
+              onSignedIn={(status) => {
+                const updateList = (prev: ProviderOption[]) =>
+                  prev.map((entry) => (entry.kind === status.kind ? { ...entry, needsSignIn: false, models: status.models } : entry))
+                setProviders(updateList)
+                setReviewProviders(updateList)
+
+                if (!code) {
+                  handleCodeProviderChange(status.kind)
+                }
+              }}
+            />
+          ))}
+
           <div className="border-t border-border pt-4">
             <VerificationSummary />
           </div>
 
-          {hasAdvancedOptions && (
+          {approvalLevel && (
             <div className="border-t border-border pt-3">
               <Disclosure
                 title="Advanced options"
@@ -884,21 +855,6 @@ export function StartTicketForm({
                     </div>
                   )}
 
-                  {showTerminalToggle && (
-                    <label className="flex cursor-pointer items-start gap-2 text-meta">
-                      <input
-                        type="checkbox"
-                        checked={openTerminal && canOpenInteractiveTerminal}
-                        disabled={busy || !canOpenInteractiveTerminal}
-                        onChange={(e) => setOpenTerminal(e.target.checked)}
-                        className="mt-0.5 shrink-0"
-                      />
-                      <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-                        <Terminal aria-hidden="true" className="size-3.5 text-primary" />
-                        <span>Open live interactive terminal</span>
-                      </span>
-                    </label>
-                  )}
                 </div>
               </Disclosure>
             </div>
@@ -939,7 +895,14 @@ export function StartTicketForm({
           <span>{accessError}</span>
         </p>
       )}
+    </>
+  )
 
+  const formContent = (
+    <form onSubmit={submit} aria-label="Start ticket" className="flex min-h-0 flex-col text-ui">
+      <div className={`flex flex-col gap-3 ${embedded ? 'min-h-0 overflow-y-auto px-5 py-4' : ''}`}>
+        {fields}
+      </div>
       <FullAccessConfirmDialog
         open={confirmingAccess}
         busy={savingAccess}
@@ -947,13 +910,13 @@ export function StartTicketForm({
         onConfirm={() => void enableFullAccess()}
       />
 
-      <div className="flex items-center justify-end gap-2 pt-1">
+      <div className={`flex shrink-0 items-center justify-end gap-2 ${embedded ? 'border-t border-border px-5 py-3' : 'mt-3'}`}>
         {onCancel && (
           <Button variant="ghost" disabled={busy} onClick={onCancel}>
             Cancel
           </Button>
         )}
-        <Button variant="primary" type="submit" disabled={busy || !code || !preview || fetching || problems.length > 0}>
+        <Button variant="primary" type="submit" disabled={!canStart}>
           {busy ? <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" /> : <Play aria-hidden="true" className="size-4" />}
           {submitLabel}
         </Button>

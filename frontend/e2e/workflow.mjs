@@ -42,14 +42,9 @@ try {
   const startForm = setupDialog.getByRole('form', { name: 'Start ticket' })
   await startForm.getByRole('combobox', { name: 'Base branch' }).click()
   await startForm.getByRole('option', { name: /origin\/main/ }).first().click()
-  const agentToggle = startForm.getByRole('button', { name: /Agent & options/ })
-  if ((await agentToggle.getAttribute('aria-expanded')) !== 'true') {
-    await agentToggle.click()
-  }
   await startForm.getByRole('combobox', { name: 'Code agent provider' }).selectOption('claudeCode')
-  await startForm.getByRole('button', { name: 'Advanced options' }).click()
   const liveTerminalToggle = startForm.getByRole('checkbox', { name: /Open live interactive terminal/ })
-  await liveTerminalToggle.check()
+  assert.equal(await liveTerminalToggle.isChecked(), true, 'The live terminal is on by default')
   await startForm.getByRole('button', { name: 'Start Explain', exact: true }).click()
   await page.getByRole('alertdialog', { name: /Enable Full access/ }).getByRole('button', { name: 'Enable Full access' }).click()
   await setupDialog.waitFor({ state: 'detached' })

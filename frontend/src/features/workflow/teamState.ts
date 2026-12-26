@@ -84,7 +84,8 @@ export function normalizeTeam(team: Partial<Team> | null | undefined): Team {
 export function resolveEffectiveModel(models: readonly ProviderModel[], modelId: string | null | undefined): ProviderModel | undefined {
   const visible = filterVisibleModels(models)
   const pool = visible.length > 0 ? visible : models
-  return (modelId ? pool.find((m) => m.id === modelId) : undefined) ?? pool.find((m) => m.isDefault) ?? pool[0]
+  return (modelId ? pool.find((m) => m.id === modelId) ?? pool.find((m) => m.resolvedId === modelId) : undefined)
+    ?? pool.find((m) => m.isDefault) ?? pool[0]
 }
 
 /** Returns only the reasoning efforts listed by the chosen model, in canonical order while preserving any extra values such as `max`. */
@@ -163,7 +164,7 @@ export function resolveEffortForModel(model: ProviderModel | undefined, current:
 /** A saved model and effort as the pickers show them. A model that the provider no longer lists becomes its default. */
 export function savedChoice(entry: ProviderOption | undefined, model?: string | null, effort?: string | null): ModelChoice {
   const models = entry?.models ?? []
-  const known = model && models.some((m) => m.id === model) ? model : ''
+  const known = models.find((m) => m.id === model || (model && m.resolvedId === model))?.id ?? ''
   return { model: known, effort: resolveEffortForModel(resolveEffectiveModel(models, known), effort) }
 }
 

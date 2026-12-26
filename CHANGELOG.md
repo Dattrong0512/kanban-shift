@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.13.1
+
+- Start a ticket from an available base branch when the saved default is missing.
+- Start Ticket highlights Implementation and read-only Code Review, and opens the live terminal by default for supported agents.
+- Refresh the installed CLI's model list directly from Start Ticket after updating the CLI.
+- Close ticket workspace tabs with the close button on the active tab.
+
 ## 0.13.0
 
 - **KanbanShift Desktop** for Windows and macOS. One installer with everything inside. `npx kanban-shift` and the portable program end here: install the desktop app, and your tickets are there.

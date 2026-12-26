@@ -2309,7 +2309,7 @@ describe('TicketChatPane integration', () => {
 })
 
 describe('StartTicketModal', () => {
-  it('renders the start dialog with project defaults pre-loaded, Worktree/Local branch toggle, Base/Existing branch controls, collapsed Agent & options, and submits Start Explain', async () => {
+  it('shows both agent roles, uses the preview base, and starts with the refreshed model and live terminal', async () => {
     const startRequests: unknown[] = []
     const accessRequests: unknown[] = []
     const claudeProvider = makeProvider({ kind: 'claudeCode', displayName: 'Claude Code' })
@@ -2333,20 +2333,28 @@ describe('StartTicketModal', () => {
           return Promise.resolve(Response.json([]))
         }
 
+        if (url === '/api/providers/codex/refresh') {
+          return Promise.resolve(Response.json({
+            ...codexProvider,
+            models: [{ ...codexProvider.models[0], older: true, isDefault: false },
+              { id: 'gpt-6.3-astra', displayName: 'GPT-6.3 Astra', isDefault: true, efforts: ['medium', 'high'] }],
+          }))
+        }
+
         if (url.endsWith('/workflow-defaults')) {
-          return Promise.resolve(Response.json({ codeProvider: 'codex', reviewProvider: 'claudeCode' }))
+          return Promise.resolve(Response.json({ codeProvider: 'codex', codeModel: 'gpt-6.2-sol', reviewProvider: 'claudeCode' }))
         }
 
         if (url.includes('/git/branches')) {
           return Promise.resolve(
             Response.json({
               current: 'feature/existing-work',
-              defaultBase: 'origin/main',
+              defaultBase: 'main',
               local: [
-                { name: 'main', isCurrent: false },
+                { name: 'master', isCurrent: false },
                 { name: 'feature/existing-work', isCurrent: true },
               ],
-              remote: [{ name: 'origin/main', remote: 'origin' }],
+              remote: [],
             }),
           )
         }
@@ -2358,14 +2366,14 @@ describe('StartTicketModal', () => {
               branch: body.branchName || 'PROJ-42-Quick-Start',
               path: body.workspaceMode === 'localBranch' ? 'C:/repo' : 'C:/repo.worktrees/PROJ-42',
               mode: body.workspaceMode ?? 'worktree',
-              baseBranch: body.baseBranch ?? 'origin/main',
+              baseBranch: body.baseBranch ?? 'master',
               branchExists: false,
               pathExists: false,
               branchCheckedOutAt: null,
               canReuse: false,
               mainTreeDirty: false,
               commands: [],
-              problems: [],
+              problems: body.baseBranch === 'main' ? ['Base branch main does not exist.'] : [],
             }),
           )
         }
@@ -2402,12 +2410,18 @@ describe('StartTicketModal', () => {
     )
 
     const dialog = await screen.findByRole('dialog')
-    expect(dialog.className).toContain('max-w-xl')
 
-    // Pre-loaded project defaults appear in collapsed 1-line "Agent & options" disclosure!
     const agentDisclosure = await within(dialog).findByRole('button', { name: /Agent & options/ })
-    expect(agentDisclosure).toHaveAttribute('aria-expanded', 'false')
+    expect(agentDisclosure).toHaveAttribute('aria-expanded', 'true')
     await waitFor(() => expect(agentDisclosure).toHaveTextContent('Codex → Claude Code'))
+    expect(within(dialog).getByRole('region', { name: 'Implementation' })).toBeVisible()
+    expect(within(dialog).getByRole('region', { name: 'Code Review' })).toHaveTextContent('Read-only')
+    expect(within(dialog).getByRole('checkbox', { name: 'Open live interactive terminal' })).toBeChecked()
+
+    const model = within(dialog).getByRole('combobox', { name: 'Code agent model' })
+    expect(model).toHaveValue('gpt-6.2-sol')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Refresh code agent models' }))
+    await waitFor(() => expect(model).toHaveValue('gpt-6.3-astra'))
 
     // 1. Workspace side-by-side buttons: Worktree (default) vs Local branch.
     const worktreeBtn = within(dialog).getByRole('button', { name: /Worktree/ })
@@ -2418,7 +2432,7 @@ describe('StartTicketModal', () => {
     // 2. Branch controls: Base branch picker, pre-filled editable Branch name, and Use existing branch checkbox.
     const branchInput = within(dialog).getByLabelText('Branch name') as HTMLInputElement
     await waitFor(() => expect(branchInput.value).toBe('PROJ-42-Quick-Start'))
-    expect(within(dialog).getByLabelText('Base branch')).toBeInTheDocument()
+    expect(within(dialog).getByLabelText('Base branch')).toHaveValue('master')
 
     // Toggling "Use existing branch" swaps Base branch for Existing local branch dropdown.
     const reuseCheckbox = within(dialog).getByLabelText('Use existing branch')
@@ -2453,10 +2467,13 @@ describe('StartTicketModal', () => {
     ])
     expect(startRequests[0]).toMatchObject({
       workspaceMode: 'localBranch',
+      baseBranch: 'master',
       branchName: 'PROJ-42-Custom',
       reuseExisting: false,
       codeProvider: 'codex',
+      codeModel: 'gpt-6.3-astra',
       reviewProvider: 'claudeCode',
+      openTerminal: true,
     })
     expect(onStarted).toHaveBeenCalledTimes(1)
     expect(onClose).toHaveBeenCalledTimes(1)

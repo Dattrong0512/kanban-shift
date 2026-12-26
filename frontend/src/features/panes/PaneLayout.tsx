@@ -219,7 +219,7 @@ function PaneSplitView({ split, shared }: { split: PaneSplit; shared: PaneShared
   )
 }
 
-/** These have a close button. The others are part of every ticket, so the menu closes them. */
+/** File and pull request tabs also support middle-click and Delete. */
 const isExtra = (tab: PaneTab) => tab.kind === 'file' || tab.kind === 'diff' || tab.kind === 'pullRequest'
 
 const barLabel = (tabs: readonly PaneTab[]) =>
@@ -231,11 +231,12 @@ function PaneGroupView({ group, shared }: { group: PaneGroup; shared: PaneShared
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({})
   const active = group.tabs.find((tab) => tab.id === group.active) ?? null
   const activeId = active?.id
+  const canClose = group.tabs.length > 1 || shared.groupCount > 1
 
   // A tab that something else opened can be outside the bar.
   useEffect(() => {
     if (activeId) {
-      tabRefs.current[activeId]?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+      tabRefs.current[activeId]?.parentElement?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
     }
   }, [activeId])
 
@@ -249,7 +250,19 @@ function PaneGroupView({ group, shared }: { group: PaneGroup; shared: PaneShared
     }
   }
 
-  const close = (tab: PaneTab) => onChange((panes) => closeTab(panes, group.id, tab.id))
+  const close = (tab: PaneTab) => {
+    if (!canClose) {
+      return
+    }
+
+    const index = group.tabs.indexOf(tab)
+    const next = tab === active ? group.tabs[index + 1] ?? group.tabs[index - 1] : active
+    if (next) {
+      tabRefs.current[next.id]?.focus()
+    }
+
+    onChange((panes) => closeTab(panes, group.id, tab.id))
+  }
 
   const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number, tab: PaneTab) => {
     const count = group.tabs.length
@@ -300,6 +313,7 @@ function PaneGroupView({ group, shared }: { group: PaneGroup; shared: PaneShared
               const label = paneTabLabel(tab)
               const badge = shared.badge?.(tab)
               const dirty = shared.isDirty?.(tab) ?? false
+              const showClose = canClose && (selected || isExtra(tab))
               return (
                 <div
                   key={tab.id}
@@ -344,17 +358,18 @@ function PaneGroupView({ group, shared }: { group: PaneGroup; shared: PaneShared
                       }
                     }}
                     onKeyDown={(event) => handleTabKeyDown(event, index, tab)}
-                    className={`flex h-full cursor-pointer items-center gap-1.5 pl-1.5 ${isExtra(tab) ? 'pr-1' : 'pr-2'}`}
+                    className={`flex h-full cursor-pointer items-center gap-1.5 pl-1.5 ${showClose ? 'pr-1' : 'pr-2'}`}
                   >
                     {shared.icon?.(tab)}
                     <span className="max-w-44 truncate">{label}</span>
                     {dirty && <span className="text-meta font-normal text-warning">Not saved</span>}
                     {badge !== undefined && <span className="text-meta tabular-nums text-muted-foreground">{badge}</span>}
                   </button>
-                  {isExtra(tab) && (
+                  {showClose && (
                     <button
                       type="button"
                       aria-label={`Close ${label}`}
+                      title={`Close ${label}`}
                       onClick={() => close(tab)}
                       className="mr-1 inline-flex size-4 cursor-pointer items-center justify-center rounded-control text-muted-foreground hover:bg-border hover:text-foreground"
                     >
@@ -542,7 +557,7 @@ function PaneMenu({ group, tab, shared }: { group: PaneGroup; tab: PaneTab; shar
     { icon: menuIcon(Columns2), text: `Split ${label} right`, change: (panes) => splitGroupWithTab(panes, group.id, tab.id, group.id, 'right'), disabled: alone },
     { icon: menuIcon(Rows2), text: `Split ${label} down`, change: (panes) => splitGroupWithTab(panes, group.id, tab.id, group.id, 'bottom'), disabled: alone },
     ...(groupCount > 1 ? [{ icon: menuIcon(ArrowLeftRight), text: `Move ${label} to the other pane`, change: (panes: PaneNode) => moveTabToOtherPane(panes, group.id, tab.id) }] : []),
-    { icon: menuIcon(X), text: `Close ${label}`, change: (panes) => closeTab(panes, group.id, tab.id) },
+    { icon: menuIcon(X), text: `Close ${label}`, change: (panes) => closeTab(panes, group.id, tab.id), disabled: alone && groupCount === 1 },
     ...(groupCount > 1 && !alone ? [{ icon: menuIcon(X), text: 'Close this pane', change: (panes: PaneNode) => closeGroup(panes, group.id) }] : []),
   ]
   return <BarMenu label="Pane actions" title="Split, move or close" icon={MoreHorizontal} align="right" onChange={onChange} items={items} />

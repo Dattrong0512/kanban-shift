@@ -13,6 +13,8 @@
 
 **Board.** Seven columns with a color and one short status per card. A click previews a ticket in the right panel, a double-click opens its workspace.
 
+**Start Ticket.** Implementation and read-only Code Review have separate cards, side by side when there is room. The form body scrolls between the dialog title and its actions.
+
 **Workspace of a ticket.** A header with title, status, branch and agents. Below it panes with tabs: Chat, Plan, Changes, Verification, Ticket, Terminal, Pull request, and one tab per open file or diff. Panes can be split, resized and closed, and each ticket remembers its layout. On the right are Git and Files. A new step opens its tab; a tab that the user picked stays until the next step.
 
 - The plan and reviews are artifacts with their own tab, never only a part of the chat.

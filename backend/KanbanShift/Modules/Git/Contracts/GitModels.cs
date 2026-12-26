@@ -221,7 +221,7 @@ public sealed record WorkspacePreview(
     string Branch,
     string Path,
     WorkspaceMode Mode,
-    string BaseBranch,
+    string? BaseBranch,
     bool BranchExists,
     bool PathExists,
     string? BranchCheckedOutAt,

@@ -485,7 +485,7 @@ export interface StartPreview {
   branch: string
   path: string
   mode: WorkspaceMode
-  baseBranch: string
+  baseBranch: string | null
   baseSha?: string | null
   branchExists: boolean
   pathExists: boolean

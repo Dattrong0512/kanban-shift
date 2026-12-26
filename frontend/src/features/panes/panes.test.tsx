@@ -135,6 +135,16 @@ describe('PaneLayout', () => {
     expect(screen.getByRole('tab', { name: 'Plan' })).toBeInTheDocument()
   })
 
+  it('closes the active workspace tab with its close button and focuses its neighbor', () => {
+    render(<Harness initial={tabs('plan', 'terminal')} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close Plan' }))
+
+    expect(screen.queryByRole('tab', { name: 'Plan' })).not.toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Terminal' })).toHaveFocus()
+    expect(screen.queryByRole('button', { name: 'Close Terminal' })).not.toBeInTheDocument()
+  })
+
   it('drops a tab on the edge of a pane as a new pane', () => {
     render(<Harness initial={defaultPanes('plan')} />)
     const body = panes()[0]!.querySelector<HTMLElement>('[data-pane-body]')!

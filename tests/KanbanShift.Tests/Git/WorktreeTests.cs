@@ -246,4 +246,55 @@ public class WorktreeTests
         Assert.Equal("origin/develop", created.BaseBranch);
         Assert.Equal(expectedDevelopSha, created.BaseSha);
     }
+
+    [Theory]
+    [InlineData("master")]
+    [InlineData("trunk")]
+    public async Task A_deleted_default_uses_the_current_local_branch_without_an_upstream(string branch)
+    {
+        using var repo = await GitTestRepo.CreateAsync(withRemote: false);
+        await repo.GitAsync("branch", "-m", branch);
+        await repo.GitAsync("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+        var head = (await repo.GitAsync("rev-parse", "HEAD")).Trim();
+        var worktrees = Service();
+        var request = Ticket() with { DefaultBaseBranch = "main" };
+
+        var preview = await worktrees.PreviewAsync(repo.Path, repo.Root, "abc123", request);
+        Assert.Empty(preview.Problems);
+        Assert.Equal(branch, preview.BaseBranch);
+        Assert.Equal(head, preview.BaseSha);
+
+        var created = await worktrees.CreateAsync(repo.Path, repo.Root, "abc123", request);
+        Assert.Equal(branch, created.BaseBranch);
+        Assert.Equal(head, (await GitTestRepo.RunAsync(created.Path, "rev-parse", "HEAD")).Trim());
+        Assert.Null((await new GitService(new SecretRedactor()).GetStatusAsync(created.Path)).Upstream);
+    }
+
+    [Fact]
+    public async Task Reusing_the_only_local_branch_has_a_snapshot_without_a_tracked_base()
+    {
+        using var repo = await GitTestRepo.CreateAsync(withRemote: false);
+        await repo.GitAsync("branch", "-m", "trunk");
+        var request = Ticket(WorkspaceMode.LocalBranch, reuse: true) with { DefaultBaseBranch = "gone" };
+
+        var created = await Service().CreateAsync(repo.Path, repo.Root, "abc123", request);
+
+        Assert.True(created.Reused);
+        Assert.Equal("trunk", created.Branch);
+        Assert.Null(created.BaseBranch);
+        Assert.Equal((await repo.GitAsync("rev-parse", "HEAD")).Trim(), created.BaseSha);
+    }
+
+    [Fact]
+    public async Task A_repository_without_any_commit_explains_what_is_needed()
+    {
+        using var repo = new TempDir();
+        await GitTestRepo.RunAsync(repo.Path, "init", "-q", "-b", "trunk");
+
+        var preview = await Service().PreviewAsync(repo.Path, repo.Path, "abc123", Ticket());
+
+        Assert.Null(preview.BaseBranch);
+        Assert.Null(preview.BaseSha);
+        Assert.Contains("Make an initial commit", Assert.Single(preview.Problems), StringComparison.Ordinal);
+    }
 }

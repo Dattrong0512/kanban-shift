@@ -191,8 +191,7 @@ try {
   await card.waitFor()
   const dragInfo = await dragCardToColumn(card, explainColumn, 'Explain')
 
-  // The start dialog opens with Worktree / Local branch picker, collapsed Agent & options,
-  // Open live interactive terminal UNCHECKED, and no Workspace preview / Git commands blocks.
+  // Start Ticket shows both agent roles and defaults to a live terminal.
   const setupDialog = page.getByRole('dialog', { name: /Start PROJ-30/ })
   try {
     await setupDialog.waitFor()
@@ -202,16 +201,14 @@ try {
   const startForm = setupDialog.getByRole('form', { name: 'Start ticket' })
   await startForm.getByRole('button', { name: /Worktree/ }).waitFor()
   await startForm.getByRole('button', { name: /Local branch/ }).waitFor()
-  const agentOptionsBtn = startForm.getByRole('button', { name: /Agent & options/ })
-  if ((await agentOptionsBtn.getAttribute('aria-expanded')) !== 'true') {
-    await agentOptionsBtn.click()
-  }
+  await startForm.getByRole('region', { name: 'Implementation', exact: true }).waitFor()
+  await startForm.getByRole('region', { name: 'Code Review', exact: true }).waitFor()
   await startForm.getByRole('combobox', { name: /Code agent provider/i }).selectOption('claudeCode')
   assert.equal(await startForm.getByRole('region', { name: 'Workspace preview' }).count(), 0, 'Workspace preview block should be removed')
   assert.equal(await startForm.getByRole('button', { name: /Git commands/ }).count(), 0, 'Git commands block should be removed')
-  await startForm.getByRole('button', { name: 'Advanced options' }).click()
   const liveTerminalToggle = startForm.getByRole('checkbox', { name: /Open live interactive terminal/ })
-  assert.equal(await liveTerminalToggle.isChecked(), false, 'Start/Backlog drop must not auto-check interactive terminal')
+  assert.equal(await liveTerminalToggle.isChecked(), true, 'Start Ticket should open the terminal by default')
+  await liveTerminalToggle.uncheck()
 
   // Full access is the default for the code changes. The first ticket of a project asks for it once.
   await startForm.getByRole('button', { name: 'Start Explain', exact: true }).click()
@@ -329,6 +326,7 @@ try {
   await proj1StartDialog.waitFor()
   await proj1StartDialog.getByRole('button', { name: /Worktree/ }).waitFor()
   await proj1StartDialog.getByRole('button', { name: /Local branch/ }).waitFor()
+  await proj1StartDialog.getByRole('checkbox', { name: 'Open live interactive terminal' }).and(page.locator(':enabled')).uncheck()
   await proj1StartDialog.getByRole('button', { name: 'Start Explain', exact: true }).click()
   await proj1StartDialog.waitFor({ state: 'detached' })
   await workspace.getByRole('button', { name: 'Back to board' }).click()

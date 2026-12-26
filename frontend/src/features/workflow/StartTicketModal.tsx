@@ -39,7 +39,7 @@ export function StartTicketModal({
   ticketTitle,
   jiraConnected = false,
   targetColumn,
-  defaultOpenTerminal = false,
+  defaultOpenTerminal = true,
   reason = null,
   onClose,
   onTicketRefreshed,
@@ -219,9 +219,9 @@ export function StartTicketModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="flex max-h-[90vh] w-full flex-col overflow-y-auto rounded-dialog border border-border bg-card p-5 shadow-card-drag focus:outline-none max-w-xl gap-3.5"
+        className="flex max-h-[90dvh] w-full max-w-5xl flex-col overflow-hidden rounded-dialog border border-border bg-card shadow-card-drag focus:outline-none"
       >
-        <div className="flex items-start gap-2.5">
+        <div className="flex shrink-0 items-start gap-2.5 border-b border-border px-5 py-4">
           <Rocket aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-primary" />
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <h2 id={titleId} className="font-serif text-title font-medium leading-snug text-foreground">

@@ -181,10 +181,10 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
         return _cache.CoalesceAsync(repo, key, innerCt => ComputeBranchesAsync(repo, preferredBase, innerCt), ct);
     }
 
-    private static async Task<BranchList> ComputeBranchesAsync(string repo, string? preferredBase, CancellationToken ct)
+    internal static async Task<BranchList> ComputeBranchesAsync(string repo, string? preferredBase, CancellationToken ct)
     {
         const string format = "%(refname)%00%(refname:short)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(HEAD)%00"
-            + "%(worktreepath)%00%(committerdate:unix)%00%(symref:short)%00%(objectname)%00%(subject)";
+            + "%(worktreepath)%00%(committerdate:unix)%00%(symref)%00%(objectname)%00%(subject)";
 
         var output = await GitRunner
             .RunCheckedAsync(repo, ["for-each-ref", "--format=" + format, "refs/heads", "refs/remotes"], "branches_failed", readOnly: true, ct: ct)
@@ -267,21 +267,34 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
 
         // The list above usually answers this; Git is asked again only for a base that is not a branch.
         string? FindBranch(string name) =>
-            branchNames.ContainsValue(name)
+            branchNames.GetValueOrDefault(name) ?? (branchNames.ContainsValue(name)
                 ? name
-                : branchNames.GetValueOrDefault("refs/heads/" + name) ?? branchNames.GetValueOrDefault("refs/remotes/" + name);
+                : branchNames.GetValueOrDefault("refs/heads/" + name) ?? branchNames.GetValueOrDefault("refs/remotes/" + name));
 
-        var defaultBase = string.IsNullOrWhiteSpace(preferredBase)
-            ? originHead ?? GitDiffService.DefaultBaseNames.Select(FindBranch).FirstOrDefault(found => found is not null)
-            : FindBranch(preferredBase.Trim());
-        defaultBase ??= await GitDiffService.DetectDefaultBaseAsync(repo, preferredBase, ct).ConfigureAwait(false);
+        var preferred = preferredBase?.Trim();
+        var defaultBase = string.IsNullOrEmpty(preferred) ? null : FindBranch(preferred);
+        if (defaultBase is null && preferred is { Length: > 0 and <= 250 } && !preferred.StartsWith('-'))
+        {
+            var commit = await GitRunner.RunAsync(repo, ["rev-parse", "--verify", "--quiet", "--end-of-options", preferred + "^{commit}"],
+                readOnly: true, ct: ct).ConfigureAwait(false);
+            if (commit.Ok)
+            {
+                defaultBase = preferred;
+            }
+        }
 
-        return new BranchList(current, local.OrderByDescending(b => b.IsCurrent).ThenByDescending(b => b.CommittedAt).ToList(), remoteWithFlags,
-            defaultBase)
+        var orderedLocal = local.OrderByDescending(b => b.IsCurrent).ThenByDescending(b => b.CommittedAt).ToList();
+        defaultBase ??= (originHead is null ? null : branchNames.GetValueOrDefault(originHead))
+            ?? DefaultBaseNames.Select(FindBranch).FirstOrDefault(found => found is not null)
+            ?? orderedLocal.FirstOrDefault()?.Name ?? remote.FirstOrDefault()?.Name;
+
+        return new BranchList(current, orderedLocal, remoteWithFlags, defaultBase)
         {
             DefaultBaseRef = branchNames.FirstOrDefault(b => b.Value == defaultBase).Key,
         };
     }
+
+    private static readonly string[] DefaultBaseNames = ["main", "master", "origin/main", "origin/master"];
 
     /// <summary>On-demand fetch of one remote or all of them (never polled). Only remote refs change.</summary>
     public async Task FetchAsync(string repo, string? remote = null, CancellationToken ct = default)

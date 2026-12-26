@@ -714,7 +714,7 @@ export function AppShell({
           const code = e instanceof ApiError ? e.code : null
 
           if (code === 'workspace_missing' || code === 'workspace_invalid' || code === 'branch_changed' || code === 'not_started') {
-            openSetupModal(ticketId, { targetColumn: 'explain', defaultOpenTerminal: false, reason: message })
+            openSetupModal(ticketId, { targetColumn: 'explain', reason: message })
             return
           }
 
@@ -1130,7 +1130,7 @@ export function AppShell({
       }
 
       setBoardError(null)
-      openSetupModal(ticketId, { targetColumn: 'explain', defaultOpenTerminal: false })
+      openSetupModal(ticketId, { targetColumn: 'explain' })
     },
     [isConfiguredTicket, reenterExplain, openSetupModal],
   )
@@ -1154,7 +1154,7 @@ export function AppShell({
 
         setBoardError(null)
         if (!isConfiguredTicket(ticketId)) {
-          openSetupModal(ticketId, { targetColumn: target, defaultOpenTerminal: false })
+          openSetupModal(ticketId, { targetColumn: target })
         } else if (target === 'explain') {
           reenterExplain(ticketId)
         } else {
