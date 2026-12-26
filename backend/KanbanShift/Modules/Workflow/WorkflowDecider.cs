@@ -995,7 +995,8 @@ internal static class WorkflowDecider
 
         // The user wrote this version, so nothing has to be planned again. The approval stays a separate act.
         return new Decision(s.To(Column.Plan, Substate.AwaitingUser, WorkflowReasons.ApproveImplementation,
-            "You changed the plan. Approve it to start the implementation.") with { InvalidRetries = 0, AutoVersion = null }, effects);
+            "You changed the plan. Approve it to start the implementation.") with
+        { InvalidRetries = 0, AutoVersion = null }, effects);
     }
 
     private static Decision Answer(WorkflowState s, AnswerCommand answer, DecideContext ctx)
