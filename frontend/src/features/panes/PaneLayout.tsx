@@ -34,6 +34,7 @@ export interface PaneLayoutProps {
   renderTab: (tab: PaneTab) => ReactNode
   keepMounted?: (tab: PaneTab) => boolean
   badge?: (tab: PaneTab) => string | number | undefined
+  icon?: (tab: PaneTab) => ReactNode
   /** The file has changes that are not saved. */
   isDirty?: (tab: PaneTab) => boolean
   /** Tabs that the menu of a pane can open again. */
@@ -218,9 +219,6 @@ function PaneSplitView({ split, shared }: { split: PaneSplit; shared: PaneShared
   )
 }
 
-/** The chat alone needs no tab. Its pane gets tabs when another one is dropped there. */
-const isChatAlone = (group: PaneGroup) => group.tabs.length === 1 && group.tabs[0]!.kind === 'chat'
-
 /** These have a close button. The others are part of every ticket, so the menu closes them. */
 const isExtra = (tab: PaneTab) => tab.kind === 'file' || tab.kind === 'diff' || tab.kind === 'pullRequest'
 
@@ -229,6 +227,14 @@ function PaneGroupView({ group, shared }: { group: PaneGroup; shared: PaneShared
   const [dropZone, setDropZone] = useState<DropZone | null>(null)
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({})
   const active = group.tabs.find((tab) => tab.id === group.active) ?? null
+  const activeId = active?.id
+
+  // A tab that something else opened can be outside the bar.
+  useEffect(() => {
+    if (activeId) {
+      tabRefs.current[activeId]?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+    }
+  }, [activeId])
 
   const select = (tab: PaneTab | undefined, focus = false) => {
     if (tab) {
@@ -276,15 +282,15 @@ function PaneGroupView({ group, shared }: { group: PaneGroup; shared: PaneShared
 
   return (
     <section data-pane-group={group.id} className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
-      {!isChatAlone(group) && (
-        <div className="flex shrink-0 items-stretch gap-1 border-b border-border bg-background pl-4 pr-1.5">
+      {group.tabs.length > 0 && (
+        <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border bg-tabbar px-1.5">
           <div
             role="tablist"
             aria-label={group.tabs.some((tab) => !isExtra(tab)) ? 'Ticket workspace' : 'Open files'}
             onDragOver={(event) => over(event, 'center')}
             onDragLeave={() => setDropZone(null)}
             onDrop={(event) => drop(event, 'center')}
-            className="flex min-w-0 flex-1 items-end gap-4 overflow-x-auto [scrollbar-width:none]"
+            className="flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]"
           >
             {group.tabs.map((tab, index) => {
               const selected = tab === active
@@ -316,8 +322,8 @@ function PaneGroupView({ group, shared }: { group: PaneGroup; shared: PaneShared
                     over(event, 'center')
                   }}
                   onDrop={(event) => drop(event, 'center', index)}
-                  className={`-mb-px flex h-10 shrink-0 items-center border-b-2 text-ui transition-colors duration-150 ease-out ${
-                    selected ? 'border-primary font-semibold text-foreground' : 'border-transparent font-medium text-muted-foreground hover:text-foreground'
+                  className={`group flex h-7 shrink-0 items-center rounded-control text-ui ${
+                    selected ? 'bg-tab-active text-foreground' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
                   }`}
                 >
                   <button
@@ -335,26 +341,29 @@ function PaneGroupView({ group, shared }: { group: PaneGroup; shared: PaneShared
                       }
                     }}
                     onKeyDown={(event) => handleTabKeyDown(event, index, tab)}
-                    className="flex h-full cursor-pointer items-center gap-1.5 px-1"
+                    className={`flex h-full cursor-pointer items-center gap-1.5 pl-1.5 ${isExtra(tab) ? 'pr-1' : 'pr-2'}`}
                   >
+                    {shared.icon?.(tab)}
                     <span className="max-w-44 truncate">{label}</span>
                     {dirty && <span className="text-meta font-normal text-warning">Not saved</span>}
-                    {badge !== undefined && <span className="font-mono text-code text-muted-foreground">{badge}</span>}
+                    {badge !== undefined && <span className="text-meta tabular-nums text-muted-foreground">{badge}</span>}
                   </button>
                   {isExtra(tab) && (
                     <button
                       type="button"
                       aria-label={`Close ${label}`}
                       onClick={() => close(tab)}
-                      className="inline-flex size-5 cursor-pointer items-center justify-center rounded-control text-muted-foreground hover:bg-muted hover:text-foreground"
+                      className="mr-1 inline-flex size-4 cursor-pointer items-center justify-center rounded-control text-muted-foreground hover:bg-border hover:text-foreground"
                     >
-                      <X aria-hidden="true" className="size-3.5" />
+                      <X aria-hidden="true" className="size-3" />
                     </button>
                   )}
                 </div>
               )
             })}
           </div>
+          <AddTabMenu group={group} shared={shared} />
+          <div className="flex-1" />
           {active && <PaneMenu group={group} tab={active} shared={shared} />}
         </div>
       )}
@@ -370,8 +379,8 @@ function PaneGroupView({ group, shared }: { group: PaneGroup; shared: PaneShared
           tab === active || keepMounted?.(tab) ? (
             <div
               key={tab.id}
-              role={isChatAlone(group) ? undefined : 'tabpanel'}
-              aria-label={isChatAlone(group) ? undefined : paneTabLabel(tab)}
+              role="tabpanel"
+              aria-label={paneTabLabel(tab)}
               hidden={tab !== active}
               className={tab === active ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'hidden'}
             >
@@ -393,100 +402,147 @@ function PaneGroupView({ group, shared }: { group: PaneGroup; shared: PaneShared
   )
 }
 
-function PaneMenu({ group, tab, shared }: { group: PaneGroup; tab: PaneTab; shared: PaneShared }) {
-  const { onChange, groupCount, closedTabs = [] } = shared
-  const [open, setOpen] = useState(false)
+interface MenuItem {
+  icon: ReactNode
+  text: string
+  change: (panes: PaneNode) => PaneNode
+  disabled?: boolean
+}
+
+/** A button of the tab bar with a list below it. */
+function BarMenu({ label, title, icon: Icon, items, align, onChange }: { label: string; title: string; icon: LucideIcon; items: readonly MenuItem[]; align: 'left' | 'right'; onChange: PaneShared['onChange'] }) {
+  const [at, setAt] = useState<{ top: number; left?: number; right?: number } | null>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const menu = useRef<HTMLDivElement>(null)
-  const label = paneTabLabel(tab)
-  const alone = group.tabs.length === 1
 
   useEffect(() => {
-    if (!open) {
+    if (!at) {
       return undefined
     }
 
     menu.current?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')?.focus()
+    const close = () => setAt(null)
     const onMouseDown = (event: MouseEvent) => {
       if (!menu.current?.contains(event.target as Node) && !trigger.current?.contains(event.target as Node)) {
-        setOpen(false)
+        close()
       }
     }
     window.addEventListener('mousedown', onMouseDown)
-    return () => window.removeEventListener('mousedown', onMouseDown)
-  }, [open])
+    window.addEventListener('resize', close)
+    return () => {
+      window.removeEventListener('mousedown', onMouseDown)
+      window.removeEventListener('resize', close)
+    }
+  }, [at])
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const items = [...(menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? [])]
-    const current = items.indexOf(document.activeElement as HTMLElement)
+    const entries = [...(menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? [])]
+    const current = entries.indexOf(document.activeElement as HTMLElement)
     const step = { ArrowDown: 1, ArrowUp: -1 }[event.key]
 
     if (step) {
       event.preventDefault()
-      items[(current + step + items.length) % items.length]?.focus()
+      entries[(current + step + entries.length) % entries.length]?.focus()
     } else if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()
-      setOpen(false)
+      setAt(null)
       trigger.current?.focus()
     }
   }
 
-  const item = (icon: LucideIcon, text: string, change: (panes: PaneNode) => PaneNode, disabled = false) => {
-    const Icon = icon
-    return (
-      <button
-        key={text}
-        type="button"
-        role="menuitem"
-        disabled={disabled}
-        onClick={() => {
-          setOpen(false)
-          onChange(change)
-        }}
-        className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded-control px-2.5 py-1.5 text-left text-ui text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
-      >
-        <Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-        <span>{text}</span>
-      </button>
-    )
+  const toggle = () => {
+    const box = trigger.current!.getBoundingClientRect()
+    // The pane hides what leaves it, so the list is placed on the window.
+    setAt((prev) => (prev ? null : { top: box.bottom + 4, ...(align === 'left' ? { left: box.left } : { right: window.innerWidth - box.right }) }))
   }
 
   return (
-    <div className="relative flex shrink-0 items-center">
+    <>
       <button
         ref={trigger}
         type="button"
-        aria-label="Pane actions"
-        title="Split, move or open a tab"
+        aria-label={label}
+        title={title}
         aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        className="inline-flex size-7 cursor-pointer items-center justify-center rounded-control text-muted-foreground hover:bg-muted hover:text-foreground"
+        aria-expanded={at !== null}
+        onClick={toggle}
+        className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted-foreground hover:bg-muted hover:text-foreground"
       >
-        <MoreHorizontal aria-hidden="true" className="size-4" />
+        <Icon aria-hidden="true" className="size-4" />
       </button>
-      {open && (
+      {at && (
         <div
-          ref={menu}
+          ref={(element) => {
+            menu.current = element
+
+            if (element) {
+              element.style.top = `${at.top}px`
+              element.style.left = at.left === undefined ? 'auto' : `${at.left}px`
+              element.style.right = at.right === undefined ? 'auto' : `${at.right}px`
+            }
+          }}
           role="menu"
-          aria-label="Pane actions"
+          aria-label={label}
           onKeyDown={handleKeyDown}
-          className="absolute right-0 top-full z-30 mt-1 flex flex-col rounded-control border border-border bg-card p-1 shadow-card-drag"
+          className="fixed z-50 flex min-w-44 flex-col rounded-card border border-border bg-card p-1 shadow-card-drag"
         >
-          {item(Columns2, `Split ${label} right`, (panes) => splitGroupWithTab(panes, group.id, tab.id, group.id, 'right'), alone)}
-          {item(Rows2, `Split ${label} down`, (panes) => splitGroupWithTab(panes, group.id, tab.id, group.id, 'bottom'), alone)}
-          {groupCount > 1 && item(ArrowLeftRight, `Move ${label} to the other pane`, (panes) => moveTabToOtherPane(panes, group.id, tab.id))}
-          {item(X, `Close ${label}`, (panes) => closeTab(panes, group.id, tab.id))}
-          {groupCount > 1 && !alone && item(X, 'Close this pane', (panes) => closeGroup(panes, group.id))}
-          {closedTabs.length > 0 && <div role="separator" className="my-1 border-t border-border" />}
-          {closedTabs.map((closed) =>
-            item(Plus, `Open ${paneTabLabel(closed)}`, (panes) => openInPane(panes, closed, group.id)),
-          )}
+          {items.map(({ icon, text, change, disabled = false }) => (
+            <button
+              key={text}
+              type="button"
+              role="menuitem"
+              disabled={disabled}
+              onClick={() => {
+                setAt(null)
+                onChange(change)
+              }}
+              className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded-control px-2 py-1.5 text-left text-ui text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <span className="flex size-3.5 shrink-0 items-center justify-center text-muted-foreground">{icon}</span>
+              <span>{text}</span>
+            </button>
+          ))}
         </div>
       )}
-    </div>
+    </>
   )
+}
+
+const menuIcon = (Icon: LucideIcon) => <Icon aria-hidden="true" className="size-3.5" />
+
+/** Tabs of the ticket that are not open. */
+function AddTabMenu({ group, shared }: { group: PaneGroup; shared: PaneShared }) {
+  const { onChange, closedTabs = [], icon } = shared
+
+  if (closedTabs.length === 0) {
+    return null
+  }
+
+  return (
+    <BarMenu
+      label="Open a tab"
+      title="Open a tab"
+      icon={Plus}
+      align="left"
+      onChange={onChange}
+      items={closedTabs.map((tab) => ({ icon: icon?.(tab), text: `Open ${paneTabLabel(tab)}`, change: (panes) => openInPane(panes, tab, group.id) }))}
+    />
+  )
+}
+
+function PaneMenu({ group, tab, shared }: { group: PaneGroup; tab: PaneTab; shared: PaneShared }) {
+  const { onChange, groupCount } = shared
+  const label = paneTabLabel(tab)
+  const alone = group.tabs.length === 1
+  const items: MenuItem[] = [
+    { icon: menuIcon(Columns2), text: `Split ${label} right`, change: (panes) => splitGroupWithTab(panes, group.id, tab.id, group.id, 'right'), disabled: alone },
+    { icon: menuIcon(Rows2), text: `Split ${label} down`, change: (panes) => splitGroupWithTab(panes, group.id, tab.id, group.id, 'bottom'), disabled: alone },
+    ...(groupCount > 1 ? [{ icon: menuIcon(ArrowLeftRight), text: `Move ${label} to the other pane`, change: (panes: PaneNode) => moveTabToOtherPane(panes, group.id, tab.id) }] : []),
+    { icon: menuIcon(X), text: `Close ${label}`, change: (panes) => closeTab(panes, group.id, tab.id) },
+    ...(groupCount > 1 && !alone ? [{ icon: menuIcon(X), text: 'Close this pane', change: (panes: PaneNode) => closeGroup(panes, group.id) }] : []),
+  ]
+  return <BarMenu label="Pane actions" title="Split, move or close" icon={MoreHorizontal} align="right" onChange={onChange} items={items} />
 }
 
 /** "Open" in the menu of a pane means: in this pane. */

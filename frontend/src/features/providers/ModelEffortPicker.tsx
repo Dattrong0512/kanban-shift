@@ -112,8 +112,8 @@ export function ModelEffortPicker({
   onRefresh?: () => void
 }) {
   const visible = filterVisibleModels(models)
-  const modelSelectClass = 'h-8 min-w-0 max-w-full rounded-control border border-input bg-surface px-2.5 text-meta text-foreground disabled:opacity-50'
-  const effortSelectClass = 'h-8 min-w-0 max-w-full rounded-control border border-input bg-surface px-2.5 text-meta text-foreground disabled:opacity-60'
+  const modelSelectClass = 'h-8 min-w-0 max-w-full rounded-control border border-field bg-surface px-2.5 text-meta text-foreground disabled:opacity-50'
+  const effortSelectClass = 'h-8 min-w-0 max-w-full rounded-control border border-field bg-surface px-2.5 text-meta text-foreground disabled:opacity-60'
 
   if (visible.length === 0) {
     return (

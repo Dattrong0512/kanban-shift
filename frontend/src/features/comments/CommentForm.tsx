@@ -97,7 +97,7 @@ export function CommentForm({
             }
           }}
           placeholder="Write a review comment…"
-          className="w-full resize-y rounded-input border border-input bg-background px-3 py-2 text-ui text-foreground placeholder:text-muted-foreground"
+          className="w-full resize-y rounded-input border border-field bg-background px-3 py-2 text-ui text-foreground placeholder:text-muted-foreground"
         />
       </Field>
 

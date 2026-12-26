@@ -139,7 +139,6 @@ function ageText(seconds: number): string {
 
 export interface GitPanelProps {
   projectId: string
-  projectName: string | null
   ticketId: string
   view: CheckoutView
   /** Moves the less used toolbar buttons into More. */
@@ -150,18 +149,12 @@ export interface GitPanelProps {
 }
 
 /** Git Changes: one checkout with its branch, remote, commit box and changed files. Nothing here runs without a click (D26). */
-export const GitPanel = memo(function GitPanel({ projectId, projectName, ticketId, view, narrow, onSelectFile, onOpenPullRequest }: GitPanelProps) {
+export const GitPanel = memo(function GitPanel({ projectId, ticketId, view, narrow, onSelectFile, onOpenPullRequest }: GitPanelProps) {
   const { list, error } = useCheckoutList(projectId)
   const { checkout } = view
 
   return (
     <section aria-label="Git changes" className="flex min-h-full flex-col">
-      <header className="relative flex h-9 shrink-0 items-center gap-2 border-b border-border px-3">
-        <h2 className="shrink-0 text-ui font-semibold text-foreground">Git changes</h2>
-        <span className="ml-auto min-w-0 truncate text-meta text-muted-foreground" title={projectName ?? undefined}>
-          {projectName}
-        </span>
-      </header>
 
       {!list ? (
         error ? (
@@ -199,7 +192,7 @@ function Loading({ children }: { children: ReactNode }) {
   )
 }
 
-interface CheckoutPanelProps extends Omit<GitPanelProps, 'projectName'> {
+interface CheckoutPanelProps extends GitPanelProps {
   list: readonly GitCheckout[]
   checkout: GitCheckout
 }
@@ -690,7 +683,7 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
                 setCommitDraft(projectId, checkout.id, e.target.value)
               }}
               onKeyDown={onMessageKeyDown}
-              className="w-full resize-y rounded-input border border-input bg-card px-2.5 py-1.5 text-ui text-foreground placeholder:text-muted-foreground"
+              className="w-full resize-y rounded-input border border-field bg-card px-2.5 py-1.5 text-ui text-foreground placeholder:text-muted-foreground"
             />
             <div className="relative flex flex-wrap items-center gap-1.5">
               <div className="flex min-w-0">
@@ -699,14 +692,14 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
                   disabled={!primaryCommit.enabled}
                   title={primaryCommit.reason ?? undefined}
                   onClick={() => startCommit(scope, false)}
-                  className="h-7 cursor-pointer whitespace-nowrap rounded-l-control border border-input bg-card px-2 font-sans text-meta font-normal text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:text-muted-foreground"
+                  className="h-7 cursor-pointer whitespace-nowrap rounded-l-control border border-field bg-card px-2 font-sans text-meta font-normal text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:text-muted-foreground"
                 >
                   {amend ? 'Amend' : 'Commit'} {scope === 'all' ? 'All' : 'staged'}
                 </button>
                 <GitMenu
                   label="More ways to commit"
                   items={[commitItem('staged', false), commitItem('all', false), commitItem('staged', true), commitItem('all', true)]}
-                  className="inline-flex h-7 w-6 shrink-0 cursor-pointer items-center justify-center rounded-r-control border border-l-0 border-input bg-card text-foreground hover:bg-muted"
+                  className="inline-flex h-7 w-6 shrink-0 cursor-pointer items-center justify-center rounded-r-control border border-l-0 border-field bg-card text-foreground hover:bg-muted"
                 >
                   <ChevronDown aria-hidden="true" className="size-4" />
                 </GitMenu>

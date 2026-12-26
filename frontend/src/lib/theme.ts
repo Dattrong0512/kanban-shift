@@ -1,7 +1,7 @@
 export type Theme = 'light' | 'dark' | 'system'
 export type ResolvedTheme = 'light' | 'dark'
 
-export const DEFAULT_THEME: ResolvedTheme = 'light'
+export const DEFAULT_THEME: ResolvedTheme = 'dark'
 export const THEME_STORAGE_KEY = 'kanbanshift.theme.v2'
 const DARK_MEDIA_QUERY = '(prefers-color-scheme: dark)'
 
@@ -47,7 +47,7 @@ export function resolveTheme(theme: Theme): ResolvedTheme {
  * - `persist === true`: always persists to `localStorage['kanbanshift.theme.v2']`.
  * - `persist === undefined` (backward-compatible default for boot/effect callers):
  *   persists only when choosing a non-default theme or overriding an already-stored v2 preference,
- *   so booting with the default `'light'` theme never stamps `localStorage`.
+ *   so booting with the default theme never stamps `localStorage`.
  */
 export function applyTheme(theme: Theme, persist?: boolean): ResolvedTheme {
   const resolved = resolveTheme(theme)
@@ -72,7 +72,7 @@ export function applyTheme(theme: Theme, persist?: boolean): ResolvedTheme {
   return resolved
 }
 
-/** Initializes the root theme on app boot without writing default `'light'` into `localStorage`. */
+/** Initializes the root theme on app boot without writing the default into `localStorage`. */
 export function initTheme(): ResolvedTheme {
   return applyTheme(loadTheme(), false)
 }

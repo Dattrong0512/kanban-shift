@@ -100,6 +100,7 @@ before(async () => {
     shell.openExternal = async (url) => void seen.push(url)
     Notification.prototype.show = function () {
       seen.push(`note ${this.title}`)
+      ;(globalThis as any).lastNote = this
     }
   })
   page = await app.firstWindow()
@@ -125,7 +126,7 @@ test('the window shows the page of the backend and gives it only the agreed inte
     const api = (window as any).kanbanshiftDesktop
     return { keys: Object.keys(api).sort(), platform: api.platform, version: api.version, update: await api.getUpdate(), node: typeof (window as any).require + typeof (window as any).process }
   })
-  assert.deepEqual(seen.keys, ['checkForUpdate', 'getUpdate', 'installUpdate', 'notify', 'onUpdate', 'platform', 'version'])
+  assert.deepEqual(seen.keys, ['checkForUpdate', 'getUpdate', 'installUpdate', 'notify', 'onOpenTicket', 'onUpdate', 'platform', 'version'])
   assert.equal(seen.platform, process.platform)
   assert.equal(seen.version, JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version)
   assert.deepEqual(seen.update, { state: 'unsupported' })
@@ -148,6 +149,17 @@ test('the window stays on the backend, and foreign links go to the browser', { s
   await page.waitForURL('**/other')
 })
 
+test('a file of the backend opens in a window without the interface of the page', { skip }, async () => {
+  const opened = app.waitForEvent('window')
+  await page.evaluate(() => void window.open('/api/files/1'))
+  const file = await opened
+  await file.waitForSelector('h1')
+  assert.equal(file.url(), `http://127.0.0.1:${port}/api/files/1`)
+  assert.equal(await file.evaluate(() => typeof (window as any).kanbanshiftDesktop), 'undefined')
+  await file.close()
+  assert.equal(app.windows().length, 1)
+})
+
 test('the page may copy and paste, but gets no other permission', { skip }, async () => {
   const states = await page.evaluate(async () => {
     const names = ['clipboard-read', 'geolocation', 'notifications', 'camera'] as PermissionName[]
@@ -160,11 +172,14 @@ test('a note of the page is shown, and nonsense is not', { skip }, async () => {
   await page.evaluate(() => {
     const api = (window as any).kanbanshiftDesktop
     api.notify({ title: 5 })
-    api.notify({ title: 'Ready to review', body: 'SHOP-21' })
+    api.onOpenTicket((ticketId: string) => void ((window as any).opened = ticketId))
+    api.notify({ title: 'Ready to review', body: 'SHOP-21', ticketId: 'T21' })
   })
   // An answer that was asked for later proves that both notes were handled.
   await page.evaluate(() => (window as any).kanbanshiftDesktop.getUpdate())
   assert.deepEqual((await outside()).filter((line) => line.startsWith('note')), ['note Ready to review'])
+  await app.evaluate(() => (globalThis as any).lastNote.emit('click'))
+  await until('the ticket of the note', () => page.evaluate(() => (window as any).opened === 'T21'))
 })
 
 test('a second start shows the window that is there', { skip }, async () => {

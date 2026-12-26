@@ -1,6 +1,7 @@
 using Dapper;
 using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Modules.Git;
+using KanbanShift.Modules.Git.Contracts;
 using KanbanShift.Modules.Sessions.Contracts;
 using Xunit;
 
@@ -141,6 +142,30 @@ public sealed class ReviewCommentsTests
             var comment = Assert.Single(await review.ListAsync(TicketId, ct));
             Assert.Equal("sent", comment.State);
         }, TestContext.Current.CancellationToken);
+
+    [Fact]
+    public Task FindingsOfTheAiReviewFollowTheReview() => WithReviewAsync(async (review, _, workspace, ct) =>
+    {
+        await File.WriteAllTextAsync(Path.Combine(workspace, "example.cs"), "first\nsecond", ct);
+        await review.ImportAsync(TicketId,
+            [new AiReviewNote("F1", "example.cs", 2, "Null is not handled."), new AiReviewNote("F2", null, null, "No test."), new AiReviewNote("F3", "../out.cs", 1, "Odd path.")],
+            [], ct);
+
+        var first = await review.ListAsync(TicketId, ct);
+        Assert.All(first, comment => Assert.Equal(("ai", "AI review", "open"), (comment.Source, comment.Author, comment.State)));
+        Assert.Equal(("example.cs", (int?)2, "second"), (first[0].Path, first[0].CurrentLine, first[0].Snippet));
+        Assert.Equal(["", ""], first.Skip(1).Select(comment => comment.Path));
+
+        await review.UpdateAsync(TicketId, first[2].Id, null, "resolved", ct);
+        await review.SendAsync(TicketId, [first[0].Id], null, ct);
+        await review.ImportAsync(TicketId,
+            [new AiReviewNote("F1", "example.cs", 2, "Null is still not handled."), new AiReviewNote("F3", null, null, "Odd path.")], ["F2"], ct);
+
+        var second = await review.ListAsync(TicketId, ct);
+        Assert.Equal(first.Select(comment => comment.Id), second.Select(comment => comment.Id));
+        Assert.Equal(["open", "resolved", "resolved"], second.Select(comment => comment.State));
+        Assert.Equal("Null is still not handled.", second[0].Body);
+    }, TestContext.Current.CancellationToken);
 
     private static async Task WithReviewAsync(
         Func<ReviewComments, TestChat, string, CancellationToken, Task> verify, CancellationToken ct)

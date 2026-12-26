@@ -38,7 +38,8 @@ test('the window stays on the backend', () => {
   assert.equal(decideNavigation(`${ORIGIN}/`, null), 'external')
 })
 
-test('a new window never opens', () => {
+test('only a file of the backend opens a new window', () => {
+  assert.equal(decideNewWindow(`${ORIGIN}/api/tickets/1/evidence/2`, ORIGIN), 'allow')
   assert.equal(decideNewWindow('https://github.com/', ORIGIN), 'external')
   assert.equal(decideNewWindow(`${ORIGIN}/file`, ORIGIN), 'block')
   assert.equal(decideNewWindow('file:///etc/passwd', ORIGIN), 'block')

@@ -286,7 +286,7 @@ export function PrThreads({ ticketId, checkoutId, onOpenFile, className }: PrThr
                     }
                     placeholder="Write a reply…"
                     aria-label={`Reply to thread on ${thread.path}:${thread.line}`}
-                    className="h-8 min-w-0 flex-1 rounded-input border border-input bg-background px-2.5 text-ui text-foreground placeholder:text-muted-foreground"
+                    className="h-8 min-w-0 flex-1 rounded-input border border-field bg-background px-2.5 text-ui text-foreground placeholder:text-muted-foreground"
                   />
                   <Button
                     type="submit"

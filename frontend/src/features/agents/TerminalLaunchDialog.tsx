@@ -282,7 +282,7 @@ export function TerminalLaunchDialog({
               value={provider}
               disabled={busy}
               onChange={(e) => handleProviderChange(e.target.value as TerminalProvider)}
-              className="h-9 min-w-44 rounded-input border border-input bg-surface px-3 text-ui text-foreground"
+              className="h-9 min-w-44 rounded-input border border-field bg-surface px-3 text-ui text-foreground"
             >
               {providerOptions.map((p) => (
                 <option key={p.kind} value={p.kind}>

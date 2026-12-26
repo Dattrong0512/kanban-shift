@@ -62,71 +62,24 @@ function formatSince(timestamp: number): string {
   return `${days}d ago`
 }
 
-export interface NeedsYouBadgeProps {
-  projectId: string
-  className?: string
-}
+/** How many things wait for the user in a project. */
+export function useNeedsYouCount(projectId: string | null): number {
+  const [found, setFound] = useState<{ projectId: string; count: number } | null>(null)
 
-export function NeedsYouBadge({ projectId, className }: NeedsYouBadgeProps) {
-  const realtime = useRealtime()
-  const [count, setCount] = useState<number>(0)
-
-  const refresh = useCallback(async () => {
-    try {
-      const response = await getNeedsYou(projectId)
-      setCount(response.items.length)
-    } catch {
-      // Badge stays quiet on transient failures.
+  const refresh = useCallback(() => {
+    if (projectId) {
+      getNeedsYou(projectId).then(
+        ({ items }) => setFound({ projectId, count: items?.length ?? 0 }),
+        // The count stays as it is while the server cannot answer.
+        () => undefined,
+      )
     }
   }, [projectId])
 
-  useEffect(() => {
-    const controller = new AbortController()
+  useEffect(refresh, [refresh])
+  useRealtimeEvents(useRealtime(), ['needsYouChanged'], projectId, refresh)
 
-    void getNeedsYou(projectId, controller.signal)
-      .then((response) => {
-        if (!controller.signal.aborted) {
-          setCount(response.items.length)
-        }
-      })
-      .catch(() => undefined)
-
-    return () => controller.abort()
-  }, [projectId])
-
-  useRealtimeEvents(
-    realtime,
-    ['needsYouChanged'],
-    projectId,
-    useCallback(
-      (events) => {
-        const last = events?.[events.length - 1]
-        const nextCount = (last?.payload as { count?: unknown } | undefined)?.count
-
-        if (typeof nextCount === 'number') {
-          setCount(nextCount)
-          return
-        }
-
-        void refresh()
-      },
-      [refresh],
-    ),
-  )
-
-  if (count <= 0) {
-    return null
-  }
-
-  return (
-    <span
-      aria-label={`${count} ${count === 1 ? 'item needs' : 'items need'} you`}
-      className={`inline-flex min-w-5 items-center justify-center rounded-pill bg-tint-amber px-1.5 py-0.5 text-meta font-semibold tabular-nums text-foreground ${className ?? ''}`}
-    >
-      <Hand aria-hidden="true" className="mr-1 size-3 shrink-0 text-warning" />
-      <span>{count}</span>
-    </span>
-  )
+  return found && found.projectId === projectId ? found.count : 0
 }
 
 export interface NeedsYouProps {

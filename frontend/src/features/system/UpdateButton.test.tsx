@@ -306,7 +306,7 @@ describe('UpdateButton', () => {
     fireEvent.click(screen.getByTestId('app-update-button'))
 
     const popover = await screen.findByTestId('app-update-popover')
-    expect(popover).toHaveTextContent('v0.8.2 available — run packaged kanban-shift.exe to auto-update')
+    expect(popover).toHaveTextContent('v0.8.2 is available. This copy cannot update itself.')
 
     // Closes on X dismiss button, and re-opening closes on outside mousedown.
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss update notice' }))

@@ -556,7 +556,7 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
                   onChange={(e) => setCommitMessage(e.target.value)}
                   onKeyDown={handleMessageKeyDown}
                   placeholder={hasChanges ? 'Commit message…' : 'No uncommitted changes'}
-                  className="w-full resize-none rounded-md border border-input bg-background px-2.5 py-1.5 pr-8 text-meta leading-snug text-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-60"
+                  className="w-full resize-none rounded-md border border-field bg-background px-2.5 py-1.5 pr-8 text-meta leading-snug text-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-60"
                 />
                 <button
                   type="button"

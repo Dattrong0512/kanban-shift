@@ -9,9 +9,7 @@ import {
   type AppUpdateState,
   type AppUpdateStatus,
 } from './updateApi'
-import { programName } from '../../lib/platform'
 
-export type AppUpdateSource = 'topbar' | 'navbar'
 export type AppUpdateFeedbackKind = 'upToDate' | 'manual' | 'error'
 
 export interface AppUpdateFeedback {
@@ -25,7 +23,6 @@ interface AppUpdateStoreState {
   checking: boolean
   restartingToVersion: string | null
   feedback: AppUpdateFeedback | null
-  feedbackSource: AppUpdateSource | null
 }
 
 const INITIAL_STATE: AppUpdateStoreState = {
@@ -33,7 +30,6 @@ const INITIAL_STATE: AppUpdateStoreState = {
   checking: false,
   restartingToVersion: null,
   feedback: null,
-  feedbackSource: null,
 }
 
 const appUpdateStore = createStore<AppUpdateStoreState>(INITIAL_STATE)
@@ -42,7 +38,6 @@ const realtimeSubscriptions = new Map<Realtime, { count: number; unsubscribe: ()
 let storeEpoch = 0
 let statusVersion = 0
 let activeMountCount = 0
-let activeNavbarCount = 0
 let initialFetchStarted = false
 let actionInFlight = false
 let pollInFlight = false
@@ -69,7 +64,7 @@ function isBusyState(state: AppUpdateState | undefined): boolean {
 
 function manualMessage(version: string | null): string {
   const label = formatVersion(version)
-  return `${label || 'Update'} available — run packaged ${programName} to auto-update`
+  return `${label || 'An update'} is available. This copy cannot update itself.`
 }
 
 function clearTimers(both: boolean): void {
@@ -84,12 +79,11 @@ function clearTimers(both: boolean): void {
   }
 }
 
-function setFeedback(feedback: AppUpdateFeedback | null, source: AppUpdateSource | null): void {
+function setFeedback(feedback: AppUpdateFeedback | null): void {
   clearTimers(false)
   appUpdateStore.setState((prev) => ({
     ...prev,
     feedback,
-    feedbackSource: feedback ? source : null,
   }))
 }
 
@@ -125,7 +119,7 @@ async function fetchSilent(isPoll: boolean): Promise<void> {
     const incoming = await getAppUpdateStatus(false)
 
     if (epoch === storeEpoch && statusVersion === startedAtVersion && isAppUpdateStatus(incoming)) {
-      applyIncomingStatus(incoming, false, null)
+      applyIncomingStatus(incoming, false)
     }
   } catch (error: unknown) {
     if (isPoll && epoch === storeEpoch && error instanceof ApiError && error.status === 401 && pollTimer !== null) {
@@ -142,25 +136,21 @@ async function fetchSilent(isPoll: boolean): Promise<void> {
 function applyIncomingStatus(
   incoming: AppUpdateStatus,
   fromUserAction: boolean,
-  source: AppUpdateSource | null,
 ): void {
   statusVersion += 1
   const prevState = appUpdateStore.getState()
   const wasApplying = isApplyingState(prevState.status?.state)
   let nextFeedback = prevState.feedback
-  let nextFeedbackSource = prevState.feedbackSource
 
   if (isApplyingState(incoming.state)) {
     clearTimers(false)
     nextFeedback = null
-    nextFeedbackSource = null
   } else if (incoming.state === 'error' && (fromUserAction || wasApplying)) {
     clearTimers(false)
     nextFeedback = {
       kind: 'error',
       message: incoming.error?.trim() || 'Update failed. Please try again.',
     }
-    nextFeedbackSource = source ?? prevState.feedbackSource
   }
 
   appUpdateStore.setState((prev) => {
@@ -173,8 +163,7 @@ function applyIncomingStatus(
     if (
       Object.is(nextStatus, prev.status) &&
       nextRestarting === prev.restartingToVersion &&
-      nextFeedback === prev.feedback &&
-      nextFeedbackSource === prev.feedbackSource
+      nextFeedback === prev.feedback
     ) {
       return prev
     }
@@ -184,14 +173,13 @@ function applyIncomingStatus(
       status: nextStatus,
       restartingToVersion: nextRestarting,
       feedback: nextFeedback,
-      feedbackSource: nextFeedbackSource,
     }
   })
 
   syncPolling()
 }
 
-async function runApply(epoch: number, source: AppUpdateSource | null): Promise<void> {
+async function runApply(epoch: number): Promise<void> {
   try {
     const applied = await applyAppUpdate()
 
@@ -200,11 +188,11 @@ async function runApply(epoch: number, source: AppUpdateSource | null): Promise<
     }
 
     if (!isAppUpdateStatus(applied)) {
-      setFeedback({ kind: 'error', message: 'Could not start update.' }, source)
+      setFeedback({ kind: 'error', message: 'Could not start update.' })
       return
     }
 
-    applyIncomingStatus(applied, true, source)
+    applyIncomingStatus(applied, true)
   } catch (error: unknown) {
     if (epoch !== storeEpoch) {
       return
@@ -218,20 +206,19 @@ async function runApply(epoch: number, source: AppUpdateSource | null): Promise<
           message: error.message || manualMessage(currentStatus?.latestVersion ?? null),
           releaseUrl: currentStatus?.releaseUrl ?? null,
         },
-        source,
       )
       return
     }
 
-    setFeedback({ kind: 'error', message: apiErrorMessage(error, 'Could not start update.') }, source)
+    setFeedback({ kind: 'error', message: apiErrorMessage(error, 'Could not start update.') })
   }
 }
 
 export function dismissAppUpdateFeedback(): void {
-  setFeedback(null, null)
+  setFeedback(null)
 }
 
-export async function triggerUpdateAndRestart(source: AppUpdateSource | null = null): Promise<void> {
+export async function triggerUpdateAndRestart(): Promise<void> {
   const current = appUpdateStore.getState()
 
   if (actionInFlight || current.checking || isBusyState(current.status?.state)) {
@@ -248,9 +235,8 @@ export async function triggerUpdateAndRestart(source: AppUpdateSource | null = n
       appUpdateStore.setState((prev) => ({
         ...prev,
         feedback: null,
-        feedbackSource: source,
       }))
-      await runApply(epoch, source)
+      await runApply(epoch)
       return
     }
 
@@ -258,7 +244,6 @@ export async function triggerUpdateAndRestart(source: AppUpdateSource | null = n
       ...prev,
       checking: true,
       feedback: null,
-      feedbackSource: source,
     }))
 
     const refreshed = await getAppUpdateStatus(true)
@@ -268,17 +253,17 @@ export async function triggerUpdateAndRestart(source: AppUpdateSource | null = n
     }
 
     if (!isAppUpdateStatus(refreshed)) {
-      setFeedback({ kind: 'error', message: 'Could not check for updates.' }, source)
+      setFeedback({ kind: 'error', message: 'Could not check for updates.' })
       return
     }
 
     if (refreshed.updateAvailable && refreshed.canApply) {
-      applyIncomingStatus(refreshed, false, source)
-      await runApply(epoch, source)
+      applyIncomingStatus(refreshed, false)
+      await runApply(epoch)
       return
     }
 
-    applyIncomingStatus(refreshed, refreshed.state === 'error', source)
+    applyIncomingStatus(refreshed, refreshed.state === 'error')
 
     if (refreshed.updateAvailable) {
       setFeedback(
@@ -287,27 +272,26 @@ export async function triggerUpdateAndRestart(source: AppUpdateSource | null = n
           message: manualMessage(refreshed.latestVersion),
           releaseUrl: refreshed.releaseUrl,
         },
-        source,
       )
       return
     }
 
     if (refreshed.state !== 'error') {
       const label = formatVersion(refreshed.currentVersion)
-      setFeedback({ kind: 'upToDate', message: label ? `Up to date (${label})` : 'Up to date' }, source)
+      setFeedback({ kind: 'upToDate', message: label ? `Up to date (${label})` : 'Up to date' })
       feedbackTimer = window.setTimeout(() => {
         feedbackTimer = null
 
         if (epoch === storeEpoch) {
           appUpdateStore.setState((prev) =>
-            prev.feedback?.kind === 'upToDate' ? { ...prev, feedback: null, feedbackSource: null } : prev,
+            prev.feedback?.kind === 'upToDate' ? { ...prev, feedback: null } : prev,
           )
         }
       }, 3500)
     }
   } catch (error: unknown) {
     if (epoch === storeEpoch) {
-      setFeedback({ kind: 'error', message: apiErrorMessage(error, 'Could not check for updates.') }, source)
+      setFeedback({ kind: 'error', message: apiErrorMessage(error, 'Could not check for updates.') })
     }
   } finally {
     if (epoch === storeEpoch) {
@@ -338,7 +322,7 @@ export function syncAppUpdate(realtime: Realtime | null): () => void {
           const event = batch[i]
 
           if (event?.type === 'AppUpdateChanged' && isAppUpdateStatus(event.payload)) {
-            applyIncomingStatus(event.payload, false, null)
+            applyIncomingStatus(event.payload, false)
             return
           }
         }
@@ -381,24 +365,6 @@ export function useSyncAppUpdate(realtime: Realtime | null): void {
   useEffect(() => syncAppUpdate(realtime), [realtime])
 }
 
-export function registerNavbarUpdateButton(): () => void {
-  activeNavbarCount += 1
-  return () => {
-    activeNavbarCount = Math.max(0, activeNavbarCount - 1)
-  }
-}
-
-export function shouldRenderFeedbackForVariant(
-  variant: AppUpdateSource,
-  feedbackSource: AppUpdateSource | null,
-): boolean {
-  if (feedbackSource !== null) {
-    return feedbackSource === variant
-  }
-
-  return activeNavbarCount > 0 ? variant === 'navbar' : variant === 'topbar'
-}
-
 const selectStoreState = (state: AppUpdateStoreState): AppUpdateStoreState => state
 const selectRestartingToVersion = (state: AppUpdateStoreState): string | null => state.restartingToVersion
 
@@ -421,7 +387,6 @@ export function useAppUpdate(realtime: Realtime | null) {
     busy: isBusyState(state),
     restartingToVersion: snapshot.restartingToVersion,
     feedback: snapshot.feedback,
-    feedbackSource: snapshot.feedbackSource,
     triggerUpdateAndRestart,
     dismissFeedback: dismissAppUpdateFeedback,
   }
@@ -438,7 +403,6 @@ export function resetAppUpdateStoreForTests(): void {
 
   realtimeSubscriptions.clear()
   activeMountCount = 0
-  activeNavbarCount = 0
   initialFetchStarted = false
   actionInFlight = false
   pollInFlight = false

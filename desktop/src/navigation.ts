@@ -30,9 +30,10 @@ export function decideNavigation(url: string, origin: string | null): Decision {
   return isWebLink(parsed) ? 'external' : 'block'
 }
 
-// A new window never opens. A link to another site goes to the browser instead.
-export function decideNewWindow(url: string, origin: string | null): Exclude<Decision, 'allow'> {
-  return decideNavigation(url, origin) === 'external' ? 'external' : 'block'
+// Only a file of the backend, such as a screenshot of a test, gets a window of its own. The app itself stays in one window.
+export function decideNewWindow(url: string, origin: string | null): Decision {
+  const decision = decideNavigation(url, origin)
+  return decision === 'allow' && !parse(url)!.pathname.startsWith('/api/') ? 'block' : decision
 }
 
 export function isPermissionAllowed(permission: string, requestingUrl: string, origin: string | null): boolean {

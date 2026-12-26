@@ -4,7 +4,7 @@ import { checkoutBranches, listStashes, type CheckoutState, type GitCheckout, ty
 import type { BranchList } from './gitApi'
 import { OptionPicker, PICKER_BUTTON_CLASS as button } from '../../shared/ui/OptionPicker'
 
-const input = 'min-w-0 flex-1 rounded-control border border-input bg-background px-1.5 py-1 text-meta text-foreground'
+const input = 'min-w-0 flex-1 rounded-control border border-field bg-background px-1.5 py-1 text-meta text-foreground'
 
 /** The folder that Git Changes works in. Its branch is shown right below, so the closed control only has the folder name. */
 export function CheckoutPicker({ list, checkout, onChoose }: {

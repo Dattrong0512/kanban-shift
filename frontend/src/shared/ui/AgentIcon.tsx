@@ -51,7 +51,7 @@ export function AgentIcon({ provider, name, className, label }: Props) {
       fill="currentColor"
       fillRule="evenodd"
       clipRule="evenodd"
-      className={`${className ?? ''} ${provider === 'claudeCode' ? 'text-primary' : ''}`}
+      className={`${className ?? ''} ${provider === 'claudeCode' ? 'text-mark-claude' : ''}`}
     >
       {mark.map((d) => (
         <path key={d.slice(0, 12)} d={d} />

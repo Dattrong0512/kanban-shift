@@ -74,6 +74,8 @@ public static class KanbanShiftHost
         s.AddSingleton(new AppUpdaterOptions
         {
             NoBrowser = options.NoBrowser,
+            // KanbanShift Desktop replaces this program together with itself.
+            CanApplyOverride = options.Launch?.DesktopExe is null ? null : false,
         });
         s.AddSingleton(sp => new AppUpdater(
             sp.GetRequiredService<AppPaths>(),

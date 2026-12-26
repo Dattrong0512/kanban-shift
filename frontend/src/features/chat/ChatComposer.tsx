@@ -671,7 +671,7 @@ export function ChatComposer({
         <div
           ref={cardRef}
           data-testid="chat-composer-card"
-          className="relative flex flex-col overflow-visible rounded-2xl border border-border bg-card shadow-composer transition-colors duration-150 focus-within:border-input"
+          className="relative flex flex-col overflow-visible rounded-2xl border border-border bg-card shadow-composer transition-colors duration-150 focus-within:border-field"
         >
           {slashMenuOpen && (
             <SlashCommandMenu

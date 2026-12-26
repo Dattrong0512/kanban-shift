@@ -1,17 +1,16 @@
 import { memo, useEffect, useRef, type ReactNode } from 'react'
 import { AlertTriangle, ArrowUpCircle, CheckCircle2, Loader2, RefreshCw, X } from 'lucide-react'
 import { useRealtime, type Realtime } from '../../lib/realtime'
+import { desktop } from '../../lib/desktop'
+import { DesktopUpdateButton } from './DesktopUpdateButton'
+import { useDesktopUpdate } from './useDesktopUpdate'
 import type { AppUpdateState } from './updateApi'
 import {
   formatVersion,
-  registerNavbarUpdateButton,
-  shouldRenderFeedbackForVariant,
   useAppUpdate,
-  type AppUpdateSource,
 } from './useAppUpdate'
 
 export interface UpdateButtonProps {
-  variant?: AppUpdateSource
   realtime?: Realtime | null
 }
 
@@ -45,27 +44,26 @@ function activeMeta(
 }
 
 /**
- * Compact top-right one-click Update & Restart button.
- * Leaf memo component backed by an external store so TopBar, WorkspaceNavbar, and AppShell never re-render on update ticks.
+ * Compact one-click Update & Restart button.
+ * Leaf memo component backed by an external store so AppShell never re-render on update ticks.
  */
-export const UpdateButton = memo(function UpdateButton({ variant = 'topbar', realtime }: UpdateButtonProps) {
+export const UpdateButton = memo(function UpdateButton(props: UpdateButtonProps) {
+  const app = desktop()
+  const { update } = useDesktopUpdate()
+  // A Desktop that cannot replace itself only tells about a new version, as the browser does.
+  return app && update.state !== 'unsupported' ? <DesktopUpdateButton /> : <BrowserUpdateButton {...props} />
+})
+
+const BrowserUpdateButton = memo(function BrowserUpdateButton({ realtime }: UpdateButtonProps) {
   const contextRealtime = useRealtime()
-  const { status, state, busy, feedback, feedbackSource, triggerUpdateAndRestart, dismissFeedback } = useAppUpdate(
+  const { status, state, busy, feedback, triggerUpdateAndRestart, dismissFeedback } = useAppUpdate(
     realtime ?? contextRealtime,
   )
 
   const containerRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
 
-  useEffect(() => {
-    if (variant !== 'navbar') {
-      return undefined
-    }
-
-    return registerNavbarUpdateButton()
-  }, [variant])
-
-  const showPopover = feedback !== null && shouldRenderFeedbackForVariant(variant, feedbackSource)
+  const showPopover = feedback !== null
 
   useEffect(() => {
     if (!showPopover) {
@@ -96,16 +94,13 @@ export const UpdateButton = memo(function UpdateButton({ variant = 'topbar', rea
     }
   }, [showPopover, dismissFeedback])
 
-  const isTopbar = variant === 'topbar'
-  const pillSize = isTopbar ? 'h-7' : 'h-6'
-  const pillIcon = isTopbar ? 'size-3.5 shrink-0' : 'size-3 shrink-0'
   const latestLabel = formatVersion(status?.latestVersion)
   const currentLabel = formatVersion(status?.currentVersion)
   const showAvailablePill = !busy && Boolean(status?.updateAvailable)
   const safeReleaseUrl = feedback?.releaseUrl?.startsWith('https://') ? feedback.releaseUrl : null
 
   const handleClick = () => {
-    void triggerUpdateAndRestart(variant)
+    void triggerUpdateAndRestart()
   }
 
   let ariaLabel: string
@@ -117,10 +112,10 @@ export const UpdateButton = memo(function UpdateButton({ variant = 'topbar', rea
     const [label, aria] = activeMeta(state, status?.progressPercent ?? null, status?.latestVersion ?? null)
     ariaLabel = aria
     title = aria
-    className = `${PILL_BASE} ${pillSize} cursor-wait gap-1.5`
+    className = `${PILL_BASE} h-5 cursor-wait gap-1.5`
     content = (
       <>
-        <Loader2 aria-hidden="true" className={`${pillIcon} animate-spin`} />
+        <Loader2 aria-hidden="true" className="size-3 shrink-0 animate-spin" />
         <span>{label}</span>
       </>
     )
@@ -128,10 +123,10 @@ export const UpdateButton = memo(function UpdateButton({ variant = 'topbar', rea
     const label = latestLabel ? `Update to ${latestLabel} and restart` : 'Update and restart'
     ariaLabel = label
     title = label
-    className = `${PILL_BASE} ${pillSize} cursor-pointer gap-1 transition-colors duration-150 hover:bg-primary/15`
+    className = `${PILL_BASE} h-5 cursor-pointer gap-1 transition-colors duration-150 hover:bg-primary/15`
     content = (
       <>
-        <ArrowUpCircle aria-hidden="true" className={pillIcon} />
+        <ArrowUpCircle aria-hidden="true" className="size-3 shrink-0" />
         <span>Update</span>
       </>
     )
@@ -139,13 +134,12 @@ export const UpdateButton = memo(function UpdateButton({ variant = 'topbar', rea
     ariaLabel = 'Check for updates'
     title =
       status?.state === 'upToDate' && currentLabel ? `Up to date (${currentLabel})` : 'Check for updates & restart'
-    className = isTopbar
-      ? 'inline-flex h-9 w-9 md:w-auto gap-1 px-2 text-meta shrink-0 cursor-pointer items-center justify-center rounded-control text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground'
-      : 'inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground'
+    className =
+      'inline-flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded-control px-1.5 text-meta text-muted-foreground hover:bg-muted hover:text-foreground'
     content = (
       <>
-        <ArrowUpCircle aria-hidden="true" className={isTopbar ? 'size-4' : 'size-3.5'} />
-        {isTopbar && <span className="hidden md:inline">Check for updates</span>}
+        <ArrowUpCircle aria-hidden="true" className="size-3.5" />
+        <span className="hidden md:inline">Check for updates</span>
       </>
     )
   }
@@ -170,7 +164,7 @@ export const UpdateButton = memo(function UpdateButton({ variant = 'topbar', rea
         <div
           role={feedback.kind === 'error' ? 'alert' : 'status'}
           data-testid="app-update-popover"
-          className="absolute top-full right-0 z-50 mt-1.5 w-64 rounded-lg border border-border bg-card p-2.5 text-left text-meta text-foreground shadow-card-drag"
+          className="absolute bottom-full right-0 z-50 mb-1.5 w-64 rounded-lg border border-border bg-card p-2.5 text-left text-meta text-foreground shadow-card-drag"
         >
           <div className="flex items-start gap-2">
             {feedback.kind === 'error' ? (

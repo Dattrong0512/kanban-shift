@@ -767,7 +767,7 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running, realti
                   onKeyDown={onMessageKey}
                   rows={3}
                   placeholder={`Commit message (${shortcut('Ctrl+Enter')} to commit)`}
-                  className="resize-none rounded-input border border-input bg-card px-2.5 py-2 font-mono text-code text-foreground placeholder:text-muted-foreground"
+                  className="resize-none rounded-input border border-field bg-card px-2.5 py-2 font-mono text-code text-foreground placeholder:text-muted-foreground"
                 />
 
                 <div className="flex flex-wrap items-center gap-2">

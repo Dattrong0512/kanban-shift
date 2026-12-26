@@ -63,9 +63,16 @@ function guardPage(window: BrowserWindow, hooks: WindowHooks): void {
   page.on('will-redirect', guard)
   page.on('will-attach-webview', (event) => event.preventDefault())
   page.setWindowOpenHandler(({ url }) => {
-    openOutside(decideNewWindow(url, hooks.origin()), url)
+    const decision = decideNewWindow(url, hooks.origin())
+    if (decision === 'allow') {
+      // It has no preload script, so the file in it cannot use the interface of the page.
+      return { action: 'allow', overrideBrowserWindowOptions: { title: 'KanbanShift', autoHideMenuBar: true, webPreferences: { preload: undefined, additionalArguments: [] } } }
+    }
+
+    openOutside(decision, url)
     return { action: 'deny' }
   })
+  page.on('did-create-window', (child) => guardFile(child, hooks))
   page.on('did-fail-load', (_event, code, _text, _url, isMainFrame) => {
     // -3 is a load that something newer replaced.
     if (isMainFrame && code !== -3) {
@@ -76,6 +83,21 @@ function guardPage(window: BrowserWindow, hooks: WindowHooks): void {
     if (reason !== 'clean-exit') {
       hooks.broken()
     }
+  })
+}
+
+// The window of a file stays on that file.
+function guardFile(window: BrowserWindow, hooks: WindowHooks): void {
+  const page = window.webContents
+  const guard = (event: { url: string; preventDefault(): void }) => {
+    event.preventDefault()
+    openOutside(decideNavigation(event.url, hooks.origin()), event.url)
+  }
+  page.on('will-frame-navigate', guard)
+  page.on('will-redirect', guard)
+  page.setWindowOpenHandler(({ url }) => {
+    openOutside(decideNavigation(url, hooks.origin()), url)
+    return { action: 'deny' }
   })
 }
 

@@ -126,15 +126,20 @@ function serve(updates: Updates): void {
   ipcMain.on(CHANNELS.notify, (event, value: unknown) => {
     const note = isPage(event) ? readNote(value) : null
     if (note && Notification.isSupported()) {
-      announce(new Notification({ title: note.title, body: note.body }))
+      announce(new Notification({ title: note.title, body: note.body }), note.ticketId)
     }
   })
 }
 
-function announce(notification: Notification): void {
+function announce(notification: Notification, ticketId?: string): void {
   // Without a reference it could be collected, and a click would do nothing.
   notifications.add(notification)
-  notification.on('click', showWindow)
+  notification.on('click', () => {
+    showWindow()
+    if (ticketId !== undefined && origin !== null) {
+      window?.webContents.send(CHANNELS.openTicket, ticketId)
+    }
+  })
   notification.on('close', () => notifications.delete(notification))
   notification.show()
 }

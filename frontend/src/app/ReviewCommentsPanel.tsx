@@ -1,13 +1,28 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { ChevronDown, ChevronRight, MessageSquare } from 'lucide-react'
 import { CommentList } from '../features/comments/CommentList'
 import type { ReviewComment } from '../features/comments/commentsApi'
-import { useComments } from '../features/comments/useComments'
+import { reloadComments, useComments } from '../features/comments/useComments'
+import { useRealtime, useRealtimeEvents } from '../lib/realtime'
 
 /** Every review comment of a ticket below its changes: from the user, the AI review and the pull request. */
 export function ReviewCommentsPanel({ ticketId, onJumpToLine }: { ticketId: string; onJumpToLine: (comment: ReviewComment) => void }) {
   const { comments, loading, error, reload, edit, setCommentState, remove, send } = useComments(ticketId)
   const [open, setOpen] = useState(false)
+  // A review that ended has new findings.
+  useRealtimeEvents(
+    useRealtime(),
+    ['WorkflowChanged'],
+    null,
+    useCallback(
+      (events) => {
+        if (!events || events.some((event) => event.ticketId === ticketId)) {
+          void reloadComments(ticketId)
+        }
+      },
+      [ticketId],
+    ),
+  )
   const openCount = comments.filter((comment) => comment.state === 'open').length
 
   if (comments.length === 0 && !error) {

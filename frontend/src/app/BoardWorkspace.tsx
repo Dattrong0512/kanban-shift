@@ -1,5 +1,5 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Filter } from 'lucide-react'
+import { Filter, PanelRightClose, PanelRightOpen } from 'lucide-react'
 import { Button } from '../shared/ui/Button'
 import { CalmError } from '../shared/ui/CalmError'
 import { InlineCodeText } from '../shared/ui/InlineCodeText'
@@ -7,7 +7,8 @@ import { Tabs, type TabItem } from '../shared/ui/Tabs'
 import { Board } from '../features/board/Board'
 import { getAgentSummariesSnapshot, getAgentSummariesStore } from '../features/board/useAgentSummaries'
 import { getWorkflowCardsSnapshot, getWorkflowCardsStore } from '../features/board/useWorkflowCards'
-import { useGitChangedFileCount } from '../features/git/useGitStatus'
+import { BranchMenu } from '../features/git/BranchMenu'
+import { useGitChangedFileCount, useGitStatusState } from '../features/git/useGitStatus'
 import { getTicketsSnapshot, getTicketsStore, refreshTickets, useTicketsError } from '../features/tickets/useTickets'
 import type { TicketCard } from '../features/jira/jiraApi'
 import { shallowEqual, useMultiStore, type ReadonlyStore } from '../lib/store'
@@ -76,7 +77,13 @@ interface BoardToolbarProps {
   boardFilter: BoardFilter
   onBoardFilterChange: (filter: BoardFilter) => void
   onResetFilters: () => void
+  panelOpen: boolean
+  onTogglePanel: () => void
 }
+
+const ProjectBranchMenu = memo(function ProjectBranchMenu({ projectId }: { projectId: string }) {
+  return <BranchMenu projectId={projectId} git={useGitStatusState(projectId)} />
+})
 
 const BoardToolbar = memo(function BoardToolbar({
   projectId,
@@ -85,6 +92,8 @@ const BoardToolbar = memo(function BoardToolbar({
   boardFilter,
   onBoardFilterChange,
   onResetFilters,
+  panelOpen,
+  onTogglePanel,
 }: BoardToolbarProps) {
   const [filterMenuOpen, setFilterMenuOpen] = useState(false)
   const filterMenuRef = useRef<HTMLDivElement>(null)
@@ -119,17 +128,17 @@ const BoardToolbar = memo(function BoardToolbar({
   const activeFilterCount = boardFilter !== 'all' ? 1 : 0
 
   return (
-    <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-surface px-3">
+    <div className="flex h-10 shrink-0 items-center gap-3 border-b border-border px-3">
       <Tabs label="Board view" idPrefix="main" items={mainTabItems} value={mainTab} onChange={onMainTabChange} className="shrink-0 border-b-0" />
 
       <div ref={filterMenuRef} className="relative shrink-0">
         <Button
           ref={filterTriggerRef}
-          variant="secondary"
+          variant="ghost"
           aria-haspopup="menu"
           aria-expanded={filterMenuOpen}
           onClick={() => setFilterMenuOpen((o) => !o)}
-          className="h-8 px-3 text-ui"
+          className="h-7"
         >
           <Filter aria-hidden="true" className="size-3.5" />
           <span>Filter</span>
@@ -150,7 +159,7 @@ const BoardToolbar = memo(function BoardToolbar({
                 filterTriggerRef.current?.focus()
               }
             }}
-            className="absolute right-0 z-30 mt-1.5 w-48 rounded-card border border-border bg-card p-1.5 shadow-card-drag"
+            className="absolute left-0 z-30 mt-1.5 w-48 rounded-card border border-border bg-card p-1.5 shadow-card-drag"
           >
             {FILTER_OPTIONS.map((opt) => (
               <button
@@ -188,6 +197,12 @@ const BoardToolbar = memo(function BoardToolbar({
           </div>
         )}
       </div>
+      <div className="ml-auto flex items-center gap-1">
+        {projectId && <ProjectBranchMenu projectId={projectId} />}
+        <Button variant="icon" aria-label={panelOpen ? 'Close right panel' : 'Open right panel'} onClick={onTogglePanel} className="size-7">
+          {panelOpen ? <PanelRightClose aria-hidden="true" className="size-4" /> : <PanelRightOpen aria-hidden="true" className="size-4" />}
+        </Button>
+      </div>
     </div>
   )
 })
@@ -210,6 +225,8 @@ export interface BoardWorkspaceProps {
   onLoadFromJira: () => void
   onConnectJira: () => void
   onAddProject?: () => void
+  panelOpen: boolean
+  onTogglePanel: () => void
 }
 
 /** Board view canvas: clean toolbar (Board · Changes, Filter) + Kanban Board or lazy Changes workspace. */
@@ -230,6 +247,8 @@ export const BoardWorkspace = memo(function BoardWorkspace({
   onLoadFromJira,
   onConnectJira,
   onAddProject,
+  panelOpen,
+  onTogglePanel,
 }: BoardWorkspaceProps) {
   const [boardFilter, setBoardFilter] = useState<BoardFilter>('all')
 
@@ -249,6 +268,8 @@ export const BoardWorkspace = memo(function BoardWorkspace({
         boardFilter={boardFilter}
         onBoardFilterChange={setBoardFilter}
         onResetFilters={handleResetFilters}
+        panelOpen={panelOpen}
+        onTogglePanel={onTogglePanel}
       />
 
       <div id="main-panel-board" role="tabpanel" aria-labelledby="main-tab-board" hidden={mainTab !== 'board'}

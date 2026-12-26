@@ -1,7 +1,6 @@
 export { RightSidebarGitCard, type RightSidebarGitCardProps } from './RightSidebarGitCard'
 export { useWorkspaceShortcuts, type UseWorkspaceShortcutsOptions } from './useWorkspaceShortcuts'
 export { isInteractiveInputTarget, WORKSPACE_SHORTCUTS, type WorkspaceShortcutMeta } from './workspaceActions'
-export { WorkspaceLeftSidebar, type WorkspaceLeftSidebarProps } from './WorkspaceLeftSidebar'
 export {
   changePanes,
   DEFAULT_RIGHT_SECTIONS,

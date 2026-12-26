@@ -104,8 +104,8 @@ export function FileEditor({
           automaticLayout: true,
           minimap: { enabled: false },
           scrollBeyondLastLine: false,
-          fontSize: 13.5,
-          lineHeight: 20,
+          fontSize: 12,
+          lineHeight: 19,
           tabSize: 2,
           find: {
             addExtraSpaceOnTop: false,

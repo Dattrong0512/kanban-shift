@@ -108,7 +108,7 @@ export function PrEditForm({
           rows={5}
           value={body}
           onChange={(event) => setBody(event.target.value)}
-          className="w-full resize-y rounded-input border border-input bg-card px-3 py-2 text-ui text-foreground placeholder:text-muted-foreground"
+          className="w-full resize-y rounded-input border border-field bg-card px-3 py-2 text-ui text-foreground placeholder:text-muted-foreground"
         />
       </Field>
 

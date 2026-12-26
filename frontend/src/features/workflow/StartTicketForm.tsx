@@ -870,7 +870,7 @@ export function StartTicketForm({
                         value={approvalLevel}
                         disabled={busy}
                         onChange={(e) => setPickedLevel(e.target.value as ApprovalMode)}
-                        className="h-9 w-full rounded-control border border-input bg-card px-3 text-ui text-foreground disabled:opacity-50"
+                        className="h-9 w-full rounded-control border border-field bg-card px-3 text-ui text-foreground disabled:opacity-50"
                       >
                         {approvalLevels.map((level) => (
                           <option key={level} value={level}>

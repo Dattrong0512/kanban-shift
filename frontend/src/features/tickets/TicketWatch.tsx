@@ -111,7 +111,7 @@ export function TicketWatch({ ticketId, realtime = null, onReconnectChange }: Pr
       <fieldset disabled={busy} className="mt-2.5 flex flex-col gap-2">
         <select
           aria-label="Watch mode"
-          className="h-9 rounded-input border border-input bg-card px-2.5 text-ui text-foreground"
+          className="h-9 rounded-input border border-field bg-card px-2.5 text-ui text-foreground"
           value={value.autoWrite ? 'write' : value.mode}
           onChange={(e) => setDraft({ ...value, autoWrite: e.target.value === 'write', mode: e.target.value === 'write' ? 'auto' : e.target.value as TicketWatchSettings['mode'] })}
         >
@@ -127,7 +127,7 @@ export function TicketWatch({ ticketId, realtime = null, onReconnectChange }: Pr
               type="number"
               min={1}
               max={1440}
-              className="h-8 w-20 rounded-input border border-input bg-card px-2 text-ui"
+              className="h-8 w-20 rounded-input border border-field bg-card px-2 text-ui"
               value={value.minutes}
               onChange={(e) => setDraft({ ...value, minutes: Number(e.target.value) })}
             />
@@ -143,7 +143,7 @@ export function TicketWatch({ ticketId, realtime = null, onReconnectChange }: Pr
                 type="number"
                 min={1}
                 max={20}
-                className="h-8 w-16 rounded-input border border-input bg-card px-2 text-ui"
+                className="h-8 w-16 rounded-input border border-field bg-card px-2 text-ui"
                 value={value.dailyLimit}
                 onChange={(e) => setDraft({ ...value, dailyLimit: Number(e.target.value) })}
               />

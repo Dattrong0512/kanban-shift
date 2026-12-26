@@ -156,7 +156,7 @@ export function WorkersCard({
                 value={team.maxWorkers}
                 disabled={disabled}
                 onChange={(e) => onChange({ ...team, maxWorkers: Number(e.target.value) })}
-                className="h-9 min-w-20 rounded-control border border-input bg-card px-3 text-ui text-foreground disabled:opacity-50"
+                className="h-9 min-w-20 rounded-control border border-field bg-card px-3 text-ui text-foreground disabled:opacity-50"
               >
                 {WORKER_COUNTS.map((count) => (
                   <option key={count} value={count}>
@@ -203,7 +203,7 @@ export function WorkersCard({
                         value={worker.provider}
                         disabled={disabled}
                         onChange={(e) => handleWorkerProviderChange(index, e.target.value as ProviderKind)}
-                        className="h-9 w-full min-w-0 rounded-control border border-input bg-card px-3 text-ui text-foreground disabled:opacity-50"
+                        className="h-9 w-full min-w-0 rounded-control border border-field bg-card px-3 text-ui text-foreground disabled:opacity-50"
                       >
                         {!providerEntry && <option value={worker.provider}>{worker.provider}</option>}
                         {providers.map((p) => (
@@ -218,7 +218,7 @@ export function WorkersCard({
                         value={modelValue}
                         disabled={disabled || visibleModels.length === 0}
                         onChange={(e) => handleWorkerModelChange(index, worker, e.target.value)}
-                        className="h-9 w-full min-w-0 rounded-control border border-input bg-card px-3 text-ui text-foreground disabled:opacity-60"
+                        className="h-9 w-full min-w-0 rounded-control border border-field bg-card px-3 text-ui text-foreground disabled:opacity-60"
                       >
                         {visibleModels.length === 0 ? (
                           <option value="">Default</option>

@@ -123,8 +123,8 @@ export function DiffEditor({
           glyphMargin: true,
           minimap: { enabled: false },
           scrollBeyondLastLine: false,
-          fontSize: 13.5,
-          lineHeight: 20,
+          fontSize: 12,
+          lineHeight: 19,
         })
 
         diffEditor.setModel({ original: originalModel, modified: modifiedModel })

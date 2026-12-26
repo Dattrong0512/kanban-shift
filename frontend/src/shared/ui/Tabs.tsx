@@ -1,8 +1,10 @@
 import { useRef, type KeyboardEvent, type ReactNode } from 'react'
+import type { LucideIcon } from 'lucide-react'
 
 export interface TabItem<T extends string = string> {
   id: T
   label: string
+  icon?: LucideIcon
   badge?: string | number
   disabled?: boolean
 }
@@ -24,7 +26,7 @@ export interface TabsProps<T extends string = string> {
 }
 
 /**
- * Shared Warm Paper horizontal tabs primitive (UI guidelines).
+ * Shared horizontal tabs primitive (UI guidelines).
  * Supports up to 5 tabs with a 2px `--primary` active underline and roving keyboard navigation.
  */
 export function Tabs<T extends string>({ label, items, value, onChange, idPrefix, className }: TabsProps<T>) {
@@ -102,10 +104,11 @@ export function Tabs<T extends string>({ label, items, value, onChange, idPrefix
             disabled={item.disabled}
             onClick={() => onChange(item.id)}
             onKeyDown={(event) => onKeyDown(event, index)}
-            className={`-mb-px inline-flex h-10 cursor-pointer items-center gap-1.5 border-b-2 px-1 text-ui transition-colors duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-50 ${
-              selected ? 'border-primary font-semibold text-foreground' : 'border-transparent font-medium text-muted-foreground hover:text-foreground'
+            className={`-mb-px inline-flex h-9 cursor-pointer items-center gap-1.5 border-b-2 px-0.5 text-ui transition-colors duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-50 ${
+              selected ? 'border-primary font-medium text-foreground' : 'border-transparent font-medium text-muted-foreground hover:text-foreground'
             }`}
           >
+            {item.icon && <item.icon aria-hidden="true" className="size-3.5 shrink-0" />}
             <span>{item.label}</span>
             {item.badge !== undefined && <span className="font-mono text-code text-muted-foreground">{item.badge}</span>}
           </button>

@@ -63,7 +63,7 @@ export function CompareVersions({ ticket }: { ticket: TicketDetail }) {
             key={label}
             aria-label={label + ' version'}
             disabled={busy}
-            className="h-8 rounded-input border border-input bg-card px-2 font-mono text-code text-foreground"
+            className="h-8 rounded-input border border-field bg-card px-2 font-mono text-code text-foreground"
             value={label === 'From' ? from : to}
             onChange={(e) => {
               const select = label === 'From' ? setFrom : setTo

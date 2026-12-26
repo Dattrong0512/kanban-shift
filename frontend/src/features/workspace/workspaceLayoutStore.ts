@@ -48,7 +48,7 @@ export const WORKSPACE_LAYOUT_STORAGE_KEY = 'kanbanshift.workspaceLayout.v2'
 const PREVIOUS_STORAGE_KEY = 'kanbanshift.workspaceLayout.v1'
 export const WORKSPACE_PANES_STORAGE_KEY = 'kanbanshift.workspacePanes.v1'
 const MAX_SAVED_TICKETS = 100
-export const LEFT_SIDEBAR_AUTO_COLLAPSE_WIDTH = 1600
+export const LEFT_SIDEBAR_AUTO_COLLAPSE_WIDTH = 1280
 export const RIGHT_SIDEBAR_DEFAULT_OPEN_WIDTH = 1180
 export const RIGHT_SIDEBAR_WIDTH = { min: 240, max: 480, initial: 300 } as const
 
@@ -143,7 +143,7 @@ function computeInitialState(): WorkspaceLayoutState {
     git: typeof persistedSections?.git === 'boolean' ? persistedSections.git : DEFAULT_RIGHT_SECTIONS.git,
   }
 
-  // On <= 1600px viewports, keep the left sidebar auto-collapsed while the main pane is open.
+  // On narrow windows, keep the left sidebar auto-collapsed while the main pane is open.
   const leftSidebarOpen =
     width <= LEFT_SIDEBAR_AUTO_COLLAPSE_WIDTH
       ? false
@@ -441,7 +441,7 @@ export function promoteTerminal(ticketId: string): void {
   setRightMainMode(ticketId, 'terminal')
 }
 
-/** Applies responsive auto-collapse on viewport resize (<= 1600px collapses Left Sidebar when right-main is open). */
+/** Applies responsive auto-collapse on viewport resize (a narrow window hides the left sidebar when right-main is open). */
 export function syncResponsiveWorkspaceLayout(ticketId: string | null): void {
   const width = viewportWidth()
 

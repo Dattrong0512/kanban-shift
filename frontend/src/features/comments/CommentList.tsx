@@ -195,10 +195,10 @@ export function CommentList({
       ) : (
         <div className="flex flex-col gap-4">
           {grouped.map(([filePath, items]) => (
-            <section key={filePath} aria-label={`Comments for ${filePath}`} className="flex flex-col gap-2">
+            <section key={filePath} aria-label={`Comments for ${filePath || 'no file'}`} className="flex flex-col gap-2">
               <h3 className="flex items-center gap-1.5 text-meta font-semibold text-muted-foreground">
                 <FileCode2 aria-hidden="true" className="size-3.5 shrink-0" />
-                <code className="truncate font-mono text-code text-foreground">{filePath}</code>
+                <code className="truncate font-mono text-code text-foreground">{filePath || 'No file'}</code>
                 <span>({items.length})</span>
               </h3>
               <div className="flex flex-col gap-2">

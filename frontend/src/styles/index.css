@@ -1,23 +1,30 @@
 @import 'tailwindcss';
 
-/* Design tokens — D3, UI guidelines. White canvas with warm off-white surfaces and a clay accent (`:root`, the default); `.dark` is the same in warm charcoal. */
+/* Design tokens — D3, UI guidelines. Neutral grays without an accent color, so only states and agents have one. `:root` is light, `.dark` is the default. */
 
 :root {
   --background: #FFFFFF;
-  --surface: #FAF9F7;
+  --surface: #F6F6F6;
   --card: #FFFFFF;
-  --muted: #F0EEE9;
-  --border: #E5E3DC;
-  --input: #7A7871;
-  --foreground: #141413;
-  --text-normal: #2B2A27;
-  --muted-foreground: #5F5D56;
+  --muted: #EBEBEB;
+  --border: #E2E2E2;
+  /* The bar of tabs above a pane. */
+  --tabbar: #F1F1F1;
+  --tab-active: #FFFFFF;
+  /* The edge of a text field at rest. `--input` marks it under the pointer. */
+  --field: #CFCFCF;
+  /* The mark of Claude Code keeps its color. */
+  --mark-claude: #C15F3C;
+  --input: #767676;
+  --foreground: #171717;
+  --text-normal: #262626;
+  --muted-foreground: #5A5A5A;
   /* Icons or non-essential text >= 14px only. */
-  --subtle-foreground: #76746C;
-  --primary: #B4532F;
-  --ring: #B4532F;
+  --subtle-foreground: #707070;
+  --primary: #1F1F1F;
+  --ring: #5F5F5F;
   --primary-foreground: #FFFFFF;
-  --link: #A34724;
+  --link: #1F5BBF;
   --status-success: #1C7541;
   --status-danger: #BF2C2C;
   --status-warning: #95570A;
@@ -43,32 +50,37 @@
   --font-serif: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', 'Cascadia Mono', Consolas, ui-monospace, monospace;
 
-  --shadow-card: 0 1px 2px rgb(28 27 24 / 0.04);
-  --shadow-card-drag: 0 8px 24px rgb(28 27 24 / 0.10);
-  --shadow-composer: 0 2px 14px rgb(28 27 24 / 0.07);
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.04);
+  --shadow-card-drag: 0 8px 24px rgb(0 0 0 / 0.10);
+  --shadow-composer: 0 2px 14px rgb(0 0 0 / 0.07);
 
-  --layout-topbar: 52px;
-  --layout-rail: 64px;
-  --layout-column: 296px;
+  --layout-rail: 48px;
+  --layout-sidebar: 248px;
+  --layout-statusbar: 28px;
+  --layout-column: 280px;
   color-scheme: light;
 }
 
 .dark {
-  --background: #262624;
-  --surface: #1F1E1D;
-  --card: #30302E;
-  --muted: #3A3936;
-  --border: #42413D;
-  --input: #918F87;
-  --foreground: #FAF9F5;
-  --text-normal: #DAD8D0;
-  --muted-foreground: #B0AEA5;
+  --background: #171717;
+  --surface: #1F1F1F;
+  --card: #242424;
+  --muted: #2D2D2D;
+  --border: #343434;
+  --tabbar: #111111;
+  --tab-active: #2D2D2D;
+  --field: #454545;
+  --mark-claude: #D97757;
+  --input: #7D7D7D;
+  --foreground: #EDEDED;
+  --text-normal: #D9D9D9;
+  --muted-foreground: #A8A8A8;
   /* Icons or non-essential text >= 14px only. */
-  --subtle-foreground: #8F8D85;
-  --primary: #DF8463;
-  --ring: #DF8463;
-  --primary-foreground: #241510;
-  --link: #E39A80;
+  --subtle-foreground: #8A8A8A;
+  --primary: #E6E6E6;
+  --ring: #9A9A9A;
+  --primary-foreground: #171717;
+  --link: #8DB9F2;
   --status-success: #7BC496;
   --status-danger: #F08A80;
   --status-warning: #E3B25C;
@@ -97,6 +109,10 @@
   --color-card: var(--card);
   --color-muted: var(--muted);
   --color-border: var(--border);
+  --color-tabbar: var(--tabbar);
+  --color-tab-active: var(--tab-active);
+  --color-field: var(--field);
+  --color-mark-claude: var(--mark-claude);
   --color-foreground: var(--foreground);
   --color-text-normal: var(--text-normal);
   --color-muted-foreground: var(--muted-foreground);
@@ -129,32 +145,32 @@
   --font-mono: 'JetBrains Mono', 'Cascadia Mono', Consolas, ui-monospace, monospace;
 
   /* The only text sizes in the app. `typeScale.test.ts` rejects hard-coded sizes. */
-  --text-meta: 13px;
-  --text-meta--line-height: 18px;
-  --text-ui: 14px;
-  --text-ui--line-height: 20px;
-  --text-body: 16px;
-  --text-body--line-height: 26px;
-  --text-title: 18px;
-  --text-title--line-height: 26px;
-  --text-heading: 22px;
-  --text-heading--line-height: 30px;
-  --text-code: 13.5px;
-  --text-code--line-height: 20px;
+  --text-meta: 12px;
+  --text-meta--line-height: 16px;
+  --text-ui: 13px;
+  --text-ui--line-height: 18px;
+  --text-body: 14px;
+  --text-body--line-height: 22px;
+  --text-title: 15px;
+  --text-title--line-height: 22px;
+  --text-heading: 20px;
+  --text-heading--line-height: 28px;
+  --text-code: 12px;
+  --text-code--line-height: 18px;
 
   /* `rounded-md` and `rounded-lg` follow the control and the card. */
-  --radius-md: 8px;
-  --radius-lg: 12px;
-  --radius-control: 8px;
-  --radius-card: 12px;
-  --radius-input: 10px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-control: 6px;
+  --radius-card: 8px;
+  --radius-input: 8px;
   --radius-pill: 9999px;
   --radius-badge: 9999px;
-  --radius-dialog: 20px;
+  --radius-dialog: 12px;
 
-  --shadow-card: 0 1px 2px rgb(28 27 24 / 0.04);
-  --shadow-card-drag: 0 8px 24px rgb(28 27 24 / 0.10);
-  --shadow-composer: 0 2px 14px rgb(28 27 24 / 0.07);
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.04);
+  --shadow-card-drag: 0 8px 24px rgb(0 0 0 / 0.10);
+  --shadow-composer: 0 2px 14px rgb(0 0 0 / 0.07);
 }
 
 @layer base {
@@ -221,7 +237,12 @@
   /* UI guidelines: visible focus ring, never removed. */
   :focus-visible {
     outline: 2px solid var(--ring);
-    outline-offset: 2px;
+    outline-offset: 1px;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklab, var(--foreground) 22%, transparent) transparent;
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -235,10 +256,16 @@
   }
 }
 
-/* WCAG 1.4.11: form controls need a 3:1 boundary. Unlayered, so it wins over the decorative border-border utility. */
+/* One look for every form control. Unlayered, so it wins over the border utilities. */
 input:not([type='checkbox']):not([type='radio']),
 select,
 textarea {
+  border-color: var(--field);
+}
+
+input:not([type='checkbox']):not([type='radio']):hover:not(:disabled),
+select:hover:not(:disabled),
+textarea:hover:not(:disabled) {
   border-color: var(--input);
 }
 
@@ -276,8 +303,8 @@ input[type='radio'] {
   /* Show the characters that are in the file, not joined ones such as an arrow for =>. */
   font-variant-ligatures: none;
   --diffs-font-family: var(--font-mono);
-  --diffs-font-size: 13px;
-  --diffs-line-height: 20px;
+  --diffs-font-size: 12px;
+  --diffs-line-height: 19px;
   --diffs-header-font-family: var(--font-sans);
   --diffs-tab-size: 4;
   --diffs-addition-color-override: var(--status-success);

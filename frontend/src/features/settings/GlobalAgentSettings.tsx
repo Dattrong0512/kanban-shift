@@ -336,7 +336,7 @@ export function GlobalAgentSettings() {
                 placeholder="# Skill instructions"
                 value={skillDraft.body}
                 onChange={(e) => updateSkillDraft({ body: e.target.value })}
-                className="w-full rounded-input border border-input bg-card p-3 font-mono text-code text-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                className="w-full rounded-input border border-field bg-card p-3 font-mono text-code text-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
               />
             </Field>
 
@@ -499,7 +499,7 @@ export function GlobalAgentSettings() {
                   placeholder="git status --short"
                   value={hookDraft.body}
                   onChange={(e) => updateHookDraft({ body: e.target.value })}
-                  className="w-full rounded-input border border-input bg-card p-3 font-mono text-code text-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                  className="w-full rounded-input border border-field bg-card p-3 font-mono text-code text-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
                 />
               </Field>
             </fieldset>

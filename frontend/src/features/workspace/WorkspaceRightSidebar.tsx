@@ -115,8 +115,8 @@ export const WorkspaceRightSidebar = memo(function WorkspaceRightSidebar({
               value={tab}
               onChange={setTab}
               items={[
-                { id: 'git', label: 'Git' },
-                { id: 'files', label: 'Files' },
+                { id: 'git', label: 'Git', icon: GitBranch },
+                { id: 'files', label: 'Files', icon: Files },
               ]}
             />
           </div>
@@ -142,7 +142,7 @@ export const WorkspaceRightSidebar = memo(function WorkspaceRightSidebar({
                 />
               </div>
             </div>
-            <GitPanel key={checkout.id} projectId={projectId} ticketId={ticketId} projectName={projectName}
+            <GitPanel key={checkout.id} projectId={projectId} ticketId={ticketId}
               view={checkoutView} narrow={width < 310} onSelectFile={onSelectFile} onOpenPullRequest={onOpenPullRequest} />
           </TabPanel>
         </>

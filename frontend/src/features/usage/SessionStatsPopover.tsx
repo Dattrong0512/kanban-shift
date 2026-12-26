@@ -483,7 +483,7 @@ export function SessionStatsPopoverContent({
     : []
   const free = used !== null && limit !== null ? Math.max(0, limit - used) : null
   const freeRow: ContextPart[] =
-    free === null ? [] : [{ label: FREE_SPACE, tokens: free, share: share(free), className: 'border border-input bg-muted' }]
+    free === null ? [] : [{ label: FREE_SPACE, tokens: free, share: share(free), className: 'border border-field bg-muted' }]
   const rows = [...parts, ...freeRow]
   const bar = parts.length > 0 ? rows : [{ label: 'Used', tokens: used, share: percent, className: 'bg-primary' }, ...freeRow]
 

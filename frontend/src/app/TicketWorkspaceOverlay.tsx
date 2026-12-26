@@ -15,8 +15,9 @@ import {
 import { GitCompare, Info, X } from 'lucide-react'
 import { apiErrorMessage } from '../lib/api'
 import type { Realtime } from '../lib/realtime'
-import type { Theme } from '../lib/theme'
 import { Button } from '../shared/ui/Button'
+import { AgentIcon } from '../shared/ui/AgentIcon'
+import { paneIcon } from '../features/panes/paneIcon'
 import { PaneLayout } from '../features/panes/PaneLayout'
 import { builtinTab, diffTab, fileTab, findTab, WORKSPACE_TABS, type PaneNode, type PaneTab } from '../features/panes/paneTree'
 import { isTerminalActive, type StartTerminalRequest } from '../features/agents/terminalApi'
@@ -67,7 +68,6 @@ import {
   openPaneTab,
   promoteTerminal,
   setDiffViewMode as setLayoutDiffViewMode,
-  setLeftSidebarOpen,
   setRequestingChanges,
   setRightMainMode,
   setRightSidebarWidth,
@@ -75,19 +75,16 @@ import {
   syncTicketStep,
   toggleAllDiffsCollapsed,
   toggleChatVisible,
-  toggleLeftSidebar,
   toggleRightMain,
   toggleRightSection,
   toggleRightSidebar,
   useDiffViewControls,
-  useLeftSidebarOpen,
   useRightSectionsExpanded,
   useRightSidebarOpen,
   useRightSidebarWidth,
   useTicketWorkspaceLayout,
   useWorkspaceShortcuts,
   visiblePanes,
-  WorkspaceLeftSidebar,
   WorkspaceNavbar,
   WorkspaceRightSidebar,
   WorkspaceTerminalPanel,
@@ -108,20 +105,14 @@ const TicketAgentsMonitorDialog = lazy(() =>
   import('../features/agents/TicketAgentsPanel').then((m) => ({ default: m.TicketAgentsMonitorDialog })),
 )
 
-const FOCUSABLE_SELECTOR =
-  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-
 export interface TicketWorkspaceOverlayProps {
   open: boolean
   projectId: string | null
   projectName?: string | null
   ticketId: string | null
   realtime?: Realtime | null
-  theme?: Theme
-  onThemeChange?: (next: Theme) => void
   autoLaunchNotice?: string | null
   onDismissAutoLaunchNotice?: () => void
-  onSelectTicket?: (ticketId: string) => void
   /** Called when user explicitly requests opt-in interactive CLI (`kind: "agent"`). */
   onOpenAgentCli?: (ticketId: string) => void
   /** Optional custom launch callback wired strictly into the ⋯ overflow menu (never normal clicks). */
@@ -182,11 +173,8 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
   projectName = null,
   ticketId,
   realtime = null,
-  theme = 'light',
-  onThemeChange,
   autoLaunchNotice = null,
   onDismissAutoLaunchNotice,
-  onSelectTicket,
   onOpenAgentCli,
   onOpenCustomTerminalDialog,
   onResumeSessionInTerminal,
@@ -247,7 +235,6 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
   const ticketTerminals = useTicketTerminals(isOpen ? projectId : null, isOpen ? ticketId : null)
   const activeTerminalCount = ticketTerminals.filter((t) => isTerminalActive(t.status)).length
 
-  const leftSidebarOpen = useLeftSidebarOpen()
   const rightSidebarOpen = useRightSidebarOpen()
   const rightSidebarWidth = useRightSidebarWidth()
   const rightSectionsExpanded = useRightSectionsExpanded()
@@ -451,42 +438,6 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
 
         e.preventDefault()
         onCloseRef.current()
-        return
-      }
-
-      if (e.key !== 'Tab' || e.defaultPrevented || (e.target instanceof HTMLElement && e.target.closest('.xterm'))) {
-        return
-      }
-
-      const container = dialogRef.current
-
-      if (!container) {
-        return
-      }
-
-      const focusable = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-        (element) => element.checkVisibility?.({ visibilityProperty: true }) ?? true,
-      )
-
-      if (focusable.length === 0) {
-        e.preventDefault()
-        container.focus()
-        return
-      }
-
-      const first = focusable[0]!
-      const last = focusable[focusable.length - 1]!
-      const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
-      const inside = active !== null && container.contains(active)
-
-      if (e.shiftKey) {
-        if (!inside || active === first) {
-          e.preventDefault()
-          last.focus()
-        }
-      } else if (!inside || active === last) {
-        e.preventDefault()
-        first.focus()
       }
     }
 
@@ -797,6 +748,9 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
     return count > 0 ? count : undefined
   }
 
+  const tabIcon = (tab: PaneTab) =>
+    tab.kind === 'chat' && workflow?.codeProvider ? <AgentIcon provider={workflow.codeProvider} className="size-3.5 shrink-0" /> : paneIcon(tab)
+
   const renderTab = (tab: PaneTab): ReactNode => {
     switch (tab.kind) {
       case 'chat':
@@ -828,7 +782,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
                 onResumeSessionInTerminal={onResumeSessionInTerminal ? handleResumeSession : undefined}
               />
             )}
-            <section aria-label="Workspace changes" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-surface">
+            <section aria-label="Workspace changes" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
               {resolvedChangesPane}
             </section>
             {shownCheckout?.ticketId && <ReviewCommentsPanel ticketId={shownCheckout.ticketId} onJumpToLine={(comment) => handleReviewFile(comment.path)} />}
@@ -885,29 +839,24 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
     <div
       ref={dialogRef}
       role="dialog"
-      aria-modal="true"
       aria-labelledby={titleId}
       tabIndex={-1}
       data-testid="ticket-workspace-overlay"
       onKeyDown={handleOverlayKeyDown}
-      className="fixed inset-0 z-40 flex flex-col overflow-hidden bg-background focus:outline-none"
+      className="absolute inset-0 z-40 flex flex-col overflow-hidden bg-background focus:outline-none"
     >
-      {/* Zone 0: Slim 36px Workspace Navbar */}
+      {/* Zone 0: ticket bar */}
       <WorkspaceNavbar
         projectId={projectId}
         ticketId={ticketId}
         titleId={titleId}
         backButtonRef={backButtonRef}
-        theme={theme}
-        onThemeChange={onThemeChange}
-        leftSidebarOpen={leftSidebarOpen}
         rightSidebarOpen={rightSidebarOpen}
         isChatVisible={isChatVisible(ticketLayout)}
         rightMainMode={mainMode}
         diffViewMode={diffViewMode}
         wrapDiffLines={diffViewPrefs.wrapText}
         allDiffsCollapsed={allDiffsCollapsed}
-        onToggleLeftSidebar={toggleLeftSidebar}
         onToggleChat={() => toggleChatVisible(ticketId)}
         onToggleMainPane={() => toggleRightMain(ticketId)}
         onToggleRightSidebar={toggleRightSidebar}
@@ -944,19 +893,8 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
         </div>
       )}
 
-      {/* Workspace body: left sidebar | panes | right sidebar */}
+      {/* Workspace body: panes | right sidebar */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* Zone 1: Collapsible Workspaces Left Sidebar */}
-        {leftSidebarOpen && (
-          <WorkspaceLeftSidebar
-            projectId={projectId}
-            activeTicketId={ticketId}
-            activeDiffStats={diffStats}
-            onSelectTicket={(nextId) => onSelectTicket?.(nextId)}
-            onClose={() => setLeftSidebarOpen(false)}
-          />
-        )}
-
         {/* The panes: chat, the work, open files. The user splits and moves them. */}
         <PaneLayout
           root={panes}
@@ -965,6 +903,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
           // A half-written request, plan edit or file survives a look at another tab.
           keepMounted={(tab) => tab.kind === 'chat' || tab.kind === 'plan'}
           badge={badge}
+          icon={tabIcon}
           isDirty={isDirty}
           closedTabs={closedTabs}
         />

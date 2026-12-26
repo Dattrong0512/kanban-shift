@@ -33,7 +33,7 @@ internal sealed class ReviewComments(
     ITickets tickets,
     ITicketWorkspaceLookup workspaces,
     ITicketChat chat,
-    TimeProvider time)
+    TimeProvider time) : IReviewNotes
 {
     private const int MaxFileBytes = 2 * 1024 * 1024;
 
@@ -225,6 +225,49 @@ internal sealed class ReviewComments(
         await store.UpsertExternalAsync(imported, ct).ConfigureAwait(false);
     }
 
+    public async Task ImportAsync(string ticketId, IReadOnlyList<AiReviewNote> open, IReadOnlyList<string> settled, CancellationToken ct = default)
+    {
+        var existing = (await store.ListAsync(ticketId, ct).ConfigureAwait(false))
+            .Where(comment => comment.Source == "ai" && comment.ExternalId is not null)
+            .ToDictionary(comment => comment.ExternalId!, StringComparer.Ordinal);
+        var workspace = await workspaces.FindWorkspacePathAsync(ticketId, ct).ConfigureAwait(false);
+        var files = new Dictionary<string, string?>(StringComparer.Ordinal);
+        var now = time.GetUtcNow().ToUnixTimeMilliseconds();
+        var changed = existing.Values
+            .Where(comment => comment.State != "resolved" && settled.Contains(comment.ExternalId!))
+            .Select(comment => comment with { State = "resolved" })
+            .ToList();
+
+        foreach (var note in open)
+        {
+            existing.TryGetValue(note.Id, out var previous);
+            var path = workspace is null || note.Path is null ? "" : TryNormalizePath(workspace, note.Path) ?? "";
+            var line = Math.Max(note.Line ?? 1, 1);
+            var file = path.Length > 0 && note.Line is > 0 ? await ReadOnceAsync(workspace!, path, files, ct).ConfigureAwait(false) : null;
+            var anchor = TakeAnchor(file, line, line);
+            changed.Add(new ReviewCommentRecord
+            {
+                Id = previous?.Id ?? NewId(now),
+                TicketId = ticketId,
+                Path = path,
+                Side = "new",
+                Line = line,
+                EndLine = line,
+                Snippet = anchor.Snippet,
+                ContextBefore = anchor.Before,
+                ContextAfter = anchor.After,
+                Body = note.Body,
+                Source = "ai",
+                // The reviewer saw the answer of the agent and still reports it.
+                State = "open",
+                ExternalId = note.Id,
+                CreatedAt = previous?.CreatedAt ?? now,
+            });
+        }
+
+        await store.UpsertExternalAsync(changed, ct).ConfigureAwait(false);
+    }
+
     private async Task<IReadOnlyList<ReviewCommentDto>> LocateAsync(
         string ticketId, IReadOnlyList<ReviewCommentRecord> comments, CancellationToken ct)
     {
@@ -372,7 +415,7 @@ internal sealed class ReviewComments(
         foreach (var comment in comments.OrderBy(comment => comment.Path, StringComparer.Ordinal)
                      .ThenBy(comment => comment.CurrentLine ?? comment.Line))
         {
-            var path = comment.Path.Length == 0 ? "Unplaced thread" : comment.Path.ReplaceLineEndings(" ");
+            var path = comment.Path.Length == 0 ? "No file" : comment.Path.ReplaceLineEndings(" ");
             message.Append("\n\n- ").Append(path).Append(", ");
 
             if (comment.Outdated || comment.CurrentLine is not { } line)

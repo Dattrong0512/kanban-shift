@@ -749,9 +749,10 @@ internal sealed partial class WorkflowEngine
             : new StepOutcome(OutcomeKind.Rejected, "changesRequested", StepContracts.Feedback(review.Summary, problems));
     }
 
-    private Task<int> SaveReviewAsync(StepRow run, string kind, StepContracts.ReviewOutput? review, string effective, IReadOnlyList<string> problems,
-        JsonNode? raw, string? fingerprintEnd, IReadOnlyList<FindingFollowupDto>? followups = null, IReadOnlyList<ReviewQuestionDto>? questions = null) =>
-        db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+    private async Task SaveReviewAsync(StepRow run, string kind, StepContracts.ReviewOutput? review, string effective, IReadOnlyList<string> problems,
+        JsonNode? raw, string? fingerprintEnd, IReadOnlyList<FindingFollowupDto>? followups = null, IReadOnlyList<ReviewQuestionDto>? questions = null)
+    {
+        await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
             """
             INSERT INTO review_results(id, step_run_id, ticket_id, kind, revision, ticket_version, plan_version, fingerprint_start, fingerprint_end,
                 ai_verdict, effective, summary, findings_json, ac_json, gate_problems_json, raw_json, followups_json, questions_json, created_at)
@@ -778,7 +779,36 @@ internal sealed partial class WorkflowEngine
                 followups = StepContracts.Json(followups ?? []),
                 questions = StepContracts.Json(questions ?? []),
                 now = Now(),
-            }, tx)));
+            }, tx))).ConfigureAwait(false);
+
+        // The other results say nothing about the code as it is now.
+        if (review is not null && effective is "passed" or "rejected")
+        {
+            await ShareFindingsAsync(run.Ticket_Id, review!, followups ?? []).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>The findings also become comments of the ticket. They are a copy, so a problem here never changes the review.</summary>
+    private async Task ShareFindingsAsync(string ticketId, StepContracts.ReviewOutput review, IReadOnlyList<FindingFollowupDto> followups)
+    {
+        if (services?.GetService<IReviewNotes>() is not { } notes)
+        {
+            return;
+        }
+
+        try
+        {
+            var open = review.Findings.Select(f => (f.Id, f.File, f.Line, f.Title, f.Detail))
+                .Concat(followups.Where(f => f.Status == "still_open").Select(f => (f.Id, f.File, f.Line, f.Title, f.Detail)))
+                .Select(f => new AiReviewNote(f.Id, f.File, f.Line, string.IsNullOrWhiteSpace(f.Detail) ? f.Title : $"{f.Title}\n\n{f.Detail}"))
+                .ToList();
+            await notes.ImportAsync(ticketId, open, [.. followups.Where(f => f.Status != "still_open").Select(f => f.Id)]).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            log.LogWarning(ex, "Could not add the findings of the review of ticket {TicketId} to its comments.", ticketId);
+        }
+    }
 
     /// <summary>Closes the step run and feeds the outcome to the state machine (a completion of an old revision or superseded run changes nothing).</summary>
     internal async Task CompleteAsync(string ticketId, Column step, int revision, string? runId, StepOutcome outcome, Learning[]? learnings = null, int version = 0)

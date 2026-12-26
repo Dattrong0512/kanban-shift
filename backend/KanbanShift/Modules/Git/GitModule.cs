@@ -34,6 +34,7 @@ public sealed class GitModule : IAppModule
         services.AddSingleton<ITicketRemovalHook>(sp => sp.GetRequiredService<Checkpoints>());
         services.AddSingleton<ReviewCommentStore>();
         services.AddSingleton<ReviewComments>();
+        services.AddSingleton<IReviewNotes>(sp => sp.GetRequiredService<ReviewComments>());
         services.AddSingleton<WorkspaceFiles>();
         services.AddSingleton<LocalWorkspace>();
         services.AddSingleton<GitFacade>();

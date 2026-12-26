@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Activity,
-  Bot,
   CheckCircle2,
   ClipboardCheck,
   FileCode2,
@@ -17,9 +16,11 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { apiErrorMessage } from '../../lib/api'
+import { useRealtime, useRealtimeEvents } from '../../lib/realtime'
 import { Button } from '../../shared/ui/Button'
 import { CalmError } from '../../shared/ui/CalmError'
-import { Chip, type ChipTone } from '../../shared/ui/Chip'
+import { AgentIcon } from '../../shared/ui/AgentIcon'
+import type { ChipTone } from '../../shared/ui/Chip'
 import { getAgentFeed, type FeedItem, type FeedItemKind } from './feedApi'
 
 function feedKindMeta(kind: FeedItemKind): { label: string; icon: LucideIcon; tone: ChipTone } {
@@ -47,6 +48,15 @@ function feedKindMeta(kind: FeedItemKind): { label: string; icon: LucideIcon; to
   }
 }
 
+const TONE_CLASS: Record<ChipTone, string> = {
+  neutral: 'text-muted-foreground',
+  success: 'text-success',
+  danger: 'text-danger',
+  warning: 'text-warning',
+  running: 'text-running',
+  primary: 'text-foreground',
+}
+
 function formatTime(at: number): string {
   return new Date(at).toLocaleString(undefined, {
     month: 'short',
@@ -55,6 +65,10 @@ function formatTime(at: number): string {
     minute: '2-digit',
   })
 }
+
+const LIVE_EVENTS = ['SessionChanged', 'WorkflowChanged', 'PullRequestChanged'] as const
+/** One step sends many events. */
+const SETTLE_MS = 800
 
 export interface AgentFeedProps {
   projectId: string
@@ -109,6 +123,32 @@ export function AgentFeed({
 
     return () => controller.abort()
   }, [pageSize, projectId])
+
+  // Newest first: new items join on top, and the older pages that the user opened stay.
+  const refreshTimer = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(refreshTimer.current), [projectId])
+  useRealtimeEvents(
+    useRealtime(),
+    LIVE_EVENTS,
+    projectId,
+    useCallback(() => {
+      window.clearTimeout(refreshTimer.current)
+      refreshTimer.current = window.setTimeout(() => {
+        getAgentFeed(projectId, { limit: pageSize }).then(
+          (response) => {
+            const fresh = new Set(response.items.map((item) => item.id))
+            setItems((prev) => {
+              // Without an item in common there may be a gap, so start again from the first page.
+              const joins = prev.some((item) => fresh.has(item.id))
+              setNextCursor((cursor) => (joins ? cursor : response.next))
+              return joins ? [...response.items, ...prev.filter((item) => !fresh.has(item.id))] : response.items
+            })
+          },
+          () => undefined,
+        )
+      }, SETTLE_MS)
+    }, [pageSize, projectId]),
+  )
 
   const loadMore = async () => {
     if (!nextCursor || loadingMore) {
@@ -169,33 +209,26 @@ export function AgentFeed({
         </p>
       ) : items.length > 0 ? (
         <div className="flex flex-col gap-2">
-          <ul className="flex flex-col divide-y divide-border rounded-card border border-border bg-card">
+          <ul className="flex flex-col">
             {items.map((item) => {
               const meta = feedKindMeta(item.kind)
+              const Icon = meta.icon
               return (
-                <li key={item.id} className="flex flex-col gap-1.5 p-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => onOpenTicket(item.ticketId)}
-                        className="cursor-pointer font-mono text-code font-semibold text-link underline-offset-2 hover:underline"
-                      >
-                        {item.ticketKey}
-                      </button>
-                      <Chip tone={meta.tone} icon={meta.icon}>
-                        {meta.label}
-                      </Chip>
-                      {item.agent && (
-                        <span className="inline-flex items-center gap-1 text-meta text-muted-foreground">
-                          <Bot aria-hidden="true" className="size-3.5 shrink-0" />
-                          <span>{item.agent.name}</span>
-                        </span>
-                      )}
-                    </div>
-                    <span className="text-meta text-muted-foreground">{formatTime(item.at)}</span>
-                  </div>
-                  <p className="text-ui text-foreground">{item.text}</p>
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    onClick={() => onOpenTicket(item.ticketId)}
+                    className="flex w-full cursor-pointer items-center gap-2.5 rounded-control px-2 py-1.5 text-left hover:bg-muted/60"
+                  >
+                    <Icon aria-hidden="true" className={`size-3.5 shrink-0 ${TONE_CLASS[meta.tone]}`} />
+                    <span className="sr-only">{meta.label}</span>
+                    <span className="w-20 shrink-0 truncate font-mono text-code text-muted-foreground">{item.ticketKey}</span>
+                    <span className="min-w-0 flex-1 truncate text-ui text-foreground">{item.text}</span>
+                    {item.agent && <AgentIcon provider={item.agent.kind} name={item.agent.name} label={item.agent.name} className="size-3.5 shrink-0" />}
+                    <time dateTime={new Date(item.at).toISOString()} className="shrink-0 text-meta tabular-nums text-subtle-foreground">
+                      {formatTime(item.at)}
+                    </time>
+                  </button>
                 </li>
               )
             })}

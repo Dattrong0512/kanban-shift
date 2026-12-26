@@ -76,6 +76,7 @@ interface KanbanShiftDesktop {
   installUpdate(): Promise<{ installing: boolean; busy: string[] }>
   onUpdate(listener: (update: DesktopUpdate) => void): () => void
   notify(note: { title: string; body: string; ticketId?: string }): void
+  onOpenTicket(listener: (ticketId: string) => void): () => void
 }
 type DesktopUpdate =
   | { state: 'none' | 'checking' | 'unsupported' }

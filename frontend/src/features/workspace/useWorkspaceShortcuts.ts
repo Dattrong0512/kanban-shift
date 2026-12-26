@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { isInteractiveInputTarget } from './workspaceActions'
-import { toggleLeftSidebar, toggleRightMain, toggleRightSidebar } from './workspaceLayoutStore'
+import { toggleRightMain, toggleRightSidebar } from './workspaceLayoutStore'
 
 export interface UseWorkspaceShortcutsOptions {
   enabled: boolean
@@ -10,7 +10,6 @@ export interface UseWorkspaceShortcutsOptions {
 
 /**
  * Registers workspace layout shortcuts while open:
- * - Ctrl+Shift+B: toggle Left Sidebar (Workspaces)
  * - Ctrl+Shift+C: toggle the main pane (when no text selection is active)
  * - Ctrl+Shift+I: toggle Right Sidebar
  * Ignores interactive inputs and `.xterm` so terminal keystrokes are never hijacked.
@@ -39,12 +38,6 @@ export function useWorkspaceShortcuts({
       }
 
       const key = event.key.toLowerCase()
-
-      if (key === 'b') {
-        event.preventDefault()
-        toggleLeftSidebar()
-        return
-      }
 
       if (key === 'i') {
         event.preventDefault()

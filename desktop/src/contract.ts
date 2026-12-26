@@ -24,6 +24,8 @@ export interface KanbanShiftDesktop {
   installUpdate(): Promise<InstallResult>
   onUpdate(listener: (update: DesktopUpdate) => void): () => void
   notify(note: DesktopNote): void
+  // The user clicked a note that has a ticket.
+  onOpenTicket(listener: (ticketId: string) => void): () => void
 }
 
 export const CHANNELS = {
@@ -31,7 +33,8 @@ export const CHANNELS = {
   checkForUpdate: 'desktop:check-for-update',
   installUpdate: 'desktop:install-update',
   updateChanged: 'desktop:update-changed',
-  notify: 'desktop:notify'
+  notify: 'desktop:notify',
+  openTicket: 'desktop:open-ticket'
 } as const
 
 export const VERSION_ARGUMENT = '--kanbanshift-version='

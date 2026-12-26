@@ -12,13 +12,10 @@ import {
   FolderMinus,
   GitBranch,
   MessageSquare,
-  Moon,
   MoreHorizontal,
   PanelTop,
-  PanelLeft,
   PanelRight,
   RefreshCw,
-  Sun,
   Terminal,
   Trash2,
   Users,
@@ -26,14 +23,12 @@ import {
   X,
 } from 'lucide-react'
 import { apiErrorMessage } from '../../lib/api'
-import { resolveTheme, type Theme } from '../../lib/theme'
 import { Chip } from '../../shared/ui/Chip'
 import { OpenInJiraLink } from '../../shared/ui/OpenInJiraLink'
 import { isTerminalActive, type TerminalDescriptor } from '../agents/terminalApi'
 import { useTicketTerminal } from '../agents/useProjectTerminals'
 import { useAgentSummary } from '../board/useAgentSummaries'
 import { useWorkflowCard } from '../board/useWorkflowCards'
-import { UpdateButton } from '../system/UpdateButton'
 import { useTicket } from '../tickets/useTickets'
 import { ticketStatusMeta } from '../workflow/WorkflowBadge'
 import {
@@ -52,16 +47,12 @@ export interface WorkspaceNavbarProps {
   ticketId: string
   titleId: string
   backButtonRef: { current: HTMLButtonElement | null }
-  theme: Theme
-  onThemeChange?: (next: Theme) => void
-  leftSidebarOpen: boolean
   rightSidebarOpen: boolean
   isChatVisible: boolean
   rightMainMode: RightMainMode
   diffViewMode: DiffViewMode
   wrapDiffLines?: boolean
   allDiffsCollapsed: boolean
-  onToggleLeftSidebar: () => void
   onToggleChat: () => void
   onToggleMainPane: () => void
   onToggleRightSidebar: () => void
@@ -306,23 +297,19 @@ function WorkspaceOverflowMenu({
  * Zone 0 — Slim 36px (`h-9`) workspace navbar.
  * Left: `← Board` + ticket key + accessible title + status badge.
  * Center: centered copyable muted branch label.
- * Right: 3 hairline-divided icon clusters (Contextual Diff controls | 4 Pane toggles | Light/Dark Theme toggle + `⋯` menu).
+ * Right: diff controls while Changes is open, pane toggles, Agents and the `⋯` menu.
  */
 export const WorkspaceNavbar = memo(function WorkspaceNavbar({
   projectId,
   ticketId,
   titleId,
   backButtonRef,
-  theme,
-  onThemeChange,
-  leftSidebarOpen,
   rightSidebarOpen,
   isChatVisible,
   rightMainMode,
   diffViewMode,
   wrapDiffLines = true,
   allDiffsCollapsed,
-  onToggleLeftSidebar,
   onToggleChat,
   onToggleMainPane,
   onToggleRightSidebar,
@@ -378,10 +365,6 @@ export const WorkspaceNavbar = memo(function WorkspaceNavbar({
   const moveBackTargets =
     workflow && workflow.column !== 'backlog' && colIndex > 0 ? COLUMNS.slice(0, colIndex).map((c) => c.id) : []
 
-  const resolvedTheme = resolveTheme(theme)
-  const nextTheme: Theme = resolvedTheme === 'dark' ? 'light' : 'dark'
-  const themeToggleLabel = resolvedTheme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'
-
   const handleCopyBranch = () => {
     if (!branch) {
       return
@@ -427,15 +410,15 @@ export const WorkspaceNavbar = memo(function WorkspaceNavbar({
   const paneButtonClass = (active: boolean) =>
     `inline-flex size-7 cursor-pointer items-center justify-center rounded-md transition-colors duration-150 ${
       active
-        ? 'bg-muted text-foreground ring-1 ring-inset ring-border'
-        : 'text-muted-foreground hover:bg-muted/70 hover:text-foreground'
+        ? 'text-foreground hover:bg-muted'
+        : 'text-subtle-foreground/70 hover:bg-muted hover:text-foreground'
     }`
 
   return (
     <>
       <header
         aria-label="Workspace navigation"
-        className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border bg-surface px-2"
+        className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border bg-tabbar px-2"
       >
       {/* Left: ← Board + compact ticket key + title + status badge */}
       <div className="flex min-w-0 items-center gap-1.5">
@@ -444,24 +427,22 @@ export const WorkspaceNavbar = memo(function WorkspaceNavbar({
           type="button"
           onClick={onClose}
           aria-label="Back to board"
-          className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 text-meta font-medium text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
+          title="Back to board"
+          className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
         >
-          <ArrowLeft aria-hidden="true" className="size-3.5 shrink-0" />
-          <span>Board</span>
+          <ArrowLeft aria-hidden="true" className="size-4 shrink-0" />
         </button>
 
-        <span aria-hidden="true" className="h-3.5 w-px shrink-0 bg-border" />
-
         {ticket?.issueKey && (
-          <span className="shrink-0 font-mono text-code font-medium text-foreground">{ticket.issueKey}</span>
+          <span className="shrink-0 font-mono text-code text-muted-foreground">{ticket.issueKey}</span>
         )}
 
-        <OpenInJiraLink url={effectiveJiraUrl} variant="header" labelClassName="hidden lg:inline" />
+        <OpenInJiraLink url={effectiveJiraUrl} variant="header" labelClassName="sr-only" />
 
         <h2
           id={titleId}
           title={ticket?.title}
-          className="max-xl:sr-only max-w-[220px] truncate text-meta font-medium text-muted-foreground xl:block xl:whitespace-nowrap"
+          className="max-xl:sr-only max-w-[360px] truncate text-ui font-medium text-foreground xl:block xl:whitespace-nowrap"
         >
           {ticket?.title ?? 'Ticket workspace'}
         </h2>
@@ -565,19 +546,8 @@ export const WorkspaceNavbar = memo(function WorkspaceNavbar({
           </>
         )}
 
-        {/* Cluster 2: 4 Pane toggles (Left Sidebar | Chat | Main pane | Right Sidebar) */}
+        {/* Cluster 2: pane toggles (Chat | Main pane | Right sidebar) */}
         <div role="group" aria-label="Workspace panes" className="inline-flex items-center gap-0.5">
-          <button
-            type="button"
-            aria-label="Toggle workspaces sidebar"
-            aria-pressed={leftSidebarOpen}
-            title={`${WORKSPACE_SHORTCUTS.toggleLeftSidebar.label} (${WORKSPACE_SHORTCUTS.toggleLeftSidebar.shortcut})`}
-            onClick={onToggleLeftSidebar}
-            className={paneButtonClass(leftSidebarOpen)}
-          >
-            <PanelLeft aria-hidden="true" className="size-3.5" />
-          </button>
-
           <button
             type="button"
             aria-label="Toggle chat pane"
@@ -614,7 +584,7 @@ export const WorkspaceNavbar = memo(function WorkspaceNavbar({
 
         <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-border" />
 
-        {/* Cluster 3: Agents button + Update button + Light/Dark Theme toggle + ⋯ ticket overflow menu */}
+        {/* Cluster 3: Agents button + ⋯ ticket overflow menu */}
         <div className="inline-flex items-center gap-0.5">
           {onOpenAgents && (
             <button
@@ -628,23 +598,6 @@ export const WorkspaceNavbar = memo(function WorkspaceNavbar({
               <span className="hidden sm:inline">Agents</span>
             </button>
           )}
-          <UpdateButton variant="navbar" />
-          {onThemeChange && (
-            <button
-              type="button"
-              aria-label={themeToggleLabel}
-              title={themeToggleLabel}
-              onClick={() => onThemeChange(nextTheme)}
-              className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
-            >
-              {resolvedTheme === 'dark' ? (
-                <Sun aria-hidden="true" className="size-3.5" />
-              ) : (
-                <Moon aria-hidden="true" className="size-3.5" />
-              )}
-            </button>
-          )}
-
           <WorkspaceOverflowMenu
             hasWorktree={Boolean(branch)}
             moveBackTargets={moveBackTargets}

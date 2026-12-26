@@ -27,12 +27,12 @@ function buildThemeData(isDark: boolean, root: HTMLElement = document.documentEl
   const palette = isDark ? CODE_COLORS.dark : CODE_COLORS.light
 
   const background = readCssToken(style, '--background', palette.background)
-  const surface = readCssToken(style, '--surface', isDark ? '#1F1E1D' : '#FAF9F7')
+  const surface = readCssToken(style, '--surface', isDark ? '#1F1F1F' : '#F6F6F6')
   const foreground = readCssToken(style, '--foreground', palette.text)
-  const muted = readCssToken(style, '--muted', isDark ? '#3A3936' : '#F0EEE9')
-  const mutedForeground = readCssToken(style, '--muted-foreground', isDark ? '#B0AEA5' : '#5F5D56')
-  const border = readCssToken(style, '--border', isDark ? '#42413D' : '#E5E3DC')
-  const primary = readCssToken(style, '--primary', isDark ? '#DF8463' : '#B4532F')
+  const muted = readCssToken(style, '--muted', isDark ? '#2D2D2D' : '#EBEBEB')
+  const mutedForeground = readCssToken(style, '--muted-foreground', isDark ? '#A8A8A8' : '#5A5A5A')
+  const border = readCssToken(style, '--border', isDark ? '#343434' : '#E2E2E2')
+  const primary = readCssToken(style, '--primary', isDark ? '#E6E6E6' : '#1F1F1F')
   const addBg = readCssToken(style, '--diff-add-bg', isDark ? '#20361D' : '#DDF3D8')
   const delBg = readCssToken(style, '--diff-del-bg', isDark ? '#4B1C1C' : '#FFDEDE')
 
@@ -54,12 +54,12 @@ function buildThemeData(isDark: boolean, root: HTMLElement = document.documentEl
     colors: {
       'editor.background': background,
       'editor.foreground': foreground,
-      'editorGutter.background': surface,
+      'editorGutter.background': background,
       'editorLineNumber.foreground': mutedForeground,
       'editorLineNumber.activeForeground': foreground,
       'editorCursor.foreground': primary,
       'editor.lineHighlightBackground': muted,
-      'editor.selectionBackground': isDark ? '#5A3E31' : '#F3DDD2',
+      'editor.selectionBackground': isDark ? '#264F78' : '#ADD6FF',
       'editorWidget.background': surface,
       'editorWidget.border': border,
       'input.background': background,
