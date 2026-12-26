@@ -147,7 +147,7 @@ export function UsageTurnsTable({
             <div
               role="group"
               aria-label="Filter requests by status"
-              className="inline-flex rounded-pill border border-border bg-surface p-0.5"
+              className="inline-flex rounded-card border border-border bg-surface p-0.5"
             >
               {REQUEST_STATUS_FILTERS.map((option) => {
                 const selected = statusFilter === option.id
@@ -158,9 +158,9 @@ export function UsageTurnsTable({
                     type="button"
                     aria-pressed={selected}
                     onClick={() => setStatusFilter(option.id)}
-                    className={`cursor-pointer rounded-pill px-2.5 py-0.5 text-meta transition-colors duration-150 ease-out ${
+                    className={`cursor-pointer rounded-control px-2.5 py-0.5 text-meta transition-colors duration-150 ease-out ${
                       selected
-                        ? 'bg-card font-semibold text-foreground shadow-card'
+                        ? 'bg-muted font-medium text-foreground'
                         : 'text-muted-foreground hover:text-foreground'
                     }`}
                   >

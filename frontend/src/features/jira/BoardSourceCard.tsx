@@ -53,7 +53,7 @@ function BoardViewSegmentedControl({
     <div
       role="group"
       aria-label="Board view"
-      className="inline-flex flex-wrap items-center gap-1 rounded-pill border border-border bg-surface p-1"
+      className="inline-flex flex-wrap items-center gap-0.5 rounded-card border border-border bg-surface p-0.5"
     >
       {BOARD_VIEWS.map((option) => {
         const pressed = value === option.id
@@ -65,8 +65,8 @@ function BoardViewSegmentedControl({
             aria-pressed={pressed}
             disabled={disabled}
             onClick={() => onChange(option.id)}
-            className={`h-8 cursor-pointer rounded-control px-3 text-ui font-medium transition-colors duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-50 ${
-              pressed ? 'bg-primary text-primary-foreground shadow-card' : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+            className={`h-7 cursor-pointer rounded-control px-3 text-ui font-medium transition-colors duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-50 ${
+              pressed ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground'
             }`}
           >
             {option.label}

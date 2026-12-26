@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentFeed } from './AgentFeed'
-import { NeedsYou, NeedsYouBadge } from './NeedsYou'
+import { NeedsYou, useNeedsYouCount } from './NeedsYou'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -14,8 +14,12 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+function Count() {
+  return <output aria-label="Count">{useNeedsYouCount('p1')}</output>
+}
+
 describe('NeedsYou', () => {
-  it('shows count badge and opens ticket from list', async () => {
+  it('counts the items and opens ticket from list', async () => {
     const onOpenTicket = vi.fn()
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
       jsonResponse({
@@ -34,13 +38,13 @@ describe('NeedsYou', () => {
 
     render(
       <>
-        <NeedsYouBadge projectId="p1" />
+        <Count />
         <NeedsYou projectId="p1" onOpenTicket={onOpenTicket} />
       </>,
     )
 
-    expect(await screen.findByLabelText('1 item needs you')).toBeVisible()
     const itemBtn = await screen.findByRole('button', { name: /KS-10/ })
+    expect(screen.getByLabelText('Count')).toHaveTextContent('1')
     fireEvent.click(itemBtn)
     expect(onOpenTicket).toHaveBeenCalledWith('t-10')
   })
@@ -103,7 +107,7 @@ describe('AgentFeed', () => {
     expect(fetchMock.mock.calls[1]?.[0]).toContain('before=cursor-1')
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull())
 
-    fireEvent.click(screen.getByRole('button', { name: 'KS-2' }))
+    fireEvent.click(screen.getByRole('button', { name: /KS-2.*Tests failed/ }))
     expect(onOpenTicket).toHaveBeenCalledWith('t-2')
   })
 })

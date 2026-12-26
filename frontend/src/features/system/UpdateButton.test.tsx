@@ -80,7 +80,7 @@ describe('UpdateButton', () => {
     vi.restoreAllMocks()
   })
 
-  it('renders compact check button in both topbar and navbar variants without double-fetching or double-subscribing', async () => {
+  it('renders the compact check button twice without double-fetching or double-subscribing', async () => {
     const fetchMock = vi.fn(() => Promise.resolve(Response.json(makeStatus({ state: 'upToDate' }))))
     vi.stubGlobal('fetch', fetchMock)
     const { realtime, subscribeSpy } = createFakeRealtime()
@@ -88,23 +88,19 @@ describe('UpdateButton', () => {
     render(
       <RealtimeContext.Provider value={realtime}>
         <div>
-          <div data-testid="slot-topbar">
-            <UpdateButton variant="topbar" />
-          </div>
-          <div data-testid="slot-navbar">
-            <UpdateButton variant="navbar" />
-          </div>
+          <UpdateButton />
+          <UpdateButton />
         </div>
       </RealtimeContext.Provider>,
     )
 
     const buttons = screen.getAllByTestId('app-update-button')
     expect(buttons).toHaveLength(2)
-    expect(buttons[0]).toHaveAttribute('aria-label', 'Check for updates')
-    expect(buttons[0]).toHaveClass('h-9', 'w-9', 'md:w-auto')
-    expect(buttons[0]).toHaveTextContent('Check for updates')
-    expect(buttons[1]).toHaveAttribute('aria-label', 'Check for updates')
-    expect(buttons[1]).toHaveClass('size-7', 'rounded-md')
+
+    for (const button of buttons) {
+      expect(button).toHaveAttribute('aria-label', 'Check for updates')
+      expect(button).toHaveTextContent('Check for updates')
+    }
 
     await waitFor(() => {
       expect(buttons[0]).toHaveAttribute('title', 'Up to date (v0.8.1)')
@@ -152,7 +148,7 @@ describe('UpdateButton', () => {
       }),
     )
 
-    render(<UpdateButton variant="topbar" />)
+    render(<UpdateButton />)
 
     const button = await screen.findByRole('button', { name: 'Update to v0.8.2 and restart' })
     expect(button).toHaveTextContent('Update')
@@ -213,7 +209,7 @@ describe('UpdateButton', () => {
       }),
     )
 
-    render(<UpdateButton variant="navbar" />)
+    render(<UpdateButton />)
 
     const button = screen.getByTestId('app-update-button')
     await waitFor(() => expect(calls).toEqual(['GET /api/system/update']))
@@ -246,7 +242,7 @@ describe('UpdateButton', () => {
       }),
     )
 
-    render(<UpdateButton variant="topbar" />)
+    render(<UpdateButton />)
     await flushPromises()
 
     const button = screen.getByTestId('app-update-button')
@@ -301,7 +297,7 @@ describe('UpdateButton', () => {
       }),
     )
 
-    render(<UpdateButton variant="topbar" />)
+    render(<UpdateButton />)
     await flushPromises()
     fireEvent.click(screen.getByTestId('app-update-button'))
 
@@ -324,7 +320,7 @@ describe('UpdateButton', () => {
 
     render(
       <RealtimeContext.Provider value={realtime}>
-        <UpdateButton variant="topbar" />
+        <UpdateButton />
         <RestartVersionProbe />
       </RealtimeContext.Provider>,
     )
@@ -436,7 +432,7 @@ describe('UpdateButton', () => {
       }),
     )
 
-    render(<UpdateButton variant="topbar" />)
+    render(<UpdateButton />)
 
     const button = await screen.findByRole('button', { name: 'Update to v0.8.2 and restart' })
     fireEvent.click(button)
@@ -467,7 +463,7 @@ describe('UpdateButton', () => {
     )
 
     const { realtime, emit } = createFakeRealtime()
-    render(<UpdateButton variant="topbar" realtime={realtime} />)
+    render(<UpdateButton realtime={realtime} />)
 
     await flushPromises()
     expect(fetchCount).toBe(1)

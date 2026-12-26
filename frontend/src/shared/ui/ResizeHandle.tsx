@@ -124,8 +124,8 @@ export function ResizeHandle({
       onKeyDown={onKeyDown}
       className={
         isHorizontal
-          ? 'group relative z-10 -my-1 flex h-2 w-full shrink-0 cursor-row-resize items-center justify-center'
-          : 'group relative z-10 -mx-1 flex w-2 shrink-0 cursor-col-resize items-center justify-center'
+          ? 'group relative z-20 -my-1 flex h-2 w-full shrink-0 cursor-row-resize items-center justify-center'
+          : 'group relative z-20 -mx-1 flex w-2 shrink-0 cursor-col-resize items-center justify-center'
       }
     >
       <span

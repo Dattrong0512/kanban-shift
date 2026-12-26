@@ -6,7 +6,7 @@ import { FullAccessConfirmDialog } from './FullAccessConfirmDialog'
 import { Button, Card, CardHeader, CardTitle, Chip, Disclosure, FIELD_INPUT_CLASS, Field, TabPanel, Tabs, type TabItem } from './index'
 
 describe('Button', () => {
-  it('renders primary, secondary, and ghost pill buttons at 36px height', () => {
+  it('renders primary, secondary, and ghost buttons at 32px height', () => {
     const onClick = vi.fn()
     render(
       <div>
@@ -22,12 +22,12 @@ describe('Button', () => {
 
     const primary = screen.getByRole('button', { name: 'Save changes' })
     expect(primary).toHaveAttribute('type', 'button')
-    expect(primary).toHaveClass('h-9', 'rounded-control', 'bg-primary', 'text-primary-foreground')
+    expect(primary).toHaveClass('h-8', 'rounded-control', 'bg-primary', 'text-primary-foreground')
     fireEvent.click(primary)
     expect(onClick).toHaveBeenCalledOnce()
 
     const secondary = screen.getByRole('button', { name: 'Cancel' })
-    expect(secondary).toHaveClass('h-9', 'rounded-control', 'bg-card')
+    expect(secondary).toHaveClass('h-8', 'rounded-control', 'bg-card')
 
     const ghost = screen.getByRole('button', { name: 'Reset' })
     expect(ghost).toBeDisabled()
@@ -47,7 +47,7 @@ describe('Button', () => {
 
     const defaultTooltip = screen.getByRole('button', { name: 'Open settings' })
     expect(defaultTooltip).toHaveAttribute('title', 'Open settings')
-    expect(defaultTooltip).toHaveClass('h-9', 'w-9', 'rounded-control')
+    expect(defaultTooltip).toHaveClass('h-8', 'w-8', 'rounded-control')
 
     const customTooltip = screen.getByRole('button', { name: 'Configure' })
     expect(customTooltip).toHaveAttribute('title', 'Configure settings')
@@ -55,7 +55,7 @@ describe('Button', () => {
 })
 
 describe('Chip', () => {
-  it('renders a pill with status-coloured icon and ink-coloured text', () => {
+  it('renders a chip with status-coloured icon and ink-coloured text', () => {
     const { container } = render(
       <div>
         <Chip tone="success" icon={CheckCircle2}>
@@ -68,8 +68,8 @@ describe('Chip', () => {
     )
 
     const passedText = screen.getByText('Passed')
-    const passedChip = passedText.closest('span.rounded-pill')
-    expect(passedChip).toHaveClass('rounded-pill', 'text-foreground')
+    const passedChip = passedText.closest('span.rounded-control')
+    expect(passedChip).toHaveClass('bg-muted', 'text-foreground')
 
     const icons = container.querySelectorAll('svg')
     expect(icons).toHaveLength(2)

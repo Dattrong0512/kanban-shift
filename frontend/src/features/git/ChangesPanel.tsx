@@ -625,7 +625,7 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running, realti
               <BranchMenu projectId={projectId} git={git} compact />
             )}
 
-            <div role="radiogroup" aria-label="Diff mode" className="inline-flex items-center rounded-pill border border-border bg-card p-0.5">
+            <div role="radiogroup" aria-label="Diff mode" className="inline-flex items-center rounded-card border border-border bg-card p-0.5">
               {(['current', 'base'] as const).map((m) => (
                 <button
                   key={m}

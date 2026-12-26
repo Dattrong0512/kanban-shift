@@ -50,7 +50,8 @@ export function NeedsYouNotifier({
 
   const refresh = useCallback(() => {
     getNeedsYou(projectId).then(
-      ({ items }) => {
+      (answer) => {
+        const items = answer.items ?? []
         const before = known.current
         known.current = new Set(items.map((item) => item.id))
 

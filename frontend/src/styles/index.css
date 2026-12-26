@@ -8,6 +8,8 @@
   --card: #FFFFFF;
   --muted: #EBEBEB;
   --border: #E2E2E2;
+  /* Dims the page behind a dialog. */
+  --scrim: rgb(0 0 0 / 0.3);
   /* The bar of tabs above a pane. */
   --tabbar: #F1F1F1;
   --tab-active: #FFFFFF;
@@ -67,6 +69,7 @@
   --card: #242424;
   --muted: #2D2D2D;
   --border: #343434;
+  --scrim: rgb(0 0 0 / 0.6);
   --tabbar: #111111;
   --tab-active: #2D2D2D;
   --field: #454545;
@@ -109,6 +112,7 @@
   --color-card: var(--card);
   --color-muted: var(--muted);
   --color-border: var(--border);
+  --color-scrim: var(--scrim);
   --color-tabbar: var(--tabbar);
   --color-tab-active: var(--tab-active);
   --color-field: var(--field);

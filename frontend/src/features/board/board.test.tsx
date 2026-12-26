@@ -61,29 +61,29 @@ describe('Board', () => {
     expect(screen.getByText('Signed in · Retry')).toBeInTheDocument()
   })
 
-  it('renders 8 column trays with a tinted header, count, and empty state without column overflow clutter', () => {
-    const header = (name: string) => within(screen.getByRole('region', { name })).getByRole('heading', { name }).parentElement?.className
+  it('renders 7 column trays with a colored icon, count, and empty state without column overflow clutter', () => {
+    const icon = (name: string) => within(screen.getByRole('region', { name })).getByRole('heading', { name }).parentElement?.querySelector('svg')?.getAttribute('class')
     render(<Board tickets={[ticket()]} />)
 
     const backlog = screen.getByRole('region', { name: 'Backlog' })
     expect(backlog.className).toContain('bg-surface')
-    expect(backlog.className).toContain('rounded-[12px]')
-    expect(header('Backlog')).toContain('bg-muted')
+    expect(backlog.className).toContain('rounded-card')
+    expect(icon('Backlog')).toContain('text-muted-foreground')
     expect(within(backlog).getByRole('heading', { name: 'Backlog' })).toBeInTheDocument()
     expect(within(backlog).getByLabelText('1 ticket')).toHaveTextContent('1')
     expect(within(backlog).queryByRole('button', { name: 'Backlog options' })).not.toBeInTheDocument()
 
     const explain = screen.getByRole('region', { name: 'Explain' })
-    expect(header('Explain')).toContain('bg-tint-blue')
+    expect(icon('Explain')).toContain('text-column-explain')
     expect(within(explain).getByText('No tickets')).toBeInTheDocument()
     expect(within(explain).queryByRole('button', { name: 'Explain options' })).not.toBeInTheDocument()
 
-    expect(header('Plan')).toContain('bg-tint-violet')
+    expect(icon('Plan')).toContain('text-column-plan')
     expect(screen.queryByRole('region', { name: 'Plan Review' })).not.toBeInTheDocument()
-    expect(header('Implement')).toContain('bg-tint-teal')
-    expect(header('Testing')).toContain('bg-tint-green')
-    expect(header('Code Review')).toContain('bg-tint-amber')
-    expect(header('Done')).toContain('bg-tint-green')
+    expect(icon('Implement')).toContain('text-running')
+    expect(icon('Testing')).toContain('text-success')
+    expect(icon('Code Review')).toContain('text-warning')
+    expect(icon('Done')).toContain('text-success')
   })
 
   it('shows a calm card and moves secondary metadata to the tooltip and aria-label', () => {

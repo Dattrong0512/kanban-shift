@@ -95,8 +95,8 @@ function Harness({ initial, closedTabs }: { initial: PaneNode; closedTabs?: Pane
   )
 }
 
-const menu = (pane: HTMLElement, item: string) => {
-  fireEvent.click(within(pane).getByRole('button', { name: 'Pane actions' }))
+const menu = (pane: HTMLElement, item: string, button = 'Pane actions') => {
+  fireEvent.click(within(pane).getByRole('button', { name: button }))
   fireEvent.click(within(pane).getByRole('menuitem', { name: item }))
 }
 
@@ -113,17 +113,17 @@ describe('PaneLayout', () => {
     expect(screen.getByTestId('content-plan')).toBeVisible()
   })
 
-  it('splits a pane from its menu and hides the tab bar of a chat that is alone', () => {
+  it('splits a pane from its menu and keeps the tab of a chat that is alone', () => {
     render(<Harness initial={tabs('plan', 'chat')} />)
     menu(panes()[0]!, 'Split Plan right')
     expect(panes()).toHaveLength(2)
-    expect(screen.queryByRole('tab', { name: 'Chat' })).toBeNull()
-    expect(screen.getByRole('tab', { name: 'Plan' })).toBeInTheDocument()
+    expect(within(screen.getByRole('tablist', { name: 'Chat pane' })).getAllByRole('tab')).toHaveLength(1)
+    expect(within(screen.getByRole('tablist', { name: 'Ticket workspace' })).getByRole('tab', { name: 'Plan' })).toBeInTheDocument()
   })
 
-  it('opens a closed tab again in the pane whose menu was used', () => {
+  it('opens a closed tab again in the pane whose add button was used', () => {
     render(<Harness initial={tabs('plan', 'chat')} closedTabs={[builtinTab('ticket')]} />)
-    menu(panes()[0]!, 'Open Ticket')
+    menu(panes()[0]!, 'Open Ticket', 'Open a tab')
     expect(screen.getByRole('tab', { name: 'Ticket' })).toHaveAttribute('aria-selected', 'true')
   })
 

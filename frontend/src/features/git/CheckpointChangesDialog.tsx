@@ -11,7 +11,7 @@ export function CheckpointChangesDialog({ id, changes, onClose }: { id: string; 
   const { dialogRef, initialFocusRef } = useModalFocus<HTMLElement, HTMLButtonElement>({ open: true, onCancel: onClose })
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/25 p-3 backdrop-blur-[1px]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-3 backdrop-blur-[1px]">
       <section
         ref={dialogRef}
         tabIndex={-1}

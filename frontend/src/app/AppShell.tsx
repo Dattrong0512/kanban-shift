@@ -82,7 +82,7 @@ export const RIGHT_PANEL_OPEN_KEY = 'kanbanshift.rightPanelOpen'
 const LazyTerminalLaunchDialog = lazy(() => import('../features/agents/TerminalLaunchDialog').then((m) => ({ default: m.TerminalLaunchDialog })))
 
 const DialogLoadingFallback = (
-  <div className="fixed inset-0 z-50 grid place-items-center bg-foreground/25">
+  <div className="fixed inset-0 z-50 grid place-items-center bg-scrim">
     <p role="status" className="rounded-card bg-card px-4 py-3 text-ui text-muted-foreground">Loading dialog…</p>
   </div>
 )

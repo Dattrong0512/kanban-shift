@@ -467,14 +467,14 @@ export const WorkspaceNavbar = memo(function WorkspaceNavbar({
       </div>
 
       {/* Center: centered muted branch label (copyable on click) */}
-      <div className="hidden min-w-0 flex-1 items-center justify-center md:flex">
+      <div className="hidden min-w-0 flex-1 items-center justify-center overflow-hidden md:flex">
         {branch ? (
           <button
             type="button"
             onClick={handleCopyBranch}
             title={`Copy branch: ${branch}`}
             aria-label={copiedBranch ? `Copied branch ${branch}` : `Copy branch ${branch}`}
-            className="inline-flex h-7 max-w-[340px] cursor-pointer items-center gap-1.5 rounded-md px-2 font-mono text-code text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
+            className="inline-flex h-7 min-w-0 max-w-[340px] cursor-pointer items-center gap-1.5 rounded-md px-2 font-mono text-code text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
           >
             <GitBranch aria-hidden="true" className="size-3 shrink-0" />
             <span className="truncate">{branch}</span>

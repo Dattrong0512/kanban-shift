@@ -50,7 +50,7 @@ export function DesktopUpdateButton() {
       </button>
 
       {busy.length > 0 && (
-        <div role="alert" className="absolute bottom-full right-0 z-50 mb-2 w-72 rounded-card border border-border bg-card p-3 text-ui shadow-overlay">
+        <div role="alert" className="absolute bottom-full right-0 z-50 mb-2 w-72 rounded-card border border-border bg-card p-3 text-ui shadow-card-drag">
           <p className="font-medium text-foreground">The update waits for a workflow step.</p>
           <ul className="mt-1.5 flex flex-col gap-1 text-muted-foreground">
             {busy.map((step) => (

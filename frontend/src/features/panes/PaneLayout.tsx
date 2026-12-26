@@ -222,6 +222,9 @@ function PaneSplitView({ split, shared }: { split: PaneSplit; shared: PaneShared
 /** These have a close button. The others are part of every ticket, so the menu closes them. */
 const isExtra = (tab: PaneTab) => tab.kind === 'file' || tab.kind === 'diff' || tab.kind === 'pullRequest'
 
+const barLabel = (tabs: readonly PaneTab[]) =>
+  tabs.every((tab) => tab.kind === 'chat') ? 'Chat pane' : tabs.every(isExtra) ? 'Open files' : 'Ticket workspace'
+
 function PaneGroupView({ group, shared }: { group: PaneGroup; shared: PaneShared }) {
   const { onChange, dragging, setDragging, onDrop, renderTab, keepMounted } = shared
   const [dropZone, setDropZone] = useState<DropZone | null>(null)
@@ -286,7 +289,7 @@ function PaneGroupView({ group, shared }: { group: PaneGroup; shared: PaneShared
         <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border bg-tabbar px-1.5">
           <div
             role="tablist"
-            aria-label={group.tabs.some((tab) => !isExtra(tab)) ? 'Ticket workspace' : 'Open files'}
+            aria-label={barLabel(group.tabs)}
             onDragOver={(event) => over(event, 'center')}
             onDragLeave={() => setDropZone(null)}
             onDrop={(event) => drop(event, 'center')}

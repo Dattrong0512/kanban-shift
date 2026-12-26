@@ -98,23 +98,23 @@ vi.mock('./BoardWorkspace', async (importOriginal) => {
   }
 })
 
-vi.mock('./TopBar', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./TopBar')>()
+vi.mock('./StatusBar', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./StatusBar')>()
   const { memo } = await import('react')
-  const ActualTopBar = actual.TopBar
+  const ActualStatusBar = actual.StatusBar
 
-  const ProfiledTopBar = memo(function ProfiledTopBar(props: Parameters<typeof ActualTopBar>[0]) {
-    bumpComponentRender('TopBar')
+  const ProfiledStatusBar = memo(function ProfiledStatusBar(props: Parameters<typeof ActualStatusBar>[0]) {
+    bumpComponentRender('StatusBar')
     return (
-      <Profiler id="TopBar" onRender={onProfilerRender}>
-        <ActualTopBar {...props} />
+      <Profiler id="StatusBar" onRender={onProfilerRender}>
+        <ActualStatusBar {...props} />
       </Profiler>
     )
   })
 
   return {
     ...actual,
-    TopBar: ProfiledTopBar,
+    StatusBar: ProfiledStatusBar,
   }
 })
 
@@ -378,10 +378,10 @@ describe('AppShell performance invariants', () => {
     const cardProfilerIds = profilerEvents.filter((e) => e.id.startsWith('DraggableCard:')).map((e) => e.id)
     expect(cardProfilerIds).toEqual(['DraggableCard:t-42'])
 
-    // Board, BoardWorkspace, TopBar, IconRail, and DockContainer did NOT re-render.
+    // Board, BoardWorkspace, StatusBar, IconRail, and DockContainer did NOT re-render.
     expect(componentRenderCounts.get('Board') ?? 0).toBe(0)
     expect(componentRenderCounts.get('BoardWorkspace') ?? 0).toBe(0)
-    expect(componentRenderCounts.get('TopBar') ?? 0).toBe(0)
+    expect(componentRenderCounts.get('StatusBar') ?? 0).toBe(0)
     expect(componentRenderCounts.get('IconRail') ?? 0).toBe(0)
     expect(componentRenderCounts.get('DockContainer') ?? 0).toBe(0)
 

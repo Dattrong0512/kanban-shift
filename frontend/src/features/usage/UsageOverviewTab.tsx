@@ -104,7 +104,7 @@ function MetricToggle({
   ariaLabel: string
 }) {
   return (
-    <div role="group" aria-label={ariaLabel} className="inline-flex rounded-pill border border-border bg-surface p-0.5">
+    <div role="group" aria-label={ariaLabel} className="inline-flex rounded-card border border-border bg-surface p-0.5">
       {METRIC_OPTIONS.map((option) => {
         const selected = value === option.id
 
@@ -114,8 +114,8 @@ function MetricToggle({
             type="button"
             aria-pressed={selected}
             onClick={() => onChange(option.id)}
-            className={`cursor-pointer rounded-pill px-2.5 py-1 text-meta transition-colors duration-150 ease-out ${
-              selected ? 'bg-card font-semibold text-foreground shadow-card' : 'text-muted-foreground hover:text-foreground'
+            className={`cursor-pointer rounded-control px-2.5 py-1 text-meta transition-colors duration-150 ease-out ${
+              selected ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'
             }`}
           >
             {option.label}
