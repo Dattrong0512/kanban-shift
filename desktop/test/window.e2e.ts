@@ -211,7 +211,8 @@ test('a note of the page is shown, and nonsense is not', { skip }, async () => {
 test('a second start shows the window that is there', { skip }, async () => {
   const window = await app.browserWindow(page)
   await window.evaluate((each) => each.minimize())
-  assert.equal(await window.evaluate((each) => each.isMinimized()), true)
+  // macOS shows the movement first.
+  await until('the window to be small', () => window.evaluate((each) => each.isMinimized()))
   const second = spawn(electronPath(), [ROOT], { env: environment(), stdio: 'ignore' })
   const [code] = await once(second, 'exit')
   assert.equal(code, 0)
