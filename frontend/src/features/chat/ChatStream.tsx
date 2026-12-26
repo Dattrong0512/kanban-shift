@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
   type RefObject,
 } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
@@ -38,14 +39,16 @@ import { LiveStepStream } from '../workflow/LiveExplainPanel'
 import type { Workflow } from '../workflow/workflowApi'
 import {
   buildDisplayTimeline,
-  type AggregatableActionKind,
   type ChatDisplayEntry,
   type ChatReasoningEntry,
   type ChatTimelineEntry,
   type ChatToolEntry,
   type ChatToolGroupEntry,
+  type ToolRowStatus,
 } from './chatStreamModel'
+import { ChangedFilesCard, LineCounts, type ChangedFile } from './ChangedFilesCard'
 import { StepRow } from './StepRow'
+import { linesChanged, type LineChange } from './toolActivity'
 
 const IDLE_TAIL_ROWS = 8
 const STREAMING_TAIL_ROWS = 24
@@ -69,6 +72,9 @@ export interface ChatStreamProps {
   onOpenInTerminal?: () => void
   onPromoteAskToCode?: (assistantText: string) => void
   onQuickPrompt?: (prompt: string) => void
+  /** The files that differ in the ticket workspace now, straight from Git. */
+  changedFiles?: readonly ChangedFile[]
+  onOpenFile?: (path: string) => void
 }
 
 function ToolIcon({ name, actionKind, className }: { name: string; actionKind?: string; className?: string }) {
@@ -109,18 +115,6 @@ function ToolIcon({ name, actionKind, className }: { name: string; actionKind?: 
   return <Wrench aria-hidden="true" className={className} />
 }
 
-function GroupActionIcon({ actionKind, className }: { actionKind: AggregatableActionKind; className?: string }) {
-  if (actionKind === 'fileRead') {
-    return <FileText aria-hidden="true" className={className} />
-  }
-
-  if (actionKind === 'search') {
-    return <Search aria-hidden="true" className={className} />
-  }
-
-  return <Terminal aria-hidden="true" className={className} />
-}
-
 function formatDetailBlock(value: unknown): string {
   if (value === null || value === undefined) {
     return ''
@@ -137,50 +131,87 @@ function formatDetailBlock(value: unknown): string {
   }
 }
 
+/** A quiet line that opens its details below. It has a status mark only while it runs or when it failed. */
+function ActivityLine({
+  icon,
+  label,
+  status,
+  lines = null,
+  title,
+  mono = false,
+  expandable = true,
+  expanded,
+  previousTurn,
+  onToggle,
+}: {
+  icon: ReactNode
+  label: string
+  status: ToolRowStatus
+  lines?: LineChange | null
+  title?: string
+  mono?: boolean
+  expandable?: boolean
+  expanded: boolean
+  previousTurn?: boolean
+  onToggle: () => void
+}) {
+  const statusLabel = status === 'error' ? 'Failed' : status === 'running' ? 'Running' : 'Completed'
+
+  return (
+    <button
+      type="button"
+      aria-expanded={expanded}
+      data-previous-turn={previousTurn}
+      onClick={onToggle}
+      className="group flex max-w-full cursor-pointer items-center gap-2 self-start rounded-md py-0.5 text-left text-ui text-muted-foreground transition-colors duration-150 hover:text-foreground"
+    >
+      {status === 'running' ? (
+        <Loader2 aria-hidden="true" className="size-3.5 shrink-0 animate-spin text-running motion-reduce:animate-none" />
+      ) : status === 'error' ? (
+        <XCircle aria-hidden="true" className="size-3.5 shrink-0 text-danger" />
+      ) : (
+        icon
+      )}
+      <span className={`min-w-0 truncate ${mono ? 'font-mono text-code' : ''}`} title={title}>
+        {label}
+      </span>
+      <LineCounts lines={lines} />
+      <span className="sr-only">{statusLabel}</span>
+      {expandable && (
+        <ChevronRight
+          aria-hidden="true"
+          className={`size-3.5 shrink-0 opacity-60 transition-transform duration-150 group-hover:opacity-100 ${expanded ? 'rotate-90' : ''}`}
+        />
+      )}
+    </button>
+  )
+}
+
 function ToolCallRow({ entry, onToggleAccordion }: { entry: ChatToolEntry; onToggleAccordion?: () => void }) {
   const [expanded, setExpanded] = useState(false)
-  const dotClass =
-    entry.status === 'error'
-      ? 'bg-danger'
-      : entry.status === 'running'
-        ? 'bg-running animate-pulse motion-reduce:animate-none'
-        : 'bg-success'
-  const statusLabel =
-    entry.status === 'error' ? 'Failed' : entry.status === 'running' ? 'Running' : 'Completed'
-
   const inputText = formatDetailBlock(entry.input)
   const outputText = formatDetailBlock(entry.output)
   const hasDetails = inputText.length > 0 || outputText.length > 0
 
   return (
-    <div className="flex flex-col">
-      <button
-        type="button"
-        aria-expanded={expanded}
-        onClick={() => {
+    <div className="flex min-w-0 flex-col">
+      <ActivityLine
+        icon={<ToolIcon name={entry.name} actionKind={entry.actionType.kind} className="size-3.5 shrink-0" />}
+        label={entry.summary}
+        title={entry.summary}
+        mono
+        status={entry.status}
+        lines={linesChanged(entry)}
+        expandable={hasDetails}
+        expanded={expanded}
+        onToggle={() => {
           onToggleAccordion?.()
           setExpanded((prev) => !prev)
         }}
-        className="group flex w-full cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-left text-meta text-muted-foreground transition-colors duration-150 hover:bg-muted/60 hover:text-foreground"
-      >
-        <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${dotClass}`} />
-        <ToolIcon name={entry.name} actionKind={entry.actionType.kind} className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1 truncate font-mono text-code" title={entry.summary}>
-          {entry.summary}
-        </span>
-        <span className="sr-only">{statusLabel}</span>
-        {hasDetails && (
-          <ChevronRight
-            aria-hidden="true"
-            className={`size-3.5 shrink-0 opacity-60 transition-transform duration-150 group-hover:opacity-100 ${
-              expanded ? 'rotate-90' : ''
-            }`}
-          />
-        )}
-      </button>
+      />
 
       {expanded && hasDetails && (
-        <div className="mt-1 ml-5 flex flex-col gap-2 rounded-md border border-border bg-surface p-2.5 text-meta">
+        <div className="mt-1 ml-5 flex flex-col gap-2 rounded-card border border-border bg-surface p-2.5 text-meta">
           {inputText && (
             <div className="flex flex-col gap-1">
               <span className="font-semibold text-muted-foreground">Input</span>
@@ -203,51 +234,34 @@ function ToolCallRow({ entry, onToggleAccordion }: { entry: ChatToolEntry; onTog
   )
 }
 
-function ToolGroupRow({
-  entry,
-  onToggleAccordion,
-}: {
-  entry: ChatToolGroupEntry
-  onToggleAccordion?: () => void
-}) {
+function ToolGroupRow({ entry, onToggleAccordion }: { entry: ChatToolGroupEntry; onToggleAccordion?: () => void }) {
   const [expanded, setExpanded] = useState(false)
-  const dotClass =
-    entry.status === 'error'
-      ? 'bg-danger'
-      : entry.status === 'running'
-        ? 'bg-running animate-pulse motion-reduce:animate-none'
-        : 'bg-success'
-  const statusLabel =
-    entry.status === 'error' ? 'Failed' : entry.status === 'running' ? 'Running' : 'Completed'
+  const icon = entry.lines ? 'fileEdit' : entry.items.find((item) => item.kind === 'tool')?.actionType.kind
 
   return (
-    <div className="flex flex-col">
-      <button
-        type="button"
-        aria-expanded={expanded}
-        onClick={() => {
+    <div className="flex min-w-0 flex-col">
+      <ActivityLine
+        icon={<ToolIcon name="" actionKind={icon} className="size-3.5 shrink-0" />}
+        label={entry.label}
+        title={entry.label}
+        status={entry.status}
+        lines={entry.lines}
+        expanded={expanded}
+        onToggle={() => {
           onToggleAccordion?.()
           setExpanded((prev) => !prev)
         }}
-        className="group flex w-full cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-left text-meta text-muted-foreground transition-colors duration-150 hover:bg-muted/60 hover:text-foreground"
-      >
-        <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${dotClass}`} />
-        <GroupActionIcon actionKind={entry.actionKind} className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1 truncate font-medium text-foreground/85">{entry.label}</span>
-        <span className="sr-only">{statusLabel}</span>
-        <ChevronRight
-          aria-hidden="true"
-          className={`size-3.5 shrink-0 opacity-60 transition-transform duration-150 group-hover:opacity-100 ${
-            expanded ? 'rotate-90' : ''
-          }`}
-        />
-      </button>
+      />
 
       {expanded && (
-        <div className="mt-0.5 ml-4 flex flex-col gap-0.5 border-l border-border pl-2">
-          {entry.items.map((child) => (
-            <ToolCallRow key={child.id} entry={child} onToggleAccordion={onToggleAccordion} />
-          ))}
+        <div className="mt-1 ml-1.5 flex min-w-0 flex-col gap-0.5 border-l border-border pl-3">
+          {entry.items.map((child) =>
+            child.kind === 'tool' ? (
+              <ToolCallRow key={child.id} entry={child} onToggleAccordion={onToggleAccordion} />
+            ) : (
+              <ReasoningRow key={child.id} entry={child} onToggleAccordion={onToggleAccordion} />
+            ),
+          )}
         </div>
       )}
     </div>
@@ -262,39 +276,25 @@ function ReasoningRow({
   onToggleAccordion?: () => void
 }) {
   const [expanded, setExpanded] = useState(false)
-  const preview = entry.text.trim().split(/\r?\n/)[0] ?? ''
+  const preview = entry.text.trim().split(/\r?\n/)[0]?.replaceAll('**', '') ?? ''
+  const title = entry.streaming ? 'Thinking…' : 'Thought'
 
   return (
-    <div className="flex flex-col">
-      <button
-        type="button"
-        aria-expanded={expanded}
-        data-previous-turn={entry.isPreviousTurn ? 'true' : 'false'}
-        onClick={() => {
+    <div className="flex min-w-0 flex-col">
+      <ActivityLine
+        icon={<Brain aria-hidden="true" className="size-3.5 shrink-0" />}
+        label={preview ? `${title} ${preview}` : title}
+        status={entry.streaming ? 'running' : 'completed'}
+        expanded={expanded}
+        previousTurn={entry.isPreviousTurn}
+        onToggle={() => {
           onToggleAccordion?.()
           setExpanded((prev) => !prev)
         }}
-        className="group flex w-full cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-left text-meta text-muted-foreground transition-colors duration-150 hover:bg-muted/60 hover:text-foreground"
-      >
-        <span
-          aria-hidden="true"
-          className={`size-1.5 shrink-0 rounded-full ${
-            entry.streaming ? 'bg-running animate-pulse motion-reduce:animate-none' : 'bg-subtle-foreground'
-          }`}
-        />
-        <Brain aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="shrink-0 font-medium">{entry.streaming ? 'Thinking…' : 'Thought'}</span>
-        {preview && <span className="min-w-0 flex-1 truncate text-meta text-muted-foreground">{preview}</span>}
-        <ChevronRight
-          aria-hidden="true"
-          className={`size-3.5 shrink-0 opacity-60 transition-transform duration-150 group-hover:opacity-100 ${
-            expanded ? 'rotate-90' : ''
-          }`}
-        />
-      </button>
+      />
 
       {expanded && (
-        <div className="mt-1 ml-5 rounded-md border border-border bg-surface p-2.5 text-meta text-muted-foreground">
+        <div className="mt-1 ml-5 rounded-card border border-border bg-surface p-2.5 text-meta text-muted-foreground">
           <Markdown text={entry.text} className="text-meta" />
         </div>
       )}
@@ -459,6 +459,8 @@ export function ChatStream({
   onOpenInTerminal,
   onPromoteAskToCode,
   onQuickPrompt,
+  changedFiles = [],
+  onOpenFile,
 }: ChatStreamProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
@@ -855,6 +857,10 @@ export function ChatStream({
             ) : (
               <LiveStepStream ticketId={ticketId} workflow={workflow} realtime={realtime} />
             ))}
+
+          {changedFiles.length > 0 && (
+            <ChangedFilesCard files={changedFiles} live={hasStreamingEntry || hasWorkflowRunning} onOpenFile={onOpenFile} />
+          )}
 
           {/* Calm empty-stream conversation starters */}
           {isEmpty && !isBacklogUnconfigured && (

@@ -38,7 +38,7 @@ import {
   useTicketTerminal,
 } from '../features/agents/useProjectTerminals'
 import { promoteTerminal, setRightMainMode, type WorkspaceTab } from '../features/workspace/workspaceLayoutStore'
-import type { TicketDiffStats } from '../features/git/gitApi'
+import type { TicketDiffStats, WorkspaceFileChangeDto } from '../features/git/gitApi'
 import { refreshTicket, removeTicket } from '../features/jira/jiraApi'
 import { announcement } from '../features/board/announce'
 import { useSyncAgentSummaries } from '../features/board/useAgentSummaries'
@@ -380,6 +380,8 @@ const WorkspaceChatHost = memo(function WorkspaceChatHost({
   ticketId,
   realtime,
   diffStats,
+  changedFiles,
+  onOpenFile,
   onFocusChanges,
   onFocusTerminal,
   onPromoteTerminal,
@@ -393,6 +395,8 @@ const WorkspaceChatHost = memo(function WorkspaceChatHost({
   ticketId: string
   realtime: Realtime | null
   diffStats: TicketDiffStats
+  changedFiles: readonly WorkspaceFileChangeDto[]
+  onOpenFile: (path: string) => void
   onFocusChanges: () => void
   onFocusTerminal: () => void
   onPromoteTerminal: () => void
@@ -418,6 +422,8 @@ const WorkspaceChatHost = memo(function WorkspaceChatHost({
         ticketId={ticketId}
         realtime={realtime}
         diffStats={diffStats}
+        changedFiles={changedFiles}
+        onOpenFile={onOpenFile}
         activeTerminal={activeTerminal}
         onFocusChanges={onFocusChanges}
         onFocusTerminal={onFocusTerminal}
@@ -1348,7 +1354,7 @@ export function AppShell({
                         nestedOverlayOpen={Boolean(startModalRequest || launchDialog || conflict || paletteOpen)}
                         agentsOpenRequest={agentsOpenRequest}
                         onClose={closeWorkspaceOverlay}
-                        renderChatPane={({ diffStats, onFocusChanges, onFocusTerminal, onPromoteTerminal, onOpenTab }) =>
+                        renderChatPane={({ diffStats, changedFiles, onOpenFile, onFocusChanges, onFocusTerminal, onPromoteTerminal, onOpenTab }) =>
                           projectId && workspaceTicketId ? (
                             <WorkspaceChatHost
                               projectId={projectId}
@@ -1356,6 +1362,8 @@ export function AppShell({
                               ticketId={workspaceTicketId}
                               realtime={realtime}
                               diffStats={diffStats}
+                              changedFiles={changedFiles}
+                              onOpenFile={onOpenFile}
                               onFocusChanges={onFocusChanges}
                               onFocusTerminal={onFocusTerminal}
                               onPromoteTerminal={onPromoteTerminal}

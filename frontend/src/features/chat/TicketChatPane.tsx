@@ -5,6 +5,7 @@ import { FullAccessConfirmDialog } from '../../shared/ui/FullAccessConfirmDialog
 import { isTerminalActive, type StartTerminalRequest, type TerminalDescriptor } from '../agents/terminalApi'
 import { useAgentSummary } from '../board/useAgentSummaries'
 import type { TicketDiffStats } from '../git/gitApi'
+import type { ChangedFile } from './ChangedFilesCard'
 import { SessionStatsTrigger } from '../usage/SessionStatsPopover'
 import type { Column } from '../workflow/workflowApi'
 import type { SlashCommand, SlashCommandAppAction } from './chatApi'
@@ -45,6 +46,9 @@ export interface TicketChatPaneProps {
   ticketId: string
   realtime: Realtime | null
   diffStats: TicketDiffStats
+  changedFiles?: readonly ChangedFile[]
+  /** Shows the file in the Changes tab. */
+  onOpenFile?: (path: string) => void
   activeTerminal: TerminalDescriptor | null
   onFocusChanges: () => void
   onFocusTerminal: () => void
@@ -68,6 +72,8 @@ export const TicketChatPane = memo(function TicketChatPane({
   ticketId,
   realtime,
   diffStats,
+  changedFiles,
+  onOpenFile,
   activeTerminal,
   onFocusChanges,
   onFocusTerminal,
@@ -353,6 +359,8 @@ export const TicketChatPane = memo(function TicketChatPane({
         composerRef={composerRef}
         onStartTicket={onRequestStart ? () => onRequestStart(ticketId) : undefined}
         onOpenTab={onOpenTab}
+        changedFiles={changedFiles}
+        onOpenFile={onOpenFile}
         onRetryPrompt={(prompt) => void chat.sendMessage(prompt)}
         onOpenInTerminal={handleOpenChatInTerminal}
         onPromoteAskToCode={chat.workflow?.column === 'plan' ? undefined : handlePromoteAskToCode}

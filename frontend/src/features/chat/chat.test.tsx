@@ -184,7 +184,7 @@ describe('buildChatTimeline', () => {
     expect(assistantReplies[1]?.streaming).toBe(true)
   })
 
-  it('aggregates >= 2 consecutive fileRead / search / commandRun rows into 1-line summary groups and consumes backend actionType', () => {
+  it('folds the tool calls between two messages into one line and consumes backend actionType', () => {
     const timeline = buildChatTimeline(
       [],
       [
@@ -205,7 +205,7 @@ describe('buildChatTimeline', () => {
     const display = buildDisplayTimeline(timeline)
     expect(display.map((d) => d.kind)).toEqual(['reasoning', 'toolGroup', 'assistant'])
     expect(display[0]?.kind === 'reasoning' && display[0].isPreviousTurn).toBe(true)
-    expect(display[1]?.kind === 'toolGroup' && display[1].label).toBe('Read · 4 files')
+    expect(display[1]?.kind === 'toolGroup' && display[1].label).toBe('Read 4 files')
   })
 })
 

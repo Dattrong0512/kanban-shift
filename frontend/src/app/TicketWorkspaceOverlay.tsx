@@ -140,6 +140,8 @@ export interface TicketWorkspaceOverlayProps {
   /** Zone 2 Center-Left pane: Claude-style TicketChatPane (receives diff stats + pane focus callbacks). */
   renderChatPane?: (ctx: {
     diffStats: TicketDiffStats
+    changedFiles: readonly WorkspaceFileChangeDto[]
+    onOpenFile: (path: string) => void
     onFocusChanges: () => void
     onFocusTerminal: () => void
     onPromoteTerminal: () => void
@@ -755,6 +757,8 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
   const resolvedChatPane = renderChatPane
     ? renderChatPane({
         diffStats,
+        changedFiles: hasWorkspace ? workspaceChanges.files : [],
+        onOpenFile: handleSelectFileFromTree,
         onFocusChanges: handleFocusChanges,
         onFocusTerminal: handleOpenAgentCli,
         onPromoteTerminal: handleOpenTerminalTab,
