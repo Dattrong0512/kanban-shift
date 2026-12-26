@@ -93,6 +93,20 @@ public sealed class TerminalDaemon(AppPaths paths, ILogger<TerminalDaemon> log) 
         }
     }
 
+    /// <summary>Ends a program that nobody follows.</summary>
+    internal async Task EndAsync(string sessionId)
+    {
+        try
+        {
+            await RequestAsync("kill", sessionId).ConfigureAwait(false);
+            await RequestAsync("forget", sessionId).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is TerminalDaemonException or TimeoutException)
+        {
+            log.LogDebug("Ending {Session}: {Reason}", sessionId, ex.Message);
+        }
+    }
+
     /// <summary>Ends every program and the daemon itself.</summary>
     public async Task StopAllAsync(CancellationToken ct = default)
     {

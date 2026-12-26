@@ -120,6 +120,12 @@ internal sealed partial class SessionManager
             case AgentEventKind.ApprovalRequested:
                 await OnApprovalRequestedAsync(live, e).ConfigureAwait(false);
                 break;
+            case AgentEventKind.ApprovalAnswered when e.RequestId is { } answered:
+                await OnApprovalAnsweredAsync(live, answered).ConfigureAwait(false);
+                break;
+            case AgentEventKind.TurnRequested:
+                await OnTurnRequestedAsync(live, e.Text ?? string.Empty).ConfigureAwait(false);
+                break;
             case AgentEventKind.Usage:
                 var usageNode = RedactJson(e.Usage);
                 await EmitAsync(live, "usage", new
@@ -139,6 +145,7 @@ internal sealed partial class SessionManager
             case AgentEventKind.Notice:
                 await EmitAsync(live, "notice", new
                 {
+                    code = e.Code,
                     text = redactor.Redact(e.Text),
                 }, persist: false, default).ConfigureAwait(false);
                 break;
@@ -932,9 +939,17 @@ internal sealed partial class SessionManager
                 return;
             }
 
+            // Not while anything goes on or somebody waits: a command in the background, a question or a message.
+            if (live.Agent is { HasBackgroundWork: true } || live.PendingApproval is not null || live.WaitingForLease
+                || await HasQueuedMessagesAsync(live.Id).ConfigureAwait(false))
+            {
+                ArmIdleTimer(live);
+                return;
+            }
+
             live.StopStatus = SessionStatus.Completed;
             live.StopCode = "idle_timeout";
-            live.StopDetail = "Stopped after being idle. Click Retry or open in a terminal to continue.";
+            live.StopDetail = "Asleep to free memory and an agent slot. The next message wakes it up.";
         }
         finally
         {

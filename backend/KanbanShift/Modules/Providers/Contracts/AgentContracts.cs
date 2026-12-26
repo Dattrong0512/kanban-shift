@@ -100,9 +100,15 @@ public sealed record AgentSessionSpec(
     /// </summary>
     public IReadOnlyList<string> AllowedMcpTools { get; init; } = [];
 
+    /// <summary>D42: the ticket of a chat. Chats run in a terminal when the terminal service is there; workflow steps never do.</summary>
+    public ChatPlace? Chat { get; init; }
+
     /// <summary>Context size at which the CLI should compact the conversation by itself, where it documents a setting for that; null = its default.</summary>
     public long? AutoCompactAtTokens { get; init; }
 }
+
+/// <summary>Where the terminal of a chat belongs.</summary>
+public sealed record ChatPlace(string ProjectId, string TicketId);
 
 /// <summary>One slash command reported live by a structured CLI session (Claude init or ACP available_commands_update).</summary>
 public sealed record AgentSlashCommand(string Name, string? Description = null, string? ArgumentHint = null);
@@ -119,6 +125,14 @@ public enum AgentEventKind
     ToolStarted,
     ToolCompleted,
     ApprovalRequested,
+
+    /// <summary>D42: the user answered an approval in the terminal of the chat.</summary>
+    ApprovalAnswered,
+
+    /// <summary>
+    /// D42: the user typed <see cref="AgentEvent.Text"/> into the terminal of the chat. The CLI waits for <see cref="IAgentSession.AnswerTurnAsync"/>.
+    /// </summary>
+    TurnRequested,
     Usage,
 
     /// <summary>Subscription quota update (<see cref="AgentEvent.Quota"/>).</summary>
@@ -188,6 +202,21 @@ public interface IAgentSession : IAsyncDisposable
 
     Task ResolveApprovalAsync(string requestId, ApprovalDecision decision, string? reason, CancellationToken ct = default);
 
+    /// <summary>D42: the CLI runs in a terminal and goes on when the app stops.</summary>
+    bool OutlivesApp => false;
+
+    /// <summary>D42: a CLI that the app took back was in the middle of a turn.</summary>
+    bool TurnActive => false;
+
+    /// <summary>D42: something still runs for this agent although its turn ended, such as a command in the background. Unknown counts as busy.</summary>
+    bool HasBackgroundWork => false;
+
+    /// <summary>D42: lets a turn that the user typed in the terminal start, or refuses it with a reason.</summary>
+    Task AnswerTurnAsync(string? refusal, CancellationToken ct = default) => Task.CompletedTask;
+
+    /// <summary>D42: stops following a CLI that <see cref="OutlivesApp"/>. The next run of the app takes it back.</summary>
+    Task LeaveAsync() => Task.CompletedTask;
+
     /// <summary>Applies a new approval mode for subsequent turns without restarting the process.</summary>
     Task SetApprovalModeAsync(ApprovalMode mode, CancellationToken ct = default) => Task.CompletedTask;
 
@@ -205,6 +234,14 @@ public interface IAgentLauncher
     AgentCapabilities CapabilitiesOf(ProviderKind kind);
 
     Task<IAgentSession> StartAsync(AgentSessionSpec spec, CancellationToken ct = default);
+
+    /// <summary>D42: the chats whose CLI went on while the app was closed.</summary>
+    Task<IReadOnlyList<string>> ListRunningAsync(CancellationToken ct = default) => Task.FromResult<IReadOnlyList<string>>([]);
+
+    /// <summary>D42: goes on with the running CLI of a chat, or returns null when it is gone.</summary>
+    /// <param name="restoreToken">Gets the MCP token of the CLI before anything of the CLI is read.</param>
+    Task<IAgentSession?> ReattachAsync(AgentSessionSpec spec, Action<string> restoreToken, CancellationToken ct = default) =>
+        Task.FromResult<IAgentSession?>(null);
 }
 
 public sealed class AgentStartException(string code, string message) : Exception(message)

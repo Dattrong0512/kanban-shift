@@ -378,6 +378,27 @@ public interface ISessions
     Task<IReadOnlyList<ResumableWorkflowSessionInfo>> ListResumableForTicketAsync(string ticketId, CancellationToken ct = default) =>
         Task.FromResult<IReadOnlyList<ResumableWorkflowSessionInfo>>([]);
 
+    /// <summary>D42: takes back the chats whose CLI went on while the app was closed. Every other one ends as interrupted. Called once, at the start.</summary>
+    Task ReattachAsync(CancellationToken ct = default) => Task.CompletedTask;
+
     Task<IReadOnlyList<SessionConversationRecord>> ListRecentConversationsAsync(int limit = 100, CancellationToken ct = default) =>
         Task.FromResult<IReadOnlyList<SessionConversationRecord>>([]);
+}
+
+/// <summary>What happened with a message for the agent of a ticket.</summary>
+public enum TicketMessageOutcome
+{
+    Sent,
+
+    /// <summary>The agent is busy. It gets the message when its turn ends.</summary>
+    Queued,
+
+    /// <summary>The workflow writes the code now, so the user has to choose what happens first.</summary>
+    NeedsDecision,
+}
+
+/// <summary>Sends a message to the chat of a ticket, under the rule of one writer per workspace.</summary>
+public interface ITicketChat
+{
+    Task<TicketMessageOutcome> AskAsync(string ticketId, string text, CancellationToken ct = default);
 }

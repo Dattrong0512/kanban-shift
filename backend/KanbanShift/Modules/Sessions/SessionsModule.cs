@@ -259,6 +259,16 @@ public sealed class SessionsModule : IAppModule
             Results.Ok(await settings.GetAutoCompactAsync(ct).ConfigureAwait(false)));
         autoCompact.MapPut("", (JsonElement body, IAppSettings settings, CancellationToken ct) =>
             Run(() => settings.UpdateAutoCompactAsync(ParseAutoCompactThreshold(body), ct)));
+
+        // D42: chats of Claude Code and Codex run in a terminal.
+        var terminalChats = api.MapGroup("/settings/terminal-chats");
+        terminalChats.MapGet("", async (IAppSettings settings, CancellationToken ct) =>
+            Results.Ok(new TerminalChatsDto(await settings.UsesTerminalChatsAsync(ct).ConfigureAwait(false))));
+        terminalChats.MapPut("", async (TerminalChatsDto body, IAppSettings settings, CancellationToken ct) =>
+        {
+            await settings.SetTerminalChatsAsync(body.Enabled, ct).ConfigureAwait(false);
+            return Results.Ok(body);
+        });
     }
 
     /// <summary>The property must be present: a missing one is a mistake, not "Default".</summary>

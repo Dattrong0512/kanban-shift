@@ -113,7 +113,7 @@ internal sealed class ClaudeCodeAgent : IAgentSession
     private const int MaxReportedStderrChars = 1000;
 
     /// <summary>Read-only steps (D8, D11): only reading tools, never a permission prompt.</summary>
-    private static readonly string[] ReadOnlyTools = ["Read", "Grep", "Glob"];
+    internal static readonly string[] ReadOnlyTools = ["Read", "Grep", "Glob"];
 
     private readonly ManagedProcess _process;
     private readonly AgentSessionSpec _spec;

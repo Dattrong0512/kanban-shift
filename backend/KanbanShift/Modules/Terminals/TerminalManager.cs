@@ -76,7 +76,7 @@ internal sealed partial class TerminalManager(
     AppPaths paths,
     TerminalOptions options,
     TimeProvider time,
-    ILogger<TerminalManager> log) : ITerminalsModule, ITerminalHubHandler, ITicketRemovalHook, IEventHandler, IHostedService, IDisposable
+    ILogger<TerminalManager> log) : ITerminalsModule, ITerminalPrograms, ITerminalHubHandler, ITicketRemovalHook, IEventHandler, IHostedService, IDisposable
 {
     private const int ImmediateFlushChars = 32 * 1024;
     internal static readonly TimeSpan RecentInputWindow = TimeSpan.FromMilliseconds(250);
@@ -279,7 +279,8 @@ internal sealed partial class TerminalManager(
             StartedAt,
             EndedAt,
             HiddenAt,
-            Kind);
+            Kind,
+            Kind == TerminalKind.Chat ? Id : null);
 
         public TerminalDescriptor ToDescriptor(ResumeInfo? resume) => new(
             Id,
@@ -310,6 +311,7 @@ internal sealed partial class TerminalManager(
             EndedAt)
         {
             Kind = Kind,
+            ChatSessionId = Kind == TerminalKind.Chat ? Id : null,
             ReplacedTerminalId = ReplacedTerminalId,
             HiddenAt = HiddenAt,
             Resume = resume,
@@ -1208,9 +1210,11 @@ internal sealed partial class TerminalManager(
         }
 
         var kind = live?.Kind ?? persisted!.Kind;
-        if (kind == TerminalKind.Shell)
+        if (kind != TerminalKind.Agent)
         {
-            throw new TerminalException("invalid_request", "Workspace shell terminals cannot be handed off to chat.");
+            throw new TerminalException("invalid_request", kind == TerminalKind.Shell
+                ? "Workspace shell terminals cannot be handed off to chat."
+                : "This terminal already shows a chat.");
         }
 
         using var ticketLockReference = _ticketLocks.Rent(ticketId);
@@ -1424,7 +1428,7 @@ internal sealed partial class TerminalManager(
 
         foreach (var row in terminalRows)
         {
-            if (row.Kind == TerminalKind.Shell)
+            if (row.Kind != TerminalKind.Agent)
             {
                 continue;
             }
@@ -2291,6 +2295,12 @@ internal sealed partial class TerminalManager(
             live.WaitingCode = null;
             live.WaitingDetail = null;
             live.EndedAt = Now();
+            if (live.Kind == TerminalKind.Chat)
+            {
+                // The chat keeps the conversation, so an ended screen is only in the way.
+                live.HiddenAt = live.EndedAt;
+            }
+
             live.Status = errorDetail is not null
                 ? TerminalStatus.Failed
                 : string.Equals(stopReason, "app_stopped", StringComparison.Ordinal)
@@ -2322,6 +2332,15 @@ internal sealed partial class TerminalManager(
             catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException)
             {
                 log.LogDebug("Disposing ConPTY process for terminal {Terminal}: {Type}", live.Id, ex.GetType().Name);
+            }
+        }
+
+        if (live.Kind == TerminalKind.Chat)
+        {
+            await store.SetHiddenAsync(live.Id, descriptor.HiddenAt).ConfigureAwait(false);
+            if (_programs.TryRemove(live.Id, out var program))
+            {
+                program.End(exitCode);
             }
         }
 
@@ -2449,7 +2468,7 @@ internal sealed partial class TerminalManager(
 
     private TerminalDescriptor ToDescriptorWithResumeLocked(LiveTerminal live)
     {
-        if (live.Kind == TerminalKind.Shell)
+        if (live.Kind != TerminalKind.Agent)
         {
             return live.ToDescriptor(resume: null);
         }

@@ -90,11 +90,14 @@ public sealed class ProvidersModule : IAppModule
         services.AddSingleton<ProviderService>();
         services.AddSingleton<IProviderRegistry>(sp => sp.GetRequiredService<ProviderService>());
         services.AddSingleton<IProviderQuotaReader>(sp => sp.GetRequiredService<ProviderService>());
+        services.AddSingleton<Agents.Terminal.AgentHooks>();
         services.AddSingleton<IAgentLauncher, Agents.AgentLauncher>();
         services.AddSingleton<ProviderTester>();
         services.AddHostedService<ProviderStartupDetector>();
         services.AddHostedService<SignInWatcher>();
     }
+
+    public void MapRootEndpoints(IEndpointRouteBuilder app) => Agents.Terminal.AgentHooks.Map(app);
 
     public void MapEndpoints(IEndpointRouteBuilder api)
     {

@@ -29,8 +29,8 @@ public sealed class SessionOptions
     /// <summary>D17: global limit of concurrently running agents (fallback default before saved in <c>app_settings</c>).</summary>
     public int MaxConcurrent { get; set; } = ConcurrencyLimitsBounds.DefaultConcurrentAgents;
 
-    /// <summary>An idle process is stopped after this long; the next message resumes the CLI session.</summary>
-    public TimeSpan IdleTimeout { get; set; } = TimeSpan.FromMinutes(15);
+    /// <summary>D42: an agent that waits for the user this long goes to sleep; the next message resumes its CLI session.</summary>
+    public TimeSpan IdleTimeout { get; set; } = TimeSpan.FromMinutes(30);
 
     /// <summary>In-memory events per session for <c>afterSeq</c> replay.</summary>
     public int RingCapacity { get; set; } = 2000;
@@ -145,6 +145,9 @@ internal sealed partial class SessionManager(
         public string? StopCode { get; set; }
         public string? StopDetail { get; set; }
         public bool Finished { get; set; }
+
+        /// <summary>The app stops, but the CLI goes on in its terminal (D42).</summary>
+        public bool Leaving { get; set; }
 
         /// <summary>Completes after the end of the session is recorded (not when <see cref="Finished"/> is first set).</summary>
         public TaskCompletionSource Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -269,6 +272,7 @@ internal sealed partial class SessionManager(
         await leases.RecoverAsync(cancellationToken).ConfigureAwait(false);
         leases.Released += OnCapacityChanged;
         slots.CapacityChanged += OnCapacityChanged;
+        var running = await launcher.ListRunningAsync(cancellationToken).ConfigureAwait(false);
         var now = Now();
         var recovered = await db.WriteAsync(async (c, tx) =>
         {
@@ -276,10 +280,11 @@ internal sealed partial class SessionManager(
                 """
                 UPDATE agent_sessions SET status = 'interrupted', status_code = 'app_restarted',
                     status_detail = 'KanbanShift stopped while this session was active. Click Retry to continue.', ended_at = @now
-                WHERE status IN ('queued', 'starting', 'running', 'awaitingApproval', 'idle')
+                WHERE status IN ('queued', 'starting', 'running', 'awaitingApproval', 'idle') AND id NOT IN @running
                 """, new
                 {
                     now,
+                    running,
                 }, tx, cancellationToken: cancellationToken)).ConfigureAwait(false);
             await c.ExecuteAsync(new CommandDefinition(
                 "UPDATE approval_requests SET status = 'expired', resolved_at = @now WHERE status = 'pending'", new
@@ -300,6 +305,14 @@ internal sealed partial class SessionManager(
         _stopping = true;
         var stops = _live.Values.Select(async live =>
         {
+            if (live.Agent is { OutlivesApp: true } agent && live.StopStatus is null)
+            {
+                live.Leaving = true;
+                await agent.LeaveAsync().ConfigureAwait(false);
+                await WaitFinishedAsync(live, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
             live.StopStatus ??= SessionStatus.Interrupted;
             live.StopCode ??= "app_stopped";
             live.StopDetail ??= "KanbanShift was closed while the agent was working. Click Retry to continue.";

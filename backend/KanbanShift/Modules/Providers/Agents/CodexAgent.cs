@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
@@ -38,6 +39,11 @@ internal sealed class CodexAgent : IAgentSession
     private string? _lastMessage;
     private JsonObject? _lastTurnError;
     private bool _turnRateLimitReached;
+    private readonly ConcurrentDictionary<string, bool> _running = new(StringComparer.Ordinal);
+    private volatile bool _sending;
+    private volatile bool _ignoring;
+    private bool _typedTurn;
+    private int _reportedItems;
 
     private CodexAgent(CodexRpc rpc, AgentSessionSpec spec, string threadId, ILogger log)
     {
@@ -48,7 +54,6 @@ internal sealed class CodexAgent : IAgentSession
         _model = spec.Model;
         _effort = spec.Effort;
         CliSessionId = threadId;
-        _ = Task.Run(ReadLoopAsync);
     }
 
     public AgentCapabilities Capabilities => Caps;
@@ -57,16 +62,31 @@ internal sealed class CodexAgent : IAgentSession
 
     public ChannelReader<AgentEvent> Events => _events.Reader;
 
+    /// <summary>A command goes on in the background after the turn. Its end is reported whenever it comes.</summary>
+    public bool HasBackgroundWork => !_running.IsEmpty;
+
+    internal string? TurnId => _turnId;
+
+    /// <summary>How many finished messages and tools of the current turn were reported. Their ids change when Codex reads them again.</summary>
+    internal int ReportedItems => Volatile.Read(ref _reportedItems);
+
     public static async Task<CodexAgent> StartAsync(ProcessLauncher launcher, AgentSessionSpec spec, string codexHome, ILogger log, CancellationToken ct,
         TimeSpan? startupTimeout = null)
     {
         // D15 Layer 1: ensure Starlark forbidden rules exist in $CODEX_HOME\rules\kanbanshift.rules before app-server starts.
         CodexRules.EnsureRulesFile(codexHome, spec.DisabledBuiltInRules);
-        var parameters = BuildThreadParams(spec);
         var initTimeout = startupTimeout ?? TimeSpan.FromSeconds(20);
         var rpcTimeout = startupTimeout ?? RequestTimeout;
         var rpc = await CodexRpc.StartAsync(launcher, spec.Profile.ExecutablePath, codexHome, spec.WorkspacePath, spec.SessionId, null, ct)
             .ConfigureAwait(false);
+        return await OpenAsync(rpc, spec, log, initTimeout, rpcTimeout, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Starts or reopens the conversation on a running server. Closes <paramref name="rpc"/> when that fails.</summary>
+    internal static async Task<CodexAgent> OpenAsync(CodexRpc rpc, AgentSessionSpec spec, ILogger log, TimeSpan initTimeout, TimeSpan rpcTimeout,
+        CancellationToken ct)
+    {
+        var parameters = BuildThreadParams(spec);
         try
         {
             await rpc.InitializeAsync(initTimeout, ct).ConfigureAwait(false);
@@ -97,6 +117,7 @@ internal sealed class CodexAgent : IAgentSession
 
             var threadId = started?["thread"]?["id"]?.GetValue<string>() ?? throw new AgentStartException("agent_error", "Codex did not return a thread id.");
             var agent = new CodexAgent(rpc, spec, threadId, log);
+            _ = Task.Run(agent.ReadLoopAsync, CancellationToken.None);
             agent.Emit(new AgentEvent(AgentEventKind.Started)
             {
                 CliSessionId = threadId,
@@ -120,6 +141,68 @@ internal sealed class CodexAgent : IAgentSession
             throw;
         }
     }
+
+    /// <summary>
+    /// D42: goes on with a conversation that the server kept open. What happened in the last turn since then is reported first.
+    /// </summary>
+    internal static async Task<CodexAgent> RejoinAsync(CodexRpc rpc, AgentSessionSpec spec, string threadId, string? turnId, int reportedItems, ILogger log,
+        CancellationToken ct)
+    {
+        try
+        {
+            await rpc.InitializeAsync(ct).ConfigureAwait(false);
+            var answer = await rpc.RequestAsync("thread/resume", new JsonObject
+            {
+                ["threadId"] = threadId,
+            }, RequestTimeout, ct).ConfigureAwait(false);
+            var agent = new CodexAgent(rpc, spec, threadId, log)
+            {
+                _turnId = turnId,
+            };
+            if (turnId is not null && answer?["thread"]?["turns"] is JsonArray turns
+                && turns.OfType<JsonObject>().LastOrDefault(t => Str(t["id"]) == turnId) is { } turn)
+            {
+                agent.CatchUp(turn, reportedItems);
+            }
+
+            _ = Task.Run(agent.ReadLoopAsync, CancellationToken.None);
+            return agent;
+        }
+        catch
+        {
+            await rpc.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private void CatchUp(JsonObject turn, int reportedItems)
+    {
+        var finished = turn["items"] is JsonArray items
+            ? items.OfType<JsonObject>().Where(i => IsReported(Str(i["type"])) && Str(i["status"]) != "inProgress").ToList()
+            : [];
+        _reportedItems = Math.Min(reportedItems, finished.Count);
+        foreach (var item in finished.Skip(reportedItems))
+        {
+            if (Str(item["type"]) != "agentMessage")
+            {
+                Emit(new AgentEvent(AgentEventKind.ToolStarted)
+                {
+                    CallId = Str(item["id"]),
+                    ToolName = Str(item["type"]),
+                    Input = ItemInput(item),
+                });
+            }
+
+            HandleItemCompleted(item);
+        }
+
+        if (Str(turn["status"]) != "inProgress")
+        {
+            HandleTurnCompleted(turn);
+        }
+    }
+
+    private static bool IsReported(string? itemType) => itemType is "agentMessage" or "commandExecution" or "fileChange" or "mcpToolCall";
 
     internal static string CliApprovalPolicy(AgentMode mode, ApprovalMode approvalMode)
     {
@@ -254,8 +337,28 @@ internal sealed class CodexAgent : IAgentSession
         }
 
         var parameters = BuildTurnStartParams(_spec, CliSessionId, text, currentMode, modelOverride, effortOverride, hasModelOverride, hasEffortOverride);
-        var result = await Call("turn/start", parameters, ct).ConfigureAwait(false);
-        _turnId = result?["turn"]?["id"]?.GetValue<string>() ?? _turnId;
+        _sending = true;
+        try
+        {
+            var result = await Call("turn/start", parameters, ct).ConfigureAwait(false);
+            _turnId = result?["turn"]?["id"]?.GetValue<string>() ?? _turnId;
+        }
+        finally
+        {
+            _sending = false;
+        }
+    }
+
+    /// <summary>D42: the turn runs already when it is reported, but the model has not answered yet.</summary>
+    public async Task AnswerTurnAsync(string? refusal, CancellationToken ct = default)
+    {
+        if (refusal is null)
+        {
+            return;
+        }
+
+        _ignoring = true;
+        await InterruptAsync(ct).ConfigureAwait(false);
     }
 
     public Task<bool> UpdateSettingsAsync(string? model, bool updateModel, string? effort, bool updateEffort, CancellationToken ct = default)
@@ -373,22 +476,9 @@ internal sealed class CodexAgent : IAgentSession
             _log.LogDebug("Codex event loop ended: {Type}", ex.GetType().Name);
         }
 
-        int? exitCode = null;
-        try
-        {
-            if (_rpc.Process.Process.HasExited)
-            {
-                exitCode = _rpc.Process.Process.ExitCode;
-            }
-        }
-        catch (InvalidOperationException)
-        {
-            // Disposed.
-        }
-
         Emit(new AgentEvent(AgentEventKind.Exited)
         {
-            ExitCode = exitCode,
+            ExitCode = _rpc.ExitCode,
         });
         _events.Writer.TryComplete();
     }
@@ -404,7 +494,24 @@ internal sealed class CodexAgent : IAgentSession
                 _lastTurnError = null;
                 _turnRateLimitReached = false;
                 _fileChanges.Clear();
-                _turnId = Str(p?["turn"]?["id"]) ?? _turnId;
+                _reportedItems = 0;
+                var started = Str(p?["turn"]?["id"]);
+                _typedTurn = !_sending && started != _turnId;
+                _turnId = started ?? _turnId;
+                break;
+            case "item/started" or "item/completed" when Str(p?["item"]?["type"]) == "userMessage":
+                if (_typedTurn)
+                {
+                    _typedTurn = false;
+                    Emit(new AgentEvent(AgentEventKind.TurnRequested)
+                    {
+                        Text = string.Join('\n', (p?["item"]?["content"] as JsonArray ?? []).Select(c => Str(c?["text"])).Where(t => t is not null)),
+                    });
+                }
+
+                break;
+            case "serverRequest/resolved":
+                HandleResolved(p?["requestId"]);
                 break;
             case "item/agentMessage/delta":
                 Emit(new AgentEvent(AgentEventKind.MessageDelta)
@@ -431,6 +538,11 @@ internal sealed class CodexAgent : IAgentSession
                 if (Str(p?["item"]?["type"]) == "fileChange" && Str(p?["item"]?["id"]) is { Length: > 0 } fileItemId)
                 {
                     _fileChanges[fileItemId] = p?["item"]?["changes"]?.DeepClone();
+                }
+
+                if (Str(p?["item"]?["id"]) is { Length: > 0 } startedItem)
+                {
+                    _running[startedItem] = true;
                 }
 
                 Emit(new AgentEvent(AgentEventKind.ToolStarted)
@@ -504,6 +616,16 @@ internal sealed class CodexAgent : IAgentSession
 
     private void HandleItemCompleted(JsonObject? item)
     {
+        if (Str(item?["id"]) is { } finished)
+        {
+            _running.TryRemove(finished, out _);
+        }
+
+        if (IsReported(Str(item?["type"])))
+        {
+            Interlocked.Increment(ref _reportedItems);
+        }
+
         switch (Str(item?["type"]))
         {
             case "agentMessage":
@@ -557,6 +679,12 @@ internal sealed class CodexAgent : IAgentSession
         var code = status != "failed" ? null : ProviderSignals.ClassifyCodex(error, _turnRateLimitReached);
         _lastTurnError = null;
         _turnRateLimitReached = false;
+        if (_ignoring)
+        {
+            _ignoring = false;
+            return;
+        }
+
         Emit(new AgentEvent(AgentEventKind.TurnCompleted)
         {
             Status = status,
@@ -643,7 +771,34 @@ internal sealed class CodexAgent : IAgentSession
         });
     }
 
-    private void Emit(AgentEvent e) => _events.Writer.TryWrite(e);
+    /// <summary>Also comes for our own answers, whose request is no longer open.</summary>
+    private void HandleResolved(JsonNode? id)
+    {
+        string? requestId;
+        lock (_approvalIds)
+        {
+            requestId = _approvalIds.FirstOrDefault(a => JsonNode.DeepEquals(a.Value, id)).Key;
+            if (requestId is null)
+            {
+                return;
+            }
+
+            _approvalIds.Remove(requestId);
+        }
+
+        Emit(new AgentEvent(AgentEventKind.ApprovalAnswered)
+        {
+            RequestId = requestId,
+        });
+    }
+
+    private void Emit(AgentEvent e)
+    {
+        if (!_ignoring || e.Kind is AgentEventKind.Exited or AgentEventKind.Quota)
+        {
+            _events.Writer.TryWrite(e);
+        }
+    }
 
     public ValueTask DisposeAsync() => _rpc.DisposeAsync();
 }

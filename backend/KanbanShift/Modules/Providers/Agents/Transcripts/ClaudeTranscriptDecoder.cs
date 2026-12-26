@@ -8,7 +8,6 @@ internal sealed class ClaudeTranscriptDecoder : ITranscriptDecoder
 {
     private readonly HashSet<string> _reportedUsage = new(StringComparer.Ordinal);
     private bool _turnCompleted;
-    private bool _interrupted;
 
     public event Action<string>? UserMessage;
 
@@ -147,7 +146,6 @@ internal sealed class ClaudeTranscriptDecoder : ITranscriptDecoder
         if (textParts.Count > 0)
         {
             _turnCompleted = false;
-            _interrupted = false;
 
             if (promptSource is null or "typed")
             {
@@ -155,9 +153,11 @@ internal sealed class ClaudeTranscriptDecoder : ITranscriptDecoder
             }
         }
 
-        if (interrupted)
+        // Claude writes nothing more for a turn that the user stopped.
+        if (interrupted && !_turnCompleted)
         {
-            _interrupted = true;
+            _turnCompleted = true;
+            events.Add(new(AgentEventKind.TurnCompleted) { Status = "interrupted" });
         }
 
         return events;
@@ -182,11 +182,9 @@ internal sealed class ClaudeTranscriptDecoder : ITranscriptDecoder
             return [];
         }
 
-        var status = _interrupted ? "interrupted" : "completed";
         _turnCompleted = true;
-        _interrupted = false;
 
-        return [new(AgentEventKind.TurnCompleted) { Status = status }];
+        return [new(AgentEventKind.TurnCompleted) { Status = "completed" }];
     }
 
     private static string? ReadToolText(JsonNode? content)

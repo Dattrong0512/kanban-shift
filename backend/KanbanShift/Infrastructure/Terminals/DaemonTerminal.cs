@@ -13,6 +13,7 @@ internal sealed class DaemonTerminal(TerminalDaemon daemon, string sessionId, in
     private long _offset = offset;
     private bool _attached;
     private bool _left;
+    private (bool Ended, int? ExitCode) _earlyEnd;
 
     public string SessionId => sessionId;
 
@@ -100,6 +101,11 @@ internal sealed class DaemonTerminal(TerminalDaemon daemon, string sessionId, in
             }
         }
 
+        if (_earlyEnd.Ended)
+        {
+            End(_earlyEnd.ExitCode);
+        }
+
         if (attachment.Session.Exited && attachment.Session.EndOffset <= Offset)
         {
             End(attachment.Session.ExitCode);
@@ -129,6 +135,13 @@ internal sealed class DaemonTerminal(TerminalDaemon daemon, string sessionId, in
     {
         lock (_lock)
         {
+            if (!_attached)
+            {
+                // The output that came before the end is still waiting.
+                _earlyEnd = (true, exitCode);
+                return;
+            }
+
             if (_left || !_exited.TrySetResult(exitCode))
             {
                 return;

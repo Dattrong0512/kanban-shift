@@ -159,25 +159,7 @@ internal sealed partial class SessionManager
                         continue;
                     }
 
-                    var mode = ModeOf(row.Mode);
-                    var approvalMode = mode == AgentMode.Write ? ApprovalPreferences.ModeOf(row.Approval_Mode) : ApprovalMode.ReadOnly;
-                    var live = new Live(row.Id, row.Project_Id, row.Ticket_Id, KindOf(row.Provider_Kind), options.RingCapacity, redactor)
-                    {
-                        Seq = row.Last_Seq,
-                        BaseSeq = row.Last_Seq,
-                        Subscription = subscription,
-                        Workspace = row.Workspace_Path,
-                        Mode = mode,
-                        Model = row.Model,
-                        Effort = row.Effort,
-                        WorkflowStep = row.Workflow_Step,
-                        IsLead = row.Agent_Role == AgentRoles.Lead,
-                        InTeam = row.Step_Group is not null,
-                        ApprovalMode = approvalMode,
-                        CliApprovalMode = approvalMode,
-                        ReopenedConversation = row.Cli_Session_Id is not null,
-                        HoldsWorkspaceLease = mode == AgentMode.Write,
-                    };
+                    var live = NewLive(row, subscription, holdsLease: row.Mode == "write");
                     _live[row.Id] = live;
                     await SetLiveStatusAsync(live, SessionStatus.Starting, null, null, default).ConfigureAwait(false);
                     started = true;
@@ -206,6 +188,29 @@ internal sealed partial class SessionManager
         }
     }
 
+    private Live NewLive(SessionRow row, bool subscription, bool holdsLease)
+    {
+        var mode = ModeOf(row.Mode);
+        var approvalMode = mode == AgentMode.Write ? ApprovalPreferences.ModeOf(row.Approval_Mode) : ApprovalMode.ReadOnly;
+        return new Live(row.Id, row.Project_Id, row.Ticket_Id, KindOf(row.Provider_Kind), options.RingCapacity, redactor)
+        {
+            Seq = row.Last_Seq,
+            BaseSeq = row.Last_Seq,
+            Subscription = subscription,
+            Workspace = row.Workspace_Path,
+            Mode = mode,
+            Model = row.Model,
+            Effort = row.Effort,
+            WorkflowStep = row.Workflow_Step,
+            IsLead = row.Agent_Role == AgentRoles.Lead,
+            InTeam = row.Step_Group is not null,
+            ApprovalMode = approvalMode,
+            CliApprovalMode = approvalMode,
+            ReopenedConversation = row.Cli_Session_Id is not null,
+            HoldsWorkspaceLease = holdsLease,
+        };
+    }
+
     private async Task LaunchAsync(Live live, SessionRow row)
     {
         var ct = live.Life.Token;
@@ -231,6 +236,9 @@ internal sealed partial class SessionManager
                 DisabledBuiltInRules = disabledBuiltInRules,
                 AutoCompactAtTokens = autoCompact,
                 AllowedMcpTools = access.StepTools,
+                Chat = row is { Workflow_Step: null, Ticket_Id: { } ticketId } && await appSettings.UsesTerminalChatsAsync(ct).ConfigureAwait(false)
+                    ? new ChatPlace(row.Project_Id, ticketId)
+                    : null,
             };
             agent = await launcher.StartAsync(spec, ct).ConfigureAwait(false);
         }
@@ -374,29 +382,34 @@ internal sealed partial class SessionManager
         }
         finally
         {
-            SessionStatus status;
-            string? code;
-            string? detail;
-            if (live.StopStatus is { } stop)
-            {
-                (status, code, detail) = (stop, live.StopCode, live.StopDetail);
-            }
-            else if (live.TurnActive || live.Status == SessionStatus.AwaitingApproval)
-            {
-                var exitDetail = !string.IsNullOrWhiteSpace(live.LastErrorDetail)
-                    ? live.LastErrorDetail
-                    : $"The agent process exited unexpectedly (exit code {exitCode?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unknown"}).";
-                var exitCodeTag = !string.IsNullOrWhiteSpace(live.LastErrorCode) ? live.LastErrorCode : "process_exited";
-                (status, code, detail) = (SessionStatus.Failed, exitCodeTag, exitDetail);
-            }
-            else
-            {
-                (status, code, detail) = (SessionStatus.Completed, null, null);
-            }
-
-            await FinishAsync(live, status, code, detail).ConfigureAwait(false);
+            await (live.Leaving ? LeaveAsync(live) : FinishAfterExitAsync(live, exitCode)).ConfigureAwait(false);
             await agent.DisposeAsync().ConfigureAwait(false);
         }
+    }
+
+    private Task FinishAfterExitAsync(Live live, int? exitCode)
+    {
+        SessionStatus status;
+        string? code;
+        string? detail;
+        if (live.StopStatus is { } stop)
+        {
+            (status, code, detail) = (stop, live.StopCode, live.StopDetail);
+        }
+        else if (live.TurnActive || live.Status == SessionStatus.AwaitingApproval)
+        {
+            var exitDetail = !string.IsNullOrWhiteSpace(live.LastErrorDetail)
+                ? live.LastErrorDetail
+                : $"The agent process exited unexpectedly (exit code {exitCode?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unknown"}).";
+            var exitCodeTag = !string.IsNullOrWhiteSpace(live.LastErrorCode) ? live.LastErrorCode : "process_exited";
+            (status, code, detail) = (SessionStatus.Failed, exitCodeTag, exitDetail);
+        }
+        else
+        {
+            (status, code, detail) = (SessionStatus.Completed, null, null);
+        }
+
+        return FinishAsync(live, status, code, detail);
     }
 
     private async Task FlushLoopAsync(Live live)

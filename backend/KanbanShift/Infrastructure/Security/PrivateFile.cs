@@ -16,7 +16,23 @@ internal static class PrivateFile
     {
         Directory.CreateDirectory(directory);
         RemoveStale(directory);
-        var path = Path.Combine(directory, $"{prefix}-{Guid.NewGuid():N}{extension}");
+        return WriteNew(Path.Combine(directory, $"{prefix}-{Guid.NewGuid():N}{extension}"), content);
+    }
+
+    /// <summary>
+    /// D42: for a program that outlives the app. The name is known, so the next run finds the file; the caller removes it. Its folder must not be one
+    /// that <see cref="Write"/> uses, which removes old files.
+    /// </summary>
+    public static string WriteNamed(string directory, string name, string content)
+    {
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, name);
+        File.Delete(path);
+        return WriteNew(path, content);
+    }
+
+    private static string WriteNew(string path, string content)
+    {
         using (var stream = OperatingSystem.IsWindows() ? CreateOnWindows(path) : CreateOnMac(path))
         using (var writer = new StreamWriter(stream, Utf8NoBom))
         {

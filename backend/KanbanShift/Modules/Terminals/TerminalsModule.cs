@@ -22,6 +22,9 @@ public sealed class TerminalsModule : IAppModule
         services.AddSingleton<TerminalResumeAssessor>();
         services.AddSingleton<TerminalManager>();
         services.AddSingleton<ITerminalsModule>(sp => sp.GetRequiredService<TerminalManager>());
+        services.AddSingleton<ITerminalPrograms>(sp => sp.GetRequiredService<TerminalManager>());
+        // Agents start programs here, and this module needs the sessions that start agents: the lookup waits until the first chat.
+        services.AddSingleton<Func<ITerminalPrograms>>(sp => () => sp.GetRequiredService<ITerminalPrograms>());
         services.AddSingleton<ITerminalHandoff, TerminalHandoffAdapter>();
         services.AddSingleton<ITerminalSessionSource, TerminalSessionSourceAdapter>();
         services.AddSingleton<ITerminalHubHandler>(sp => sp.GetRequiredService<TerminalManager>());

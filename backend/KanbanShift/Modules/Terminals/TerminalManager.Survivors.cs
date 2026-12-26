@@ -22,21 +22,21 @@ internal sealed partial class TerminalManager
 
     private async Task AdoptSurvivorsAsync(CancellationToken ct)
     {
-        IReadOnlyList<DaemonSession> sessions;
+        IReadOnlyList<DaemonSession> running;
         try
         {
-            sessions = await daemon.ListAsync(ct).ConfigureAwait(false);
+            running = await daemon.ListAsync(ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is TerminalDaemonException or TimeoutException)
         {
             log.LogWarning("Could not ask the terminal service for running terminals: {Reason}", ex.Message);
-            return;
+            running = [];
         }
 
-        foreach (var session in sessions)
+        foreach (var session in running)
         {
-            // Another part of the app may own a session. It has no row here.
-            if (await store.GetAsync(session.SessionId, ct).ConfigureAwait(false) is not { } row)
+            // Chats take their programs back themselves.
+            if (await store.GetAsync(session.SessionId, ct).ConfigureAwait(false) is not { } row || row.Kind == TerminalKind.Chat)
             {
                 continue;
             }
@@ -51,6 +51,8 @@ internal sealed partial class TerminalManager
                 _terminals.TryRemove(session.SessionId, out _);
             }
         }
+
+        await ReattachChatsAsync(running, ct).ConfigureAwait(false);
     }
 
     private async Task AdoptAsync(DaemonSession session, TerminalSessionRecord row, CancellationToken ct)

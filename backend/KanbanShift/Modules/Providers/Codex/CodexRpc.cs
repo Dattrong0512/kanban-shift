@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
 using KanbanShift.Infrastructure.Processes;
@@ -12,28 +11,28 @@ internal sealed class CodexRpcException(string method, int code, string message)
 }
 
 /// <summary>
-/// JSON-RPC over stdio with <c>codex app-server</c> (NDJSON, no "jsonrpc" field; PoC-Codex F2). Responses complete
+/// JSON-RPC with <c>codex app-server</c> (one message per line or frame, no "jsonrpc" field; PoC-Codex F2). Responses complete
 /// pending requests; notifications and server requests (approvals) go to <see cref="Incoming"/>.
 /// </summary>
 internal sealed class CodexRpc : IAsyncDisposable
 {
-    private readonly ManagedProcess _process;
+    private readonly CodexTransport _transport;
     private readonly ConcurrentDictionary<long, TaskCompletionSource<JsonNode?>> _pending = new();
     private readonly Channel<JsonObject> _incoming = Channel.CreateUnbounded<JsonObject>();
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly Task _reader;
     private long _nextId;
 
-    private CodexRpc(ManagedProcess process)
+    public CodexRpc(CodexTransport transport)
     {
-        _process = process;
+        _transport = transport;
         _reader = Task.Run(ReadLoopAsync);
-        _ = Task.Run(DrainStderrAsync);
     }
 
     public ChannelReader<JsonObject> Incoming => _incoming.Reader;
 
-    public ManagedProcess Process => _process;
+    /// <summary>Null while the server runs, and when its end was not seen.</summary>
+    public int? ExitCode => _transport.ExitCode;
 
     public static async Task<CodexRpc> StartAsync(ProcessLauncher launcher, string executable, string codexHome, string workingDirectory,
         string? sessionId, IReadOnlyDictionary<string, string>? extraEnvironment, CancellationToken ct)
@@ -52,7 +51,7 @@ internal sealed class CodexRpc : IAsyncDisposable
 
         var process = await launcher.StartAsync(new ProcessSpec(executable, ["app-server"], workingDirectory, "agent", env, SessionId: sessionId), ct)
             .ConfigureAwait(false);
-        return new CodexRpc(process);
+        return new CodexRpc(new CodexStdioTransport(process));
     }
 
     /// <summary>initialize + initialized handshake.</summary>
@@ -113,12 +112,10 @@ internal sealed class CodexRpc : IAsyncDisposable
 
     private async Task WriteAsync(JsonObject message)
     {
-        var line = message.ToJsonString() + "\n";
         await _writeLock.WaitAsync().ConfigureAwait(false);
         try
         {
-            await _process.Process.StandardInput.WriteAsync(line).ConfigureAwait(false);
-            await _process.Process.StandardInput.FlushAsync().ConfigureAwait(false);
+            await _transport.WriteAsync(message.ToJsonString()).ConfigureAwait(false);
         }
         catch (IOException ex)
         {
@@ -132,10 +129,9 @@ internal sealed class CodexRpc : IAsyncDisposable
 
     private async Task ReadLoopAsync()
     {
-        var reader = _process.Process.StandardOutput;
         try
         {
-            while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
+            while (await _transport.ReadAsync().ConfigureAwait(false) is { } line)
             {
                 if (line.Length == 0 || line[0] != '{')
                 {
@@ -188,40 +184,9 @@ internal sealed class CodexRpc : IAsyncDisposable
         }
     }
 
-    private async Task DrainStderrAsync()
-    {
-        var buffer = new char[4096];
-        try
-        {
-            while (await _process.Process.StandardError.ReadAsync(buffer).ConfigureAwait(false) > 0)
-            {
-                // Discarded: stderr may contain account details; protocol errors arrive as JSON-RPC errors.
-            }
-        }
-        catch (Exception ex) when (ex is IOException or ObjectDisposedException)
-        {
-        }
-    }
-
     public async ValueTask DisposeAsync()
     {
-        try
-        {
-            _process.Process.StandardInput.Close();
-        }
-        catch (IOException)
-        {
-        }
-
-        try
-        {
-            await _process.Process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
-        }
-        catch (TimeoutException)
-        {
-        }
-
-        await _process.DisposeAsync().ConfigureAwait(false);
+        await _transport.DisposeAsync().ConfigureAwait(false);
         try
         {
             await _reader.ConfigureAwait(false);
@@ -232,5 +197,4 @@ internal sealed class CodexRpc : IAsyncDisposable
 
         _writeLock.Dispose();
     }
-
 }
