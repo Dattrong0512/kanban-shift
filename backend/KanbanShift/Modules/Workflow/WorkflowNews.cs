@@ -44,13 +44,14 @@ internal sealed class WorkflowNews(SqliteDatabase db) : INewsSource
             until,
             limit,
         };
+        // Several moves can have the same millisecond, and an ULID does not keep their order. The row number does.
         var moves = await c.QueryAsync<MoveRow>(new CommandDefinition(
             """
-            SELECT t.id, t.at, t.ticket_id, CASE WHEN t.to_col = 'codeReview' THEN w.review_provider WHEN t.to_col IN ('explain', 'plan', 'implement') THEN w.code_provider END AS provider,
+            SELECT printf('move:%016d', t.rowid) AS id, t.at, t.ticket_id, CASE WHEN t.to_col = 'codeReview' THEN w.review_provider WHEN t.to_col IN ('explain', 'plan', 'implement') THEN w.code_provider END AS provider,
                 t.from_col, t.from_substate, t.to_col, t.to_substate, t.reason
             FROM workflow_transitions t JOIN ticket_workflow w ON w.ticket_id = t.ticket_id
             WHERE w.project_id = @projectId AND t.at <= @until
-            ORDER BY t.at DESC, t.id DESC LIMIT @limit
+            ORDER BY t.at DESC, t.rowid DESC LIMIT @limit
             """, filter, cancellationToken: ct)).ConfigureAwait(false);
         var deliveries = await c.QueryAsync<DeliveryRow>(new CommandDefinition(
             $"""

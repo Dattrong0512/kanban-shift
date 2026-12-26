@@ -156,8 +156,29 @@ test('a file of the backend opens in a window without the interface of the page'
   await file.waitForSelector('h1')
   assert.equal(file.url(), `http://127.0.0.1:${port}/api/files/1`)
   assert.equal(await file.evaluate(() => typeof (window as any).kanbanshiftDesktop), 'undefined')
+  // The app itself does not open here.
+  await file.evaluate(() => void (location.href = '/other'))
+  await file.waitForTimeout(300)
+  assert.equal(file.url(), `http://127.0.0.1:${port}/api/files/1`)
   await file.close()
   assert.equal(app.windows().length, 1)
+})
+
+test('the title bar follows the theme of the page', { skip }, async () => {
+  const theme = () => app.evaluate(({ nativeTheme }) => nativeTheme.themeSource)
+  const paint = (color: string | null) =>
+    page.evaluate((value) => {
+      document.querySelector('meta[name="theme-color"]')?.remove()
+      if (value) {
+        document.head.append(Object.assign(document.createElement('meta'), { name: 'theme-color', content: value }))
+      }
+    }, color)
+  await paint('#171717')
+  await until('the dark title bar', async () => (await theme()) === 'dark')
+  await paint('#ffffff')
+  await until('the light title bar', async () => (await theme()) === 'light')
+  await paint(null)
+  await until('the title bar of the system', async () => (await theme()) === 'system')
 })
 
 test('the page may copy and paste, but gets no other permission', { skip }, async () => {

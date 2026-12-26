@@ -66,7 +66,7 @@ internal sealed class ReviewCommentStore(SqliteDatabase db)
     {
         using var connection = await db.OpenReadAsync(ct).ConfigureAwait(false);
         var comments = await connection.QueryAsync<ReviewCommentRecord>(new CommandDefinition(
-            $"SELECT {Columns} FROM review_comments WHERE ticket_id = @ticketId ORDER BY created_at, id",
+            $"SELECT {Columns} FROM review_comments WHERE ticket_id = @ticketId ORDER BY created_at, rowid",
             new { ticketId },
             cancellationToken: ct)).ConfigureAwait(false);
 

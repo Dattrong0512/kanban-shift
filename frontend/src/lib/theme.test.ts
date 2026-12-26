@@ -81,6 +81,17 @@ describe('theme', () => {
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toBeNull()
   })
 
+  it('names a color for the title bar, but not while it follows the system', () => {
+    const color = () => document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')?.content ?? null
+    applyTheme('dark')
+    expect(color()).toBe('#171717')
+    applyTheme('light')
+    expect(color()).toBe('#ffffff')
+    applyTheme('system')
+    expect(color()).toBeNull()
+    expect(document.querySelectorAll('meta[name="theme-color"]')).toHaveLength(0)
+  })
+
   it('persists only when asked to', () => {
     expect(applyTheme('dark', false)).toBe('dark')
     expect(document.documentElement).toHaveClass('dark')

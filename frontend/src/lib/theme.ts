@@ -39,6 +39,19 @@ export function resolveTheme(theme: Theme): ResolvedTheme {
   return DEFAULT_THEME
 }
 
+/** The color of the title bar around the page. Without one it follows the system. */
+function setThemeColor(color: string | null): void {
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+
+  if (color === null) {
+    meta?.remove()
+  } else if (meta) {
+    meta.content = color
+  } else {
+    document.head.append(Object.assign(document.createElement('meta'), { name: 'theme-color', content: color }))
+  }
+}
+
 /**
  * Applies `theme` to `document.documentElement`.
  *
@@ -54,6 +67,7 @@ export function applyTheme(theme: Theme, persist?: boolean): ResolvedTheme {
   const root = document.documentElement
   root.classList.toggle('dark', resolved === 'dark')
   root.dataset.theme = theme
+  setThemeColor(theme === 'system' ? null : theme === 'dark' ? '#171717' : '#ffffff')
 
   if (persist === false) {
     return resolved

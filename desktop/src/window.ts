@@ -13,6 +13,9 @@ export interface WindowHooks {
   broken(): void
 }
 
+// The packaged app has the icon in its program file.
+const icon = app.isPackaged ? {} : { icon: join(import.meta.dirname, '..', '..', 'backend', 'KanbanShift', 'Assets', 'kanbanshift.ico') }
+
 export function openWindow(hooks: WindowHooks): BrowserWindow {
   const stateFile = join(app.getPath('userData'), 'window.json')
   const state = readWindowState(stateFile, screen.getAllDisplays().map((display) => display.workArea))
@@ -21,7 +24,8 @@ export function openWindow(hooks: WindowHooks): BrowserWindow {
     minWidth: MIN_SIZE.width,
     minHeight: MIN_SIZE.height,
     title: 'KanbanShift',
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1b1b1b' : '#ffffff',
+    ...icon,
+    backgroundColor: '#171717',
     webPreferences: {
       preload: join(import.meta.dirname, 'preload.cjs'),
       additionalArguments: [`${VERSION_ARGUMENT}${app.getVersion()}`],
@@ -66,11 +70,15 @@ function guardPage(window: BrowserWindow, hooks: WindowHooks): void {
     const decision = decideNewWindow(url, hooks.origin())
     if (decision === 'allow') {
       // It has no preload script, so the file in it cannot use the interface of the page.
-      return { action: 'allow', overrideBrowserWindowOptions: { title: 'KanbanShift', autoHideMenuBar: true, webPreferences: { preload: undefined, additionalArguments: [] } } }
+      return { action: 'allow', overrideBrowserWindowOptions: { title: 'KanbanShift', ...icon, autoHideMenuBar: true, webPreferences: { preload: undefined, additionalArguments: [] } } }
     }
 
     openOutside(decision, url)
     return { action: 'deny' }
+  })
+  // The title bar follows the page. The page names no color while it follows the system.
+  page.on('did-change-theme-color', (_event, color) => {
+    nativeTheme.themeSource = color === null ? 'system' : isDark(color) ? 'dark' : 'light'
   })
   page.on('did-create-window', (child) => guardFile(child, hooks))
   page.on('did-fail-load', (_event, code, _text, _url, isMainFrame) => {
@@ -86,10 +94,16 @@ function guardPage(window: BrowserWindow, hooks: WindowHooks): void {
   })
 }
 
-// The window of a file stays on that file.
+const isDark = (color: string): boolean => parseInt(color.slice(1, 3), 16) < 128
+
+// The window of a file shows only files of the backend. Its own first load comes through here too.
 function guardFile(window: BrowserWindow, hooks: WindowHooks): void {
   const page = window.webContents
   const guard = (event: { url: string; preventDefault(): void }) => {
+    if (decideNewWindow(event.url, hooks.origin()) === 'allow') {
+      return
+    }
+
     event.preventDefault()
     openOutside(decideNavigation(event.url, hooks.origin()), event.url)
   }
