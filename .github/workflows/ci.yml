@@ -366,10 +366,11 @@ jobs:
       - name: Test
         env:
           KANBANSHIFT_TEST_DAEMON: ${{ github.workspace }}/terminal-daemon/dist
+        # Keep tests in the same collection ordered, as on the Windows runner.
         run: >-
           tests/KanbanShift.Tests/bin/Release/net11.0/${{ matrix.rid }}/KanbanShift.Tests
           -class- KanbanShift.Tests.BrowserWorkflowTest -class- KanbanShift.Tests.TestingBrowserTest
-          -parallelMode all -longRunning 60 -noColor
+          -parallelMode collections -longRunning 60 -noColor
       - name: Installer
         shell: pwsh
         run: |
