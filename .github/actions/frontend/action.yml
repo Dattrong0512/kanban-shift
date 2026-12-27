@@ -19,7 +19,8 @@ runs:
       id: node-modules
       with:
         path: frontend/node_modules
-        key: frontend-node-modules-${{ runner.os }}-node22-${{ hashFiles('frontend/package-lock.json') }}
+        # Optional native bindings match the runner's architecture.
+        key: frontend-node-modules-${{ runner.os }}-${{ runner.arch }}-node22-${{ hashFiles('frontend/package-lock.json') }}
     - name: Install web dependencies
       if: steps.node-modules.outputs.cache-hit != 'true'
       shell: pwsh
@@ -31,7 +32,7 @@ runs:
       if: inputs.bundle == 'true'
       with:
         path: backend/KanbanShift/wwwroot
-        key: web-bundle-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json', 'frontend/index.html', 'frontend/vite.config.ts', 'frontend/tsconfig*.json', 'frontend/src/**', 'frontend/public/**') }}
+        key: web-bundle-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('frontend/package-lock.json', 'frontend/index.html', 'frontend/vite.config.ts', 'frontend/tsconfig*.json', 'frontend/src/**', 'frontend/public/**') }}
     - name: Web bundle for the exe
       if: inputs.bundle == 'true' && steps.bundle.outputs.cache-hit != 'true'
       shell: pwsh
