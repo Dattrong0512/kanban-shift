@@ -122,6 +122,8 @@ public sealed class ConcurrencyLimitsTests
             }
         });
         await hub.StartAsync();
+        // A hub invocation waits for OnConnectedAsync to finish joining the global group.
+        await hub.InvokeAsync("SubscribeProject", env.ProjectId);
 
         var saved = await env.Ctx.JsonAsync(HttpMethod.Put, "/api/settings/concurrency", new
         {
