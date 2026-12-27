@@ -61,6 +61,8 @@ pwsh -File tools/release/measure.ps1
 
 A maintainer publishes by pushing the intended `v<version>` tag after the checks pass. The tagged commit must be on `main` and have a green `ci` run; the release workflow waits for that run and stops if it fails. When the run covered the full suite, the release skips re-running the tests. The workflow builds the installers for Windows and both kinds of Mac and creates the GitHub Release. A version like `1.2.3-rc.1` becomes a pre-release, which the updates of normal users never see.
 
+If GitHub cancels the packaging job while it waits for a macOS 26 runner, run the release workflow from `main` with the existing tag. It builds the same verified commit on a macOS 15 runner.
+
 Signing needs these repository secrets. Without them the installers are not signed, and a Mac only links to a new version.
 
 | Secret | For |
