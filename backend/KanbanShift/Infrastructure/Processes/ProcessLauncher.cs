@@ -33,10 +33,11 @@ public sealed class ManagedProcess : IAsyncDisposable
     }
 
     private readonly ProcessRegistry _registry;
-    private int _finished;
+    private readonly TaskCompletionSource _finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private int _finishing;
     private volatile bool _killRequested;
 
-    internal void OnExited() => _ = FinishAsync(_killRequested ? "killed" : "exited");
+    internal void OnExited() => _ = FinishAsync();
 
     public Process Process { get; }
     public JobObject Job { get; }
@@ -51,7 +52,7 @@ public sealed class ManagedProcess : IAsyncDisposable
     {
         if (Process.HasExited)
         {
-            await FinishAsync("exited").ConfigureAwait(false);
+            await FinishAsync().ConfigureAwait(false);
             return;
         }
         if (Spec.NewProcessGroup)
@@ -86,7 +87,11 @@ public sealed class ManagedProcess : IAsyncDisposable
     /// <summary>Kill the whole tree immediately.</summary>
     public async Task KillAsync()
     {
-        _killRequested = !Process.HasExited;
+        if (!Process.HasExited)
+        {
+            _killRequested = true;
+        }
+
         Job.Terminate();
         try
         {
@@ -100,18 +105,27 @@ public sealed class ManagedProcess : IAsyncDisposable
             }
         }
 
-        await FinishAsync(_killRequested ? "killed" : "exited").ConfigureAwait(false);
+        await FinishAsync().ConfigureAwait(false);
     }
 
-    internal async Task FinishAsync(string status)
+    private async Task FinishAsync()
     {
-        if (Interlocked.Exchange(ref _finished, 1) == 1)
+        if (Interlocked.Exchange(ref _finishing, 1) == 0)
         {
-            return;
+            try
+            {
+                int? exitCode = Process.HasExited ? Process.ExitCode : null;
+                await _registry.MarkEndedAsync(RegistryId, _killRequested ? "killed" : "exited", exitCode).ConfigureAwait(false);
+                _finished.SetResult();
+            }
+            catch (Exception ex)
+            {
+                _finished.SetException(ex);
+            }
         }
 
-        int? exitCode = Process.HasExited ? Process.ExitCode : null;
-        await _registry.MarkEndedAsync(RegistryId, status, exitCode).ConfigureAwait(false);
+        // The exit callback can win the race, but callers still have to wait for the registry write.
+        await _finished.Task.ConfigureAwait(false);
     }
 
     public async ValueTask DisposeAsync()
@@ -122,7 +136,7 @@ public sealed class ManagedProcess : IAsyncDisposable
         }
         else
         {
-            await FinishAsync("exited").ConfigureAwait(false);
+            await FinishAsync().ConfigureAwait(false);
         }
 
         Job.Dispose();

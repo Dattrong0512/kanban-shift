@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.13.3
+
+- Find Claude Code bundled with Claude Desktop on Windows and retry discovery if a CLI update moves its executable.
+- Show versioned Claude and Codex model names and keep the current CLI choices in picker order.
+- Focus the confirmation button when enabling Full access so Enter confirms it.
+- Wait for the process registry to record an exit before a stop returns.
+
 ## 0.13.2
 
 - Start tickets before the first commit in a local branch or an isolated worktree.

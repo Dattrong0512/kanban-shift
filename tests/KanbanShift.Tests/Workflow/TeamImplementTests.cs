@@ -385,17 +385,15 @@ public sealed class TeamImplementTests
         await TeamScript.VerifyAsync(env, "one/a.txt");
         Script(env.Claude,
             TeamScript.Split(TeamScript.Part(1, "one/"), TeamScript.Part(2, "two/"), TeamScript.Part(3, "three/")),
-            TeamScript.Worker(1, "one/a.txt", "too late", times: 1, waitFor: "never"),
-            TeamScript.Worker(2, "two/b.txt", "too late", times: 1, waitFor: "never"),
-            TeamScript.Worker(1, "one/a.txt", "from worker 1"),
-            TeamScript.Worker(2, "two/b.txt", "from worker 2"),
-            TeamScript.Worker(3, "three/c.txt", "from worker 3"),
+            TeamScript.Worker(1, "one/a.txt", "from worker 1", waitFor: "retry-workers"),
+            TeamScript.Worker(2, "two/b.txt", "from worker 2", waitFor: "retry-workers"),
+            TeamScript.Worker(3, "three/c.txt", "from worker 3", waitFor: "retry-workers"),
             TeamScript.Finish(),
             TeamScript.CodeReview(TeamScript.Approved));
 
         await TeamScript.StartAsync(env, TeamScript.Team(TeamScript.Manual("claudeCode", "claudeCode", "claudeCode")));
         var workspace = Workspace(await TeamScript.WaitForPhaseAsync(env, "workers", running: 3));
-        await TeamScript.WaitForTurnsAsync(env, "worker-1", "worker-2");
+        await TeamScript.WaitForWorkerSessionsAsync(env, ["queued", "running", "running"]);
         await CancelAsync(env);
         Assert.Equal("implement/interrupted", State(await GetAsync(env)));
         await TeamScript.AssertNothingLeftAsync(env);
@@ -409,6 +407,7 @@ public sealed class TeamImplementTests
         await RetryAsync(env);
         await TeamScript.WaitForPhaseAsync(env, "split");
         await CancelAsync(env);
+        env.Claude.Release("retry-workers");
         await RetryAsync(env);
         await WaitAsync(env, "done/idle");
         Assert.Equal(("from worker 1", "from worker 2", "from worker 3"),

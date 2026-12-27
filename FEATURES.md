@@ -27,7 +27,7 @@ What KanbanShift does today. The [changelog](CHANGELOG.md) lists what changed in
 - Claude Code, Codex, Antigravity CLI and Gemini CLI with your own sign-in. Test a provider in Settings. A long-lived Claude sign-in (`claude setup-token`) lasts one year.
 - One agent or a team, separately for Implementation and Code Review: a Lead with up to ten workers. The Lead picks them, or you list them with provider, model and effort.
 - Start Ticket lets you refresh the model list from the installed CLI. The live interactive terminal opens by default for supported agents, with an opt-out in the form.
-- Claude Code and Codex pickers include supported earlier models after the current choices.
+- Claude Code and Codex pickers show versioned names and include supported earlier models. Codex keeps the CLI's order.
 - Workers write independent parts in their own worktrees. KanbanShift merges the parts, and the Lead resolves conflicts.
 - Change provider, model and effort in the chat at any time. The conversation, plan and decisions stay.
 - The Agents panel shows each agent with its task, status, log, context, tokens and estimated cost.

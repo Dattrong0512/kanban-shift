@@ -291,6 +291,38 @@ internal static class TeamScript
         }
     }
 
+    /// <summary>Waits for the current workers' sessions, regardless of which workers reached the queue first.</summary>
+    internal static async Task WaitForWorkerSessionsAsync(SessionsTests.Env env, string[] expected)
+    {
+        var db = env.Ctx.F.App.Services.GetRequiredService<SqliteDatabase>();
+        var deadline = DateTime.UtcNow + WaitLimit;
+        var ct = TestContext.Current.CancellationToken;
+        string[] statuses;
+        do
+        {
+            await using (var c = await db.OpenReadAsync(ct))
+            {
+                statuses = [.. await c.QueryAsync<string>(
+                    """
+                    SELECT s.status FROM agent_sessions s JOIN step_agents a ON a.session_id = s.id
+                    JOIN step_runs r ON r.id = a.step_run_id
+                    WHERE a.ticket_id = @ticketId AND a.role = 'worker' AND r.status = 'running'
+                    ORDER BY s.status
+                    """, new { ticketId = env.Tickets[0] })];
+            }
+
+            if (statuses.SequenceEqual(expected))
+            {
+                return;
+            }
+
+            await Task.Delay(100, ct);
+        }
+        while (DateTime.UtcNow < deadline);
+
+        Assert.Equal(expected, statuses);
+    }
+
     /// <summary>Waits until the newest attempt of each of these agents has this status.</summary>
     internal static async Task WaitForAgentsAsync(SessionsTests.Env env, params (string Label, string Status)[] expected)
     {
