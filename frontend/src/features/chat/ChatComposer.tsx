@@ -51,6 +51,7 @@ export interface ChatComposerProps {
   /** Provider whose slash commands are shown when typing `/` (follows the Lead selection). */
   slashCommandProvider?: ProviderKind
   slashCommands?: readonly SlashCommand[]
+  onOpenSlashCommands?: () => void
   approvalMode: ApprovalMode
   planning?: boolean
   /** The running workflow step that gets the next message. */
@@ -292,6 +293,7 @@ export function ChatComposer({
   pendingNext = null,
   slashCommandProvider,
   slashCommands = [],
+  onOpenSlashCommands,
   approvalMode,
   planning,
   messageStep = null,
@@ -407,6 +409,10 @@ export function ChatComposer({
   const supportsFullAccess = supportedApprovalModes.includes('fullAccess')
 
   const slashMatch = !disabled ? /^\/([^\s]*)$/.exec(text) : null
+  const typingSlashCommand = Boolean(slashMatch)
+  useEffect(() => {
+    if (typingSlashCommand) onOpenSlashCommands?.()
+  }, [typingSlashCommand, onOpenSlashCommands])
   const filteredSlashCommands = useMemo(
     () => (slashMatch ? filterSlashCommands(slashCommands, slashMatch[1] ?? '') : []),
     [slashMatch, slashCommands],
@@ -464,7 +470,16 @@ export function ChatComposer({
     onSlashAppAction?.(action)
   }
 
+  const skillPrompt = (command: SlashCommand) =>
+    `Use the KanbanShift skill "${command.name.slice('skill:'.length)}". Read it with kanbanshift_get_skill before working on this request.`
+
   const executeSlashCommand = (command: SlashCommand, mode: 'pick' | 'insert') => {
+    if (command.action === 'applySkill') {
+      setText(`${skillPrompt(command)}\n\n`)
+      textareaRef.current?.focus()
+      return
+    }
+
     if (mode === 'insert') {
       const inserted = `/${command.name}${command.argumentHint || command.action === 'send' ? ' ' : ''}`
       setText(inserted)
@@ -541,11 +556,17 @@ export function ChatComposer({
     }
 
     // Intercept exact app or terminal slash commands so terminal-only commands are never sent as chat text.
-    const cmdMatch = /^\/([^\s]+)(?:\s+[\s\S]*)?$/.exec(trimmed)
+    const cmdMatch = /^\/([^\s]+)(?:\s+([\s\S]*))?$/.exec(trimmed)
 
     if (cmdMatch) {
       const token = (cmdMatch[1] ?? '').toLowerCase()
       const matched = slashCommands.find((item) => item.name.toLowerCase() === token)
+
+      if (matched?.action === 'applySkill') {
+        const task = cmdMatch[2]
+        sendRawText(task ? `${skillPrompt(matched)}\n\n${task}` : skillPrompt(matched))
+        return
+      }
 
       if (matched && matched.action === 'app' && matched.appAction) {
         setText('')
@@ -671,7 +692,7 @@ export function ChatComposer({
         <div
           ref={cardRef}
           data-testid="chat-composer-card"
-          className="relative flex flex-col overflow-visible rounded-2xl border border-border bg-card shadow-composer transition-colors duration-150 focus-within:border-field"
+          className="relative flex flex-col overflow-visible rounded-dialog border border-border/80 bg-card shadow-composer transition-colors duration-150 focus-within:border-ring"
         >
           {slashMenuOpen && (
             <SlashCommandMenu
@@ -877,7 +898,7 @@ export function ChatComposer({
                     onClick={submit}
                     aria-label="Send message"
                     title={streaming || messageStep ? 'Send now (Enter). The agent reads it right away.' : 'Send message (Enter)'}
-                    className="inline-flex size-8 cursor-pointer items-center justify-center rounded-md bg-primary text-primary-foreground transition-opacity duration-150 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="inline-flex size-8 cursor-pointer items-center justify-center brand-action rounded-md bg-primary text-primary-foreground transition-opacity duration-150 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <ArrowUp aria-hidden="true" className="size-4" />
                   </button>

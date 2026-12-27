@@ -54,7 +54,7 @@ export function PlanApprovalCard({ projectId }: { projectId: string }) {
             checked={settings?.requirePlanApproval ?? true}
             disabled={settings === null || saving}
             onChange={(e) => void save(e.target.checked)}
-            className="mt-1 size-4 accent-primary"
+            className="settings-switch mt-0.5"
           />
           <span className="flex flex-col">
             <span className="text-foreground">Require plan approval</span>

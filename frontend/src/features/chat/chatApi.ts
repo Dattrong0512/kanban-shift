@@ -69,7 +69,7 @@ export interface QueuedFollowUpMessage {
 }
 
 export type SlashCommandSource = 'builtIn' | 'project' | 'user' | 'skill'
-export type SlashCommandAction = 'send' | 'app' | 'terminal'
+export type SlashCommandAction = 'send' | 'app' | 'terminal' | 'applySkill'
 export type SlashCommandAppAction = 'model' | 'permissions' | 'compact' | 'clear' | 'stats' | 'diff' | 'plan'
 
 export interface SlashCommand {

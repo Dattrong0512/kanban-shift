@@ -91,7 +91,7 @@ const SURFACES = ['--background', '--surface', '--card', '--muted'] as const
 const INPUT_SURFACES = ['--card', '--background', '--surface', '--muted'] as const
 const DIFF_SURFACES = ['--diff-add-bg', '--diff-del-bg'] as const
 const CODE_SURFACES = ['--background', '--card', ...DIFF_SURFACES, '--diff-add-word', '--diff-del-word'] as const
-const STATUS_TOKENS = ['--status-success', '--status-danger', '--status-warning', '--status-running', '--column-explain', '--column-plan'] as const
+const STATUS_TOKENS = ['--status-success', '--status-danger', '--status-warning', '--status-running', '--column-explain', '--column-plan', '--column-implement', '--brand-text'] as const
 
 const THEMES = [
   { name: 'light (:root)', tokens: lightTokens, code: CODE_COLORS.light },
@@ -145,6 +145,8 @@ describe('WCAG 2.x design token contrast', () => {
           `${name}: --primary-foreground (${primaryFg}) on --primary (${primary}) = ${buttonRatio.toFixed(2)}:1`,
         ).toBeGreaterThanOrEqual(4.5)
 
+        expect(contrastRatio(primaryFg, token(tokens, '--action-gradient-end'))).toBeGreaterThanOrEqual(4.5)
+
         const linkHex = token(tokens, '--link')
 
         for (const bg of SURFACES) {
@@ -169,8 +171,8 @@ describe('WCAG 2.x design token contrast', () => {
 
       it('meets >= 4.5:1 for text and >= 3.0:1 for step icons on the tinted board headers', () => {
         const heads = {
-          '--tint-blue': '--column-explain',
-          '--tint-violet': '--column-plan',
+          '--tint-blue': '--column-plan',
+          '--tint-violet': '--column-implement',
           '--tint-amber': '--status-warning',
           '--tint-teal': '--status-running',
           '--tint-green': '--status-success',
@@ -209,28 +211,24 @@ describe('WCAG 2.x design token contrast', () => {
     })
   }
 
-  it('defines neutral grays without an accent color, diff tokens, radii, shadows, and layout tokens', () => {
-    const expected = {
-      light: { '--background': '#FFFFFF', '--surface': '#F6F6F6', '--card': '#FFFFFF', '--muted': '#EBEBEB', '--border': '#E2E2E2', '--foreground': '#171717', '--text-normal': '#262626', '--muted-foreground': '#5A5A5A', '--primary': '#1F1F1F', '--diff-add-bg': '#DDF3D8', '--diff-add-gutter': '#C5E8BC', '--diff-add-word': '#A9DB9B', '--diff-del-bg': '#FFDEDE', '--diff-del-gutter': '#FFC9C9', '--diff-del-word': '#FFBABA' },
-      dark: { '--background': '#171717', '--surface': '#1F1F1F', '--card': '#242424', '--muted': '#2D2D2D', '--border': '#343434', '--foreground': '#EDEDED', '--text-normal': '#D9D9D9', '--muted-foreground': '#A8A8A8', '--primary': '#E6E6E6', '--diff-add-bg': '#20361D', '--diff-add-gutter': '#2A4A26', '--diff-add-word': '#2D4D28', '--diff-del-bg': '#4B1C1C', '--diff-del-gutter': '#5E2323', '--diff-del-word': '#7A2C2C' },
-    }
-    expect(lightTokens).toMatchObject(expected.light)
-    expect(darkTokens).toMatchObject(expected.dark)
-
-    // A gray has the same red, green and blue.
-    for (const tokens of [lightTokens, darkTokens]) {
-      for (const name of [...SURFACES, '--border', '--foreground', '--primary', '--ring']) {
-        expect(token(tokens, name), name).toMatch(/^#(..)\1\1$/)
-      }
-    }
+  it('defines the KanbanShift palettes, diff tokens, radii, shadows, and layout tokens', () => {
+    expect(lightTokens).toMatchObject({
+      '--background': '#FAF9FD', '--surface': '#F2F0F8', '--primary': '#6D3ECC', '--action-gradient-end': '#2865C0',
+      '--diff-add-bg': '#DDF3D8', '--diff-del-bg': '#FFDEDE',
+    })
+    expect(darkTokens).toMatchObject({
+      '--background': '#0C0D12', '--surface': '#101117', '--card': '#171922', '--muted': '#212431',
+      '--border': '#292C38', '--primary': '#8B5CF6', '--action-gradient-end': '#60A5FA',
+      '--diff-add-bg': '#20361D', '--diff-del-bg': '#4B1C1C',
+    })
 
     expect(lightTokens).toMatchObject({ '--layout-rail': '48px', '--layout-sidebar': '248px', '--layout-column': '280px', '--layout-statusbar': '28px' })
     expect(lightTokens['--layout-topbar']).toBeUndefined()
 
     expect(themeTokens['--font-sans']).toContain('Inter')
     expect(themeTokens['--font-serif']).toContain('Inter')
-    expect(themeTokens['--font-mono']).toContain('JetBrains Mono')
-    expect(themeTokens).toMatchObject({ '--radius-control': '6px', '--radius-card': '8px', '--radius-input': '8px', '--radius-pill': '9999px', '--radius-dialog': '12px' })
+    expect(themeTokens['--font-mono']).toContain('Geist Mono Variable')
+    expect(themeTokens).toMatchObject({ '--radius-control': '8px', '--radius-card': '10px', '--radius-input': '8px', '--radius-pill': '9999px', '--radius-dialog': '12px' })
     expect(lightTokens['--shadow-card']).toBe('0 1px 2px rgb(0 0 0 / 0.04)')
     expect(lightTokens['--shadow-card-drag']).toBe('0 8px 24px rgb(0 0 0 / 0.10)')
   })

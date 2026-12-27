@@ -2,9 +2,9 @@
 
 [Back to the decision index](../decisions.md)
 
-**Colors.** Neutral grays without an accent color, so only states, diffs and the marks of the agents have one. Dark is the default. Light and System are one click away in the status bar and are kept in `localStorage['kanbanshift.theme.v2']`. All values are tokens in `index.css`, and `contrast.test.ts` checks them. A status is always an icon and text. The app icon is the violet KanbanShift mark and does not change with the theme.
+**Colors.** Violet identifies KanbanShift actions and selected navigation. Blue marks Planning, violet Implementation, amber Testing, cyan Code Review, and emerald Done. Running tickets show their position in the workflow and a pulsing status light. Reduced-motion settings stop the pulse. Dark is the default. Light and System are one click away in the status bar and are kept in `localStorage['kanbanshift.theme.v2']`. All values are tokens in `index.css`, and `contrast.test.ts` checks them. A status is always an icon and text. The app icon is the violet KanbanShift mark and does not change with the theme.
 
-**Type.** Self-hosted Inter, and JetBrains Mono for code, branches and paths, in six sizes only (`typeScale.test.ts`). Lucide icons.
+**Type.** Self-hosted Inter, and Geist Mono for code, branches, paths and terminals, in six sizes only (`typeScale.test.ts`). Lucide icons.
 
 **Frame.**
 - A `48px` rail: Board, Agents, Jira, Memory, Usage, Settings.

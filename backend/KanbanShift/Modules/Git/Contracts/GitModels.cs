@@ -229,7 +229,8 @@ public sealed record WorkspacePreview(
     bool MainTreeDirty,
     IReadOnlyList<string> Commands,
     IReadOnlyList<string> Problems,
-    string? BaseSha = null);
+    string? BaseSha = null,
+    bool Unborn = false);
 
 public sealed record WorkspaceResult(
     string Branch,

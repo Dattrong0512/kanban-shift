@@ -1,31 +1,39 @@
-import { Globe, Network, Sigma } from 'lucide-react'
+import { ChevronRight, Globe, Network, Sigma } from 'lucide-react'
 import { agentCountSummary } from './teamState'
 import type { Team } from './workflowApi'
 
-/** Verification row list shown below Code Review in Agent & options. */
-export function VerificationSummary() {
+const checks = [
+  { kind: 'formal', name: 'Formal Verification', icon: Sigma, required: true },
+  { kind: 'evidence', name: 'Evidence Verification', icon: Globe, required: false },
+] as const
+
+export function VerificationSummary({ disabled, onConfigure }: {
+  disabled: boolean
+  onConfigure: (kind: (typeof checks)[number]['kind']) => void
+}) {
   return (
     <section aria-label="Verification" className="flex flex-col gap-2.5">
       <h3 className="text-ui font-semibold text-foreground">Verification</h3>
       <ul className="flex flex-col gap-2">
-        <li className="flex items-center justify-between gap-2 text-ui text-foreground">
-          <span className="inline-flex min-w-0 items-center gap-2">
-            <Sigma aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-            <span className="truncate">Formal Verification</span>
-          </span>
-          <span className="shrink-0 rounded-pill bg-tint-green px-2.5 py-0.5 text-meta font-medium text-success">
-            Required
-          </span>
-        </li>
-        <li className="flex items-center justify-between gap-2 text-ui text-foreground">
-          <span className="inline-flex min-w-0 items-center gap-2">
-            <Globe aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-            <span className="truncate">Evidence Verification</span>
-          </span>
-          <span className="shrink-0 rounded-pill bg-muted px-2.5 py-0.5 text-meta font-medium text-muted-foreground">
-            Optional
-          </span>
-        </li>
+        {checks.map(({ kind, name, icon: Icon, required }) => (
+          <li key={kind}>
+            <button
+              type="button"
+              aria-label={`${name} ${required ? 'Required' : 'Optional'}`}
+              aria-haspopup="dialog"
+              disabled={disabled}
+              onClick={() => onConfigure(kind)}
+              className="flex w-full cursor-pointer items-center gap-2 rounded-control border border-border px-2.5 py-2 text-left text-ui text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1">{name}</span>
+              <span className={`shrink-0 rounded-pill px-2.5 py-0.5 text-meta font-medium ${required ? 'bg-tint-green text-success' : 'bg-muted text-muted-foreground'}`}>
+                {required ? 'Required' : 'Optional'}
+              </span>
+              <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+            </button>
+          </li>
+        ))}
       </ul>
     </section>
   )

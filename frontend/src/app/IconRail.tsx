@@ -48,8 +48,8 @@ function RailButton({ item, active, count = 0, onSelectView }: { item: NavItem; 
       aria-current={active ? 'page' : undefined}
       aria-label={label}
       title={label}
-      className={`relative inline-flex size-9 cursor-pointer items-center justify-center rounded-card ${
-        active ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
+      className={`relative inline-flex size-9 cursor-pointer items-center justify-center rounded-card transition-colors duration-150 ${
+        active ? 'bg-primary/15 text-brand-text' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
       }`}
     >
       <Icon aria-hidden="true" className="size-[18px]" />
@@ -77,7 +77,7 @@ const AgentsButton = memo(function AgentsButton({ projectId, ...rest }: { projec
 /** Fixed icon rail (D3): logo, Board, Agents, Jira, Memory, Usage, spacer, Settings. */
 export const IconRail = memo(function IconRail({ view, projectId, sidebarOpen, onSelectView, onGoHome, onOpenSidebar }: IconRailProps) {
   return (
-    <nav aria-label="Main" className="flex w-[var(--layout-rail)] shrink-0 flex-col items-center gap-1 border-r border-border bg-surface pb-2">
+    <nav aria-label="Main" className="flex w-[var(--layout-rail)] shrink-0 flex-col items-center gap-1 bg-surface pb-2">
       <button type="button" onClick={onGoHome} title="Back to the board" aria-label="KanbanShift" className="inline-flex size-10 cursor-pointer items-center justify-center rounded-card">
         <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" className="size-5" />
       </button>

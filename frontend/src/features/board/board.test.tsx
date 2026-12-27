@@ -80,9 +80,9 @@ describe('Board', () => {
 
     expect(icon('Plan')).toContain('text-column-plan')
     expect(screen.queryByRole('region', { name: 'Plan Review' })).not.toBeInTheDocument()
-    expect(icon('Implement')).toContain('text-running')
-    expect(icon('Testing')).toContain('text-success')
-    expect(icon('Code Review')).toContain('text-warning')
+    expect(icon('Implement')).toContain('text-column-implement')
+    expect(icon('Testing')).toContain('text-warning')
+    expect(icon('Code Review')).toContain('text-running')
     expect(icon('Done')).toContain('text-success')
   })
 
@@ -206,19 +206,18 @@ describe('Board', () => {
     expect(implement).not.toHaveTextContent('Uncommitted')
   })
 
-  it('highlights the selected card with a 1.5px primary border', () => {
+  it('highlights the selected card with the violet outline', () => {
     render(<Board tickets={[ticket({ id: 't1', issueKey: 'PROJ-1' }), ticket({ id: 't2', issueKey: 'PROJ-2', title: 'Other' })]} selectedId="t1" />)
 
     const selectedButton = screen.getByRole('button', { name: /^PROJ-1 Sign in/ })
     const unselectedButton = screen.getByRole('button', { name: /^PROJ-2 Other/ })
 
     expect(selectedButton).toHaveAttribute('aria-pressed', 'true')
-    expect(selectedButton.parentElement?.className).toContain('border-[1.5px]')
-    expect(selectedButton.parentElement?.className).toContain('border-primary')
+    expect(selectedButton.parentElement).toHaveClass('card-selected', 'border', 'border-primary/70')
 
     expect(unselectedButton).toHaveAttribute('aria-pressed', 'false')
-    expect(unselectedButton.parentElement?.className).toContain('border-border')
-    expect(unselectedButton.parentElement?.className).not.toContain('border-[1.5px]')
+    expect(unselectedButton.parentElement).toHaveClass('border-transparent')
+    expect(unselectedButton.parentElement).not.toHaveClass('card-selected')
   })
 
   it('moves a card with the Move to menu instead of dragging, closes on Escape, and opens the terminal with Enter', () => {

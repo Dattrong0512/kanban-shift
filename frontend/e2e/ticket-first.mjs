@@ -210,6 +210,15 @@ try {
   assert.equal(await liveTerminalToggle.isChecked(), true, 'Start Ticket should open the terminal by default')
   await liveTerminalToggle.uncheck()
 
+  await startForm.getByRole('button', { name: 'Formal Verification Required' }).click()
+  const formalSettings = page.getByRole('dialog', { name: 'Formal Verification settings' })
+  await formalSettings.getByRole('checkbox', { name: /Run formal verification/ }).waitFor()
+  await page.keyboard.press('Escape')
+  await formalSettings.waitFor({ state: 'detached' })
+  await startForm.getByRole('button', { name: 'Evidence Verification Optional' }).click()
+  const evidenceSettings = page.getByRole('dialog', { name: 'Evidence Verification settings' })
+  await evidenceSettings.getByRole('button', { name: 'Close settings' }).click()
+
   // Full access is the default for the code changes. The first ticket of a project asks for it once.
   await startForm.getByRole('button', { name: 'Start Explain', exact: true }).click()
   await page.getByRole('alertdialog', { name: /Enable Full access/ }).getByRole('button', { name: 'Enable Full access' }).click()

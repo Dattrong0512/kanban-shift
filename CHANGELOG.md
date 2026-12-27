@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.13.2
+
+- Start tickets before the first commit in a local branch or an isolated worktree.
+- Choose supported earlier Claude and Codex models alongside the latest CLI offerings.
+- Open project settings for Formal Verification and Evidence Verification from Start Ticket.
+- Refresh the board, workspaces, and Settings with violet accents, light and dark palettes, and color-coded workflow progress.
+- Import hooks and skills for review. Use trusted project skills in a running Claude Code, Codex, or Gemini CLI ticket chat.
+
 ## 0.13.1
 
 - Start a ticket from an available base branch when the saved default is missing.

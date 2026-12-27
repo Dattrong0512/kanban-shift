@@ -324,7 +324,7 @@ function Profiles({
   const [apiKey, setApiKey] = useState('')
   const [model, setModel] = useState('')
   const canUseKey = p.kind === 'claudeCode'
-  const visibleModels = filterVisibleModels(p.models)
+  const visibleModels = filterVisibleModels(p.models, p.kind)
 
   const submit = (e: FormEvent) => {
     e.preventDefault()

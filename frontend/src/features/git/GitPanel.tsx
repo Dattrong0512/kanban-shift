@@ -754,7 +754,7 @@ function CheckoutPanel({ projectId, ticketId, list, checkout, view, narrow, onSe
           />
         )}
         {state?.pendingMergeHead && (
-          <section className="space-y-2 rounded-card border border-border p-3 text-ui">
+          <section className="space-y-2 rounded-card bg-surface p-3 text-ui">
             <h3 className="font-semibold">Pending merge in {checkout.branch}</h3>
             <p>Edit the conflicting files and stage each resolution before continuing.</p>
             {checkout.ticketId && <Button variant="secondary" disabled={!!working || !!checkout.busy}

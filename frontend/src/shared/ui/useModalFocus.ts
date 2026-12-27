@@ -34,6 +34,10 @@ export function useModalFocus<TDialog extends HTMLElement, TInitial extends HTML
     initialFocusRef.current?.focus()
 
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || dialogRef.current?.querySelector('[aria-modal="true"]')) {
+        return
+      }
+
       if (e.key === 'Escape') {
         if (!busyRef.current) {
           e.preventDefault()

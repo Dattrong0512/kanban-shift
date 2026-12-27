@@ -93,7 +93,7 @@ export function WorkersCard({
 
   const handleWorkerProviderChange = (index: number, providerKind: ProviderKind) => {
     const providerEntry = providers.find((p) => p.kind === providerKind)
-    const effectiveModel = providerEntry ? resolveEffectiveModel(providerEntry.models, null) : undefined
+    const effectiveModel = providerEntry ? resolveEffectiveModel(providerEntry, null) : undefined
     const effort = resolveEffortForModel(effectiveModel, null)
 
     updateWorker(index, {
@@ -106,7 +106,7 @@ export function WorkersCard({
 
   const handleWorkerModelChange = (index: number, worker: AgentChoice, modelId: string) => {
     const providerEntry = providers.find((p) => p.kind === worker.provider)
-    const effectiveModel = providerEntry ? resolveEffectiveModel(providerEntry.models, modelId) : undefined
+    const effectiveModel = providerEntry ? resolveEffectiveModel(providerEntry, modelId) : undefined
     const effort = resolveEffortForModel(effectiveModel, worker.effort)
 
     updateWorker(index, {
@@ -186,8 +186,8 @@ export function WorkersCard({
             <ol aria-label={`${heading} list`} className="flex flex-col gap-3">
               {team.workers.map((worker, index) => {
                 const providerEntry = providers.find((p) => p.kind === worker.provider)
-                const visibleModels = providerEntry ? filterVisibleModels(providerEntry.models) : []
-                const effectiveModel = providerEntry ? resolveEffectiveModel(providerEntry.models, worker.model) : undefined
+                const visibleModels = providerEntry ? filterVisibleModels(providerEntry.models, providerEntry.kind) : []
+                const effectiveModel = providerEntry ? resolveEffectiveModel(providerEntry, worker.model) : undefined
                 const efforts = effortsForModel(effectiveModel)
                 const currentEffort = resolveEffortForModel(effectiveModel, worker.effort)
                 const modelValue = visibleModels.some((m) => m.id === worker.model)

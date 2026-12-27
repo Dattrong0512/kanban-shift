@@ -1,3 +1,4 @@
+using KanbanShift.Modules.Automation.Contracts;
 using KanbanShift.Modules.Projects.Contracts;
 using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions.Contracts;
@@ -12,7 +13,8 @@ internal sealed class SlashCommandService(
     IProjectsFacade projects,
     IEnumerable<ITicketWorkspaceLookup> workspaceLookups,
     ObservedSlashCommands observed,
-    SlashCommandOptions options)
+    SlashCommandOptions options,
+    IAutomation automation)
 {
     public async Task<IReadOnlyList<SlashCommandDto>> ListAsync(
         string projectId,
@@ -30,7 +32,9 @@ internal sealed class SlashCommandService(
         var custom = SlashCommandFileScanner.Scan(provider, workspaceRoot, userHomeRoot);
         var liveObserved = observed.Get(provider, projectId);
 
-        return Merge(builtIns, custom, liveObserved);
+        var skills = await automation.SkillCatalogAsync(projectId, "*", ProviderWireNames.ToWireName(provider), ct).ConfigureAwait(false);
+        return [.. skills.Select(skill => new SlashCommandDto($"skill:{skill.Name}", skill.Description, null,
+            SlashCommandSources.Skill, SlashCommandActions.ApplySkill)), .. Merge(builtIns, custom, liveObserved)];
     }
 
     internal static IReadOnlyList<SlashCommandDto> BuiltInsFor(ProviderKind provider) => provider switch

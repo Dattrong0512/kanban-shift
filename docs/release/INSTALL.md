@@ -3,7 +3,7 @@
 ## 1. Requirements
 
 - Windows 10 or 11 (x64), or macOS 15 or newer (Apple silicon or Intel).
-- [Git for Windows](https://git-scm.com/download/win), or on a Mac `xcode-select --install`.
+- [Git for Windows](https://git-scm.com/download/win), or on a Mac `xcode-select --install`. Creating a worktree before the repository's first commit requires Git 2.42 or later.
 - One installed, signed-in agent CLI: Claude Code, Codex, Antigravity CLI or Gemini CLI.
 
 Everything else is in the installer, also the Playwright CLI and the Z3 solver. You need no .NET, Node.js or database.

@@ -341,7 +341,7 @@ export function TerminalInfoStrip({
   const isNarrow = forceNarrow !== undefined ? forceNarrow : measuredWidth > 0 && measuredWidth < NARROW_STRIP_BREAKPOINT_PX
   const isCompact = forceNarrow !== undefined ? false : measuredWidth > 0 && measuredWidth < COMPACT_STRIP_BREAKPOINT_PX
   const isActiveProcess = isTerminalActive(terminal.status)
-  const visibleModels = useMemo(() => filterVisibleModels(providerStatus?.models ?? []), [providerStatus?.models])
+  const visibleModels = useMemo(() => filterVisibleModels(providerStatus?.models ?? [], providerStatus?.kind), [providerStatus?.models, providerStatus?.kind])
   const currentModelObj = useMemo(() => matchModel(visibleModels, terminal.model), [visibleModels, terminal.model])
   const availableEfforts = useMemo(() => currentModelObj?.efforts ?? [], [currentModelObj])
 

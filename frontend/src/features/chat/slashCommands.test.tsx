@@ -66,6 +66,48 @@ afterEach(() => {
 })
 
 describe('ChatComposer slash commands', () => {
+  it.each(['claudeCode', 'codex', 'geminiCli'] as const)('applies a shared project skill to the next %s chat message', (provider) => {
+    const onSend = vi.fn()
+    const refresh = vi.fn()
+    render(
+      <ChatComposer
+        ticketId="t1"
+        sessionId="running-session"
+        provider={provider}
+        providers={[makeProvider({ kind: provider })]}
+        slashCommands={[{ name: 'skill:build-check', description: 'Check the build.', source: 'skill', action: 'applySkill' }]}
+        onOpenSlashCommands={refresh}
+        model={null}
+        effort={null}
+        approvalMode="autoEdits"
+        intent="changeCode"
+        diffStats={{ filesChanged: 0, linesAdded: 0, linesRemoved: 0 }}
+        tokenUsage={null}
+        contextPercent={null}
+        streaming={false}
+        busy={false}
+        onSend={onSend}
+        onIntentChange={vi.fn()}
+        onModelEffortChange={vi.fn()}
+        onApprovalModeChange={vi.fn()}
+        onFocusChanges={vi.fn()}
+        onFocusTerminal={vi.fn()}
+      />,
+    )
+
+    const input = screen.getByRole('textbox', { name: 'Message to agent' })
+    fireEvent.change(input, { target: { value: '/skill:build' } })
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('option')).toHaveTextContent('KanbanShift skill')
+    fireEvent.keyDown(input, { key: 'Tab' })
+    expect((input as HTMLTextAreaElement).value).toContain('kanbanshift_get_skill')
+    expect(onSend).not.toHaveBeenCalled()
+
+    fireEvent.change(input, { target: { value: '/skill:build-check Check this ticket' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onSend).toHaveBeenCalledWith(expect.stringMatching(/"build-check".*kanbanshift_get_skill[\s\S]*Check this ticket/))
+  })
+
   it('opens an ARIA combobox/listbox on /, filters while typing, navigates with arrows, inserts with Tab, and closes on Esc', () => {
     const onSend = vi.fn()
 

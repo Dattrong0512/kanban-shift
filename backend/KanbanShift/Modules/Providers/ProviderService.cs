@@ -1674,6 +1674,10 @@ internal sealed partial class ProviderService(
         {
             models = ProviderModelCatalog.ClaudeAliases();
         }
+        else if (kind == ProviderKind.ClaudeCode)
+        {
+            models = ModelReleases.WithAdditionalClaudeModels(row?.Version, models);
+        }
 
         return new ProviderStatusDto(
             kind,

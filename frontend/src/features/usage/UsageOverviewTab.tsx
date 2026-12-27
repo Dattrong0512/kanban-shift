@@ -258,7 +258,7 @@ export function UsageOverviewTab({
 
       {/* 3 top KPI cards with subtle bottom sparklines */}
       <section aria-label="Usage overview" className="grid grid-cols-1 gap-3.5 md:grid-cols-3">
-        <Card className="flex flex-col justify-between gap-3 p-4">
+        <Card className="accent-surface flex flex-col justify-between gap-3 p-4">
           <div className="flex items-start justify-between gap-2">
             <div>
               <div className="text-ui font-medium text-muted-foreground">Request count</div>
@@ -268,7 +268,7 @@ export function UsageOverviewTab({
             </div>
             <span
               aria-hidden="true"
-              className="inline-flex size-8 shrink-0 items-center justify-center rounded-[8px] border border-border bg-surface text-primary"
+              className="inline-flex size-8 shrink-0 items-center justify-center rounded-control bg-primary/15 text-brand-text"
             >
               <ArrowLeftRight className="size-4" />
             </span>
@@ -288,7 +288,7 @@ export function UsageOverviewTab({
           <MiniSparkline {...sparkline} values={overview.requestSparkline} label="Request count trend" format={(v) => formatMetricValue(v, 'requests')} />
         </Card>
 
-        <Card className="flex flex-col justify-between gap-3 p-4">
+        <Card className="accent-surface flex flex-col justify-between gap-3 p-4">
           <div className="flex items-start justify-between gap-2">
             <div>
               <div className="text-ui font-medium text-muted-foreground">Total tokens</div>
@@ -298,7 +298,7 @@ export function UsageOverviewTab({
             </div>
             <span
               aria-hidden="true"
-              className="inline-flex size-8 shrink-0 items-center justify-center rounded-[8px] border border-border bg-surface text-primary"
+              className="inline-flex size-8 shrink-0 items-center justify-center rounded-control bg-primary/15 text-brand-text"
             >
               <Layers className="size-4" />
             </span>
@@ -324,7 +324,7 @@ export function UsageOverviewTab({
           <MiniSparkline {...sparkline} values={overview.tokenSparkline} label="Total tokens trend" format={(v) => formatMetricValue(v, 'tokens')} />
         </Card>
 
-        <Card className="flex flex-col justify-between gap-3 p-4">
+        <Card className="accent-surface flex flex-col justify-between gap-3 p-4">
           <div className="flex items-start justify-between gap-2">
             <div>
               <div className="text-ui font-medium text-muted-foreground">Cost</div>
@@ -334,7 +334,7 @@ export function UsageOverviewTab({
             </div>
             <span
               aria-hidden="true"
-              className="inline-flex size-8 shrink-0 items-center justify-center rounded-[8px] border border-border bg-surface text-primary"
+              className="inline-flex size-8 shrink-0 items-center justify-center rounded-control bg-primary/15 text-brand-text"
             >
               <Receipt className="size-4" />
             </span>

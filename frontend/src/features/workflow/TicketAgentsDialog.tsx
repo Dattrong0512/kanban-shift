@@ -50,7 +50,7 @@ function toAgentChoice(sel: AgentSelection, providers: readonly ProviderOption[]
   }
 
   const entry = providers.find((p) => p.kind === sel.provider)
-  const modelObj = entry ? resolveEffectiveModel(entry.models, sel.model) : undefined
+  const modelObj = entry ? resolveEffectiveModel(entry, sel.model) : undefined
   const effort = resolveEffortForModel(modelObj, sel.effort)
 
   return {
@@ -107,7 +107,7 @@ export function TicketAgentsDialog({ open, ticketId, onClose, onSaved }: Props) 
         const leadProvider = (wf.lead?.selected.provider ?? wf.codeProvider ?? '') as ProviderKind | ''
         const leadModel = wf.lead?.selected.model ?? wf.codeModel ?? ''
         const leadEntry = loadedProviders.codeProviders.find((p) => p.kind === leadProvider)
-        const leadEffModel = leadEntry ? resolveEffectiveModel(leadEntry.models, leadModel) : undefined
+        const leadEffModel = leadEntry ? resolveEffectiveModel(leadEntry, leadModel) : undefined
         const leadEffort = resolveEffortForModel(leadEffModel, wf.lead?.selected.effort ?? wf.codeEffort)
         const leadState: AgentSelection = {
           provider: leadProvider,
@@ -123,7 +123,7 @@ export function TicketAgentsDialog({ open, ticketId, onClose, onSaved }: Props) 
         const revEntry =
           loadedProviders.reviewProviders.find((p) => p.kind === revProvider) ??
           loadedProviders.codeProviders.find((p) => p.kind === revProvider)
-        const revEffModel = revEntry ? resolveEffectiveModel(revEntry.models, revModel) : undefined
+        const revEffModel = revEntry ? resolveEffectiveModel(revEntry, revModel) : undefined
         const revEffort = resolveEffortForModel(revEffModel, wf.reviewEffort)
         const revState: AgentSelection = {
           provider: revProvider,
@@ -153,13 +153,13 @@ export function TicketAgentsDialog({ open, ticketId, onClose, onSaved }: Props) 
 
   const handleLeadProviderChange = (provider: ProviderKind) => {
     const entry = codeProviders.find((p) => p.kind === provider)
-    const model = entry ? resolveEffectiveModel(entry.models, '') : undefined
+    const model = entry ? resolveEffectiveModel(entry, '') : undefined
     setLead({ provider, profileId: null, model: '', effort: defaultEffortForModel(model) })
   }
 
   const handleReviewerProviderChange = (provider: ProviderKind) => {
     const entry = reviewProviders.find((p) => p.kind === provider) ?? codeProviders.find((p) => p.kind === provider)
-    const model = entry ? resolveEffectiveModel(entry.models, '') : undefined
+    const model = entry ? resolveEffectiveModel(entry, '') : undefined
     setReviewer({ provider, profileId: null, model: '', effort: defaultEffortForModel(model) })
   }
 

@@ -14,6 +14,7 @@ export interface SlashCommandMenuProps {
 }
 
 function sourceBadgeLabel(command: SlashCommand): string | null {
+  if (command.action === 'applySkill') return 'KanbanShift skill'
   if (command.source === 'skill') {
     return 'Skill'
   }
@@ -78,7 +79,7 @@ export function SlashCommandMenu({
                 onSelect(command)
               }}
               className={`flex cursor-pointer items-start justify-between gap-2 rounded-md px-2.5 py-1.5 text-left transition-colors duration-150 ${
-                isActive ? 'bg-muted text-foreground' : 'text-foreground hover:bg-muted/70'
+                isActive ? 'bg-primary/15 text-foreground' : 'text-foreground hover:bg-muted/70'
               }`}
             >
               <div className="flex min-w-0 flex-1 flex-col gap-0.5">

@@ -78,7 +78,7 @@ export function readTerminalTheme(root: HTMLElement = document.documentElement):
       foreground,
       cursor: foreground,
       cursorAccent: surface,
-      selectionBackground: '#5A3E31',
+      selectionBackground: '#392C5C',
       selectionForeground: foreground,
       black: surface,
       red: danger,
@@ -104,7 +104,7 @@ export function readTerminalTheme(root: HTMLElement = document.documentElement):
     foreground,
     cursor: foreground,
     cursorAccent: surface,
-    selectionBackground: '#F3DDD2',
+    selectionBackground: '#E3D6FD',
     selectionForeground: foreground,
     black: foreground,
     red: danger,
@@ -127,7 +127,7 @@ export function readTerminalTheme(root: HTMLElement = document.documentElement):
 
 export function readTerminalFontFamily(root: HTMLElement = document.documentElement): string {
   const value = window.getComputedStyle(root).getPropertyValue('--font-mono').trim()
-  return value.length > 0 ? value : "'JetBrains Mono', 'Cascadia Mono', Consolas, ui-monospace, monospace"
+  return value.length > 0 ? value : "'Geist Mono Variable', 'Cascadia Mono', Consolas, ui-monospace, monospace"
 }
 
 /** Subscribes to `.dark` / `data-theme` attribute changes on `<html>` so xterm theme updates live. */

@@ -131,8 +131,11 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
         var (baseBranch, baseSha) = await baseTask.ConfigureAwait(false);
         var problems = new List<string>();
         var existing = branches.Local.FirstOrDefault(b => b.Name == branch);
+        var unborn = baseSha is null && branches.DefaultBase is null
+                     && worktrees.FirstOrDefault(w => w.IsMain) is { Branch: not null, HeadSha: { Length: > 0 } head }
+                     && head.All(c => c == '0');
 
-        if (baseSha is null && (explicitBase is not null || existing is null))
+        if (!unborn && baseSha is null && (explicitBase is not null || existing is null))
         {
             problems.Add(explicitBase is null
                 ? "No commit is available as a starting point. Make an initial commit or fetch a branch."
@@ -173,7 +176,9 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
 
                 commands.Add(existing is not null
                     ? $"git worktree add \"{path}\" {branch}"
-                    : $"git worktree add -b {branch} --no-track \"{path}\" {baseBranch}");
+                    : unborn
+                        ? $"git worktree add --orphan -b {branch} \"{path}\""
+                        : $"git worktree add -b {branch} --no-track \"{path}\" {baseBranch}");
             }
         }
         else
@@ -191,7 +196,7 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
             }
             else
             {
-                if (mainDirty)
+                if (mainDirty && !unborn)
                 {
                     problems.Add("The main working tree has uncommitted changes. Commit them or use a worktree.");
                 }
@@ -201,13 +206,14 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
                     problems.Add($"Branch '{branch}' is already checked out at {checkedOutAt}.");
                 }
 
-                commands.Add(existing is not null ? $"git switch {branch}" : $"git switch -c {branch} --no-track {baseBranch}");
+                commands.Add(existing is not null ? $"git switch {branch}"
+                    : unborn ? $"git switch -c {branch} --no-track" : $"git switch -c {branch} --no-track {baseBranch}");
             }
         }
 
         var trackedBase = baseSha is not null && baseBranch != "HEAD" && baseBranch != branch ? baseBranch : null;
         return new WorkspacePreview(branch, path, request.Mode, trackedBase, existing is not null, pathExists, checkedOutAt, canReuse,
-            mainDirty, commands, problems, baseSha ?? existing?.Sha);
+            mainDirty, commands, problems, baseSha ?? existing?.Sha, unborn);
     }
 
     private static async Task<(string Branch, string? Sha)> ResolveBaseAsync(string repo, string baseBranch, CancellationToken ct)
@@ -253,9 +259,20 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
 
             string[] args = preview.BranchExists
                 ? [.. ParallelCheckout, "worktree", "add", preview.Path, preview.Branch]
-                : [.. ParallelCheckout, "worktree", "add", "-b", preview.Branch, "--no-track", preview.Path, start];
+                : preview.Unborn
+                    ? [.. ParallelCheckout, "worktree", "add", "--orphan", "-b", preview.Branch, preview.Path]
+                    : [.. ParallelCheckout, "worktree", "add", "-b", preview.Branch, "--no-track", preview.Path, start];
 
-            await GitRunner.RunCheckedAsync(repo, args, "worktree_failed", GitRunner.NetworkTimeout, ct: ct).ConfigureAwait(false);
+            try
+            {
+                await GitRunner.RunCheckedAsync(repo, args, "worktree_failed", GitRunner.NetworkTimeout, ct: ct).ConfigureAwait(false);
+            }
+            catch (GitOperationException ex) when (preview.Unborn && ex.Message.Contains("unknown option", StringComparison.Ordinal)
+                && ex.Message.Contains("orphan", StringComparison.Ordinal))
+            {
+                throw new GitOperationException("worktree_failed",
+                    "A worktree before the first commit requires Git 2.42 or newer. Choose Local branch or update Git.", ex.Detail);
+            }
 
             await RefreshIndexAsync(preview.Path).ConfigureAwait(false);
         }
@@ -263,7 +280,9 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
         {
             string[] args = preview.BranchExists
                 ? [.. ParallelCheckout, "switch", preview.Branch]
-                : [.. ParallelCheckout, "switch", "--create", preview.Branch, "--no-track", start];
+                : preview.Unborn
+                    ? [.. ParallelCheckout, "switch", "--create", preview.Branch, "--no-track"]
+                    : [.. ParallelCheckout, "switch", "--create", preview.Branch, "--no-track", start];
 
             await git.RefreshIndexAsync(repo, await git.GetStatusAsync(repo, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
             await GitRunner.RunCheckedAsync(repo, args, "switch_failed", ct: ct).ConfigureAwait(false);
@@ -298,9 +317,9 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
         var target = worktrees.FirstOrDefault(w => SamePath(w.Path, worktreePath) && !TeamGitNames.IsWorker(w))
             ?? throw new GitOperationException("unknown_worktree", "That folder is not a worktree of this repository.");
 
-        await RequireRemovableAsync(target, ct).ConfigureAwait(false);
+        var status = await RequireRemovableAsync(target, ct).ConfigureAwait(false);
 
-        if (Directory.Exists(target.Path))
+        if (status is { HasCommits: true })
         {
             var unpushed = await GitRunner
                 .RunAsync(target.Path, ["rev-list", "--count", "HEAD", "--not", "--remotes"], readOnly: true, ct: ct)
@@ -325,7 +344,7 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
     }
 
     /// <summary>Refuses the main checkout, a locked worktree, uncommitted files and commits that only a detached HEAD keeps.</summary>
-    internal async Task RequireRemovableAsync(WorktreeInfo target, CancellationToken ct = default)
+    internal async Task<WorkingTreeStatus?> RequireRemovableAsync(WorktreeInfo target, CancellationToken ct = default)
     {
         if (target.IsMain)
         {
@@ -339,7 +358,7 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
 
         if (!Directory.Exists(target.Path))
         {
-            return;
+            return null;
         }
 
         var status = await git.GetStatusAsync(target.Path, ct).ConfigureAwait(false);
@@ -353,6 +372,8 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
         {
             throw new GitOperationException("unsaved_commits", UnsavedCommits);
         }
+
+        return status;
     }
 
     internal const string UnsavedCommits = "Its commits are on no branch. Create a branch for them first.";

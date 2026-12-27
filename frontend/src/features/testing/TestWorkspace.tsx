@@ -1,8 +1,7 @@
-import { useCallback, useId, useMemo, useState } from 'react'
-import { CircleDot, FlaskConical, Globe, Play, ShieldCheck, Sigma, Square, X } from 'lucide-react'
+import { useCallback, useMemo, useState } from 'react'
+import { CircleDot, FlaskConical, Globe, Play, ShieldCheck, Sigma, Square } from 'lucide-react'
 import type { Realtime } from '../../lib/realtime'
 import { Button, Chip } from '../../shared/ui'
-import { useModalFocus } from '../../shared/ui/useModalFocus'
 import { useTicketWorkflow } from '../workflow/useTicketWorkflow'
 import { workflowAction } from '../workflow/workflowApi'
 import { AcceptancePanel } from './AcceptancePanel'
@@ -16,7 +15,6 @@ import {
   skipEvidenceSetup,
 } from './EvidenceSetupDialog'
 import { FormalPanel } from './FormalPanel'
-import { QaApplicationsCard } from './QaApplicationsCard'
 import { qaResult } from './QaRunReport'
 import { RunHistoryPanel } from './RunHistoryPanel'
 import { runTotals } from './testFormat'
@@ -25,6 +23,7 @@ import { formalResult, NOT_RUN, SETUP_REQUIRED, testsResult } from './testLanes'
 import { rerunAction, TestReport } from './TestReport'
 import { TestTriagePanel } from './TestTriagePanel'
 import { useBrowserQaState, useFormalState } from './verificationState'
+import { VerificationSettingsDialog } from './VerificationSettingsDialog'
 
 type CheckKey = 'tests' | 'formal' | 'browser'
 
@@ -287,9 +286,10 @@ export function TestWorkspace({ projectId, ticketId, realtime, onOpenQaSettings,
       />
 
       {settingsOpen && (
-        <CheckSettingsDialog
+        <VerificationSettingsDialog
           projectId={projectId}
           automaticFormal={formalState.formal?.automatic ?? null}
+          formalError={formalState.error}
           onChangeAutomaticFormal={(next) => void formalState.setAutomatic(next)}
           onClose={() => {
             setSettingsOpen(false)
@@ -297,57 +297,6 @@ export function TestWorkspace({ projectId, ticketId, realtime, onOpenQaSettings,
           }}
         />
       )}
-    </div>
-  )
-}
-
-function CheckSettingsDialog({
-  projectId,
-  automaticFormal,
-  onChangeAutomaticFormal,
-  onClose,
-}: {
-  projectId: string
-  automaticFormal: boolean | null
-  onChangeAutomaticFormal: (automatic: boolean) => void
-  onClose: () => void
-}) {
-  const titleId = useId()
-  const { dialogRef, initialFocusRef } = useModalFocus<HTMLElement, HTMLButtonElement>({ open: true, onCancel: onClose })
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4 backdrop-blur-[1px]">
-      <section
-        ref={dialogRef}
-        tabIndex={-1}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        className="flex max-h-[85vh] w-full max-w-3xl flex-col gap-4 overflow-y-auto rounded-dialog border border-border bg-card p-5 shadow-card-drag focus:outline-none"
-      >
-        <div className="flex items-center justify-between gap-2">
-          <h2 id={titleId} className="text-title font-semibold text-foreground">
-            Verification settings
-          </h2>
-          <Button ref={initialFocusRef} variant="icon" aria-label="Close settings" onClick={onClose}>
-            <X aria-hidden="true" className="size-4" />
-          </Button>
-        </div>
-
-        {automaticFormal !== null && (
-          <label className="inline-flex cursor-pointer items-center gap-2 text-ui text-foreground">
-            <input
-              type="checkbox"
-              checked={automaticFormal}
-              onChange={(e) => onChangeAutomaticFormal(e.target.checked)}
-              className="size-4 accent-primary"
-            />
-            Run formal verification with every Testing step of this project
-          </label>
-        )}
-
-        <QaApplicationsCard projectId={projectId} />
-      </section>
     </div>
   )
 }

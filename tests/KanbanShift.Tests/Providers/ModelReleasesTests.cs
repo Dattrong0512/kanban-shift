@@ -5,9 +5,30 @@ using KanbanShift.Modules.Providers.Gemini;
 
 namespace KanbanShift.Tests;
 
-/// <summary>Pickers offer current models only, and say when just the CLI is too old. The lists are what the CLIs printed on 2026-12-26.</summary>
+/// <summary>Current defaults, supported earlier models, and new model requirements for official CLIs.</summary>
 public class ModelReleasesTests
 {
+    [Fact]
+    public void Claude_catalog_keeps_live_choices_and_adds_earlier_models_that_initialize_omits()
+    {
+        ModelDto[] models =
+        [
+            new("opus", "Opus 5.6", true, ResolvedId: "claude-opus-5-6"),
+            new("sonnet", "Sonnet 5.6", false, ResolvedId: "claude-sonnet-5-6"),
+            new("opus-previous", "Opus 5.5", false, ResolvedId: "claude-opus-5-5", Older: true),
+        ];
+
+        Assert.Same(models, ModelReleases.WithAdditionalClaudeModels("2.1.346", models));
+        var combined = ModelReleases.WithAdditionalClaudeModels("2.1.358", models);
+        Assert.Equal(12, combined.Count);
+        Assert.Equal("opus", Assert.Single(combined, m => m.IsDefault).Id);
+        Assert.Equal("opus-previous", Assert.Single(combined, m => m.ResolvedId == "claude-opus-5-5").Id);
+        var opus46 = Assert.Single(combined, m => m.Id == "claude-opus-4-6");
+        Assert.True(opus46.Older);
+        Assert.Equal(["low", "medium", "high", "max"], opus46.Efforts!);
+        Assert.Empty(Assert.Single(combined, m => m.Id == "claude-haiku-4-5-20251001").Efforts!);
+    }
+
     [Fact]
     public void An_older_default_moves_to_the_newest_model_of_its_family()
     {

@@ -194,7 +194,7 @@ describe('Card', () => {
     expect(selectedCard).toHaveClass('rounded-card', 'border-primary', 'shadow-card', 'inset-shadow-[2px_0_0_var(--primary)]')
 
     const title = screen.getByRole('heading', { name: 'Workspace overview' })
-    expect(title).toHaveClass('font-serif', 'font-medium')
+    expect(title).toHaveClass('font-serif', 'text-title', 'font-semibold')
 
     const dragCard = screen.getByTestId('drag-card')
     expect(dragCard).toHaveClass('shadow-card-drag')

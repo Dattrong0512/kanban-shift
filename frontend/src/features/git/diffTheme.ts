@@ -3,8 +3,8 @@ import { registerCustomTheme } from '@pierre/diffs'
 /** Code colors, close to Visual Studio. Functions and components have a color of their own and are bold, so they stand out. The library needs plain values, not CSS variables. `contrast.test.ts` checks them on every diff background. */
 export const CODE_COLORS = {
   light: {
-    background: '#FFFFFF',
-    text: '#171717',
+    background: '#FAF9FD',
+    text: '#211B30',
     keyword: '#0000E0',
     type: '#00596B',
     method: '#6A1FB0',
@@ -16,8 +16,8 @@ export const CODE_COLORS = {
     tag: '#7A3300',
   },
   dark: {
-    background: '#171717',
-    text: '#EDEDED',
+    background: '#0C0D12',
+    text: '#F3F4F6',
     keyword: '#85C6F7',
     type: '#4EC9B0',
     method: '#FFD866',

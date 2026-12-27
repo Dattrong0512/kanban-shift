@@ -81,8 +81,9 @@ export function normalizeTeam(team: Partial<Team> | null | undefined): Team {
 }
 
 /** Resolves the active model: the selected ID when visible, else the provider's default model, else the first visible model. */
-export function resolveEffectiveModel(models: readonly ProviderModel[], modelId: string | null | undefined): ProviderModel | undefined {
-  const visible = filterVisibleModels(models)
+export function resolveEffectiveModel(entry: ProviderOption | undefined, modelId: string | null | undefined): ProviderModel | undefined {
+  const models = entry?.models ?? []
+  const visible = filterVisibleModels(models, entry?.kind)
   const pool = visible.length > 0 ? visible : models
   return (modelId ? pool.find((m) => m.id === modelId) ?? pool.find((m) => m.resolvedId === modelId) : undefined)
     ?? pool.find((m) => m.isDefault) ?? pool[0]
@@ -163,9 +164,9 @@ export function resolveEffortForModel(model: ProviderModel | undefined, current:
 
 /** A saved model and effort as the pickers show them. A model that the provider no longer lists becomes its default. */
 export function savedChoice(entry: ProviderOption | undefined, model?: string | null, effort?: string | null): ModelChoice {
-  const models = entry?.models ?? []
+  const models = filterVisibleModels(entry?.models ?? [], entry?.kind)
   const known = models.find((m) => m.id === model || (model && m.resolvedId === model))?.id ?? ''
-  return { model: known, effort: resolveEffortForModel(resolveEffectiveModel(models, known), effort) }
+  return { model: known, effort: resolveEffortForModel(resolveEffectiveModel(entry, known), effort) }
 }
 
 export function createDefaultWorker(providers: readonly ProviderOption[], preferred?: Partial<AgentChoice> | null): AgentChoice {
@@ -175,7 +176,7 @@ export function createDefaultWorker(providers: readonly ProviderOption[], prefer
     (preferred?.provider ? pool.find((p) => p.kind === preferred.provider) : undefined) ??
     pool[0]
   const providerKind: ProviderKind = chosenProvider?.kind ?? preferred?.provider ?? 'claudeCode'
-  const effectiveModel = chosenProvider ? resolveEffectiveModel(chosenProvider.models, preferred?.model) : undefined
+  const effectiveModel = chosenProvider ? resolveEffectiveModel(chosenProvider, preferred?.model) : undefined
   const effort = resolveEffortForModel(effectiveModel, preferred?.effort)
 
   return {

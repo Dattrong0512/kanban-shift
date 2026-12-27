@@ -20,6 +20,41 @@ internal static class ModelReleases
         new(ProviderKind.ClaudeCode, "claude-sonnet", [5, 6], "Sonnet 5.6", new Version(2, 1, 354)),
     ];
 
+    // Claude Code's initialize response lists the current aliases. These explicit IDs are also
+    // offered by its interactive picker and were checked with --model and initialize on 2.1.358.
+    private static readonly (string Id, string Name)[] AdditionalClaudeModels =
+    [
+        ("claude-opus-5-5", "Opus 5.5"),
+        ("claude-sonnet-5-5", "Sonnet 5.5"),
+        ("claude-fable-5-1", "Fable 5.1"),
+        ("claude-haiku-4-5-20251001", "Haiku 4.5"),
+        ("claude-sonnet-5", "Sonnet 5"),
+        ("claude-opus-5", "Opus 5"),
+        ("claude-fable-5", "Fable 5"),
+        ("claude-opus-4-8", "Opus 4.8"),
+        ("claude-opus-4-7", "Opus 4.7"),
+        ("claude-opus-4-6", "Opus 4.6"),
+    ];
+
+    public static IReadOnlyList<ModelDto> WithAdditionalClaudeModels(string? cliVersion, IReadOnlyList<ModelDto> models)
+    {
+        // Third-party Claude endpoints supply their own catalog. Use the resolved hosted alias as a guard.
+        if (!Version.TryParse(cliVersion?.Split('-', '+')[0], out var installed) || installed < new Version(2, 1, 354)
+            || !models.Any(m => m.Id == "opus" && m.ResolvedId?.StartsWith("claude-opus-", StringComparison.Ordinal) == true))
+        {
+            return models;
+        }
+
+        var seen = models.SelectMany(m => new[] { m.Id, m.ResolvedId ?? m.Id }).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return [.. models, .. AdditionalClaudeModels.Where(m => seen.Add(m.Id)).Select(m => new ModelDto(
+            m.Id, $"Claude {m.Name}", false, m.Id switch
+            {
+                "claude-haiku-4-5-20251001" => [],
+                "claude-opus-4-6" => ["low", "medium", "high", "max"],
+                _ => ["low", "medium", "high", "xhigh", "max"],
+            }, Description: "Availability depends on your Claude account.", ResolvedId: m.Id, Older: true))];
+    }
+
     /// <summary>Google turned these off or serves another model under their name, but Gemini CLI can still list them.</summary>
     private static readonly FrozenSet<string> Replaced = new[]
     {

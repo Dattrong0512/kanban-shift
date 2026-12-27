@@ -69,7 +69,8 @@ describe('TicketCardView agent enhancements', () => {
     const implement = screen.getByRole('region', { name: 'Implement' })
     expect(within(implement).getAllByText('Running')).toHaveLength(1)
     expect(container.querySelectorAll('[data-card-status]')).toHaveLength(1)
-    expect(container.querySelector('[data-card-status="running"] .animate-pulse')).not.toBeNull()
+    expect(container.querySelector('[data-card-status="running"] .agent-pulse')).not.toBeNull()
+    expect(container.querySelector('[data-workflow-live="implement"]')).not.toBeNull()
 
     const line = 'Edited DiscountRules.cs (+42 -8). Running dotnet build…'
     expect(implement).not.toHaveTextContent(line)

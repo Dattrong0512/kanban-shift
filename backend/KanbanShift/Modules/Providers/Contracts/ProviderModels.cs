@@ -42,7 +42,7 @@ public static class EffortLevels
 /// <summary>
 /// A model the CLI offers, with the reasoning effort levels it accepts (empty = no effort choice), default level, and optional description.
 /// <see cref="ResolvedId"/> is the full id behind an alias such as <c>opus</c>. <see cref="Older"/> means the same list has a newer
-/// generation of this family, or the provider replaced the model: pickers do not offer it.
+/// generation of this family, or the provider replaced the model. Pickers prioritize current models.
 /// </summary>
 public sealed record ModelDto(
     string Id,

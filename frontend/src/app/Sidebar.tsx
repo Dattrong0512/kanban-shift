@@ -112,7 +112,7 @@ export const Sidebar = memo(function Sidebar({
     })
 
   return (
-    <aside aria-label="Workspaces" data-testid="workspace-left-sidebar" className="flex min-h-0 w-[var(--layout-sidebar)] shrink-0 flex-col border-r border-border bg-surface">
+    <aside aria-label="Workspaces" data-testid="workspace-left-sidebar" className="flex min-h-0 w-[var(--layout-sidebar)] shrink-0 flex-col border-r border-border/70 bg-surface">
       <header aria-label="Project" className="flex h-10 shrink-0 items-center gap-1 pl-2 pr-1.5">
         <label htmlFor="project-select" className="sr-only">
           Project
@@ -218,7 +218,7 @@ const TicketRow = memo(function TicketRow({ ticket, workflow, summary, column, s
         aria-current={selected ? 'true' : undefined}
         title={`${ticket.issueKey} ${ticket.title}`}
         onClick={() => onSelect(ticket.id)}
-        className={`flex w-full cursor-pointer flex-col gap-1 rounded-control px-2 py-1.5 text-left ${selected ? 'bg-muted' : 'hover:bg-muted/60'}`}
+        className={`flex w-full cursor-pointer flex-col gap-1 rounded-control px-2 py-1.5 text-left transition-colors duration-150 ${selected ? 'bg-primary/15' : 'hover:bg-muted/60'}`}
       >
         <span className="flex w-full items-baseline gap-2">
           <span className={`min-w-0 flex-1 truncate text-ui ${selected ? 'font-medium text-foreground' : 'text-text-normal'}`}>{ticket.title}</span>

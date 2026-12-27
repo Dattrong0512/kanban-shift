@@ -14,7 +14,7 @@ export function AgentsView({ project, onOpenTicket }: { project: Project | null;
     <div className="h-full overflow-y-auto">
       <div className="mx-auto flex w-full max-w-[820px] flex-col gap-6 px-6 py-8">
         <header className="flex flex-wrap items-center justify-between gap-3">
-          <h1 className="font-serif text-heading font-medium leading-tight text-foreground">Agents</h1>
+          <h1 className="text-heading font-semibold leading-tight text-foreground">Agents</h1>
           {permission === 'default' && (
             <Button variant="secondary" onClick={() => void Notification.requestPermission().then(setPermission)}>
               <Bell aria-hidden="true" className="size-4" />

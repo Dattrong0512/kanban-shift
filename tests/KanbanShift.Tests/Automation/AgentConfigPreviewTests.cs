@@ -58,6 +58,28 @@ public sealed class AgentConfigPreviewTests
     }
 
     [Fact]
+    public async Task Ticket_chat_lists_recently_trusted_skills_for_each_provider()
+    {
+        await using var env = await SessionsTests.SetupAsync(tickets: 1);
+        var automationPath = $"/api/projects/{env.ProjectId}/automation";
+        var slashPath = $"/api/projects/{env.ProjectId}/slash-commands?ticketId={env.Tickets[0]}";
+        await env.Ctx.JsonAsync(HttpMethod.Put, automationPath, SkillRule("awaiting_review", "# Awaiting review"), HttpStatusCode.NoContent);
+        await SaveAndTrustAsync(env.Ctx, automationPath, SkillRule("next_turn", "# Shared skill\nHidden skill body"));
+        await SaveAndTrustAsync(env.Ctx, automationPath, SkillRule("review_only", "# Review skill", step: "codeReview"));
+        await SaveAndTrustAsync(env.Ctx, automationPath, SkillRule("codex_only", "# Codex skill", provider: "codex"));
+
+        foreach (var provider in new[] { "claudeCode", "codex", "geminiCli" })
+        {
+            var commands = await env.Ctx.JsonAsync(HttpMethod.Get, $"{slashPath}&provider={provider}");
+            var skills = commands.EnumerateArray().Where(item => item.GetProperty("action").GetString() == "applySkill")
+                .Select(item => item.GetProperty("name").GetString()).ToList();
+            Assert.Equal(provider == "codex" ? ["skill:codex_only", "skill:next_turn"] : new[] { "skill:next_turn" },
+                skills.OrderBy(name => name, StringComparer.Ordinal));
+            Assert.DoesNotContain("Hidden skill body", commands.GetRawText(), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public async Task Preview_skills_catalog_matches_real_step_brief_including_overrides_and_budget_overflow()
     {
         await using var env = await SessionsTests.SetupAsync(description: WorkflowTests.WithAc);

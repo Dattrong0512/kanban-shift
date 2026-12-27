@@ -41,14 +41,14 @@ interface ColumnAccent {
   icon: LucideIcon
 }
 
-/** Each step has its own tint. Code Review uses amber, and the verified steps share green. */
+/** Workflow colors are shared with active ticket progress. */
 const COLUMN_ACCENTS: Record<Column, ColumnAccent> = {
   backlog: { iconClass: 'text-muted-foreground', icon: Layers },
   explain: { iconClass: 'text-column-explain', icon: Search },
   plan: { iconClass: 'text-column-plan', icon: FileText },
-  implement: { iconClass: 'text-running', icon: Code },
-  testing: { iconClass: 'text-success', icon: FlaskConical },
-  codeReview: { iconClass: 'text-warning', icon: MessageSquare },
+  implement: { iconClass: 'text-column-implement', icon: Code },
+  testing: { iconClass: 'text-warning', icon: FlaskConical },
+  codeReview: { iconClass: 'text-running', icon: MessageSquare },
   done: { iconClass: 'text-success', icon: SquareCheck },
 }
 
@@ -280,13 +280,13 @@ export const BoardColumn = memo(function BoardColumn({
       ref={setNodeRef}
       aria-labelledby={`col-${id}`}
       data-column={id}
-      className={`flex max-h-full w-[var(--layout-column)] shrink-0 flex-col rounded-card border border-border bg-surface transition-[background-color,box-shadow] duration-150 ease-out ${
+      className={`flex max-h-full w-[var(--layout-column)] shrink-0 flex-col rounded-card bg-surface/70 transition-[background-color,box-shadow] duration-150 ease-out ${
         isOver ? 'ring-2 ring-inset ring-primary/60' : ''
       }`}
     >
-      <header className="flex h-9 shrink-0 items-center gap-2 px-3">
+      <header className="flex h-10 shrink-0 items-center gap-2 px-3">
         <AccentIcon aria-hidden="true" className={`size-3.5 shrink-0 ${accent.iconClass}`} />
-        <h2 id={`col-${id}`} className="truncate text-ui font-medium text-foreground">
+        <h2 id={`col-${id}`} className="truncate text-ui font-semibold text-foreground">
           {label}
         </h2>
         <span
@@ -318,7 +318,7 @@ export const BoardColumn = memo(function BoardColumn({
           <p className="px-3 py-3 text-ui text-muted-foreground">No tickets</p>
         )
       ) : (
-        <ul className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-1.5 pb-1.5">
+        <ul className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2">
           {tickets.map((t) => (
             <li key={t.id}>
               <DraggableCard

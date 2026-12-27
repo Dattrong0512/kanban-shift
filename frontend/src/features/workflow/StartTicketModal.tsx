@@ -111,8 +111,8 @@ export function StartTicketModal({
     dialogRef.current?.focus()
 
     const onKey = (e: KeyboardEvent) => {
-      // The confirmation on top of the form handles its own keys.
-      if (dialogRef.current?.querySelector('[role="alertdialog"]')) {
+      // Nested settings and confirmations handle their own keys.
+      if (dialogRef.current?.querySelector('[aria-modal="true"]')) {
         return
       }
 

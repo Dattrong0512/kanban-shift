@@ -8,8 +8,8 @@ import { TerminalChatsCard } from './TerminalChatsCard'
 import type { Project } from '../../lib/types'
 
 const THEME_OPTIONS: { id: Theme; label: string; description: string; icon: LucideIcon }[] = [
-  { id: 'light', label: 'Light', description: 'Neutral light grays.', icon: Sun },
-  { id: 'dark', label: 'Dark', description: 'Neutral dark grays (default).', icon: Moon },
+  { id: 'light', label: 'Light', description: 'Light surfaces with violet accents.', icon: Sun },
+  { id: 'dark', label: 'Dark', description: 'Dark surfaces with violet accents. Default.', icon: Moon },
   { id: 'system', label: 'System', description: 'Follow your operating system color preference.', icon: Monitor },
 ]
 

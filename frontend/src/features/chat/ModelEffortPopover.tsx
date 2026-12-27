@@ -67,7 +67,7 @@ function buildInitialDraft(
   providers: readonly ProviderStatus[],
 ): DraftSelection {
   const status = providers.find((item) => item.kind === baseProvider)
-  const visible = filterVisibleModels(status?.models ?? [])
+  const visible = filterVisibleModels(status?.models ?? [], status?.kind)
   const trimmedModel = baseModel?.trim() ?? ''
   const matchedModel = trimmedModel
     ? (visible.find((m) => m.id === trimmedModel || m.id.toLowerCase() === trimmedModel.toLowerCase()) ?? null)
@@ -152,8 +152,8 @@ export function ModelEffortPopover({
     [providers, provider],
   )
   const activeVisibleModels = useMemo(
-    () => filterVisibleModels(activeProviderStatus?.models ?? []),
-    [activeProviderStatus?.models],
+    () => filterVisibleModels(activeProviderStatus?.models ?? [], activeProviderStatus?.kind),
+    [activeProviderStatus?.models, activeProviderStatus?.kind],
   )
   const activeModelObj = useMemo(() => {
     const trimmed = model?.trim() ?? ''
@@ -209,8 +209,8 @@ export function ModelEffortPopover({
     [providers, draft.provider],
   )
   const draftVisibleModels = useMemo(
-    () => filterVisibleModels(draftProviderStatus?.models ?? []),
-    [draftProviderStatus?.models],
+    () => filterVisibleModels(draftProviderStatus?.models ?? [], draftProviderStatus?.kind),
+    [draftProviderStatus?.models, draftProviderStatus?.kind],
   )
   const draftModelObj = useMemo(() => {
     const trimmed = draft.model.trim()
@@ -260,7 +260,7 @@ export function ModelEffortPopover({
 
   const handleSelectProvider = (nextProvider: ProviderKind) => {
     const status = providers.find((item) => item.kind === nextProvider)
-    const visible = filterVisibleModels(status?.models ?? [])
+    const visible = filterVisibleModels(status?.models ?? [], status?.kind)
     const nextModel = defaultModelFor(visible)
     setDraft({
       provider: nextProvider,

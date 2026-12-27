@@ -162,9 +162,9 @@ describe('GlobalAgentSettings', () => {
 
     render(<GlobalAgentSettings />)
 
-    expect(screen.getByRole('heading', { name: 'Global defaults' })).toHaveClass('font-serif', 'text-title', 'font-medium')
-    expect(screen.getByRole('heading', { name: 'Global skills' })).toHaveClass('font-serif', 'text-title', 'font-medium')
-    expect(screen.getByRole('heading', { name: 'Global hooks' })).toHaveClass('font-serif', 'text-title', 'font-medium')
+    expect(screen.getByRole('heading', { name: 'Global defaults' })).toHaveClass('font-serif', 'text-title', 'font-semibold')
+    expect(screen.getByRole('heading', { name: 'Global skills' })).toHaveClass('font-serif', 'text-title', 'font-semibold')
+    expect(screen.getByRole('heading', { name: 'Global hooks' })).toHaveClass('font-serif', 'text-title', 'font-semibold')
 
     // Neither global form renders an "All projects" or "Global" checkbox.
     const skillForm = screen.getByRole('form', { name: 'Global skill form' })

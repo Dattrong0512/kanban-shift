@@ -34,9 +34,10 @@ export function isSyntheticDefaultModel(model: ProviderModel): boolean {
   return name === 'default' || /^default\s*\(/.test(name)
 }
 
-/** Filters out redundant synthetic "default" entries reported by CLIs. */
-export function filterVisibleModels(models: readonly ProviderModel[]): ProviderModel[] {
-  return models.filter((m) => !m.older && !isSyntheticDefaultModel(m))
+/** Include supported earlier Claude and Codex models alongside their current defaults. */
+export function filterVisibleModels(models: readonly ProviderModel[], kind?: ProviderKind | ''): ProviderModel[] {
+  const includeOlder = kind === 'claudeCode' || kind === 'codex'
+  return models.filter((m) => (includeOlder || !m.older) && !isSyntheticDefaultModel(m))
 }
 
 /** Formats a concrete model option with its full versioned name and ID when not already included. */
@@ -76,8 +77,8 @@ export function formatDefaultModelOption(defaultModel: ProviderModel | undefined
 }
 
 /** The model a choice runs on: the picked one, else the CLI's default model. */
-export function effectiveModel(models: readonly ProviderModel[], choice: ModelChoice): ProviderModel | undefined {
-  const visible = filterVisibleModels(models)
+export function effectiveModel(models: readonly ProviderModel[], choice: ModelChoice, kind?: ProviderKind | ''): ProviderModel | undefined {
+  const visible = filterVisibleModels(models, kind)
   const pool = visible.length > 0 ? visible : models
   return pool.find((m) => m.id === choice.model) ?? pool.find((m) => m.isDefault) ?? pool[0]
 }
@@ -111,7 +112,7 @@ export function ModelEffortPicker({
   refreshing?: boolean
   onRefresh?: () => void
 }) {
-  const visible = filterVisibleModels(models)
+  const visible = filterVisibleModels(models, providerKind)
   const modelSelectClass = 'h-8 min-w-0 max-w-full rounded-control border border-field bg-surface px-2.5 text-meta text-foreground disabled:opacity-50'
   const effortSelectClass = 'h-8 min-w-0 max-w-full rounded-control border border-field bg-surface px-2.5 text-meta text-foreground disabled:opacity-60'
 
@@ -137,7 +138,7 @@ export function ModelEffortPicker({
     )
   }
 
-  const current = effectiveModel(visible, value)
+  const current = effectiveModel(visible, value, providerKind)
   const efforts = current?.efforts ?? []
   const defaultModel = visible.find((m) => m.isDefault) ?? visible[0]
   const defaultLabel = formatDefaultModelOption(defaultModel)

@@ -17,14 +17,14 @@ const PADDING_CLASS: Record<CardPadding, string> = {
 }
 
 /**
- * Shared surface card (UI guidelines): 12px radius, 1px border, subtle warm shadow.
+ * Shared surface card with a soft edge and visual emphasis on the selected state.
  * The accent applies only when `selected` is true (D3-b).
  */
 export function Card({ as = 'div', padding = 'md', selected = false, dragging = false, className, children, ...rest }: CardProps) {
   const Tag = as
   const classes = [
     'rounded-card border bg-card transition-[border-color,box-shadow] duration-150 ease-out',
-    selected ? 'border-primary inset-shadow-[2px_0_0_var(--primary)]' : 'border-border',
+    selected ? 'border-primary inset-shadow-[2px_0_0_var(--primary)]' : 'border-transparent',
     dragging ? 'shadow-card-drag' : 'shadow-card',
     PADDING_CLASS[padding],
     className,
@@ -44,7 +44,7 @@ export interface CardHeaderProps extends HTMLAttributes<HTMLDivElement> {
 }
 
 export function CardHeader({ className, children, ...rest }: CardHeaderProps) {
-  const classes = ['flex items-center justify-between gap-3 border-b border-border/80 px-4 py-3', className].filter(Boolean).join(' ')
+  const classes = ['flex items-center justify-between gap-3 px-4 pb-2 pt-4', className].filter(Boolean).join(' ')
   return (
     <div {...rest} className={classes}>
       {children}
@@ -62,7 +62,7 @@ export interface CardTitleProps extends HTMLAttributes<HTMLHeadingElement> {
 export function CardTitle({ as = 'h2', serif = false, className, children, ...rest }: CardTitleProps) {
   const Tag = as
   const typography = serif
-    ? 'font-serif text-title font-medium leading-snug tracking-[-0.015em] text-foreground'
+    ? 'font-serif text-title font-semibold leading-snug tracking-[-0.015em] text-foreground'
     : 'text-body font-semibold tracking-[-0.01em] text-foreground'
   const classes = [typography, className].filter(Boolean).join(' ')
   return (

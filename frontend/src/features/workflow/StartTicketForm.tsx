@@ -37,6 +37,8 @@ import { terminalPermissionFor } from '../agents/terminalPermissions'
 import { BaseBranchCombobox, resolveRecommendedBase } from '../git/BaseBranchCombobox'
 import { DEFAULT_CHOICE, formatModelName, type ModelChoice } from '../providers/ModelEffortPicker'
 import { ProviderSignIn } from '../providers/ProviderSignIn'
+import { VerificationSettingsDialog } from '../testing/VerificationSettingsDialog'
+import { useFormalState } from '../testing/verificationState'
 import { StepTeamSection } from './StepTeamSection'
 import {
   agentCountSummary,
@@ -132,12 +134,14 @@ export function StartTicketForm({
   const [previewError, setPreviewError] = useState<string | null>(null)
   const [agentOptionsOpen, setAgentOptionsOpen] = useState(embedded)
   const [advancedOpen, setAdvancedOpen] = useState(false)
+  const [verificationSettings, setVerificationSettings] = useState<'formal' | 'evidence' | null>(null)
   const userToggledAgentOptionsRef = useRef(false)
   const userPickedCodeRef = useRef(false)
   const userPickedReviewRef = useRef(false)
   const userEditedTeamRef = useRef(false)
 
   const canOpenInteractiveTerminal = code === 'claudeCode' || code === 'codex'
+  const formalState = useFormalState(projectId, ticketId, null, null, verificationSettings === 'formal')
 
   useEffect(() => {
     gitBranches(projectId)
@@ -449,13 +453,13 @@ export function StartTicketForm({
     setCodeProfileId(null)
 
     const nextEntry = providers.find((p) => p.kind === nextKind)
-    const nextModel = nextEntry ? resolveEffectiveModel(nextEntry.models, '') : undefined
+    const nextModel = nextEntry ? resolveEffectiveModel(nextEntry, '') : undefined
     const nextEffort = defaultEffortForModel(nextModel)
     setCodeChoice({ model: '', effort: nextEffort })
 
     if (!review) {
       const reviewEntry = reviewProviders.find((p) => p.kind === nextKind) ?? nextEntry
-      const reviewDefaultModel = reviewEntry ? resolveEffectiveModel(reviewEntry.models, '') : undefined
+      const reviewDefaultModel = reviewEntry ? resolveEffectiveModel(reviewEntry, '') : undefined
       setReviewChoice({ model: '', effort: defaultEffortForModel(reviewDefaultModel) })
     }
   }
@@ -466,7 +470,7 @@ export function StartTicketForm({
     setReviewProfileId(null)
 
     const nextEntry = reviewProviders.find((p) => p.kind === nextKind) ?? providers.find((p) => p.kind === nextKind)
-    const nextModel = nextEntry ? resolveEffectiveModel(nextEntry.models, '') : undefined
+    const nextModel = nextEntry ? resolveEffectiveModel(nextEntry, '') : undefined
     setReviewChoice({ model: '', effort: defaultEffortForModel(nextModel) })
   }
 
@@ -475,8 +479,8 @@ export function StartTicketForm({
   const reviewProviderEntry =
     reviewProviders.find((p) => p.kind === effectiveReviewKind) ?? providers.find((p) => p.kind === effectiveReviewKind)
 
-  const resolvedCodeModel = resolveEffectiveModel(codeProviderEntry?.models ?? [], codeChoice.model)
-  const resolvedReviewModel = resolveEffectiveModel(reviewProviderEntry?.models ?? [], reviewChoice.model)
+  const resolvedCodeModel = resolveEffectiveModel(codeProviderEntry, codeChoice.model)
+  const resolvedReviewModel = resolveEffectiveModel(reviewProviderEntry, reviewChoice.model)
   const resolvedCodeEffort = resolveEffortForModel(resolvedCodeModel, codeChoice.effort)
   const resolvedReviewEffort = resolveEffortForModel(resolvedReviewModel, reviewChoice.effort)
 
@@ -534,7 +538,7 @@ export function StartTicketForm({
     }
 
     const launchLiveTerminal = openTerminal && canOpenInteractiveTerminal
-    const submittedBase = effectiveBaseParam ?? (reuse ? undefined : preview.baseBranch ?? undefined)
+    const submittedBase = preview.unborn || reuse ? undefined : (effectiveBaseParam ?? preview.baseBranch ?? undefined)
 
     void onStart({
       workspaceMode: mode,
@@ -678,9 +682,13 @@ export function StartTicketForm({
             disabled={busy}
             fetching={fetching}
             error={branchError}
+            placeholder={preview?.unborn ? 'No commits yet' : undefined}
             onChange={handleBaseBranchChange}
             onFetch={fetchBranches}
           />
+        )}
+        {preview?.unborn && (
+          <p className="text-meta text-muted-foreground">This branch starts without a base. Your first commit will establish its history.</p>
         )}
 
         <div className="flex flex-col gap-1">
@@ -819,7 +827,7 @@ export function StartTicketForm({
           ))}
 
           <div className="border-t border-border pt-4">
-            <VerificationSummary />
+            <VerificationSummary disabled={busy} onConfigure={setVerificationSettings} />
           </div>
 
           {approvalLevel && (
@@ -924,13 +932,30 @@ export function StartTicketForm({
     </form>
   )
 
+  const verificationDialog = verificationSettings && (
+    <VerificationSettingsDialog
+      kind={verificationSettings}
+      projectId={projectId}
+      automaticFormal={formalState.formal?.automatic ?? null}
+      formalError={formalState.error}
+      onChangeAutomaticFormal={(next) => void formalState.setAutomatic(next)}
+      onClose={() => setVerificationSettings(null)}
+    />
+  )
+
   if (embedded) {
-    return formContent
+    return (
+      <>
+        {formContent}
+        {verificationDialog}
+      </>
+    )
   }
 
   return (
     <Card as="div" padding="md">
       {formContent}
+      {verificationDialog}
     </Card>
   )
 }

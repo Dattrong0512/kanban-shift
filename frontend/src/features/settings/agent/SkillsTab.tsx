@@ -3,6 +3,7 @@ import { RefreshCw } from 'lucide-react'
 import { Button, Card, CardHeader, CardTitle, FIELD_INPUT_CLASS, Field } from '../../../shared/ui'
 import { apiErrorMessage } from '../../../lib/api'
 import { ProjectJsonEditor, ProjectSettingsSplit } from '../ProjectJsonEditor'
+import { RuleImportButton } from './RuleImportButton'
 import { AgentItemRow } from './AgentItemRow'
 import { CopyRuleDialog } from './CopyRuleDialog'
 import { FormFeedback } from '../../../shared/ui/FormFeedback'
@@ -210,6 +211,22 @@ export function SkillsTab({ projectId, externalRefreshKey = 0 }: { projectId: st
     setSyncToken((value) => value + 1)
   }
 
+  const importSkill = (fileName: string, body: string) => {
+    clearFeedback()
+    if (!body.trim() || body.length > 16_000) {
+      setFormError('Choose a non-empty Markdown file up to 16,000 characters.')
+      return
+    }
+
+    const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(body)?.[1]
+    const fileSlug = fileName.replace(/\.md$/i, '').replace(/[^a-z0-9_-]+/gi, '-')
+    const name = /^name:[ \t]*['"]?([a-z][a-z0-9_-]{0,63})['"]?[ \t]*\r?$/im.exec(header ?? '')?.[1]
+      ?? (fileSlug.toLowerCase() === 'skill' ? '' : fileSlug)
+    setDraft({ ...createInitialRule('skill'), name, body })
+    setEditing(false)
+    setFormStatus('Review the name and scope, then save the skill.')
+  }
+
   const hasCustomStep =
     draft.step !== '*' && !AGENT_WORKFLOW_STEP_OPTIONS.some((option) => option.value === draft.step)
   const hasCustomProvider = !SKILL_PROVIDERS.some((option) => option.value === draft.provider)
@@ -240,10 +257,12 @@ export function SkillsTab({ projectId, externalRefreshKey = 0 }: { projectId: st
                 Manage reusable SKILL.md instructions for this project. Shared skills across all projects live in Settings → Global defaults.
               </p>
             </div>
-            <Button variant="secondary" disabled={busy} onClick={handleRefresh}>
-              <RefreshCw aria-hidden="true" className="size-4" />
-              Refresh
-            </Button>
+            <div className="flex flex-wrap justify-end gap-2">
+              <RuleImportButton label="Import SKILL.md" accept=".md" disabled={busy || editing} onRead={importSkill} onError={setFormError} />
+              <Button variant="icon" aria-label="Refresh skills" disabled={busy} onClick={handleRefresh}>
+                <RefreshCw aria-hidden="true" className="size-4" />
+              </Button>
+            </div>
           </CardHeader>
 
           <div className="@container flex flex-col gap-4 p-4">
@@ -300,25 +319,6 @@ export function SkillsTab({ projectId, externalRefreshKey = 0 }: { projectId: st
                     ))}
                   </select>
                 </Field>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-4">
-                <label className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-2 text-ui text-muted-foreground">
-                  <span>Import SKILL.md</span>
-                  <input
-                    type="file"
-                    accept=".md"
-                    disabled={busy}
-                    className="max-w-full text-ui"
-                    onChange={async (e) => {
-                      const file = e.target.files?.[0]
-
-                      if (file && file.size <= 64000) {
-                        updateDraft({ body: await file.text() })
-                      }
-                    }}
-                  />
-                </label>
               </div>
 
               <Field id="settings-skill-body" label="Skill instructions / SKILL.md">

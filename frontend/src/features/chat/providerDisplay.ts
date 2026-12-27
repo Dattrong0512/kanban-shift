@@ -12,7 +12,7 @@ export function resolveShortModelLabel(
 ): string {
   const trimmed = model?.trim() ?? ''
   const status = providers.find((item) => item.kind === provider)
-  const visible = filterVisibleModels(status?.models ?? [])
+  const visible = filterVisibleModels(status?.models ?? [], status?.kind)
 
   if (trimmed) {
     const exact = visible.find((m) => m.id === trimmed || m.id.toLowerCase() === trimmed.toLowerCase())

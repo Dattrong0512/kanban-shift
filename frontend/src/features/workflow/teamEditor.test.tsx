@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ProviderStatus } from '../providers/providerApi'
 import { StartTicketForm } from './StartTicketForm'
+import { StartTicketModal } from './StartTicketModal'
 import { TicketAgentsDialog } from './TicketAgentsDialog'
 import type { Team, Workflow } from './workflowApi'
 
@@ -77,6 +78,64 @@ function makeWorkflow(over: Partial<Workflow> = {}): Workflow {
 }
 
 describe('StartTicketForm Agent & options team editor', () => {
+  it('configures both verification checks before starting a branch without a base commit', async () => {
+    const formalSettings: unknown[] = []
+    const starts: unknown[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/providers') return json([codex, claude])
+      if (url === '/api/providers/additional') return json([])
+      if (url.endsWith('/git/branches')) return json({ current: 'trunk', defaultBase: null, local: [], remote: [] })
+      if (url.endsWith('/start/preview')) return json({ ...preview, baseBranch: null, unborn: true })
+      if (url.endsWith('/formal/settings')) {
+        formalSettings.push(JSON.parse(String(init?.body)))
+        return json({ automatic: true })
+      }
+      if (url.endsWith('/formal')) return json({ automatic: false, run: null })
+      if (url.endsWith('/qa')) return json({ setup: { cliFound: true, nodeFound: true }, applications: [] })
+      if (url.endsWith('/approval-modes')) return json({ projectId: 'p1', fullAccessConfirmed: true, providers: [] })
+      if (url.endsWith('/workflow/start')) {
+        starts.push(JSON.parse(String(init?.body)))
+        return json(makeWorkflow({ column: 'explain' }))
+      }
+      return json({})
+    }))
+
+    const onClose = vi.fn()
+    render(<StartTicketModal open projectId="p1" ticketId="t1" ticketKey="PROJ-10" onClose={onClose} />)
+    const start = screen.getByRole('dialog', { name: 'Start PROJ-10' })
+    const formalButton = within(start).getByRole('button', { name: 'Formal Verification Required' })
+    formalButton.focus()
+    fireEvent.click(formalButton)
+    const formal = screen.getByRole('dialog', { name: 'Formal Verification settings' })
+    const automatic = await within(formal).findByRole('checkbox', { name: /Run formal verification/ })
+    fireEvent.click(automatic)
+    await waitFor(() => expect(automatic).toBeChecked())
+    expect(formalSettings).toEqual([{ automatic: true }])
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(formal).not.toBeInTheDocument()
+    expect(formalButton).toHaveFocus()
+    expect(onClose).not.toHaveBeenCalled()
+
+    fireEvent.click(within(start).getByRole('button', { name: 'Evidence Verification Optional' }))
+    const evidence = screen.getByRole('dialog', { name: 'Evidence Verification settings' })
+    fireEvent.click(await within(evidence).findByRole('button', { name: 'Add application' }))
+    const application = within(evidence).getByRole('form', { name: 'Application' })
+    expect(application).toBeVisible()
+    expect(application.parentElement?.closest('form')).toBeNull()
+    fireEvent.click(within(evidence).getByRole('button', { name: 'Close settings' }))
+    expect(evidence).not.toBeInTheDocument()
+    expect(starts).toEqual([])
+
+    expect(await within(start).findByText(/Your first commit will establish its history/)).toBeVisible()
+    const startButton = within(start).getByRole('button', { name: 'Start Explain' })
+    await waitFor(() => expect(startButton).toBeEnabled())
+    fireEvent.click(startButton)
+    await waitFor(() => expect(starts).toHaveLength(1))
+    expect(starts[0]).toMatchObject({ workspaceMode: 'worktree', reuseExisting: false })
+    expect(starts[0]).not.toHaveProperty('baseBranch')
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
   it('loads project team default, supports Auto/Manual workers, preserves values on toggle, and sends team without overwriting project default', async () => {
     const projectDefaultTeam: Team = {
       implementation: { mode: 'multi', selection: 'auto', maxWorkers: 2, workers: [] },

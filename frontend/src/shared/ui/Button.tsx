@@ -17,7 +17,7 @@ export type ButtonProps =
     })
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
-  primary: 'bg-primary px-3 font-medium text-primary-foreground hover:opacity-90',
+  primary: 'brand-action bg-primary px-3 font-medium text-primary-foreground hover:opacity-90',
   secondary: 'border border-border bg-card px-3 font-medium text-foreground hover:bg-muted',
   ghost: 'px-2.5 font-medium text-muted-foreground hover:bg-muted hover:text-foreground',
   icon: 'w-8 p-0 text-muted-foreground hover:bg-muted hover:text-foreground',

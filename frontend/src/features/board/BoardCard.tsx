@@ -91,7 +91,7 @@ function StatusPill({ status }: { status: CardStatus }) {
     >
       <span
         aria-hidden="true"
-        className={`size-1.5 shrink-0 rounded-pill ${tone.dot} ${status.live ? 'animate-pulse motion-reduce:animate-none' : ''}`}
+        className={`size-1.5 shrink-0 rounded-pill ${tone.dot} ${status.live ? 'agent-pulse motion-reduce:animate-none' : ''}`}
       />
       <span className="truncate">{status.label}</span>
     </span>
@@ -209,9 +209,10 @@ export const TicketCardView = memo(function TicketCardView({
 
   return (
     <div
+      data-workflow-live={status?.live ? column : undefined}
       data-needs-user={agentNeedsUser ? 'true' : undefined}
-      className={`group relative rounded-card text-left transition-[border-color,box-shadow] duration-150 ease-out ${shadowClass} ${
-        selected ? 'card-selected border-[1.5px] border-primary' : 'border border-border bg-card hover:border-primary/60'
+      className={`group relative rounded-card text-left transition-[background-color,border-color,box-shadow] duration-150 ease-out ${shadowClass} ${
+        selected ? 'card-selected border border-primary/70' : 'border border-transparent bg-card hover:bg-muted'
       }`}
     >
       <button
@@ -233,7 +234,7 @@ export const TicketCardView = memo(function TicketCardView({
           <TypeGlyph type={ticket.type} />
           {priority && <priority.icon aria-label={`Priority ${ticket.priority}`} className={`size-3.5 shrink-0 ${priority.tone}`} />}
         </span>
-        <span className="line-clamp-2 text-ui font-medium text-foreground">{ticket.title}</span>
+        <span className="line-clamp-2 text-body font-medium text-foreground">{ticket.title}</span>
         {status && <StatusPill status={status} />}
         {agentLabel && (
           <span className="flex w-full min-w-0 items-center gap-1.5 text-meta text-muted-foreground">

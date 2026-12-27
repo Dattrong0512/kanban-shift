@@ -3,6 +3,7 @@ import { RefreshCw } from 'lucide-react'
 import { Button, Card, CardHeader, CardTitle, FIELD_INPUT_CLASS, Field } from '../../../shared/ui'
 import { apiErrorMessage } from '../../../lib/api'
 import { ProjectJsonEditor, ProjectSettingsSplit } from '../ProjectJsonEditor'
+import { RuleImportButton } from './RuleImportButton'
 import { AgentItemRow } from './AgentItemRow'
 import { BuiltInHooks } from './BuiltInHooks'
 import { CopyRuleDialog } from './CopyRuleDialog'
@@ -18,6 +19,7 @@ import {
   findGlobalOverrideName,
   formatStepScope,
   hookFromJson,
+  isPlainObject,
   promoteAgentRule,
   saveAutomationRule,
   serializeHook,
@@ -27,6 +29,7 @@ import {
   type AutomationRule,
   type CopyRuleResponse,
   type HooksJson,
+  type HookJsonItem,
 } from './automationApi'
 import { validateHooksEditorWithSchema } from './manifestSchema'
 
@@ -218,6 +221,46 @@ export function HooksTab({ projectId, externalRefreshKey = 0 }: { projectId: str
     }
   }
 
+  const importHooks = async (_fileName: string, contents: string) => {
+    clearFeedback()
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(contents)
+    } catch {
+      setListError('Choose a valid JSON file.')
+      return
+    }
+
+    try {
+      const entries = Array.isArray(parsed) ? parsed : isPlainObject(parsed) ? parsed.hooks : null
+      if (!Array.isArray(entries) || entries.length === 0 || entries.length > 32) {
+        throw new Error('Choose a hooks.json file containing 1 to 32 hooks.')
+      }
+
+      const hooks = entries.map((item: unknown) => {
+        if (!isPlainObject(item)) return item
+        if (item.script) {
+          throw new Error('Import hooks with companion scripts from Repository suggestions.')
+        }
+        return { ...item, body: item.body ?? item.command, step: item.step ?? (Array.isArray(item.steps) ? item.steps.join(',') : undefined) }
+      })
+      const problem = validateProjectHooksJson({ hooks })
+      if (problem) throw new Error(problem)
+
+      const existing = new Set(projectHooks.map(({ rule }) => rule.name.toLowerCase()))
+      const incoming = (hooks as HookJsonItem[]).filter((hook) => !existing.has(hook.name.trim().toLowerCase()))
+      if (incoming.length === 0) {
+        setListStatus('These hooks are already in the project.')
+        return
+      }
+
+      await applyJson({ hooks: [...jsonValue.hooks, ...incoming] })
+      setListStatus(`Imported ${incoming.length} of ${hooks.length} hooks for review. Trust and enable each hook to apply it.`)
+    } catch (error) {
+      setListError(error instanceof Error ? error.message : 'Could not import hooks.json.')
+    }
+  }
+
   const handleRefresh = () => {
     void load()
     setSuggestionsRefreshKey((value) => value + 1)
@@ -250,10 +293,12 @@ export function HooksTab({ projectId, externalRefreshKey = 0 }: { projectId: str
                 Run provider-agnostic lifecycle commands for this project. Shared hooks across all projects live in Settings → Global defaults.
               </p>
             </div>
-            <Button variant="secondary" disabled={busy} onClick={handleRefresh}>
-              <RefreshCw aria-hidden="true" className="size-4" />
-              Refresh
-            </Button>
+            <div className="flex flex-wrap justify-end gap-2">
+              <RuleImportButton label="Import hooks.json" accept=".json" disabled={busy || !data} onRead={importHooks} onError={setListError} />
+              <Button variant="icon" aria-label="Refresh hooks" disabled={busy} onClick={handleRefresh}>
+                <RefreshCw aria-hidden="true" className="size-4" />
+              </Button>
+            </div>
           </CardHeader>
 
           <div className="@container flex flex-col gap-4 p-4 text-ui">
@@ -342,6 +387,7 @@ export function HooksTab({ projectId, externalRefreshKey = 0 }: { projectId: str
                   <label className={`inline-flex items-center gap-2 text-ui ${canBlock ? 'text-foreground' : 'text-muted-foreground'}`}>
                     <input
                       type="checkbox"
+                      className="settings-switch"
                       checked={canBlock ? draft.blocking : false}
                       disabled={!canBlock}
                       onChange={(e) => updateDraft({ blocking: e.target.checked })}
@@ -350,7 +396,7 @@ export function HooksTab({ projectId, externalRefreshKey = 0 }: { projectId: str
                   </label>
 
                   <label className="inline-flex items-center gap-2 text-ui text-foreground">
-                    <input type="checkbox" checked={draft.repoRoot} onChange={(e) => updateDraft({ repoRoot: e.target.checked })} />
+                    <input type="checkbox" className="settings-switch" checked={draft.repoRoot} onChange={(e) => updateDraft({ repoRoot: e.target.checked })} />
                     <span>Run from repository root</span>
                   </label>
                 </div>

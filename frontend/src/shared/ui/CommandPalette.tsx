@@ -78,9 +78,9 @@ function CommandPaletteDialog({ commands, onClose }: Omit<Props, 'open'>) {
         aria-modal="true"
         aria-label="Command palette"
         onMouseDown={(e) => e.stopPropagation()}
-        className="w-[min(560px,92vw)] overflow-hidden rounded-dialog border border-border bg-card shadow-card-drag"
+        className="w-[min(560px,92vw)] accent-surface overflow-hidden rounded-dialog border border-border bg-card shadow-card-drag"
       >
-        <div className="flex items-center gap-2 border-b border-border px-3.5 transition-colors duration-150 ease-out focus-within:border-b-primary focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring/40">
+        <div className="flex items-center gap-2 px-3.5 transition-colors duration-150 ease-out focus-within:border-b-primary focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring/40">
           <Search aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
           <input
             ref={input}

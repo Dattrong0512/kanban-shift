@@ -927,3 +927,50 @@ describe('Tools & permissions tab', () => {
     expect(screen.getByRole('textbox', { name: 'Tools & permissions JSON' })).toBeInTheDocument()
   })
 })
+
+function importFile(label: string, fileName: string, content: string) {
+  const file = new File([content], fileName)
+  Object.defineProperty(file, 'arrayBuffer', { value: async () => new TextEncoder().encode(content).buffer })
+  fireEvent.change(screen.getByLabelText(label), { target: { files: [file] } })
+}
+
+describe('Project automation imports', () => {
+  it('loads a named Markdown skill for review with all providers selected', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ rules: [], events: [], skills: [], hooks: [], permissions: [], verification: [] })))
+    render(<ProjectSettings project={sampleProject} section="skills" />)
+
+    const body = '---\nname: build-check\ndescription: Check the build\n---\n# Build check'
+    importFile('Import SKILL.md', 'SKILL.md', body)
+
+    await waitFor(() => expect(screen.getByLabelText('Skill instructions / SKILL.md')).toHaveValue(body))
+    expect(screen.getByLabelText('Name', { exact: true })).toHaveValue('build-check')
+    expect(screen.getByLabelText('Provider', { exact: true })).toHaveValue('*')
+    expect(screen.getByRole('button', { name: 'Save for review' })).toBeEnabled()
+  })
+
+  it('imports a hook manifest as a project rule for review', async () => {
+    const writes: unknown[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/automation') && init?.method === 'PUT') {
+        writes.push(JSON.parse(String(init.body)))
+        return new Response(null, { status: 204 })
+      }
+      return Response.json({ rules: [], events: [], skills: [], hooks: [], permissions: [], verification: [] })
+    }))
+    render(<ProjectSettings project={sampleProject} section="hooks" />)
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Import hooks.json' })).toBeEnabled())
+    importFile('Import hooks.json', 'hooks.json', JSON.stringify([
+      { name: 'show-status', event: 'BeforeAgentStart', command: 'git status --short', steps: ['implement'] },
+    ]))
+
+    expect(await screen.findByText(/Imported 1 of 1 hooks for review/)).toBeInTheDocument()
+    expect(writes).toEqual([expect.objectContaining({
+      name: 'show-status',
+      event: 'BeforeAgentStart',
+      body: 'git status --short',
+      step: 'implement',
+      global: false,
+    })])
+  })
+})

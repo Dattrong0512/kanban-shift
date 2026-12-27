@@ -75,7 +75,7 @@ export function EvidenceRules({ settings, onSaved }: Props) {
         </Field>
         <div className="flex flex-col gap-2">
           <label className="inline-flex cursor-pointer items-center gap-2 text-ui text-foreground">
-            <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} className="size-4 accent-primary" />
+            <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} className="settings-switch" />
             Keep only the latest runs of each ticket
           </label>
           {keep && (

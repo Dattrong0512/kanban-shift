@@ -32,7 +32,7 @@ export const MIN_TERMINAL_FIT_WIDTH = 120
 export const MIN_TERMINAL_FIT_HEIGHT = 60
 
 const MAX_TRANSIENT_FIT_RETRIES = 6
-// ASCII-escaped Vietnamese glyph probe so JetBrains Mono loads both latin and vietnamese unicode-range subsets.
+// ASCII-escaped Vietnamese glyph probe so Geist Mono Variable loads both latin and vietnamese unicode-range subsets.
 const TERMINAL_FONT_PROBE_TEXT = 'ABC 0123 Ti\u1EBFng Vi\u1EC7t \u0111\u01A1\u01B0\u0103\u00E2'
 
 const utf8Encoder = new TextEncoder()
@@ -741,8 +741,8 @@ export class TerminalSession {
 
     if (typeof fontSet.load === 'function') {
       void Promise.allSettled([
-        fontSet.load('400 13px "JetBrains Mono"', TERMINAL_FONT_PROBE_TEXT),
-        fontSet.load('700 13px "JetBrains Mono"', TERMINAL_FONT_PROBE_TEXT),
+        fontSet.load('400 13px "Geist Mono Variable"', TERMINAL_FONT_PROBE_TEXT),
+        fontSet.load('700 13px "Geist Mono Variable"', TERMINAL_FONT_PROBE_TEXT),
       ]).then(() => {
         this.refreshTerminalFonts()
       })

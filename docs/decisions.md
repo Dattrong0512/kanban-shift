@@ -14,7 +14,7 @@ Windows x64 and macOS from one code base; use the primitives of each system dire
 
 ## D3. UI/UX and visual identity
 
-Neutral grays with dark as the default, color only for states, diffs and agents, Inter + JetBrains Mono in six text sizes, sidebar of tickets, split panes with tabs, actions always in view, Lucide icons, status = icon + text. → [D03](decisions/D03-ui-ux-and-visual-identity.md)
+Violet accents with dark as the default, color-coded workflow stages, Inter + Geist Mono in six text sizes, sidebar of tickets, split panes with tabs, actions always in view, Lucide icons, status = icon + text. → [D03](decisions/D03-ui-ux-and-visual-identity.md)
 
 ## D4. Official agent CLI integration over structured stdio
 

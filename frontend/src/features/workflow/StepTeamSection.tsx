@@ -1,4 +1,5 @@
 import { FileCode, Loader2, Lock, RefreshCw, ShieldCheck } from 'lucide-react'
+import { AgentIcon } from '../../shared/ui/AgentIcon'
 import { filterVisibleModels, formatModelName } from '../providers/ModelEffortPicker'
 import { ModelNotice } from '../providers/ModelNotice'
 import type { ProviderKind } from '../providers/providerApi'
@@ -59,8 +60,15 @@ export function StepTeamSection({
       : 'Code agent'
 
   const providerEntry = primary?.provider ? providers.find((p) => p.kind === primary.provider) : undefined
-  const visibleModels = providerEntry ? filterVisibleModels(providerEntry.models) : []
-  const effectiveModel = providerEntry ? resolveEffectiveModel(providerEntry.models, primary?.model) : undefined
+  const visibleModels = providerEntry ? filterVisibleModels(providerEntry.models, providerEntry.kind) : []
+  const currentOptions = visibleModels.filter((m) => !m.older)
+  const otherOptions = visibleModels.filter((m) => m.older)
+  const modelOption = (model: (typeof visibleModels)[number]) => (
+    <option key={model.id} value={model.id} title={model.description ?? model.id}>
+      {formatModelName(model)}
+    </option>
+  )
+  const effectiveModel = providerEntry ? resolveEffectiveModel(providerEntry, primary?.model) : undefined
   const efforts = effortsForModel(effectiveModel)
   const currentEffort = resolveEffortForModel(effectiveModel, primary?.effort)
   const selectedModelValue = visibleModels.some((m) => m.id === primary?.model)
@@ -104,7 +112,10 @@ export function StepTeamSection({
       {primary && (
         <div className="flex flex-col gap-2.5">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-ui font-semibold text-foreground">{agentLabel}</span>
+            <span className="inline-flex items-center gap-2 text-ui font-semibold text-foreground">
+              {primary.provider && <AgentIcon provider={primary.provider} name={providerEntry?.displayName} className="size-4" />}
+              {agentLabel}
+            </span>
             {isMulti && (
               <span className="rounded-pill bg-muted px-2.5 py-0.5 text-meta font-medium text-foreground">Primary</span>
             )}
@@ -162,7 +173,7 @@ export function StepTeamSection({
                 disabled={disabled || visibleModels.length === 0}
                 onChange={(e) => {
                   const nextId = e.target.value
-                  const nextModel = resolveEffectiveModel(providerEntry?.models ?? [], nextId)
+                  const nextModel = resolveEffectiveModel(providerEntry, nextId)
                   const nextEffort = resolveEffortForModel(nextModel, primary.effort)
                   primary.onModelChange(nextId, nextEffort)
                 }}
@@ -171,11 +182,10 @@ export function StepTeamSection({
                 {visibleModels.length === 0 ? (
                   <option value="">{providerEntry?.modelsUnavailableReason ? 'Models unavailable' : 'Default'}</option>
                 ) : (
-                  visibleModels.map((m) => (
-                    <option key={m.id} value={m.id} title={m.description ?? m.id}>
-                      {formatModelName(m)}
-                    </option>
-                  ))
+                  <>
+                    {currentOptions.map(modelOption)}
+                    {otherOptions.length > 0 && <optgroup label="Other models">{otherOptions.map(modelOption)}</optgroup>}
+                  </>
                 )}
               </select>
             </div>

@@ -55,7 +55,7 @@ export function SettingsView({
 
   const navItemClass = (active: boolean) =>
     `flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-control px-3 text-left text-ui transition-colors duration-150 ease-out ${
-      active ? 'bg-muted font-semibold text-foreground' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
+      active ? 'bg-primary/15 font-semibold text-brand-text' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
     }`
 
   return (
@@ -63,10 +63,7 @@ export function SettingsView({
       {/* One fixed width for every section, so the section list never moves when the content changes. */}
       <div className="mx-auto flex w-full max-w-[1380px] flex-1 flex-col gap-6 p-6">
         <header className="flex flex-col gap-1">
-          <h1 className="font-serif text-heading font-medium leading-tight text-foreground">Settings</h1>
-          <p className="text-ui text-muted-foreground">
-            Configure workspace appearance, projects, AI providers, Jira, global defaults, AI agent settings, and runtime diagnostics.
-          </p>
+          <h1 className="text-heading font-semibold leading-tight text-foreground">Settings</h1>
         </header>
 
         <div className="flex flex-col gap-6 @[720px]:flex-row @[720px]:items-start">

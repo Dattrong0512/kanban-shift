@@ -269,6 +269,7 @@ export interface UseTicketChatResult {
   /** Provider whose slash commands are currently shown (matches the selected Lead). */
   slashCommandProvider: ProviderKind
   slashCommands: SlashCommand[]
+  refreshSlashCommands: () => void
   approvalMode: ApprovalMode
   intent: ChatIntent
   isUnconfiguredBacklog: boolean
@@ -329,6 +330,8 @@ export function useTicketChat(
   const [queuedMessages, setQueuedMessages] = useState<QueuedFollowUpMessage[]>([])
   const [pendingApprovals, setPendingApprovals] = useState<Array<{ sessionId: string; approval: PendingApproval }>>([])
   const [slashCommands, setSlashCommands] = useState<SlashCommand[]>([])
+  const [slashRefresh, setSlashRefresh] = useState(0)
+  const refreshSlashCommands = useCallback(() => setSlashRefresh((value) => value + 1), [])
 
   const [selectedProvider, setSelectedProvider] = useState<ProviderKind | null>(null)
   const [selectedModel, setSelectedModel] = useState<string | null>(null)
@@ -1059,7 +1062,7 @@ export function useTicketChat(
         }
       })
     return () => controller.abort()
-  }, [projectId, slashCommandProvider, ticketId, sessionRefreshKey])
+  }, [projectId, slashCommandProvider, ticketId, sessionRefreshKey, slashRefresh])
 
   const sessionApprovalMode = session?.approvalMode ?? null
 
@@ -1487,7 +1490,7 @@ export function useTicketChat(
     }
 
     const status = providers.find((p) => p.kind === failure.alternative)
-    const visible = filterVisibleModels(status?.models ?? [])
+    const visible = filterVisibleModels(status?.models ?? [], status?.kind)
     const model = visible.find((m) => m.isDefault) ?? visible[0]
     const nextTarget: AgentTarget = {
       provider: failure.alternative,
@@ -1743,6 +1746,7 @@ export function useTicketChat(
     pendingNext,
     slashCommandProvider,
     slashCommands,
+    refreshSlashCommands,
     approvalMode: effectiveApprovalMode,
     intent,
     isUnconfiguredBacklog,

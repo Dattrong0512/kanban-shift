@@ -28,7 +28,7 @@ export function BuiltInHooks({ projectId, hooks }: { projectId: string; hooks: B
             checked={settings?.protectTests ?? true}
             disabled={settings === null || saving}
             onChange={(e) => void save({ protectTests: e.target.checked })}
-            className="mt-1 size-4 accent-primary"
+            className="settings-switch mt-0.5"
           />
         </label>
       ))}

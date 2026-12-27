@@ -285,16 +285,43 @@ public class WorktreeTests
         Assert.Equal((await repo.GitAsync("rev-parse", "HEAD")).Trim(), created.BaseSha);
     }
 
-    [Fact]
-    public async Task A_repository_without_any_commit_explains_what_is_needed()
+    [Theory]
+    [InlineData(WorkspaceMode.Worktree)]
+    [InlineData(WorkspaceMode.LocalBranch)]
+    public async Task A_repository_without_any_commit_opens_a_ticket_branch_and_preserves_existing_files(WorkspaceMode mode)
     {
-        using var repo = new TempDir();
-        await GitTestRepo.RunAsync(repo.Path, "init", "-q", "-b", "trunk");
+        using var temp = new TempDir();
+        var repo = Directory.CreateDirectory(Path.Combine(temp.Path, "repo")).FullName;
+        await GitTestRepo.RunAsync(repo, "init", "-q", "-b", "trunk");
+        await File.WriteAllTextAsync(Path.Combine(repo, "staged.txt"), "staged");
+        await File.WriteAllTextAsync(Path.Combine(repo, "loose.txt"), "untracked");
+        await GitTestRepo.RunAsync(repo, "add", "staged.txt");
+        var request = Ticket(mode) with { BaseBranch = "trunk" };
+        var worktrees = Service();
 
-        var preview = await Service().PreviewAsync(repo.Path, repo.Path, "abc123", Ticket());
+        var preview = await worktrees.PreviewAsync(repo, temp.Path, "abc123", request);
 
+        Assert.True(preview.Unborn);
+        Assert.Empty(preview.Problems);
         Assert.Null(preview.BaseBranch);
         Assert.Null(preview.BaseSha);
-        Assert.Contains("Make an initial commit", Assert.Single(preview.Problems), StringComparison.Ordinal);
+
+        var created = await worktrees.CreateAsync(repo, temp.Path, "abc123", request);
+        var status = await new GitService(new SecretRedactor()).GetStatusAsync(created.Path);
+        Assert.Equal(preview.Branch, status.Branch);
+        Assert.False(status.HasCommits);
+        Assert.Null(status.Upstream);
+        Assert.Null(created.BaseBranch);
+        Assert.Null(created.BaseSha);
+        Assert.Equal("staged.txt", (await GitTestRepo.RunAsync(repo, "diff", "--cached", "--name-only")).Trim());
+        Assert.Equal("untracked", await File.ReadAllTextAsync(Path.Combine(repo, "loose.txt")));
+
+        if (mode == WorkspaceMode.Worktree)
+        {
+            Assert.True(status.IsClean);
+            Assert.Equal("trunk", (await GitTestRepo.RunAsync(repo, "branch", "--show-current")).Trim());
+            await worktrees.RemoveAsync(repo, created.Path);
+            Assert.False(Directory.Exists(created.Path));
+        }
     }
 }

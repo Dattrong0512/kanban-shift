@@ -446,6 +446,7 @@ export const TicketChatPane = memo(function TicketChatPane({
         pendingNext={chat.pendingNext}
         slashCommandProvider={chat.slashCommandProvider}
         slashCommands={chat.slashCommands}
+        onOpenSlashCommands={chat.refreshSlashCommands}
         approvalMode={chat.approvalMode}
         intent={chat.intent}
         diffStats={diffStats}

@@ -21,6 +21,7 @@ internal static class SlashCommandSources
 internal static class SlashCommandActions
 {
     public const string Send = "send";
+    public const string ApplySkill = "applySkill";
     public const string App = "app";
     public const string Terminal = "terminal";
 }

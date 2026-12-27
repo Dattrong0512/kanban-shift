@@ -2421,7 +2421,10 @@ describe('StartTicketModal', () => {
     const model = within(dialog).getByRole('combobox', { name: 'Code agent model' })
     expect(model).toHaveValue('gpt-6.2-sol')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Refresh code agent models' }))
-    await waitFor(() => expect(model).toHaveValue('gpt-6.3-astra'))
+    expect(await within(model).findByRole('option', { name: 'GPT-6.3 Astra' })).toBeInTheDocument()
+    expect(within(within(model).getByRole('group', { name: 'Other models' })).getByRole('option', { name: 'GPT-6.2 Sol' })).toBeInTheDocument()
+    expect(model).toHaveValue('gpt-6.2-sol')
+    fireEvent.change(model, { target: { value: 'gpt-6.3-astra' } })
 
     // 1. Workspace side-by-side buttons: Worktree (default) vs Local branch.
     const worktreeBtn = within(dialog).getByRole('button', { name: /Worktree/ })

@@ -9,6 +9,7 @@ What KanbanShift does today. The [changelog](CHANGELOG.md) lists what changed in
 - An agent explains the ticket, plans it and writes the code. You approve the plan. Then the tests run, and a separate agent reviews the code.
 - Done needs passing tests, a passing review and a formal verification of the exact current code. You can skip steps after a confirmation; a ticket without tests or review then shows **Not verified**.
 - Changed, renamed or deleted existing tests need your approval.
+- Start a ticket on a new local branch or worktree before the repository's first commit.
 - Optional watcher for Jira updates: notify only, or change the code after a checked plan.
 
 ## Tests and evidence
@@ -18,6 +19,7 @@ What KanbanShift does today. The [changelog](CHANGELOG.md) lists what changed in
 - Acceptance criteria with their tests, review result and your own check.
 - Browser QA on demand with any agent and the Playwright CLI, for several applications and accounts.
 - Formal verification of the ticket's rules with the Z3 solver before Done. You can say why it does not apply.
+- Open Formal Verification and Evidence Verification settings directly from Start Ticket.
 - HTML or Markdown report, and a page that shows and deletes stored evidence.
 
 ## Agents and chat
@@ -25,11 +27,12 @@ What KanbanShift does today. The [changelog](CHANGELOG.md) lists what changed in
 - Claude Code, Codex, Antigravity CLI and Gemini CLI with your own sign-in. Test a provider in Settings. A long-lived Claude sign-in (`claude setup-token`) lasts one year.
 - One agent or a team, separately for Implementation and Code Review: a Lead with up to ten workers. The Lead picks them, or you list them with provider, model and effort.
 - Start Ticket lets you refresh the model list from the installed CLI. The live interactive terminal opens by default for supported agents, with an opt-out in the form.
+- Claude Code and Codex pickers include supported earlier models after the current choices.
 - Workers write independent parts in their own worktrees. KanbanShift merges the parts, and the Lead resolves conflicts.
 - Change provider, model and effort in the chat at any time. The conversation, plan and decisions stay.
 - The Agents panel shows each agent with its task, status, log, context, tokens and estimated cost.
 - One line for each stretch of agent work, with every call inside, and a live list of the changed files with their line counts.
-- Type `/` in the chat for the commands of the chosen CLI, your project and your skills.
+- Import project hooks and skills, then review and enable them. Type `/skill:` in ticket chat to use a trusted skill with Claude Code, Codex, or Gemini CLI.
 - Live log of each step: thinking, commands, file changes and results.
 - Read-only questions, code changes and scope changes in one chat. A message reaches a running turn or step at once.
 - Four permission levels, from Read-only to Full access. A change works at once. Built-in denials always stay.

@@ -1,41 +1,41 @@
 @import 'tailwindcss';
 
-/* Design tokens — D3, UI guidelines. Neutral grays without an accent color, so only states and agents have one. `:root` is light, `.dark` is the default. */
+/* KanbanShift surfaces, workflow colors and accents (D3). */
 
 :root {
-  --background: #FFFFFF;
-  --surface: #F6F6F6;
+  --background: #FAF9FD;
+  --surface: #F2F0F8;
   --card: #FFFFFF;
-  --muted: #EBEBEB;
-  --border: #E2E2E2;
+  --muted: #EBE7F4;
+  --border: #DDD7E9;
   /* Dims the page behind a dialog. */
   --scrim: rgb(0 0 0 / 0.3);
   /* The bar of tabs above a pane. */
-  --tabbar: #F1F1F1;
+  --tabbar: #F2F0F8;
   --tab-active: #FFFFFF;
   /* The edge of a text field at rest. `--input` marks it under the pointer. */
-  --field: #CFCFCF;
+  --field: #CEC5DC;
   /* The mark of Claude Code keeps its color. */
   --mark-claude: #C15F3C;
-  --input: #767676;
-  --foreground: #171717;
-  --text-normal: #262626;
-  --muted-foreground: #5A5A5A;
+  --input: #79698D;
+  --foreground: #211B30;
+  --text-normal: #352B45;
+  --muted-foreground: #645A74;
   /* Icons or non-essential text >= 14px only. */
-  --subtle-foreground: #707070;
-  --primary: #1F1F1F;
-  --ring: #5F5F5F;
+  --subtle-foreground: #766C86;
+  --primary: #6D3ECC;
+  --ring: #8052DA;
   --primary-foreground: #FFFFFF;
-  --link: #1F5BBF;
+  --link: #245CB4;
   --status-success: #1C7541;
   --status-danger: #BF2C2C;
   --status-warning: #95570A;
-  --status-running: #1F6F86;
+  --status-running: #176E82;
   /* Board column accents that no status token covers. */
-  --column-explain: #1F5BBF;
-  --column-plan: #7A3FC4;
-  --tint-blue: #E6EEFD;
-  --tint-violet: #F1EAFD;
+  --column-explain: #365FA8;
+  --column-plan: #234DA0;
+  --tint-blue: #E5EEFC;
+  --tint-violet: #EEE7FB;
   --tint-amber: #FDF2DD;
   --tint-teal: #DFF4F6;
   --tint-green: #E1F6E8;
@@ -50,7 +50,7 @@
 
   --font-sans: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --font-serif: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
-  --font-mono: 'JetBrains Mono', 'Cascadia Mono', Consolas, ui-monospace, monospace;
+  --font-mono: 'Geist Mono Variable', 'Cascadia Mono', Consolas, ui-monospace, monospace;
 
   --shadow-card: 0 1px 2px rgb(0 0 0 / 0.04);
   --shadow-card-drag: 0 8px 24px rgb(0 0 0 / 0.10);
@@ -61,40 +61,43 @@
   --layout-statusbar: 28px;
   --layout-column: 280px;
   color-scheme: light;
+  --column-implement: #713AC1;
+  --brand-text: #6435B9;
+  --action-gradient-end: #2865C0;
 }
 
 .dark {
-  --background: #171717;
-  --surface: #1F1F1F;
-  --card: #242424;
-  --muted: #2D2D2D;
-  --border: #343434;
+  --background: #0C0D12;
+  --surface: #101117;
+  --card: #171922;
+  --muted: #212431;
+  --border: #292C38;
   --scrim: rgb(0 0 0 / 0.6);
-  --tabbar: #111111;
-  --tab-active: #2D2D2D;
-  --field: #454545;
+  --tabbar: #101117;
+  --tab-active: #1E1D2C;
+  --field: #393D4E;
   --mark-claude: #D97757;
-  --input: #7D7D7D;
-  --foreground: #EDEDED;
-  --text-normal: #D9D9D9;
-  --muted-foreground: #A8A8A8;
+  --input: #747C93;
+  --foreground: #F3F4F6;
+  --text-normal: #D7DAE4;
+  --muted-foreground: #9CA3AF;
   /* Icons or non-essential text >= 14px only. */
-  --subtle-foreground: #8A8A8A;
-  --primary: #E6E6E6;
-  --ring: #9A9A9A;
-  --primary-foreground: #171717;
-  --link: #8DB9F2;
-  --status-success: #7BC496;
-  --status-danger: #F08A80;
-  --status-warning: #E3B25C;
-  --status-running: #6CC3D9;
-  --column-explain: #7FB0F5;
-  --column-plan: #C0A0F5;
-  --tint-blue: #22304A;
-  --tint-violet: #33284A;
-  --tint-amber: #3A2F1C;
-  --tint-teal: #1D353B;
-  --tint-green: #1F3628;
+  --subtle-foreground: #838B9D;
+  --primary: #8B5CF6;
+  --ring: #A78BFA;
+  --primary-foreground: #0C0D12;
+  --link: #60A5FA;
+  --status-success: #34D399;
+  --status-danger: #F87171;
+  --status-warning: #FBBF24;
+  --status-running: #67D8ED;
+  --column-explain: #85A7ED;
+  --column-plan: #60A5FA;
+  --tint-blue: #1B2C48;
+  --tint-violet: #281F40;
+  --tint-amber: #382C17;
+  --tint-teal: #15313B;
+  --tint-green: #15372F;
 
   --diff-add-bg: #20361D;
   --diff-add-gutter: #2A4A26;
@@ -104,6 +107,9 @@
   --diff-del-word: #7A2C2C;
 
   color-scheme: dark;
+  --column-implement: #B79BFF;
+  --brand-text: #BDA5FF;
+  --action-gradient-end: #60A5FA;
 }
 
 @theme inline {
@@ -132,6 +138,8 @@
   --color-running: var(--status-running);
   --color-column-explain: var(--column-explain);
   --color-column-plan: var(--column-plan);
+  --color-column-implement: var(--column-implement);
+  --color-brand-text: var(--brand-text);
   --color-tint-blue: var(--tint-blue);
   --color-tint-violet: var(--tint-violet);
   --color-tint-amber: var(--tint-amber);
@@ -146,7 +154,7 @@
 
   --font-sans: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --font-serif: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
-  --font-mono: 'JetBrains Mono', 'Cascadia Mono', Consolas, ui-monospace, monospace;
+  --font-mono: 'Geist Mono Variable', 'Cascadia Mono', Consolas, ui-monospace, monospace;
 
   /* The only text sizes in the app. `typeScale.test.ts` rejects hard-coded sizes. */
   --text-meta: 12px;
@@ -155,18 +163,18 @@
   --text-ui--line-height: 18px;
   --text-body: 14px;
   --text-body--line-height: 22px;
-  --text-title: 15px;
+  --text-title: 16px;
   --text-title--line-height: 22px;
-  --text-heading: 20px;
-  --text-heading--line-height: 28px;
+  --text-heading: 24px;
+  --text-heading--line-height: 32px;
   --text-code: 12px;
   --text-code--line-height: 18px;
 
   /* `rounded-md` and `rounded-lg` follow the control and the card. */
-  --radius-md: 6px;
-  --radius-lg: 8px;
-  --radius-control: 6px;
-  --radius-card: 8px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-control: 8px;
+  --radius-card: 10px;
   --radius-input: 8px;
   --radius-pill: 9999px;
   --radius-badge: 9999px;
@@ -276,6 +284,77 @@ textarea:hover:not(:disabled) {
 input[type='checkbox'],
 input[type='radio'] {
   accent-color: var(--primary);
+}
+
+.brand-action {
+  background-image: linear-gradient(110deg, var(--primary), var(--action-gradient-end));
+}
+
+.accent-surface {
+  background-image: radial-gradient(ellipse at 10% 0%, color-mix(in srgb, var(--primary) 12%, transparent), transparent 65%);
+}
+
+.settings-switch {
+  appearance: none;
+  display: inline-block;
+  flex: none;
+  inline-size: 32px;
+  block-size: 18px;
+  border: 1px solid var(--input);
+  border-radius: 9999px;
+  background: radial-gradient(circle, var(--muted-foreground) 5px, transparent 5.5px) left 2px center / 12px 12px no-repeat, var(--muted);
+  cursor: pointer;
+  transition: background-position 180ms ease, background-color 180ms ease, border-color 180ms ease;
+}
+
+.settings-switch:checked {
+  border-color: var(--primary);
+  background-color: var(--primary);
+  background-image: radial-gradient(circle, var(--primary-foreground) 5px, transparent 5.5px);
+  background-position: right 2px center;
+}
+
+.settings-switch:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+@media (forced-colors: active) {
+  .settings-switch {
+    appearance: auto;
+    inline-size: 16px;
+    block-size: 16px;
+  }
+}
+
+[data-workflow-live] {
+  --stage-progress: 0%;
+  --stage-color: var(--primary);
+}
+
+[data-workflow-live='explain'] { --stage-progress: 16%; --stage-color: var(--column-explain); }
+[data-workflow-live='plan'] { --stage-progress: 33%; --stage-color: var(--column-plan); }
+[data-workflow-live='implement'] { --stage-progress: 50%; --stage-color: var(--column-implement); }
+[data-workflow-live='testing'] { --stage-progress: 67%; --stage-color: var(--status-warning); }
+[data-workflow-live='codeReview'] { --stage-progress: 83%; --stage-color: var(--status-running); }
+
+[data-workflow-live]::after {
+  content: '';
+  position: absolute;
+  inset: auto 10px 0;
+  height: 2px;
+  border-radius: 9999px;
+  background: linear-gradient(to right, var(--stage-color) var(--stage-progress), var(--border) var(--stage-progress));
+  pointer-events: none;
+}
+
+@keyframes live-agent-pulse {
+  50% { opacity: 0.6; }
+}
+
+.agent-pulse {
+  box-shadow: 0 0 6px 1px var(--status-running);
+  animation: live-agent-pulse 2s ease-in-out infinite;
 }
 
 /* Board cards: warning edge when the ticket needs the user, light accent tint when selected. */
