@@ -121,9 +121,9 @@ public sealed class ProviderTests
         Assert.False(status.GetProperty("versionVerified").GetBoolean());
         Assert.Equal("loggedOut", status.GetProperty("auth").GetProperty("state").GetString());
         var models = status.GetProperty("models").EnumerateArray().Select(m => m.GetProperty("id").GetString()).ToList();
-        Assert.Equal(["sonnet", "opus"], models);
+        Assert.Equal(["opus", "sonnet"], models);
         var displayNames = status.GetProperty("models").EnumerateArray().Select(m => m.GetProperty("displayName").GetString()).ToList();
-        Assert.Equal(["Claude Sonnet 5.6 (claude-sonnet-5-6)", "Claude Opus 5.6 (claude-opus-5-6)"], displayNames);
+        Assert.Equal(["Claude Opus 5.6 (claude-opus-5-6)", "Claude Sonnet 5.6 (claude-sonnet-5-6)"], displayNames);
 
         agent.SetState(new
         {
@@ -624,7 +624,7 @@ public sealed class ProviderTests
             """) as System.Text.Json.Nodes.JsonArray;
 
         var claudeModels = ProviderModelCatalog.ParseClaudeModels(rawClaude);
-        Assert.Equal(3, claudeModels.Count);
+        Assert.Equal(["opus", "sonnet", "haiku"], claudeModels.Select(m => m.Id));
         Assert.DoesNotContain(claudeModels, m => string.Equals(m.Id, "default", StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(claudeModels, m => m.DisplayName.Contains("Default (recommended)", StringComparison.OrdinalIgnoreCase));
 
@@ -645,7 +645,7 @@ public sealed class ProviderTests
         // Offline aliases follow the installed CLI. Do not guess a version or reasoning level.
         Assert.Empty(ProviderModelCatalog.ParseClaudeModels(null));
         var fallback = ProviderModelCatalog.ClaudeAliases();
-        Assert.Equal(["fable", "opus", "sonnet", "haiku"], fallback.Select(m => m.Id));
+        Assert.Equal(["opus", "sonnet", "fable", "haiku"], fallback.Select(m => m.Id));
         Assert.All(fallback, m => Assert.Empty(m.Efforts ?? []));
         Assert.All(fallback, m => Assert.Contains("latest", m.DisplayName, StringComparison.Ordinal));
 

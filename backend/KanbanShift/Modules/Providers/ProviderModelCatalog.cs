@@ -15,9 +15,9 @@ internal static partial class ProviderModelCatalog
     /// <summary>Claude Code resolves these names to its newest models by itself; used only when it did not report a list.</summary>
     internal static IReadOnlyList<ModelDto> ClaudeAliases() =>
     [
-        new ModelDto("fable", "Fable (latest)", false, []),
         new ModelDto("opus", "Opus (latest)", false, []),
         new ModelDto("sonnet", "Sonnet (latest)", false, []),
+        new ModelDto("fable", "Fable (latest)", false, []),
         new ModelDto("haiku", "Haiku (latest)", false, []),
     ];
 
@@ -60,7 +60,14 @@ internal static partial class ProviderModelCatalog
             SetDefault(models, models.FindIndex(m => string.Equals(m.ResolvedId, defaultId, StringComparison.OrdinalIgnoreCase)));
         }
 
-        return Finish(models);
+        return [.. Finish(models, preserveProviderOrder: true).OrderBy(m => m.Older).ThenBy(m => m.Id switch
+        {
+            "opus" => 0,
+            "sonnet" => 1,
+            "fable" => 2,
+            "haiku" => 3,
+            _ => 4,
+        })];
     }
 
     internal static List<ModelDto> ParseCodexModels(IEnumerable<JsonObject> rawModels)
@@ -84,8 +91,15 @@ internal static partial class ProviderModelCatalog
                 continue;
             }
 
+            var name = StringNode(m, "displayName", "display_name") ?? id;
+            // The app server uses labels like GPT-6.2-Sol; the picker uses GPT-6.2 Sol.
+            if (name.StartsWith("GPT-", StringComparison.Ordinal))
+            {
+                name = name[..4] + name[4..].Replace('-', ' ');
+            }
+
             var efforts = CodexEfforts(ArrayNode(m, "supportedReasoningEfforts", "supported_reasoning_efforts"));
-            models.Add(new ModelDto(id, NameWithId(StringNode(m, "displayName", "display_name") ?? id, id), isDefault, efforts,
+            models.Add(new ModelDto(id, NameWithId(name, id), isDefault, efforts,
                 DefaultEffort(m, efforts, "defaultReasoningEffort", "default_reasoning_effort"), StringNode(m, "description"), id));
         }
 
@@ -94,14 +108,14 @@ internal static partial class ProviderModelCatalog
             SetDefault(models, models.FindIndex(m => string.Equals(m.Id, defaultId, StringComparison.OrdinalIgnoreCase)));
         }
 
-        return Finish(models);
+        return Finish(models, preserveProviderOrder: true);
     }
 
     /// <summary>
-    /// Gives the list one default and puts every model that has a newer generation of the same family, or that its provider replaced,
-    /// behind the others. An older default moves to the newest model of its family, so the default never starts an old model.
+    /// Marks older models and puts them last unless the caller preserves the provider's order.
+    /// An older default moves to the newest model of its family.
     /// </summary>
-    internal static List<ModelDto> Finish(List<ModelDto> models)
+    internal static List<ModelDto> Finish(List<ModelDto> models, bool preserveProviderOrder = false)
     {
         if (models.Count == 0)
         {
@@ -143,7 +157,8 @@ internal static partial class ProviderModelCatalog
             SetDefault(models, next);
         }
 
-        return [.. models.Select((m, i) => m with { Older = older[i] }).OrderBy(m => m.Older)];
+        var marked = models.Select((m, i) => m with { Older = older[i] });
+        return [.. (preserveProviderOrder ? marked : marked.OrderBy(m => m.Older))];
     }
 
     private static void SetDefault(List<ModelDto> models, int index)

@@ -146,11 +146,13 @@ describe('TerminalInfoStrip', () => {
 
     render(
       <TerminalInfoStrip
-        terminal={makeTerminal()}
+        terminal={makeTerminal({ model: 'opus' })}
         active
         branch="SHOP-1051"
         agentSummary={makeSummary({ contextPercent: 53 })}
-        providerStatus={makeProviderStatus()}
+        providerStatus={makeProviderStatus({
+          models: [{ id: 'opus', resolvedId: 'claude-opus-5-6', displayName: 'Claude Opus 5.6', isDefault: true, efforts: ['medium', 'high'] }],
+        })}
         onSwitchModelEffort={vi.fn()}
         onHandBack={onHandBack}
       />,

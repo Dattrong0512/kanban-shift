@@ -40,6 +40,16 @@ export function filterVisibleModels(models: readonly ProviderModel[], kind?: Pro
   return models.filter((m) => (includeOlder || !m.older) && !isSyntheticDefaultModel(m))
 }
 
+/** A CLI can report a concrete model ID for a choice the catalog lists under an alias. */
+export function findCatalogModel(models: readonly ProviderModel[], id: string | null | undefined): ProviderModel | undefined {
+  const normalized = id?.trim().toLowerCase()
+  if (!normalized) {
+    return undefined
+  }
+
+  return models.find((m) => m.id.toLowerCase() === normalized) ?? models.find((m) => m.resolvedId?.toLowerCase() === normalized)
+}
+
 /** Formats a concrete model option with its full versioned name and ID when not already included. */
 export function formatModelOptionLabel(model: ProviderModel): string {
   const name = model.displayName.trim()
@@ -80,7 +90,7 @@ export function formatDefaultModelOption(defaultModel: ProviderModel | undefined
 export function effectiveModel(models: readonly ProviderModel[], choice: ModelChoice, kind?: ProviderKind | ''): ProviderModel | undefined {
   const visible = filterVisibleModels(models, kind)
   const pool = visible.length > 0 ? visible : models
-  return pool.find((m) => m.id === choice.model) ?? pool.find((m) => m.isDefault) ?? pool[0]
+  return findCatalogModel(pool, choice.model) ?? pool.find((m) => m.isDefault) ?? pool[0]
 }
 
 const GEMINI_THINKING_TOOLTIP =

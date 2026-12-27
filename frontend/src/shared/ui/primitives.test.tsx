@@ -267,14 +267,14 @@ describe('FullAccessConfirmDialog', () => {
 
     const cancel = screen.getByRole('button', { name: 'Cancel' })
     const confirm = screen.getByRole('button', { name: 'Enable Full access' })
-    expect(document.activeElement).toBe(cancel)
-
-    // Focus containment: Shift+Tab on Cancel wraps to Confirm, Tab on Confirm wraps to Cancel.
-    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true })
     expect(document.activeElement).toBe(confirm)
 
+    // Focus containment: Tab on Confirm wraps to Cancel, Shift+Tab on Cancel wraps to Confirm.
     fireEvent.keyDown(document, { key: 'Tab' })
     expect(document.activeElement).toBe(cancel)
+
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).toBe(confirm)
 
     // If focus is outside the dialog, Tab pulls it back inside.
     opener.focus()

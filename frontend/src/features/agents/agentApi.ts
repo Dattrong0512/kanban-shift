@@ -79,7 +79,7 @@ export function formatShortModel(model: string | null | undefined): string | nul
   }
 
   // Turn e.g. "claude-sonnet-5-5" or "claude-opus-4-6-20260101" into concise "Sonnet 5.5" / "Opus 4.6".
-  const claudeSlugMatch = /^claude-(opus|sonnet|haiku)(?:-(\d+)(?:-(\d+))?)?(?:-\d{8})?(?:\[1m\])?$/i.exec(stripped)
+  const claudeSlugMatch = /^claude-(opus|sonnet|fable|haiku)(?:-(\d+)(?:-(\d+))?)?(?:-\d{8})?(?:\[1m\])?$/i.exec(stripped)
 
   if (claudeSlugMatch) {
     const family = capitalize(claudeSlugMatch[1] ?? '')
@@ -98,7 +98,7 @@ export function formatShortModel(model: string | null | undefined): string | nul
   }
 
   // Turn human display names like "Claude Opus 5.5" or "Claude Sonnet 4.6" into concise "Opus 5.5" / "Sonnet 4.6".
-  const claudeDisplayMatch = /^claude\s+(opus|sonnet|haiku)(?:\s+([0-9]+(?:\.[0-9]+)?))?$/i.exec(stripped)
+  const claudeDisplayMatch = /^claude\s+(opus|sonnet|fable|haiku)(?:\s+([0-9]+(?:\.[0-9]+)?))?$/i.exec(stripped)
 
   if (claudeDisplayMatch) {
     const family = capitalize(claudeDisplayMatch[1] ?? '')
@@ -106,7 +106,7 @@ export function formatShortModel(model: string | null | undefined): string | nul
     return version ? `${family} ${version}` : family
   }
 
-  if (/^(opus|sonnet|haiku)$/i.test(stripped)) {
+  if (/^(opus|sonnet|fable|haiku)$/i.test(stripped)) {
     return capitalize(stripped)
   }
 

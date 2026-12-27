@@ -3,7 +3,7 @@ import { Check, Clock } from 'lucide-react'
 import { AgentIcon } from '../../shared/ui/AgentIcon'
 import { formatShortModel } from '../agents/agentApi'
 import { terminalProviderLabel } from '../agents/terminalApi'
-import { effortLabel, filterVisibleModels } from '../providers/ModelEffortPicker'
+import { effortLabel, filterVisibleModels, findCatalogModel } from '../providers/ModelEffortPicker'
 import { ModelNotice } from '../providers/ModelNotice'
 import { isProviderReady, type ProviderKind, type ProviderModel, type ProviderStatus } from '../providers/providerApi'
 import type { AgentChoice } from '../workflow/workflowApi'
@@ -69,9 +69,7 @@ function buildInitialDraft(
   const status = providers.find((item) => item.kind === baseProvider)
   const visible = filterVisibleModels(status?.models ?? [], status?.kind)
   const trimmedModel = baseModel?.trim() ?? ''
-  const matchedModel = trimmedModel
-    ? (visible.find((m) => m.id === trimmedModel || m.id.toLowerCase() === trimmedModel.toLowerCase()) ?? null)
-    : null
+  const matchedModel = findCatalogModel(visible, trimmedModel)
   const activeModel = matchedModel ?? defaultModelFor(visible)
   const resolvedModelId = matchedModel ? matchedModel.id : (trimmedModel || activeModel?.id || '')
   const resolvedEffort = resolveEffortForModel(activeModel, baseEffort)
@@ -212,21 +210,10 @@ export function ModelEffortPopover({
     () => filterVisibleModels(draftProviderStatus?.models ?? [], draftProviderStatus?.kind),
     [draftProviderStatus?.models, draftProviderStatus?.kind],
   )
-  const draftModelObj = useMemo(() => {
-    const trimmed = draft.model.trim()
-
-    if (trimmed) {
-      const exact = draftVisibleModels.find(
-        (m) => m.id === trimmed || m.id.toLowerCase() === trimmed.toLowerCase(),
-      )
-
-      if (exact) {
-        return exact
-      }
-    }
-
-    return defaultModelFor(draftVisibleModels)
-  }, [draftVisibleModels, draft.model])
+  const draftModelObj = useMemo(
+    () => findCatalogModel(draftVisibleModels, draft.model) ?? defaultModelFor(draftVisibleModels),
+    [draftVisibleModels, draft.model],
+  )
 
   const draftEffortOptions = useMemo(() => supportedEffortsFor(draftModelObj), [draftModelObj])
 

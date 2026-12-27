@@ -9,7 +9,7 @@ interface Options {
   onCancel: () => void
 }
 
-/** Modal keyboard behaviour: focus the safe action, keep Tab inside, Escape cancels, focus returns to the opener. */
+/** Modal keyboard behaviour: focus the chosen control, keep Tab inside, Escape cancels, and restore the opener's focus. */
 export function useModalFocus<TDialog extends HTMLElement, TInitial extends HTMLElement>({
   open,
   busy = false,

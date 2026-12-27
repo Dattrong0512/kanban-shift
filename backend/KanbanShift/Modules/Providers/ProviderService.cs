@@ -36,7 +36,7 @@ internal sealed partial class ProviderService(
     ILogger<ProviderService> log) : IProviderRegistry, IDisposable
 {
     public const string ApiKeyKind = "provider-key";
-    internal const int CurrentProbeSchemaVersion = 4;
+    internal const int CurrentProbeSchemaVersion = 5;
     internal static readonly TimeSpan CacheMaxAge = TimeSpan.FromHours(4);
 
     /// <summary>A sign-in can end on the provider's side without any local change, so an old check is repeated when the user returns.</summary>
@@ -1558,15 +1558,18 @@ internal sealed partial class ProviderService(
 
         await EnsureProfilesAsync(ct).ConfigureAwait(false);
         var status = await GetAsync(kind, ct).ConfigureAwait(false);
-        if (status.ExecutablePath is null)
+        if (!File.Exists(status.ExecutablePath))
         {
             await StartOrJoinProbeAsync(kind, force: true, isBackgroundStartup: false, ct, allowClearExpired: false).ConfigureAwait(false);
             status = await GetAsync(kind, ct).ConfigureAwait(false);
         }
 
-        if (!status.Installed || status.ExecutablePath is null)
+        if (status.ExecutablePath is not { } executable || !File.Exists(executable))
         {
-            throw new ProviderException("not_installed", $"{status.DisplayName} is not installed. {status.InstallHint}");
+            var detail = status.PathOverridden
+                ? $"The configured {status.DisplayName} executable was not found. Update or clear its path in Settings > Providers."
+                : $"{status.DisplayName} executable was not found. Check Settings > Providers or run {status.InstallHint}.";
+            throw new ProviderException("not_installed", detail);
         }
 
         var profile = profileId is null ? status.Profiles.Single(p => p.IsDefault) : status.Profiles.FirstOrDefault(p => p.Id == profileId)
@@ -1579,7 +1582,7 @@ internal sealed partial class ProviderService(
         }
 
         var model = profile.DefaultModel ?? status.Models.FirstOrDefault(m => m.IsDefault)?.Id;
-        return new ResolvedProfile(kind, status.ExecutablePath, profile.Id, profile.AuthMode, key, model,
+        return new ResolvedProfile(kind, executable, profile.Id, profile.AuthMode, key, model,
             kind == ProviderKind.Codex ? EnsureCodexHome() : null)
         {
             SignInEnvironment = kind == ProviderKind.ClaudeCode && profile.AuthMode == ProfileAuthMode.Subscription

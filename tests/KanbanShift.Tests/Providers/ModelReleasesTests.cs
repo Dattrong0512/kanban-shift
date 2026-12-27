@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using KanbanShift.Infrastructure.Processes;
 using KanbanShift.Modules.Providers;
 using KanbanShift.Modules.Providers.Contracts;
@@ -8,6 +9,43 @@ namespace KanbanShift.Tests;
 /// <summary>Current defaults, supported earlier models, and new model requirements for official CLIs.</summary>
 public class ModelReleasesTests
 {
+    [Fact]
+    public void Claude_and_codex_pickers_follow_the_current_cli_catalogs()
+    {
+        var claude = ProviderModelCatalog.ParseClaudeModels(JsonNode.Parse("""
+            [
+              {"value":"default","description":"Use the default model (currently Opus 5.6)"},
+              {"value":"opus","displayName":"Opus","description":"Opus 5.6 · For complex work","supportedEffortLevels":["low","medium","high","xhigh","max"]},
+              {"value":"fable","displayName":"Fable","description":"Fable 5.2 · For your toughest challenges"},
+              {"value":"sonnet","displayName":"Sonnet","description":"Sonnet 5.6 · Most efficient for simpler tasks"},
+              {"value":"haiku","displayName":"Haiku","description":"Haiku 5.5 · Fastest for quick answers"}
+            ]
+            """)!.AsArray());
+        Assert.Equal(["claude-opus-5-6", "claude-sonnet-5-6", "claude-fable-5-2", "claude-haiku-5-5"], claude.Select(m => m.ResolvedId));
+        Assert.Equal("opus", Assert.Single(claude, m => m.IsDefault).Id);
+        Assert.Equal(["low", "medium", "high", "xhigh", "max"], claude[0].Efforts!);
+
+        var codex = ProviderModelCatalog.ParseCodexModels(JsonNode.Parse("""
+            [
+              {"id":"gpt-6.3-astra","displayName":"GPT-6.3-Astra","isDefault":true},
+              {"id":"gpt-6.2-astra","displayName":"GPT-6.2-Astra"},
+              {"id":"gpt-6.2-sol","displayName":"GPT-6.2-Sol","supportedReasoningEfforts":[{"reasoningEffort":"high"}]},
+              {"id":"gpt-6.1-terra","displayName":"GPT-6.1 Terra"},
+              {"id":"gpt-6.1-sol","displayName":"GPT-6.1-Sol"},
+              {"id":"gpt-6-astra","displayName":"GPT-6-Astra"},
+              {"id":"gpt-6-sol","displayName":"GPT-6-Sol"},
+              {"id":"gpt-6-luna","displayName":"GPT-6-Luna"},
+              {"id":"gpt-5.6-luna","displayName":"GPT-5.6-Luna"},
+              {"id":"hidden","hidden":true}
+            ]
+            """)!.AsArray().OfType<JsonObject>());
+        Assert.Equal(
+            ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-luna"],
+            codex.Select(m => m.Id));
+        Assert.Equal("GPT-6.2 Sol (gpt-6.2-sol)", codex[2].DisplayName);
+        Assert.Contains("high", codex[2].Efforts!);
+    }
+
     [Fact]
     public void Claude_catalog_keeps_live_choices_and_adds_earlier_models_that_initialize_omits()
     {

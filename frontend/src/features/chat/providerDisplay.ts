@@ -1,6 +1,6 @@
 import { formatShortModel } from '../agents/agentApi'
 import { terminalProviderLabel } from '../agents/terminalApi'
-import { effortLabel, filterVisibleModels } from '../providers/ModelEffortPicker'
+import { effortLabel, filterVisibleModels, findCatalogModel } from '../providers/ModelEffortPicker'
 import type { ProviderKind, ProviderStatus } from '../providers/providerApi'
 import type { AgentChoice } from '../workflow/workflowApi'
 
@@ -15,7 +15,7 @@ export function resolveShortModelLabel(
   const visible = filterVisibleModels(status?.models ?? [], status?.kind)
 
   if (trimmed) {
-    const exact = visible.find((m) => m.id === trimmed || m.id.toLowerCase() === trimmed.toLowerCase())
+    const exact = findCatalogModel(visible, trimmed)
 
     if (exact) {
       return formatShortModel(exact.displayName) ?? exact.displayName

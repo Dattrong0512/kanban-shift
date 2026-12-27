@@ -5,7 +5,7 @@ import {
   type ProviderKind,
   type ProviderModel,
 } from '../providers/providerApi'
-import { filterVisibleModels, type ModelChoice } from '../providers/ModelEffortPicker'
+import { filterVisibleModels, findCatalogModel, type ModelChoice } from '../providers/ModelEffortPicker'
 import type { AgentChoice, StepTeam, Team } from './workflowApi'
 
 export interface ProviderOption {
@@ -85,8 +85,7 @@ export function resolveEffectiveModel(entry: ProviderOption | undefined, modelId
   const models = entry?.models ?? []
   const visible = filterVisibleModels(models, entry?.kind)
   const pool = visible.length > 0 ? visible : models
-  return (modelId ? pool.find((m) => m.id === modelId) ?? pool.find((m) => m.resolvedId === modelId) : undefined)
-    ?? pool.find((m) => m.isDefault) ?? pool[0]
+  return findCatalogModel(pool, modelId) ?? pool.find((m) => m.isDefault) ?? pool[0]
 }
 
 /** Returns only the reasoning efforts listed by the chosen model, in canonical order while preserving any extra values such as `max`. */
@@ -165,7 +164,7 @@ export function resolveEffortForModel(model: ProviderModel | undefined, current:
 /** A saved model and effort as the pickers show them. A model that the provider no longer lists becomes its default. */
 export function savedChoice(entry: ProviderOption | undefined, model?: string | null, effort?: string | null): ModelChoice {
   const models = filterVisibleModels(entry?.models ?? [], entry?.kind)
-  const known = models.find((m) => m.id === model || (model && m.resolvedId === model))?.id ?? ''
+  const known = findCatalogModel(models, model)?.id ?? ''
   return { model: known, effort: resolveEffortForModel(resolveEffectiveModel(entry, known), effort) }
 }
 

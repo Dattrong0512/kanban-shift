@@ -55,6 +55,42 @@ public sealed class ProviderDetectionRegressionTests
     }
 
     [Fact]
+    public async Task Claude_uses_the_desktop_cli_and_resolves_it_again_after_an_update()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var ct = TestContext.Current.CancellationToken;
+        using var profile = new TempDir();
+        using var claude = FakeAgent.Create(ProviderKind.ClaudeCode, new { loggedIn = true, version = "2.1.99" });
+        var desktop = Path.Combine(profile.Path, "Claude", "claude-code");
+        var oldBuild = Directory.CreateDirectory(Path.Combine(desktop, "2.1.99", "old-build"));
+        Directory.CreateDirectory(Path.Combine(desktop, "2.1.400", "incomplete"));
+        CopyInto(claude, oldBuild.FullName);
+
+        await using var host = await HostFixture.StartAsync(s => s.AddSingleton(new ProviderOptions
+        {
+            PathVariableOverride = string.Empty,
+            UserProfileOverride = profile.Path,
+            RoamingApplicationDataOverride = profile.Path,
+        }));
+        var providers = host.App.Services.GetRequiredService<ProviderService>();
+        var initial = await providers.ResolveAsync(ProviderKind.ClaudeCode, null, ct);
+        Assert.Equal(Path.Combine(oldBuild.FullName, "claude.exe"), initial.ExecutablePath, ignoreCase: true);
+
+        claude.SetState(new { loggedIn = true, version = "2.1.358" });
+        var newBuild = Directory.CreateDirectory(Path.Combine(desktop, "2.1.358", "new-build"));
+        CopyInto(claude, newBuild.FullName);
+        File.Delete(initial.ExecutablePath);
+
+        var refreshed = await providers.ResolveAsync(ProviderKind.ClaudeCode, null, ct);
+        Assert.Equal(Path.Combine(newBuild.FullName, "claude.exe"), refreshed.ExecutablePath, ignoreCase: true);
+        Assert.Equal("2.1.358", (await providers.GetAsync(ProviderKind.ClaudeCode, ct)).Version);
+    }
+
+    [Fact]
     public async Task Refresh_detects_clis_installed_after_the_first_not_installed_probe()
     {
         using var pathDir = new TempDir();

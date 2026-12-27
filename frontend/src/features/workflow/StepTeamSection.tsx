@@ -61,8 +61,8 @@ export function StepTeamSection({
 
   const providerEntry = primary?.provider ? providers.find((p) => p.kind === primary.provider) : undefined
   const visibleModels = providerEntry ? filterVisibleModels(providerEntry.models, providerEntry.kind) : []
-  const currentOptions = visibleModels.filter((m) => !m.older)
-  const otherOptions = visibleModels.filter((m) => m.older)
+  const otherOptions = providerEntry?.kind === 'claudeCode' ? visibleModels.filter((m) => m.older) : []
+  const currentOptions = otherOptions.length > 0 ? visibleModels.filter((m) => !m.older) : visibleModels
   const modelOption = (model: (typeof visibleModels)[number]) => (
     <option key={model.id} value={model.id} title={model.description ?? model.id}>
       {formatModelName(model)}

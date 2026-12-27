@@ -2336,8 +2336,10 @@ describe('StartTicketModal', () => {
         if (url === '/api/providers/codex/refresh') {
           return Promise.resolve(Response.json({
             ...codexProvider,
-            models: [{ ...codexProvider.models[0], older: true, isDefault: false },
-              { id: 'gpt-6.3-astra', displayName: 'GPT-6.3 Astra', isDefault: true, efforts: ['medium', 'high'] }],
+            models: [
+              { id: 'gpt-6.3-astra', displayName: 'GPT-6.3 Astra', isDefault: true, efforts: ['medium', 'high'] },
+              { ...codexProvider.models[0], older: true, isDefault: false },
+            ],
           }))
         }
 
@@ -2422,7 +2424,7 @@ describe('StartTicketModal', () => {
     expect(model).toHaveValue('gpt-6.2-sol')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Refresh code agent models' }))
     expect(await within(model).findByRole('option', { name: 'GPT-6.3 Astra' })).toBeInTheDocument()
-    expect(within(within(model).getByRole('group', { name: 'Other models' })).getByRole('option', { name: 'GPT-6.2 Sol' })).toBeInTheDocument()
+    expect(within(model).getAllByRole('option').map((option) => option.textContent)).toEqual(['GPT-6.3 Astra', 'GPT-6.2 Sol'])
     expect(model).toHaveValue('gpt-6.2-sol')
     fireEvent.change(model, { target: { value: 'gpt-6.3-astra' } })
 

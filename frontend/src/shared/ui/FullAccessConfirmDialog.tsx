@@ -15,7 +15,7 @@ interface Props {
  * Explains workspace-scoped autonomy and confirms always-denied Git and credential guardrails stay active.
  */
 export function FullAccessConfirmDialog({ open, projectName = null, busy = false, onCancel, onConfirm }: Props) {
-  const { dialogRef, initialFocusRef: cancelRef } = useModalFocus<HTMLElement, HTMLButtonElement>({ open, busy, onCancel })
+  const { dialogRef, initialFocusRef: confirmRef } = useModalFocus<HTMLElement, HTMLButtonElement>({ open, busy, onCancel })
 
   if (!open) {
     return null
@@ -55,10 +55,10 @@ export function FullAccessConfirmDialog({ open, projectName = null, busy = false
           </div>
         </div>
         <div className="flex justify-end gap-2 pt-1">
-          <Button ref={cancelRef} variant="secondary" disabled={busy} onClick={onCancel}>
+          <Button variant="secondary" disabled={busy} onClick={onCancel}>
             Cancel
           </Button>
-          <Button variant="primary" disabled={busy} onClick={onConfirm}>
+          <Button ref={confirmRef} variant="primary" disabled={busy} onClick={onConfirm}>
             Enable Full access
           </Button>
         </div>

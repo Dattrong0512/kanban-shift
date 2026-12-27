@@ -21,7 +21,7 @@ import {
 import { Button } from '../../shared/ui/Button'
 import { formatShortModel, type AgentSummary } from './agentApi'
 import { SessionStatsTrigger } from '../usage/SessionStatsPopover'
-import { listProviders, type ProviderKind, type ProviderModel, type ProviderQuota, type ProviderStatus } from '../providers/providerApi'
+import { listProviders, type ProviderKind, type ProviderQuota, type ProviderStatus } from '../providers/providerApi'
 import { useRealtimeEvents, type EventEnvelope, type Realtime } from '../../lib/realtime'
 import {
   isTerminalActive,
@@ -31,7 +31,7 @@ import {
   type ResumeState,
   type TerminalDescriptor,
 } from './terminalApi'
-import { effortLabel, filterVisibleModels, formatModelOptionLabel } from '../providers/ModelEffortPicker'
+import { effortLabel, filterVisibleModels, findCatalogModel, formatModelOptionLabel } from '../providers/ModelEffortPicker'
 import { TerminalElapsedClock } from './TerminalElapsedClock'
 import { isAgentCurrentlyWorking } from './terminalTabStatus'
 import { isProviderSignedInNow, useDockProviderChangedTick } from './useDockProviders'
@@ -132,24 +132,6 @@ function formatQuotaTooltip(quota: ProviderQuota): string {
     return reset ? `${w.name} ${pct}% (resets ${reset})` : `${w.name} ${pct}%`
   })
   return parts.join(' · ')
-}
-
-function matchModel(models: readonly ProviderModel[], modelId: string | null | undefined): ProviderModel | undefined {
-  if (models.length === 0) {
-    return undefined
-  }
-
-  const trimmed = modelId?.trim()
-
-  if (trimmed) {
-    const exact = models.find((m) => m.id === trimmed || m.id.toLowerCase() === trimmed.toLowerCase())
-
-    if (exact) {
-      return exact
-    }
-  }
-
-  return models.find((m) => m.isDefault) ?? models[0]
 }
 
 function eventReportsSignedIn(events: EventEnvelope[] | undefined, provider: ProviderKind): boolean {
@@ -342,13 +324,12 @@ export function TerminalInfoStrip({
   const isCompact = forceNarrow !== undefined ? false : measuredWidth > 0 && measuredWidth < COMPACT_STRIP_BREAKPOINT_PX
   const isActiveProcess = isTerminalActive(terminal.status)
   const visibleModels = useMemo(() => filterVisibleModels(providerStatus?.models ?? [], providerStatus?.kind), [providerStatus?.models, providerStatus?.kind])
-  const currentModelObj = useMemo(() => matchModel(visibleModels, terminal.model), [visibleModels, terminal.model])
+  const selectedModel = findCatalogModel(visibleModels, terminal.model)
+  const currentModelObj = selectedModel ?? visibleModels.find((m) => m.isDefault) ?? visibleModels[0]
   const availableEfforts = useMemo(() => currentModelObj?.efforts ?? [], [currentModelObj])
 
   const providerLabel = terminalProviderLabel(terminal.provider)
-  const modelLabel =
-    formatShortModel(terminal.model) ||
-    (currentModelObj ? formatShortModel(currentModelObj.displayName) || currentModelObj.displayName : 'Default')
+  const modelLabel = formatShortModel(selectedModel?.displayName ?? terminal.model ?? currentModelObj?.displayName) ?? 'Default'
   const effortText = terminal.effort?.trim()
     ? effortLabel(terminal.effort.trim())
     : currentModelObj?.defaultEffort

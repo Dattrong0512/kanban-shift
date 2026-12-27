@@ -27,6 +27,8 @@ internal sealed class ProviderOptions
 
     public string? UserProfileOverride { get; init; }
 
+    public string? RoamingApplicationDataOverride { get; init; }
+
     /// <summary>How long a CLI's sign-in file must stay unchanged before the CLI is asked again.</summary>
     public TimeSpan SignInQuietPeriod { get; init; } = TimeSpan.FromSeconds(1);
 }

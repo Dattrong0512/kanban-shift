@@ -105,13 +105,54 @@ internal static class ProviderLocator
         }
 
         var userProfile = options?.UserProfileOverride ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        if (string.IsNullOrWhiteSpace(userProfile))
+        if (!string.IsNullOrWhiteSpace(userProfile))
+        {
+            var local = Path.Combine(userProfile, ".local", "bin", OperatingSystem.IsWindows() ? "claude.exe" : "claude");
+            if (File.Exists(local))
+            {
+                return local;
+            }
+        }
+
+        if (!OperatingSystem.IsWindows())
         {
             return null;
         }
 
-        var local = Path.Combine(userProfile, ".local", "bin", OperatingSystem.IsWindows() ? "claude.exe" : "claude");
-        return File.Exists(local) ? local : null;
+        var roaming = options?.RoamingApplicationDataOverride;
+        if (roaming is null && options?.PathVariableOverride is null)
+        {
+            roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        }
+
+        return string.IsNullOrWhiteSpace(roaming) ? null : FindClaudeDesktop(roaming);
+    }
+
+    private static string? FindClaudeDesktop(string roaming)
+    {
+        // Claude Desktop installs its own native CLI under a version and a build directory.
+        var root = new DirectoryInfo(Path.Combine(roaming, "Claude", "claude-code"));
+        if (!root.Exists)
+        {
+            return null;
+        }
+
+        var enumeration = new EnumerationOptions { IgnoreInaccessible = true };
+        try
+        {
+            return root.EnumerateDirectories("*", enumeration)
+                .Select(dir => (Directory: dir, Version: Version.TryParse(dir.Name, out var version) ? version : null))
+                .Where(entry => entry.Version is not null)
+                .OrderByDescending(entry => entry.Version)
+                .SelectMany(entry => entry.Directory.EnumerateDirectories("*", enumeration))
+                .Select(build => Path.Combine(build.FullName, "claude.exe"))
+                .FirstOrDefault(File.Exists);
+        }
+        catch (IOException)
+        {
+            // An update may replace the directory while it is being inspected. The next probe will retry.
+            return null;
+        }
     }
 
     /// <summary>The npm shim (codex.cmd) is resolved to the native codex.exe so no Node process sits in between.</summary>
