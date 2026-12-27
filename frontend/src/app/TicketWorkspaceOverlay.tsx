@@ -1,3 +1,4 @@
+import { LoadingState } from '../shared/ui/LoadingState'
 import {
   lazy,
   memo,
@@ -793,7 +794,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
         )
       case 'test':
         return (
-          <Suspense fallback={<p className="p-4 text-ui text-muted-foreground">Loading tests…</p>}>
+          <Suspense fallback={<LoadingState label="Loading tests…" />}>
             <TestScreen
               key={ticketId}
               projectId={projectId}

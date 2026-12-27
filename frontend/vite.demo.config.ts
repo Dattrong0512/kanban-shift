@@ -34,7 +34,7 @@ const fewFonts: Plugin = {
   name: 'few-fonts',
   generateBundle: (_, bundle) => {
     for (const file of Object.keys(bundle)) {
-      if (/\.woff$/.test(file) || (/\.woff2$/.test(file) && !/-latin-\d/.test(file))) {
+      if (/\.woff$/.test(file) || (/\.woff2$/.test(file) && !/-latin-(?:\d|wght)|(?:^|\/)geist-mono-extra-wght/.test(file))) {
         delete bundle[file]
       }
     }

@@ -1,3 +1,4 @@
+import { LoadingState } from '../shared/ui/LoadingState'
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity,
@@ -82,7 +83,7 @@ const LazyTerminalLaunchDialog = lazy(() => import('../features/agents/TerminalL
 
 const DialogLoadingFallback = (
   <div className="fixed inset-0 z-50 grid place-items-center bg-scrim">
-    <p role="status" className="rounded-card bg-card px-4 py-3 text-ui text-muted-foreground">Loading dialog…</p>
+    <div className="min-w-44 rounded-card bg-card shadow-card-drag"><LoadingState label="Loading dialog…" /></div>
   </div>
 )
 
@@ -109,7 +110,7 @@ function savePanelOpen(open: boolean): void {
 }
 
 const ViewLoadingFallback = (
-  <div className="flex h-full items-center justify-center text-ui text-muted-foreground">Loading…</div>
+  <LoadingState />
 )
 
 /** Isolated live-region leaf so workflow announcements never re-render AppShell or Board. */

@@ -54,9 +54,11 @@ afterEach(() => {
 })
 
 describe('UpdateButton', () => {
-  it('is hidden without an update and in a browser', async () => {
+  it('shows a check shortcut on desktop and stays hidden in a browser', async () => {
     const { unmount } = await show(<UpdateButton />, { state: 'none' })
-    expect(screen.queryByRole('button')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Check for updates' })).toBeInTheDocument()
+    expect(open()).toHaveTextContent('KanbanShift is up to date.')
+    expect(checkForUpdate).toHaveBeenCalledOnce()
     unmount()
 
     delete window.kanbanshiftDesktop
@@ -66,7 +68,7 @@ describe('UpdateButton', () => {
 
   it('offers the changelog, Later and Update & Restart, and names the work it waits for', async () => {
     await show(<UpdateButton />, AVAILABLE)
-    expect(screen.getByRole('button')).toHaveTextContent('Update available')
+    expect(screen.getByRole('button', { name: 'Update available' })).toBeInTheDocument()
     const notice = open()
     expect(within(notice).getByRole('link', { name: 'View changelog' })).toHaveAttribute('href', URL)
     expect(within(notice).getByRole('button', { name: 'Later' })).toBeInTheDocument()
@@ -81,7 +83,7 @@ describe('UpdateButton', () => {
     current = { state: 'ready', ...FOUND }
     await act(async () => fireEvent.click(within(notice).getByRole('button', { name: 'Later' })))
     expect(cancelUpdate).toHaveBeenCalledOnce()
-    expect(screen.queryByRole('button')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Check for updates' })).toBeInTheDocument()
   })
 
   it('stays quiet for a day after Later, but not about a newer version', async () => {
@@ -90,21 +92,21 @@ describe('UpdateButton', () => {
     const notice = open()
     await act(async () => fireEvent.click(within(notice).getByRole('button', { name: 'Later' })))
     await tell({ ...AVAILABLE })
-    expect(screen.queryByRole('button')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Check for updates' })).toBeInTheDocument()
 
     await tell({ ...AVAILABLE, version: '0.12.0' })
-    expect(screen.getByRole('button')).toHaveTextContent('Update available')
+    expect(screen.getByRole('button', { name: 'Update available' })).toBeInTheDocument()
 
     await tell({ ...AVAILABLE })
-    expect(screen.queryByRole('button')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Check for updates' })).toBeInTheDocument()
     vi.setSystemTime(Date.now() + 24 * 60 * 60 * 1000 + 1)
     await tell({ ...AVAILABLE })
-    expect(screen.getByRole('button')).toHaveTextContent('Update available')
+    expect(screen.getByRole('button', { name: 'Update available' })).toBeInTheDocument()
   })
 
   it('shows the download, and only a link when this copy cannot replace itself', async () => {
     await show(<UpdateButton />, { state: 'downloading', ...FOUND, percent: 42 })
-    expect(screen.getByRole('button')).toHaveTextContent('Updating 42%')
+    expect(screen.getByRole('button', { name: 'Updating 42%' })).toBeInTheDocument()
 
     await tell({ ...AVAILABLE, manual: true })
     const notice = open()

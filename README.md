@@ -10,7 +10,7 @@
 [![Release](https://img.shields.io/github/v/release/Dattrong0512/kanban-shift?style=flat-square&label=release)](https://github.com/Dattrong0512/kanban-shift/releases/latest)
 [![License](https://img.shields.io/github/license/Dattrong0512/kanban-shift?style=flat-square)](LICENSE)
 
-[![30 seconds with KanbanShift: a Jira ticket goes from Backlog to a commit](docs/media/demo.webp)](docs/media/demo.mp4)
+[![KanbanShift demo showing the redesigned board and a ticket going from Backlog to a commit](https://github.com/Dattrong0512/kanban-shift/releases/download/v0.13.2/kanbanshift-v0.13.2-preview.webp)](https://github.com/Dattrong0512/kanban-shift/releases/download/v0.13.2/kanbanshift-v0.13.2-demo.mp4)
 
 [![Download for Windows](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0A84D8?style=for-the-badge&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0iI2ZmZiIgZD0iTTMgM2g4LjV2OC41SDN6TTEyLjUgM0gyMXY4LjVoLTguNXpNMyAxMi41aDguNVYyMUgzek0xMi41IDEyLjVIMjFWMjFoLTguNXoiLz48L3N2Zz4%3D)](https://github.com/Dattrong0512/kanban-shift/releases/latest)
 [![Download for macOS](https://img.shields.io/badge/macOS-15%2B%20Apple%20silicon%20%26%20Intel-111111?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/Dattrong0512/kanban-shift/releases/latest)
@@ -29,6 +29,8 @@
 - **Jira to Done on one board.** Import tickets read-only. An agent explains, plans and writes the code, and you approve the plan.
 - **Verified before Done.** Your tests, an independent AI review and a formal check must pass on the exact current code.
 - **One agent or a team.** A Lead with up to ten workers, each in its own Git worktree.
+- **Project automation.** Import hooks and skills for review. Run trusted lifecycle hooks or apply a skill in Claude Code, Codex, or Gemini CLI chat.
+- **Dark and light workspace themes.** Follow ticket progress by workflow color and switch themes from the status bar.
 - **Work goes on.** Close the window: workflows and terminal agents keep running. Open it again and you are back in the same session.
 - **Chat and terminal in one.** Both views show the same Claude Code or Codex process, live.
 - **One writer at a time.** Pause a workflow at a safe point, change something in the chat, then resume.
@@ -54,7 +56,7 @@
 
 **First start:** the installers are not signed yet, so Windows and macOS ask once. The [install guide](docs/release/INSTALL.md#2-install) shows what to click and how to check the download.
 
-**Updates:** **Settings → Updates** tells you about a new version. On Windows it also installs it. On a Mac you download it yourself until the app is signed.
+**Updates** appear in the status bar and as a desktop notification when a new version is found. Open the arrow icon or **Settings → Updates** to see the changelog. Windows supports **Update & Restart**. On macOS, use the release download.
 
 **From `npx kanban-shift` or the portable program:** stop it, then install the desktop app. Your tickets are there. Version 0.13 is the first one that comes only as this app: see [what is new](CHANGELOG.md#0130).
 

@@ -1,3 +1,4 @@
+import { LoadingState } from '../shared/ui/LoadingState'
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Filter, PanelRightClose, PanelRightOpen } from 'lucide-react'
 import { Button } from '../shared/ui/Button'
@@ -315,7 +316,7 @@ export const BoardWorkspace = memo(function BoardWorkspace({
         className={mainTab === 'changes' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
         {mainTab === 'changes' && !overlayOpen && (
           <div className="flex min-h-0 flex-1 flex-col">
-            <Suspense fallback={<div className="flex flex-1 items-center justify-center text-ui text-muted-foreground">Loading changes…</div>}>
+            <Suspense fallback={<LoadingState label="Loading changes…" />}>
               <LazyChangesWorkspace currentProject={currentProject} onAddProject={onAddProject} />
             </Suspense>
           </div>

@@ -67,7 +67,7 @@ export function applyTheme(theme: Theme, persist?: boolean): ResolvedTheme {
   const root = document.documentElement
   root.classList.toggle('dark', resolved === 'dark')
   root.dataset.theme = theme
-  setThemeColor(theme === 'system' ? null : theme === 'dark' ? '#171717' : '#ffffff')
+  setThemeColor(theme === 'system' ? null : theme === 'dark' ? '#0c0d12' : '#faf9fd')
 
   if (persist === false) {
     return resolved

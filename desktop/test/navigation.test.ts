@@ -63,7 +63,10 @@ test('the error page shows text as text and has two actions', () => {
   const links = [...html.matchAll(/href="([^"]+)"/g)].map((match) => match[1])
   assert.deepEqual(links.map(readAction), ['retry', 'quit'])
   assert.equal(readAction('https://example.com/retry'), null)
-  assert.match(decodeURIComponent(startPage()), /KanbanShift starts/)
+  const starting = decodeURIComponent(startPage())
+  assert.match(starting, /role="status"/)
+  assert.match(starting, /KanbanShift starts/)
+  assert.match(starting, /prefers-reduced-motion/)
 })
 
 test('a note of the page is checked again', () => {

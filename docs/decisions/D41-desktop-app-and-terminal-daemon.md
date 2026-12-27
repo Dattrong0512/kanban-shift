@@ -30,6 +30,8 @@ The installed app copies its programs to one folder per version and starts them 
 
 electron-updater reads `latest.yml` and `latest-mac.yml` of the newest release and checks the SHA-512 of a download. **Settings → Updates** has three modes: **Check** (default) tells about a new version, **Install** also loads it and installs it when the user quits, **Off** looks only on request.
 
+The desktop status bar has an update shortcut. The Electron process shows a desktop notification for a newly detected version and remembers the last version it announced.
+
 An update never interrupts work:
 - **Update & Restart** waits until no workflow step and no chat turn runs, and can be canceled.
 - Terminal agents go on in the daemon when both versions speak the same protocol. The number is in `electron-builder.yml` (`vendor.terminalProtocol`) and must equal `PROTOCOL_VERSION`; a test checks it. With another number the update also waits for the open terminals.

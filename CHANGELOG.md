@@ -7,6 +7,8 @@
 - Open project settings for Formal Verification and Evidence Verification from Start Ticket.
 - Refresh the board, workspaces, and Settings with violet accents, light and dark palettes, and color-coded workflow progress.
 - Import hooks and skills for review. Use trusted project skills in a running Claude Code, Codex, or Gemini CLI ticket chat.
+- Match the desktop startup, loading screens, and window colors to the refreshed workspace.
+- Check for updates from the status bar and receive a desktop notification for each new version.
 
 ## 0.13.1
 

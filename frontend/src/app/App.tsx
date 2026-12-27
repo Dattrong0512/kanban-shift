@@ -1,3 +1,4 @@
+import { LoadingState } from '../shared/ui/LoadingState'
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { api } from '../lib/api'
 import { useTabReturnRefresh } from '../lib/useTabReturnRefresh'
@@ -120,7 +121,7 @@ export function App() {
   }
 
   if (auth === 'loading' || (auth === 'authenticated' && projects === null)) {
-    return <div className="flex h-full items-center justify-center text-muted-foreground">Loading…</div>
+    return <LoadingState splash label="Loading workspace…" />
   }
 
   if (auth === 'error') {
@@ -134,7 +135,7 @@ export function App() {
   if (screen === 'onboarding') {
     return (
       <RealtimeContext.Provider value={rt}>
-        <Suspense fallback={<div className="flex h-full items-center justify-center text-muted-foreground">Loading…</div>}>
+        <Suspense fallback={<LoadingState splash label="Loading setup…" />}>
           <LazyOnboarding
             projects={projects ?? []}
             realtime={rt}

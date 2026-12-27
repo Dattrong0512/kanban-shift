@@ -84,9 +84,9 @@ describe('theme', () => {
   it('names a color for the title bar, but not while it follows the system', () => {
     const color = () => document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')?.content ?? null
     applyTheme('dark')
-    expect(color()).toBe('#171717')
+    expect(color()).toBe('#0c0d12')
     applyTheme('light')
-    expect(color()).toBe('#ffffff')
+    expect(color()).toBe('#faf9fd')
     applyTheme('system')
     expect(color()).toBeNull()
     expect(document.querySelectorAll('meta[name="theme-color"]')).toHaveLength(0)

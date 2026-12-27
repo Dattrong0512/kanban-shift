@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { mock, test } from 'node:test'
 import type { StopResult } from '../src/backend'
 import type { UpdateMode } from '../src/contract'
-import { readUpdateMode, writeUpdateMode } from '../src/updateMode'
+import { readUpdateMode, updateNotices, writeUpdateMode } from '../src/updateMode'
 import { hasDeveloper, Updates, type UpdateOptions, type Updater } from '../src/updates'
 import { PROTOCOL_VERSION } from '../../terminal-daemon/src/protocol'
 
@@ -298,6 +298,30 @@ test('the mode is Check until the user chooses another one', () => {
       writeFileSync(file, broken)
       assert.equal(readUpdateMode(file), 'check', broken)
     }
+  } finally {
+    rmSync(folder, { recursive: true, force: true })
+  }
+})
+
+test('announces each update once across checks, download progress and restart', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'ks-update-notice-'))
+  const file = join(folder, 'notified.txt')
+  const announced: string[] = []
+  const announce = (version: string) => announced.push(version)
+  const available = { state: 'available', version: '2.0.0', url: 'https://example.test/v2.0.0', manual: false } as const
+  try {
+    const receive = updateNotices(file, announce)
+    receive({ state: 'checking' })
+    receive(available)
+    receive({ ...available, state: 'downloading', percent: 18 })
+    receive({ ...available, state: 'ready' })
+    receive(available)
+
+    const afterRestart = updateNotices(file, announce)
+    afterRestart(available)
+    afterRestart({ ...available, version: '2.1.0' })
+    assert.deepEqual(announced, ['2.0.0', '2.1.0'])
+    assert.equal(readFileSync(file, 'utf8'), '2.1.0')
   } finally {
     rmSync(folder, { recursive: true, force: true })
   }

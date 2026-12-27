@@ -1,3 +1,4 @@
+import { LoadingState } from '../shared/ui/LoadingState'
 import { memo, Suspense, useCallback, useRef, useState } from 'react'
 import { ResizeHandle } from '../shared/ui/ResizeHandle'
 import { useTicketTerminal } from '../features/agents/useProjectTerminals'
@@ -99,7 +100,7 @@ export const TicketPanelContainer = memo(function TicketPanelContainer({
 
   const panelBody =
     projectId && selectedTicketId ? (
-      <Suspense fallback={<div className="flex flex-1 items-center justify-center text-ui text-muted-foreground">Loading ticket…</div>}>
+      <Suspense fallback={<LoadingState label="Loading ticket…" />}>
         <TicketPanelScreen
           key={selectedTicketId}
           ticketId={selectedTicketId}

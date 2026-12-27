@@ -8,7 +8,7 @@ import { readNote } from './note'
 import { Problem, toProblem } from './problem'
 import { removeOldRuntimes } from './runtimeFiles'
 import { findBackend, runtimeRoot, useDataFolder } from './settings'
-import { isUpdateMode, readUpdateMode, writeUpdateMode } from './updateMode'
+import { isUpdateMode, readUpdateMode, updateNotices, writeUpdateMode } from './updateMode'
 import { canReplaceItself, findUpdater } from './updater'
 import { Updates } from './updates'
 import { bringToFront, openWindow, setMenu } from './window'
@@ -120,6 +120,14 @@ function act(action: PageAction): void {
 }
 
 function serve(updates: Updates): void {
+  if (Notification.isSupported()) {
+    updates.onChange(updateNotices(join(app.getPath('userData'), 'update-notified.txt'), (version) => {
+      announce(new Notification({
+        title: `KanbanShift ${version} is available`,
+        body: 'Open KanbanShift to see the changelog and update.'
+      }))
+    }))
+  }
   updates.onChange((update) => {
     if (origin !== null) {
       window?.webContents.send(CHANNELS.updateChanged, update)

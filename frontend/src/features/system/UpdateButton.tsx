@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, ArrowUpCircle, Clock, Download, ExternalLink, Loader2 } from 'lucide-react'
-import type { DesktopUpdate } from '../../lib/desktop'
+import { desktop, type DesktopUpdate } from '../../lib/desktop'
 import { Button } from '../../shared/ui/Button'
 import { checkDesktopUpdate, installDesktopUpdate, isPostponed, postponeDesktopUpdate, useDesktopUpdate } from './useDesktopUpdate'
 
@@ -17,19 +17,21 @@ function labelOf(update: DesktopUpdate): string | null {
       return 'Restarting…'
     case 'failed':
       return 'Update failed'
+    case 'checking':
+      return 'Checking for updates…'
     default:
       return null
   }
 }
 
-/** The update of KanbanShift Desktop in the status bar. Hidden while there is nothing to tell, and in a browser. */
+/** The desktop update shortcut and current update state. */
 export function UpdateButton() {
-  const { update, later } = useDesktopUpdate()
+  const { update, mode, later } = useDesktopUpdate()
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const label = isPostponed({ update, later }) ? null : labelOf(update)
-  const shown = open && label !== null
+  const shown = open && mode !== null && update.state !== 'unsupported'
 
   useEffect(() => {
     if (!shown) {
@@ -56,27 +58,39 @@ export function UpdateButton() {
     }
   }, [shown])
 
-  if (!label) {
+  if (!desktop() || mode === null || update.state === 'unsupported') {
     return null
   }
 
-  const working = update.state === 'downloading' || update.state === 'installing'
+  const working = update.state === 'checking' || update.state === 'downloading' || update.state === 'installing'
   const failed = update.state === 'failed'
   const Icon = working ? Loader2 : failed ? AlertTriangle : update.state === 'waiting' ? Clock : ArrowUpCircle
+  const available = label !== null && (update.state === 'available' || update.state === 'ready')
+  const accessibleLabel = label ?? 'Check for updates'
 
   return (
     <div ref={box} className="relative inline-flex items-center">
       <button
         ref={trigger}
         type="button"
+        aria-label={accessibleLabel}
+        title={accessibleLabel}
         aria-haspopup="dialog"
         aria-expanded={shown}
-        onClick={() => setOpen((prev) => !prev)}
-        className={`inline-flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded-control px-1.5 text-meta font-medium tabular-nums hover:bg-muted ${failed ? 'text-danger' : 'text-link'}`}
+        onClick={() => {
+          if (!shown && update.state === 'none') {
+            checkDesktopUpdate()
+          }
+          setOpen((prev) => !prev)
+        }}
+        className={`relative inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-control hover:bg-muted ${failed ? 'text-danger' : label ? 'text-brand-text' : 'text-muted-foreground'}`}
       >
         <Icon aria-hidden="true" className={`size-3.5 shrink-0 ${working ? 'animate-spin motion-reduce:animate-none' : ''}`} />
-        <span>{label}</span>
+        {available && <span aria-hidden="true" className="absolute right-0 top-0 size-1.5 rounded-full bg-link ring-1 ring-surface" />}
       </button>
+      <span aria-live="polite" className="sr-only">
+        {available && 'version' in update ? `KanbanShift ${update.version} is available.` : ''}
+      </span>
       {shown && (
         <div role="dialog" aria-label="Update" className="absolute bottom-full right-0 z-50 mb-1.5 w-80 rounded-card border border-border bg-card p-3 text-ui shadow-card-drag">
           <UpdateNotice update={update} onClose={() => setOpen(false)} />
@@ -106,7 +120,11 @@ function UpdateNotice({ update, onClose }: { update: DesktopUpdate; onClose: () 
   }
 
   if (!('version' in update)) {
-    return null
+    return (
+      <p role="status" className="text-muted-foreground">
+        {update.state === 'checking' ? 'Checking for updates…' : 'KanbanShift is up to date.'}
+      </p>
+    )
   }
 
   const manual = update.state === 'available' && update.manual

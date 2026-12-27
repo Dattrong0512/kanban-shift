@@ -6,10 +6,23 @@ import { serveDocs } from './serveDocs.mjs'
 
 const { origin, close } = await serveDocs()
 const shots = process.env.KANBANSHIFT_DEMO_SHOTS
+const video = process.env.KANBANSHIFT_DEMO_VIDEO
+const viewport = { width: 1500, height: 900 }
 
 const browser = await chromium.launch()
-const page = await browser.newPage({ viewport: { width: 1500, height: 900 }, colorScheme: 'light' })
-const shot = (name) => shots ? page.screenshot({ path: path.join(shots, `${name}.png`) }) : undefined
+const page = await browser.newPage({
+  viewport,
+  colorScheme: video ? 'dark' : 'light',
+  ...(video ? { recordVideo: { dir: path.dirname(video), size: viewport } } : {}),
+})
+const shot = async (name, hold = 1300) => {
+  if (shots) {
+    await page.screenshot({ path: path.join(shots, `${name}.png`) })
+  }
+  if (video) {
+    await page.waitForTimeout(hold)
+  }
+}
 try {
   page.setDefaultTimeout(30000)
   const errors = []
@@ -25,12 +38,32 @@ try {
     }
   })
 
+  if (video) {
+    await page.addInitScript(() => {
+      window.kanbanshiftDesktop = {
+        platform: 'win32',
+        version: '0.13.1',
+        getUpdateMode: async () => 'check',
+        getUpdate: async () => ({
+          state: 'available',
+          version: '0.13.2',
+          url: 'https://github.com/Dattrong0512/kanban-shift/releases/tag/v0.13.2',
+          manual: false,
+        }),
+        notify: () => {},
+        onUpdate: () => () => {},
+        onOpenTicket: () => () => {},
+      }
+    })
+  }
+
   await page.goto(origin + '/demo.html')
   await page.locator('[data-column="backlog"]').waitFor()
   await shot('board')
   await page.getByRole('button', { name: /^SHOP-21 / }).first().dblclick()
   const workspace = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Back to board' }) })
   await workspace.getByRole('button', { name: 'Start ticket', exact: true }).click()
+  await shot('start-ticket')
   await page.getByRole('form', { name: 'Start ticket' }).getByRole('button', { name: 'Start Explain', exact: true }).click()
   await page.getByRole('alertdialog', { name: /Enable Full access/ }).getByRole('button', { name: 'Enable Full access' }).click()
   await workspace.getByText(/how long a session lasts/).first().waitFor()
@@ -65,11 +98,26 @@ try {
   await page.getByRole('button', { name: 'Usage', exact: true }).click()
   await page.getByRole('region', { name: 'Usage overview' }).waitFor()
   await shot('usage')
+  if (video) {
+    await page.getByRole('button', { name: 'Update available', exact: true }).click()
+    await page.getByRole('dialog', { name: 'Update', exact: true }).waitFor()
+    await shot('update')
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: 'Settings', exact: true }).click()
+    await page.getByRole('heading', { name: 'Settings', exact: true }).waitFor()
+    await page.getByRole('radio', { name: /Light/ }).click()
+    await shot('settings-light', 2200)
+  }
   assert.deepEqual(errors, [])
 } catch (error) {
   await shot('failed')
   throw error
 } finally {
+  const recorded = page.video()
+  await page.context().close()
+  if (video && recorded) {
+    await recorded.saveAs(video)
+  }
   await browser.close()
   close()
 }

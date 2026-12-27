@@ -25,7 +25,7 @@ export function openWindow(hooks: WindowHooks): BrowserWindow {
     minHeight: MIN_SIZE.height,
     title: 'KanbanShift',
     ...icon,
-    backgroundColor: '#171717',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0C0D12' : '#FAF9FD',
     webPreferences: {
       preload: join(import.meta.dirname, 'preload.cjs'),
       additionalArguments: [`${VERSION_ARGUMENT}${app.getVersion()}`],

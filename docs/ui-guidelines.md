@@ -1,6 +1,6 @@
 # UI and UX Guidelines
 
-KanbanShift looks like a code editor ([D3](decisions.md#d3-uiux-and-visual-identity), [D19](decisions.md#d19-apache-20-license-and-clean-room-development)): neutral grays, thin lines, dense rows and no accent color, so only states and agents have one. Dark is the default. Light and System are one click away in the status bar and saved under `localStorage['kanbanshift.theme.v2']`.
+KanbanShift uses shared tokens across its developer workspace ([D3](decisions.md#d3-uiux-and-visual-identity), [D19](decisions.md#d19-apache-20-license-and-clean-room-development)): Violet highlights app actions and selected rows. Workflow steps have their own colors, and running tickets show a small progress line. Dark is the default. Light and System are one click away in the status bar and saved under `localStorage['kanbanshift.theme.v2']`.
 
 ## Design tokens
 
@@ -8,26 +8,26 @@ All theme tokens live in [`frontend/src/styles/index.css`](../frontend/src/style
 
 | Token | Light (`:root`) | Dark (`.dark`, default) | Usage |
 | --- | --- | --- | --- |
-| `--background` | `#FFFFFF` | `#171717` | App canvas and chat |
-| `--surface` | `#F6F6F6` | `#1F1F1F` | Sidebars, board columns, status bar |
-| `--card` | `#FFFFFF` | `#242424` | Cards, message box, popovers |
-| `--muted` | `#EBEBEB` | `#2D2D2D` | Active rows, hover and quiet fills |
-| `--tabbar` / `--tab-active` | `#F1F1F1` / `#FFFFFF` | `#111111` / `#2D2D2D` | The bar of tabs above a pane |
-| `--border` | `#E2E2E2` | `#343434` | Hairline dividers and card edges |
-| `--field` / `--input` | `#CFCFCF` / `#767676` | `#454545` / `#7D7D7D` | Edge of a text field at rest / under the pointer (≥ 3:1) |
-| `--foreground` | `#171717` | `#EDEDED` | Primary text and headings |
-| `--text-normal` | `#262626` | `#D9D9D9` | Body text and Markdown |
-| `--muted-foreground` | `#5A5A5A` | `#A8A8A8` | Labels, metadata, placeholders |
-| `--subtle-foreground` | `#707070` | `#8A8A8A` | Icons or non-essential text only |
-| `--primary` / `--primary-foreground` | `#1F1F1F` / `#FFFFFF` | `#E6E6E6` / `#171717` | The main button and what is on it |
-| `--ring` | `#5F5F5F` | `#9A9A9A` | Keyboard focus ring |
-| `--link` | `#1F5BBF` | `#8DB9F2` | Links |
-| `--status-success` | `#1C7541` | `#7BC496` | Passed, approved, pushed |
-| `--status-danger` | `#BF2C2C` | `#F08A80` | Failed, blocked, rejected |
-| `--status-warning` | `#95570A` | `#E3B25C` | Waits for the user, interrupted, uncommitted |
-| `--status-running` | `#1F6F86` | `#6CC3D9` | An agent or a check runs |
-| `--column-explain` / `--column-plan` | `#1F5BBF` / `#7A3FC4` | `#7FB0F5` / `#C0A0F5` | Icons of the Explain and Plan columns |
-| `--tint-blue` / `--tint-violet` / `--tint-amber` / `--tint-teal` / `--tint-green` | `#E6EEFD` / `#F1EAFD` / `#FDF2DD` / `#DFF4F6` / `#E1F6E8` | `#22304A` / `#33284A` / `#3A2F1C` / `#1D353B` / `#1F3628` | Status of a card |
+| `--background` | `#FAF9FD` | `#0C0D12` | App canvas and chat |
+| `--surface` | `#F2F0F8` | `#101117` | Sidebars, board columns, status bar |
+| `--card` | `#FFFFFF` | `#171922` | Cards, message box, popovers |
+| `--muted` | `#EBE7F4` | `#212431` | Active rows, hover and quiet fills |
+| `--tabbar` / `--tab-active` | `#F2F0F8` / `#FFFFFF` | `#101117` / `#1E1D2C` | The bar of tabs above a pane |
+| `--border` | `#DDD7E9` | `#292C38` | Hairline dividers and card edges |
+| `--field` / `--input` | `#CEC5DC` / `#79698D` | `#393D4E` / `#747C93` | Edge of a text field at rest / under the pointer (≥ 3:1) |
+| `--foreground` | `#211B30` | `#F3F4F6` | Primary text and headings |
+| `--text-normal` | `#352B45` | `#D7DAE4` | Body text and Markdown |
+| `--muted-foreground` | `#645A74` | `#9CA3AF` | Labels, metadata, placeholders |
+| `--subtle-foreground` | `#766C86` | `#838B9D` | Icons or non-essential text only |
+| `--primary` / `--primary-foreground` | `#6D3ECC` / `#FFFFFF` | `#8B5CF6` / `#0C0D12` | The main button and what is on it |
+| `--ring` | `#8052DA` | `#A78BFA` | Keyboard focus ring |
+| `--link` | `#245CB4` | `#60A5FA` | Links |
+| `--status-success` | `#1C7541` | `#34D399` | Passed, approved, pushed |
+| `--status-danger` | `#BF2C2C` | `#F87171` | Failed, blocked, rejected |
+| `--status-warning` | `#95570A` | `#FBBF24` | Waits for the user, interrupted, uncommitted |
+| `--status-running` | `#176E82` | `#67D8ED` | An agent or a check runs |
+| `--column-explain` / `--column-plan` | `#365FA8` / `#234DA0` | `#85A7ED` / `#60A5FA` | Icons of the Explain and Plan columns |
+| `--tint-blue` / `--tint-violet` / `--tint-amber` / `--tint-teal` / `--tint-green` | `#E5EEFC` / `#EEE7FB` / `#FDF2DD` / `#DFF4F6` / `#E1F6E8` | `#1B2C48` / `#281F40` / `#382C17` / `#15313B` / `#15372F` | Status of a card |
 | `--diff-add-bg` / `--diff-add-word` | `#DDF3D8` / `#A9DB9B` | `#20361D` / `#2D4D28` | Added lines and changed words |
 | `--diff-del-bg` / `--diff-del-word` | `#FFDEDE` / `#FFBABA` | `#4B1C1C` / `#7A2C2C` | Removed lines and changed words |
 
@@ -44,7 +44,7 @@ Automated Vitest checks (`contrast.test.ts`) enforce both light and dark themes:
 
 - **Fonts (self-hosted via Vite bundle, no CDN):**
   - Body, UI, and headings (`--font-sans` and `--font-serif`): **Inter** (`@fontsource/inter`), headings with `-0.015em` letter-spacing.
-  - Code, keys, branches, paths, diffs (`--font-mono`): **JetBrains Mono** (`@fontsource/jetbrains-mono`).
+  - Code, keys, branches, paths, diffs (`--font-mono`): **Geist Mono** (`@fontsource-variable/geist-mono`).
   - Six text sizes, defined in `index.css`. `typeScale.test.ts` rejects any other size:
 
     | Class | Size / line | Use |
@@ -52,15 +52,15 @@ Automated Vitest checks (`contrast.test.ts`) enforce both light and dark themes:
     | `text-meta` | 12 / 16 | Times, labels, hints |
     | `text-ui` | 13 / 18 | Buttons, menus, lists |
     | `text-body` | 14 / 22 | Chat, plan, ticket text |
-    | `text-title` | 15 / 22 | Pane and dialog titles |
-    | `text-heading` | 20 / 28 | Page and plan titles |
+    | `text-title` | 16 / 22 | Pane and dialog titles |
+    | `text-heading` | 24 / 32 | Page and plan titles |
     | `text-code` | 12 / 18 | Code, diffs, branches |
 
   - Reading text is at most about `760px` wide.
   - Section labels use semibold `text-meta` in `--muted-foreground` rather than wide-tracked uppercase.
 - **Radii:**
-  - Controls and icon buttons (`--radius-control`, `rounded-md`): `6px`
-  - Cards and sub-panels (`--radius-card`, `rounded-lg`): `8px`
+  - Controls and icon buttons (`--radius-control`, `rounded-md`): `8px`
+  - Cards and sub-panels (`--radius-card`, `rounded-lg`): `10px`
   - Inputs (`--radius-input`): `8px`
   - Pills and badges (`--radius-pill`, `--radius-badge`): `9999px`
   - Dialogs (`--radius-dialog`): `12px`
