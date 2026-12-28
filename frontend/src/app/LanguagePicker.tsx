@@ -1,6 +1,7 @@
 import { useState, type KeyboardEvent } from 'react'
 import { Check, Globe } from 'lucide-react'
-import { Button, Card } from '../shared/ui'
+import { Button } from '../shared/ui/Button'
+import { Card } from '../shared/ui/Card'
 import { LANGUAGES, translate, changeLanguage, type Language } from '../lib/i18n'
 import { useLanguage } from '../lib/useLanguage'
 

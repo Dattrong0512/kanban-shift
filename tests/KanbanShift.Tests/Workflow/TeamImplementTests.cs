@@ -251,6 +251,47 @@ public sealed class TeamImplementTests
         await TeamScript.AssertNothingLeftAsync(env);
     }
 
+    /// <summary>D38: a worker whose folder Git could not make failed like any other. It gets its second try, and the user sees why the first one ended.</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task A_worker_without_a_folder_gets_one_more_try(int failures)
+    {
+        await using var env = await SetupAsync();
+        await TeamScript.VerifyAsync(env, "one/a.txt", "two/b.txt");
+        Script(env.Claude,
+            TeamScript.Split(TeamScript.Part(1, "one/"), TeamScript.Part(2, "two/")),
+            TeamScript.Worker(1, "one/a.txt", "from worker 1"),
+            TeamScript.Worker(2, "two/b.txt", "from worker 2"),
+            TeamScript.Finish(failures == 1 ? null : new Dictionary<string, string> { ["one/a.txt"] = "from the lead" }),
+            TeamScript.CodeReview(TeamScript.Approved));
+
+        // Git ends "worktree add" with the exit code of this hook. It only refuses the folder of the first worker.
+        var hook = Path.Combine(env.Repo.Path, ".git", "hooks", "post-checkout");
+        Directory.CreateDirectory(Path.GetDirectoryName(hook)!);
+        await File.WriteAllTextAsync(hook,
+            "#!/bin/sh\ncase \"$PWD\" in *-w1*) ;; *) exit 0 ;; esac\n"
+            + $"count=\"$(git rev-parse --git-common-dir)/ks-test-refused\"\n"
+            + $"if [ \"$(cat \"$count\" 2>/dev/null | wc -l)\" -lt {failures} ]; then echo x >> \"$count\"; echo 'folder refused' >&2; exit 1; fi\n",
+            TestContext.Current.CancellationToken);
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        await TeamScript.StartAsync(env, TeamScript.Team(TeamScript.Manual("claudeCode", "claudeCode")));
+        var workspace = Workspace(await WaitAsync(env, "done/idle"));
+        Assert.Equal((failures == 1 ? "from worker 1" : "from the lead", "from worker 2"), (Read(workspace, "one/a.txt"), Read(workspace, "two/b.txt")));
+
+        var agents = await TeamScript.AgentsAsync(env);
+        Assert.Equal(failures == 1 ? ["1 failed", "2 succeeded"] : ["1 failed", "2 failed"], Attempts(agents, "Worker 1"));
+        Assert.Equal(["1 succeeded"], Attempts(agents, "Worker 2"));
+        Assert.All(agents.Where(a => a.GetProperty("status").GetString() == "failed"),
+            a => Assert.False(string.IsNullOrWhiteSpace(a.GetProperty("detail").GetString())));
+        Assert.Contains($"Part 1 (Worker 1): {(failures == 1 ? "done" : "OPEN.")}", await LeadBriefAsync(env), StringComparison.Ordinal);
+        await TeamScript.AssertNothingLeftAsync(env);
+    }
+
     [Fact]
     public async Task A_usage_limit_of_a_worker_is_not_tried_again_and_no_other_model_takes_over()
     {

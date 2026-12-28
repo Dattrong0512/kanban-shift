@@ -159,6 +159,7 @@ vi.mock('./DockContainer', async (importOriginal) => {
 })
 
 import { AppShell } from './AppShell'
+import { BoardScreen, DockScreen } from './ticketScreens'
 
 const sampleProject: Project = {
   id: 'p-perf',
@@ -318,7 +319,7 @@ function stubApi(data: { tickets: TicketCard[]; workflows: WorkflowCard[]; summa
 
 describe('AppShell performance invariants', () => {
   beforeAll(async () => {
-    await import('../features/settings/SettingsView')
+    await Promise.all([BoardScreen.preload(), DockScreen.preload(), import('../features/settings/SettingsView')])
   }, 15000)
 
   beforeEach(() => {

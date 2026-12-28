@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+- **Chat without a ticket.** KanbanShift opens on **Chat**. Work with one agent in a project folder, without Jira, and continue an earlier chat later. Claude Code and Codex can share a live terminal with the chat.
+- **Ask the Lead while it works.** Questions in the ticket's side chat are read-only. A proposed code or scope change runs only after you approve it, at a safe point and after a checkpoint.
+- **New navigation.** Chat, Jira, Board, Agents, Usage and Settings are in the sidebar. Memory opens from Chat or with `Ctrl+K`.
+- **Clearer board.** Look at a card in **Quick view**, and see in **Needs you** what waits for you.
+- **Tools in the ticket workspace.** A bar on the right shows or hides chat, plan, files, changes, terminal, tests and the agent team. New tickets can open with only the chat.
+- **English or Vietnamese.** Choose in the Windows installer or at the first start on a Mac, and change it in **Settings → General**. Some screens are still only in English.
+- **Voice input** in the project chat of the desktop app. Speech is recognized on your computer. It is optional and needs `whisper.cpp` and a multilingual model.
+- **Easier agent setup.** The first setup lists the agent CLIs it finds. With npm, it can install Claude Code, Codex or Gemini CLI after you confirm.
+- **Settings → Extensions** lists the MCP servers, plugins, hooks and skills it finds in your CLI configuration. It never runs them.
+- **Hooks for several steps.** One hook can run at several steps, and two new events cover the workers of a team.
+- **Workers can send each other short notes** while they implement a ticket.
+- **Errors in Logs.** The Logs tab of a ticket also shows chat and terminal errors.
+- **Faster start and long diffs.** The first screen loads less code, and a long diff draws only the lines near the visible part.
+- **Fixed:** on a Mac, a command to the running KanbanShift, such as opening its window, no longer fails when another one is still being answered.
+- **Fixed:** after a Jira sign-in from the desktop app, the browser no longer opens KanbanShift a second time.
+- **Fixed:** Browser QA waits until its browser has ended before it reports the end of a run.
+
 ## 0.13.3
 
 - Find Claude Code bundled with Claude Desktop on Windows and retry discovery if a CLI update moves its executable.

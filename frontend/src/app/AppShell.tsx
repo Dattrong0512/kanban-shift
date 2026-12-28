@@ -25,9 +25,9 @@ import {
   Workflow as WorkflowIcon,
 } from 'lucide-react'
 import { CommandPalette, type Command } from '../shared/ui/CommandPalette'
-import { LOGS_TAB_ID } from '../features/agents/AgentDock'
-import { SkipStepsDialog } from '../features/workflow/SkipStepsDialog'
-import { TerminalConflictDialog, extractConflictTerminalId, type BusyConflict } from '../features/agents/TerminalConflictDialog'
+import { LOGS_TAB_ID } from '../features/agents/dockPersistence'
+import type { BusyConflict } from '../features/agents/TerminalConflictDialog'
+import { extractConflictTerminalId } from '../features/agents/terminalConflict'
 import {
   findProjectTicketTerminal,
   focusProjectTab,
@@ -66,13 +66,12 @@ import { applyTheme, loadTheme, subscribeSystemTheme, type Theme } from '../lib/
 import type { Project } from '../lib/types'
 import { desktop } from '../lib/desktop'
 import { canConfirmSkip, dragTicket, getWorkflow, stepsBetween, type Column, type StartTicketBody, type Workflow } from '../features/workflow/workflowApi'
-import { BoardWorkspace, type MainTab } from './BoardWorkspace'
+import type { MainTab } from './BoardWorkspace'
 import { ChatLanding } from './ChatLanding'
-import { DockContainer } from './DockContainer'
 import { IconRail, type View } from './IconRail'
 import { ALL_DESTINATIONS, navItemFor, resolveDeepLink, resolveInitialView } from './shellNavigation'
 import { PANEL, TicketPanelContainer } from './TicketPanelContainer'
-import { preloadTicketScreens, StartTicketScreen, TicketChatScreen, TicketWorkspaceScreen } from './ticketScreens'
+import { BoardScreen, DockScreen, preloadTicketScreens, SkipStepsScreen, StartTicketScreen, TerminalConflictScreen, TicketChatScreen, TicketWorkspaceScreen } from './ticketScreens'
 import { Sidebar } from './Sidebar'
 import { StatusBar } from './StatusBar'
 import { TopBar } from './TopBar'
@@ -1356,27 +1355,31 @@ export function AppShell({
         />
       )}
       {conflict && conflict.projectId === projectId && (
-        <TerminalConflictDialog
-          conflict={conflict}
-          busy={replacing}
-          error={replaceError}
-          onGoToOpen={(id) => {
-            showLaunchedTerminal(conflict.ticketId, id)
-            setConflict(null)
-          }}
-          onStopAndResume={() => void replaceConflictingTerminal()}
-          onCancel={() => setConflict(null)}
-        />
+        <Suspense fallback={DialogLoadingFallback}>
+          <TerminalConflictScreen
+            conflict={conflict}
+            busy={replacing}
+            error={replaceError}
+            onGoToOpen={(id) => {
+              showLaunchedTerminal(conflict.ticketId, id)
+              setConflict(null)
+            }}
+            onStopAndResume={() => void replaceConflictingTerminal()}
+            onCancel={() => setConflict(null)}
+          />
+        </Suspense>
       )}
       {skipRequest && (
-        <SkipStepsDialog
-          ticketKey={getTicketsSnapshot(projectId).byId.get(skipRequest.ticketId)?.issueKey ?? 'this ticket'}
-          target={skipRequest.target}
-          skipped={stepsBetween(skipRequest.from, skipRequest.target)}
-          busy={skipping}
-          onCancel={() => setSkipRequest(null)}
-          onConfirm={confirmSkip}
-        />
+        <Suspense fallback={DialogLoadingFallback}>
+          <SkipStepsScreen
+            ticketKey={getTicketsSnapshot(projectId).byId.get(skipRequest.ticketId)?.issueKey ?? 'this ticket'}
+            target={skipRequest.target}
+            skipped={stepsBetween(skipRequest.from, skipRequest.target)}
+            busy={skipping}
+            onCancel={() => setSkipRequest(null)}
+            onConfirm={confirmSkip}
+          />
+        </Suspense>
       )}
       <BoardLiveAnnouncer projectId={projectId} />
       {projects.map((project) => (
@@ -1434,26 +1437,28 @@ export function AppShell({
                 ) : view === 'board' ? (
                 <div data-dock-workspace className="flex h-full min-h-0 flex-col">
                   <div inert={workspaceOpen} className="flex min-h-0 flex-1 flex-col">
-                    <BoardWorkspace
-                      projectId={projectId}
-                      currentProject={currentProject}
-                      mainTab={mainTab}
-                      onMainTabChange={setMainTab}
-                      selectedTicketId={selectedTicketId}
-                      boardError={boardError}
-                      onDismissBoardError={dismissBoardError}
-                      jiraConnected={jiraConnected}
-                      jiraDisconnected={jiraDisconnected}
-                      overlayOpen={workspaceOpen}
-                      onSelectTicket={previewTicket}
-                      onOpenTerminal={openTicketWorkspaceFromKeyboard}
-                      onMoveTicket={moveTicket}
-                      onLoadFromJira={openJiraBoardSource}
-                      onConnectJira={openJiraSettings}
-                      onAddProject={onAddProject}
-                      panelOpen={panelOpen}
-                      onTogglePanel={toggleRightPanel}
-                    />
+                    <Suspense fallback={ViewLoadingFallback}>
+                      <BoardScreen
+                        projectId={projectId}
+                        currentProject={currentProject}
+                        mainTab={mainTab}
+                        onMainTabChange={setMainTab}
+                        selectedTicketId={selectedTicketId}
+                        boardError={boardError}
+                        onDismissBoardError={dismissBoardError}
+                        jiraConnected={jiraConnected}
+                        jiraDisconnected={jiraDisconnected}
+                        overlayOpen={workspaceOpen}
+                        onSelectTicket={previewTicket}
+                        onOpenTerminal={openTicketWorkspaceFromKeyboard}
+                        onMoveTicket={moveTicket}
+                        onLoadFromJira={openJiraBoardSource}
+                        onConnectJira={openJiraSettings}
+                        onAddProject={onAddProject}
+                        panelOpen={panelOpen}
+                        onTogglePanel={toggleRightPanel}
+                      />
+                    </Suspense>
                   </div>
                   {workspaceOpen && (
                     <Suspense fallback={DialogLoadingFallback}>
@@ -1524,19 +1529,21 @@ export function AppShell({
                   )}
                   {/* Board-only background terminal pill host — unmounted while workspace overlay is open */}
                   {!workspaceOpen && (
-                    <DockContainer
-                      projectId={projectId}
-                      realtime={realtime}
-                      selectedTicketId={selectedTicketId}
-                      expandRequest={dockExpandRequest}
-                      boardHidden
-                      onSelectTicket={selectTicket}
-                      onOpenTerminal={openTicketTerminal}
-                      onResumeSessionInTerminal={handleResumeSessionInTerminal}
-                      onRestartTerminal={handleRestartTerminal}
-                      onHandBackTerminal={handleHandBackTerminal}
-                      onStopTerminal={handleStopTerminal}
-                    />
+                    <Suspense fallback={null}>
+                      <DockScreen
+                        projectId={projectId}
+                        realtime={realtime}
+                        selectedTicketId={selectedTicketId}
+                        expandRequest={dockExpandRequest}
+                        boardHidden
+                        onSelectTicket={selectTicket}
+                        onOpenTerminal={openTicketTerminal}
+                        onResumeSessionInTerminal={handleResumeSessionInTerminal}
+                        onRestartTerminal={handleRestartTerminal}
+                        onHandBackTerminal={handleHandBackTerminal}
+                        onStopTerminal={handleStopTerminal}
+                      />
+                    </Suspense>
                   )}
                 </div>
               ) : view === 'agents' ? (

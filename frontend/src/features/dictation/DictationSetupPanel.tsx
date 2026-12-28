@@ -6,10 +6,9 @@ import {
   DICTATION_MODEL_SIZE_MB,
   isValidSha256,
   normalizeSha256,
-  type DictationSetup,
   type DictationStatus,
 } from './dictationContract'
-import { useDictationT, type DictationKey } from './dictationText'
+import { useDictationT } from './dictationText'
 
 export type DictationSetupKind = 'unsupported-desktop' | 'unsupported-audio' | 'status'
 export type DictationSetupTask = 'import' | 'download'
@@ -32,29 +31,6 @@ export interface DictationSetupPanelProps {
   onCancelSetup: () => void
   onRetryCheck: () => void
   onClose: () => void
-}
-
-function setupFailureKey(reason: Extract<DictationSetup, { state: 'failed' }>['reason']): DictationKey {
-  switch (reason) {
-    case 'busy':
-      return 'dictation.setup.error.busy'
-    case 'checksum':
-      return 'dictation.setup.error.checksum'
-    case 'format':
-      return 'dictation.setup.error.format'
-    case 'language':
-      return 'dictation.setup.error.language'
-    case 'space':
-      return 'dictation.setup.error.space'
-    case 'file':
-      return 'dictation.setup.error.file'
-    case 'network':
-      return 'dictation.setup.error.network'
-  }
-}
-
-export function getSetupFailureKey(reason: Extract<DictationSetup, { state: 'failed' }>['reason']): DictationKey {
-  return setupFailureKey(reason)
 }
 
 function renderStatusMessage(message: DictationSetupMessage) {

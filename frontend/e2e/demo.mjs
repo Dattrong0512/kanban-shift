@@ -58,6 +58,9 @@ try {
   }
 
   await page.goto(origin + '/demo.html')
+  await page.getByRole('main', { name: 'Chat', exact: true }).waitFor()
+  await page.getByRole('complementary', { name: 'About this demo' }).getByText('Go to Board, double-click SHOP-21 in Backlog and press Start ticket.').waitFor()
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: /^Board/ }).click()
   await page.locator('[data-column="backlog"]').waitFor()
   await shot('board')
   await page.getByRole('button', { name: /^SHOP-21 / }).first().dblclick()

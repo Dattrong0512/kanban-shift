@@ -1,4 +1,5 @@
 import {
+  Suspense,
   useCallback,
   useEffect,
   useId,
@@ -24,12 +25,14 @@ import {
 } from 'lucide-react'
 import { ApiError, apiErrorMessage } from '../../lib/api'
 import { formatMessage } from '../../lib/i18n'
+import { preloadable } from '../../lib/preloadable'
 import { useRealtime, useRealtimeEvents, type EventEnvelope, type Realtime } from '../../lib/realtime'
 import type { Project } from '../../lib/types'
 import { useLanguage } from '../../lib/useLanguage'
 import { Button } from '../../shared/ui/Button'
 import { FullAccessConfirmDialog } from '../../shared/ui/FullAccessConfirmDialog'
-import { Markdown } from '../../shared/ui/Markdown'
+import { LazyMarkdown, preloadMarkdown } from '../../shared/ui/LazyMarkdown'
+import { LoadingState } from '../../shared/ui/LoadingState'
 import enCatalog from '../../../locales/projectChat/en.json'
 import viCatalog from '../../../locales/projectChat/vi.json'
 import {
@@ -53,8 +56,6 @@ import { SlashCommandMenu } from '../chat/SlashCommandMenu'
 import { listProviders, type ProviderStatus } from '../providers/providerApi'
 import { ApprovalCard } from '../workflow/ApprovalCard'
 import { ProjectAgentPicker, type ProjectAgentSelection } from './ProjectAgentPicker'
-import { ProjectChatTerminalPane } from './ProjectChatTerminalPane'
-import { ProjectFileMentionMenu } from './ProjectFileMentionMenu'
 import { ProjectFolderMenu } from './ProjectFolderMenu'
 import {
   getProjectSession,
@@ -83,6 +84,13 @@ import {
   type ProjectChatView,
 } from './projectChatState'
 import './projectChat.css'
+
+const ProjectChatTerminalPane = preloadable(() =>
+  import('./ProjectChatTerminalPane').then((m) => ({ default: m.ProjectChatTerminalPane })),
+)
+const ProjectFileMentionMenu = preloadable(() =>
+  import('./ProjectFileMentionMenu').then((m) => ({ default: m.ProjectFileMentionMenu })),
+)
 
 export interface ProjectChatMicSlotProps {
   disabled: boolean
@@ -148,7 +156,7 @@ function TranscriptEntry({ entry }: { entry: ChatDisplayEntry }) {
   if (entry.kind === 'assistant') {
     return (
       <div className="flex flex-col gap-1 text-ui leading-relaxed text-foreground">
-        <Markdown text={entry.text} />
+        <LazyMarkdown text={entry.text} />
         {entry.streaming && (
           <span className="inline-flex items-center gap-1.5 text-meta text-muted-foreground" role="status">
             <Loader2 aria-hidden="true" className="size-3 animate-spin motion-reduce:animate-none" />
@@ -338,6 +346,10 @@ function ProjectChatInner({
     el.setSelectionRange(start, end)
     restoreSelectionRef.current = null
   }, [state.view, state.draft, state.selectionStart, state.selectionEnd, transcriptInsertSeq])
+
+  useEffect(() => {
+    void preloadMarkdown()
+  }, [])
 
   // Load providers once.
   useEffect(() => {
@@ -950,14 +962,16 @@ function ProjectChatInner({
   if (state.view === 'terminal') {
     return (
       <div className="project-chat-root">
-        <ProjectChatTerminalPane
-          project={project}
-          session={session}
-          provider={state.provider}
-          realtime={realtime}
-          onBackToChat={() => setView('chat')}
-          onOpenExternalTerminal={onOpenTerminal}
-        />
+        <Suspense fallback={<LoadingState label="Loading terminal…" />}>
+          <ProjectChatTerminalPane
+            project={project}
+            session={session}
+            provider={state.provider}
+            realtime={realtime}
+            onBackToChat={() => setView('chat')}
+            onOpenExternalTerminal={onOpenTerminal}
+          />
+        </Suspense>
       </div>
     )
   }
@@ -1079,14 +1093,16 @@ function ProjectChatInner({
             )}
 
             {fileMenuOpen && (
-              <ProjectFileMentionMenu
-                projectId={project.id}
-                onSelect={handleInsertFileReference}
-                onClose={() => {
-                  setFileMenuOpen(false)
-                  restoreTextareaFocus()
-                }}
-              />
+              <Suspense fallback={null}>
+                <ProjectFileMentionMenu
+                  projectId={project.id}
+                  onSelect={handleInsertFileReference}
+                  onClose={() => {
+                    setFileMenuOpen(false)
+                    restoreTextareaFocus()
+                  }}
+                />
+              </Suspense>
             )}
 
             <textarea
@@ -1137,7 +1153,10 @@ function ProjectChatInner({
                     aria-label="Add context"
                     aria-haspopup="menu"
                     aria-expanded={contextMenuOpen}
-                    onClick={() => setContextMenuOpen((prev) => !prev)}
+                    onClick={() => {
+                      void ProjectFileMentionMenu.preload()
+                      setContextMenuOpen((prev) => !prev)
+                    }}
                     className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-shell-hover hover:text-foreground"
                   >
                     <Plus aria-hidden="true" className="size-4" />

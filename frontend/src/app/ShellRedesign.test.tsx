@@ -4,6 +4,7 @@ import { resetDiffStore } from '../features/git/diffStore'
 import { resetWorkspaceLayoutForTests } from '../features/workspace'
 import type { Project } from '../lib/types'
 import { AppShell } from './AppShell'
+import { BoardScreen, DockScreen } from './ticketScreens'
 
 const sampleProjects: Project[] = [
   { id: 'p1', name: 'shop-api', repoPath: 'C:\\src\\shop-api', currentBranch: 'main', inSyncedFolder: false, createdAt: 1, lastOpenedAt: 2 },
@@ -184,6 +185,8 @@ function stubShellApi() {
 describe('AppShell redesign navigation and layout', () => {
   beforeAll(async () => {
     await Promise.all([
+      BoardScreen.preload(),
+      DockScreen.preload(),
       import('../features/memory/MemoryView'),
       import('../features/settings/SettingsView'),
       import('./TicketWorkspaceOverlay'),

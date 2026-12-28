@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Bot, Plug, X } from 'lucide-react'
-import { Button } from '../../shared/ui'
+import { Button } from '../../shared/ui/Button'
 import { useT, type TranslateFn } from '../../lib/useLanguage'
 import type { JiraConnection } from '../jira/jiraApi'
 import {

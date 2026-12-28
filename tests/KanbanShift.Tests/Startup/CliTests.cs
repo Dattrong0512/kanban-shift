@@ -99,6 +99,24 @@ public class CliTests
     }
 
     [Fact]
+    public async Task Commands_that_wait_for_their_turn_all_get_an_answer()
+    {
+        await using var f = await HostFixture.StartAsync();
+
+        // All but the first connect while the server still answers another one, as "open-desktop" does right after "status".
+        var answers = await Task.WhenAll(Enumerable.Range(0, 20).Select(_ =>
+            InstancePipeClient.SendAsync(f.Identity, new { command = "status" }, TimeSpan.FromSeconds(10))));
+
+        Assert.All(answers, answer =>
+        {
+            using (answer)
+            {
+                Assert.True(InstancePipeClient.IsOk(answer));
+            }
+        });
+    }
+
+    [Fact]
     public async Task The_desktop_starts_the_server_once_and_stops_it_when_idle()
     {
         var home = Directory.CreateTempSubdirectory("ks-desktop-").FullName;

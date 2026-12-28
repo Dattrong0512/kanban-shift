@@ -346,7 +346,11 @@ internal sealed class WorkspaceWriter(
     /// <c>index.lock</c>, saves a checkpoint, and then runs <paramref name="applyAsync"/>. Reports what it waits for via <see cref="GetAsync"/> and
     /// can be stopped with <see cref="CancelTakeoverAsync"/>.
     /// </summary>
-    internal async Task<SafePointResult> RunAtSafePointAsync(string ticketId, string heir, Func<CancellationToken, Task> applyAsync, CancellationToken ct)
+    /// <param name="applyAsync">
+    /// True when it started the workflow again. It must call <see cref="WorkflowEngine.EndPause"/> before the new step starts, or that step pauses
+    /// itself. False when it changed nothing: then a workflow that paused for the safe point goes on.
+    /// </param>
+    internal async Task<SafePointResult> RunAtSafePointAsync(string ticketId, string heir, Func<CancellationToken, Task<bool>> applyAsync, CancellationToken ct)
     {
         Handover handover;
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -393,9 +397,8 @@ internal sealed class WorkspaceWriter(
 
             await checkpoints.SaveAsync(ticketId, workspace, CheckpointReason.Takeover, null, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
-            await applyAsync(token).ConfigureAwait(false);
-            applied = true;
-            return new SafePointResult(true, false, null);
+            applied = await applyAsync(token).ConfigureAwait(false);
+            return new SafePointResult(applied, false, null);
         }
         catch (OperationCanceledException)
         {

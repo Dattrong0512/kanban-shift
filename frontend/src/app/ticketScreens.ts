@@ -1,5 +1,8 @@
 import { preloadable } from '../lib/preloadable'
 
+export const BoardScreen = preloadable(() => import('./BoardWorkspace').then((m) => ({ default: m.BoardWorkspace })))
+export const DockScreen = preloadable(() => import('./DockContainer').then((m) => ({ default: m.DockContainer })))
+
 export const TicketWorkspaceScreen = preloadable(() =>
   import('./TicketWorkspaceOverlay').then((m) => ({ default: m.TicketWorkspaceOverlay })),
 )
@@ -12,7 +15,13 @@ export const TicketPanelScreen = preloadable(() =>
 export const StartTicketScreen = preloadable(() =>
   import('../features/workflow/StartTicketModal').then((m) => ({ default: m.StartTicketModal })),
 )
-export const ChangesScreen = preloadable(() =>
+export const SkipStepsScreen = preloadable(() =>
+  import('../features/workflow/SkipStepsDialog').then((m) => ({ default: m.SkipStepsDialog })),
+)
+export const TerminalConflictScreen = preloadable(() =>
+  import('../features/agents/TerminalConflictDialog').then((m) => ({ default: m.TerminalConflictDialog })),
+)
+export const ChangesScreen =preloadable(() =>
   import('../features/git/MultiFileDiffFeed').then((m) => ({ default: m.MultiFileDiffFeed })),
 )
 export const TestScreen = preloadable(() =>
@@ -33,13 +42,24 @@ function whenIdle(): Promise<void> {
   })
 }
 
-/** Fetches the code of the ticket screens once the board is idle, so opening a ticket never waits for it. */
+/** Fetches the code of the board and the ticket screens once the page is idle, so opening them never waits for it. */
 export function preloadTicketScreens(): () => void {
   let stopped = false
 
-  // One at a time, and only while the page has nothing else to do, so the board itself never waits for this.
+  // One at a time, and only while the page has nothing else to do, so the first screen itself never waits for this.
   const preloadAll = async () => {
-    for (const screen of [TicketWorkspaceScreen, TicketChatScreen, ChangesScreen, TestScreen, TicketPanelScreen, StartTicketScreen]) {
+    for (const screen of [
+      BoardScreen,
+      DockScreen,
+      TicketWorkspaceScreen,
+      TicketChatScreen,
+      ChangesScreen,
+      TestScreen,
+      TicketPanelScreen,
+      StartTicketScreen,
+      SkipStepsScreen,
+      TerminalConflictScreen,
+    ]) {
       await whenIdle()
 
       if (stopped) {

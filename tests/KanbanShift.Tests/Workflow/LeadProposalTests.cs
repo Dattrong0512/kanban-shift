@@ -1,5 +1,7 @@
 using System.Net;
 using System.Text.Json;
+using Dapper;
+using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Modules.Git;
 using KanbanShift.Modules.Git.Contracts;
 using KanbanShift.Modules.McpProxy.Contracts;
@@ -348,5 +350,57 @@ public sealed class LeadProposalTests
         await WaitAsync(again, "testing/blocked");
         Assert.Equal(2, (await StepRunsAsync(again)).Count);
         Assert.Equal(1, await ScalarAsync<int>(again, "SELECT COUNT(*) FROM lead_proposal_events WHERE type = 'applied'"));
+    }
+
+    private static Task<int> ChangeProposalAsync(SessionsTests.Env env, JsonElement proposal, string set) =>
+        env.Ctx.F.App.Services.GetRequiredService<SqliteDatabase>().WriteAsync((c, tx) =>
+            c.ExecuteAsync($"UPDATE lead_proposals SET {set} WHERE id = @id", new { id = Text(proposal, "id") }, tx));
+
+    [Fact]
+    public async Task The_step_of_an_applied_change_starts_even_when_the_safe_point_ends_late()
+    {
+        await using var env = await StandingStillAsync(1, Proposes());
+        var proposal = await ProposeAsync(env);
+        await ChangeProposalAsync(env, proposal, "state = 'waitingSafePoint'");
+        var chat = env.Ctx.F.App.Services.GetRequiredService<LeadChat>();
+        var writer = env.Ctx.F.App.Services.GetRequiredService<WorkspaceWriter>();
+
+        // The new step decides whether it may start while the safe point is still held.
+        string? reason = null;
+        var result = await writer.RunAtSafePointAsync(env.Tickets[0], "proposal:late", async ct =>
+        {
+            var applied = await chat.ApplyProposalNowAsync(env.Tickets[0], Text(proposal, "id")!, Text(proposal, "contentHash")!, ct);
+            while ((await StepRunsAsync(env)).Count == 1 && reason != "pausedForChat")
+            {
+                await Task.Delay(20, ct);
+                reason = Text(await GetAsync(env), "reason");
+            }
+
+            return applied;
+        }, TestContext.Current.CancellationToken);
+
+        Assert.Equal((true, null), (result.Applied, result.Problem));
+        Assert.NotEqual("pausedForChat", reason);
+        await WaitAsync(env, "testing/blocked");
+        Assert.Equal(["succeeded", "succeeded"], (await StepRunsAsync(env)).Select(r => Text(r, "status")));
+        Assert.Equal(0, await ScalarAsync<int>(env, "SELECT COUNT(*) FROM workspace_leases"));
+    }
+
+    [Fact]
+    public async Task The_workflow_goes_on_when_the_approved_change_expired_before_the_safe_point()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WithAc);
+        Script(env.Claude, Proposes(), Finish(times: 1, waitFor: "implement"), Finish());
+        await TeamScript.StartAsync(env, null);
+        await WaitForTurnsAsync(env, "finish");
+        var proposal = await ProposeAsync(env);
+        await DecideAsync(env, proposal, "approve");
+        await UntilWriterAsync(env, "the running step");
+        await ChangeProposalAsync(env, proposal, "expires_at = 0");
+        env.Claude.Release("implement");
+
+        await ProposalAsync(env, "expired");
+        await WaitAsync(env, "testing/blocked");
+        Assert.Single(await StepRunsAsync(env));
     }
 }

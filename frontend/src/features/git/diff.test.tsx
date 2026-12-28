@@ -95,6 +95,35 @@ describe('DiffView', () => {
     expect(keyword?.getAttribute('style')).toMatch(/#0000E0/i)
   })
 
+  it('draws only the lines near the viewport of a very long side by side diff', async () => {
+    const viewportHeight = 750
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    )
+    const height = vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(viewportHeight)
+
+    try {
+      const lines = Array.from({ length: 4900 }, (_, i) =>
+        i % 4 === 0 ? `-const before${i} = compute(${i}, "old")` : i % 4 === 1 ? `+const after${i} = compute(${i}, "new")` : ` export const same${i} = ${i}`,
+      )
+      const { container } = render(view('long.ts', ['@@ -1,3675 +1,3675 @@', ...lines, ''].join('\n')))
+      await drawnLines(container)
+      await waitFor(() => expect(diffRoots()[0]!.querySelectorAll('[data-line] span').length).toBeGreaterThan(0), { timeout: 5000 })
+
+      const root = diffRoots()[0]!
+      expect((root.querySelectorAll('[data-line]').length / 2) * 19).toBeGreaterThan(viewportHeight)
+      expect(root.querySelectorAll('*').length).toBeLessThan(1500)
+    } finally {
+      height.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('renders an inline Load anyway button for too-large diffs and invokes onLoadAnyway', () => {
     const onLoadAnyway = vi.fn()
     render(

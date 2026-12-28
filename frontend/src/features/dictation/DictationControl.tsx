@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Loader2, Mic, Square, X } from 'lucide-react'
+import { preloadable } from '../../lib/preloadable'
 import {
   DICTATION_MAX_SECONDS,
   getDesktopDictation,
@@ -9,17 +10,13 @@ import {
   type DictationSetup,
   type DictationStatus,
 } from './dictationContract'
-import {
-  DictationSetupPanel,
-  getSetupFailureKey,
-  type DictationSetupKind,
-  type DictationSetupMessage,
-  type DictationSetupTask,
-} from './DictationSetupPanel'
+import type { DictationSetupKind, DictationSetupMessage, DictationSetupTask } from './DictationSetupPanel'
 import { useDictationT, type DictationKey } from './dictationText'
 import { startMicrophoneCapture, supportsAudioCapture, type MicrophoneCaptureHandle } from './microphoneCapture'
 import { levelToStep, WAVEFORM_BAR_COUNT } from './pcm'
 import './dictation.css'
+
+const DictationSetupPanel = preloadable(() => import('./DictationSetupPanel').then((m) => ({ default: m.DictationSetupPanel })))
 
 export interface DictationControlProps {
   disabled: boolean
@@ -45,6 +42,25 @@ function resultFailureKey(reason: Extract<DictationResult, { state: 'failed' }>[
       return 'dictation.error.setup'
     case 'engine':
       return 'dictation.error.engine'
+  }
+}
+
+function setupFailureKey(reason: Extract<DictationSetup, { state: 'failed' }>['reason']): DictationKey {
+  switch (reason) {
+    case 'busy':
+      return 'dictation.setup.error.busy'
+    case 'checksum':
+      return 'dictation.setup.error.checksum'
+    case 'format':
+      return 'dictation.setup.error.format'
+    case 'language':
+      return 'dictation.setup.error.language'
+    case 'space':
+      return 'dictation.setup.error.space'
+    case 'file':
+      return 'dictation.setup.error.file'
+    case 'network':
+      return 'dictation.setup.error.network'
   }
 }
 
@@ -523,7 +539,7 @@ export function DictationControl({
       if (result.state === 'canceled') {
         setSetupMessage({ task, tone: 'neutral', text: t(canceledKey) })
       } else if (result.state === 'failed') {
-        setSetupMessage({ task, tone: 'error', text: t(getSetupFailureKey(result.reason)) })
+        setSetupMessage({ task, tone: 'error', text: t(setupFailureKey(result.reason)) })
       } else if (result.state === 'ready') {
         const refreshed = await refreshStatus(bridge)
         if (
@@ -700,24 +716,26 @@ export function DictationControl({
       </button>
 
       {setupKind && (
-        <DictationSetupPanel
-          kind={setupKind}
-          status={status}
-          canDownload={canDownload}
-          setupTask={setupTask}
-          transferPercent={transferPercent}
-          setupMessage={setupMessage}
-          onDownload={() => void handleDownloadModel()}
-          onImport={(sha256) => void handleImportModel(sha256)}
-          onCancelSetup={handleCancelSetup}
-          onRetryCheck={() => void handleRetryCheck()}
-          onClose={() => {
-            if (setupTaskRef.current === null) {
-              setSetupKind(null)
-              setSetupMessage(null)
-            }
-          }}
-        />
+        <Suspense fallback={null}>
+          <DictationSetupPanel
+            kind={setupKind}
+            status={status}
+            canDownload={canDownload}
+            setupTask={setupTask}
+            transferPercent={transferPercent}
+            setupMessage={setupMessage}
+            onDownload={() => void handleDownloadModel()}
+            onImport={(sha256) => void handleImportModel(sha256)}
+            onCancelSetup={handleCancelSetup}
+            onRetryCheck={() => void handleRetryCheck()}
+            onClose={() => {
+              if (setupTaskRef.current === null) {
+                setSetupKind(null)
+                setSetupMessage(null)
+              }
+            }}
+          />
+        </Suspense>
       )}
 
       {!setupKind && notice && (

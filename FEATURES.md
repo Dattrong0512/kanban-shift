@@ -1,11 +1,14 @@
 # Features
 
-What KanbanShift does today. The [changelog](CHANGELOG.md) lists what changed in each version. [Open the demo](https://dattrong0512.github.io/kanban-shift/demo.html) to try the main parts with sample data.
+KanbanShift turns Jira tickets into verified code with the AI agent you already use. You can also chat with an agent in a project without a ticket.
+
+The [changelog](CHANGELOG.md) lists what changed in each version. [Open the demo](https://dattrong0512.github.io/kanban-shift/demo.html) to try the main parts with sample data, or [install the latest release](README.md#install).
 
 ## Board and workflow
 
-- Import Jira tickets read-only, by project, board, link or JQL.
+- Import Jira tickets read-only, by project, board, link or JQL. Tickets come only from Jira.
 - Seven columns from Backlog to Done, with a color and one short status per card, and a link that opens the ticket in Jira.
+- Look at a card in Quick view without leaving the board. A separate list on the board shows what waits for you.
 - An agent explains the ticket, plans it and writes the code. You approve the plan. Then the tests run, and a separate agent reviews the code.
 - Done needs passing tests, a passing review and a formal verification of the exact current code. You can skip steps after a confirmation; a ticket without tests or review then shows **Not verified**.
 - Changed, renamed or deleted existing tests need your approval.
@@ -22,6 +25,21 @@ What KanbanShift does today. The [changelog](CHANGELOG.md) lists what changed in
 - Open Formal Verification and Evidence Verification settings directly from Start Ticket.
 - HTML or Markdown report, and a page that shows and deletes stored evidence.
 
+## Project chat without a ticket
+
+- KanbanShift opens on **Chat**. Choose a project folder and work with one agent there, without Jira. No ticket or workflow is created.
+- Continue an earlier chat with the same conversation and folder. A project has one active chat at a time.
+- In the desktop app, Claude Code and Codex can share one live terminal with the chat.
+- Project chats have no checkpoints yet. Approvals apply once or for the whole project.
+- **Voice input** is optional and works in the desktop app. It needs `whisper.cpp` and a multilingual model on your computer. Speech is recognized on your computer, and the text goes into the message box for you to check and send. The [README](README.md#supported-agents) shows how to set it up.
+
+## Lead side chat
+
+- Ask the ticket's Lead about progress or scope while the workflow runs. Questions are read-only and do not interrupt the agents.
+- The Lead can propose a code or scope change. Nothing runs until you approve that exact proposal, also with Full access.
+- An approved change waits for a safe point, and KanbanShift saves a checkpoint first. A scope change goes back to the plan, which you approve again.
+- A proposal expires after 24 hours by default. It also ends when the ticket, the plan or the workflow step it was based on changes.
+
 ## Agents and chat
 
 - Claude Code, Codex, Antigravity CLI and Gemini CLI with your own sign-in. Test a provider in Settings. A long-lived Claude sign-in (`claude setup-token`) lasts one year.
@@ -35,7 +53,7 @@ What KanbanShift does today. The [changelog](CHANGELOG.md) lists what changed in
 - Import project hooks and skills, then review and enable them. Type `/skill:` in ticket chat to use a trusted skill with Claude Code, Codex, or Gemini CLI.
 - Live log of each step: thinking, commands, file changes and results.
 - Read-only questions, code changes and scope changes in one chat. A message reaches a running turn or step at once.
-- Four permission levels, from Read-only to Full access. A change works at once. Built-in denials always stay.
+- Four permission levels, from Read-only to Full access. A change works at once. Built-in rules block commits, pushes, merges and access to credentials at every level. You can turn off a rule per project after a warning. These rules do not apply inside interactive terminals, where the CLI has your own rights.
 - Auto-compact at a context size you choose.
 - **Chat and Terminal are two views of one process** of Claude Code or Codex. Switch at any time. Antigravity CLI and Gemini CLI have a chat without a terminal view.
 - Interactive terminals for Claude Code, Codex and your shell. They go on when you close or update KanbanShift, and idle ones sleep to free memory.
@@ -54,8 +72,7 @@ What KanbanShift does today. The [changelog](CHANGELOG.md) lists what changed in
 ## Git
 
 - One panel for every workspace, with the next step as its main button: resolve, commit, publish, sync, push, update from the base, create the pull request.
-
-- Use a ticket branch in a separate worktree or in the existing checkout.
+- A ticket works on its own branch, in a separate worktree by default or in the existing checkout.
 - Publish sets the upstream. Track selects an existing remote branch, and you can change or stop it later. Sync follows that upstream. Update from the base fetches its tracked remote branch when configured.
 - In Git changes, select the target checkout and choose **Merge into**. Filter local branches and click a source to preview committed changes, including conflicts between tickets. Only **Merge locally** integrates that branch. The repository toggle controls local branch merges across worktrees.
 - In the ticket checkout, fetch and choose **Compare tracked base**. For conflicts, **Start base merge and resolve with AI** opens a pending merge and requests Change code. Review the edits, stage resolved files, run tests and commit explicitly. To abandon that merge, stop the agent and run `git merge --abort` in the ticket worktree. Comparing another ticket instead offers compatible edits without merging it.
@@ -76,12 +93,13 @@ What KanbanShift does today. The [changelog](CHANGELOG.md) lists what changed in
 
 ## Setup
 
-- Desktop app for Windows and macOS with everything inside: window, backend, terminals and Node. Or use the same page in your browser.
+- Desktop app for Windows x64 and macOS 15 or newer. You need Git and one signed-in agent CLI, and the installer brings the rest. You can also use the same page in your browser.
+- English by default, or Vietnamese. Choose at the first installation on Windows or the first start on a Mac, and change it in **Settings → General**.
 - Closing the window stops nothing. The icon next to the clock opens it again or stops KanbanShift.
-- Updates from GitHub Releases: check only, install when you quit, or off. An update waits until it interrupts no work.
+- Updates from GitHub Releases: check only, install when you quit, or off. An update waits until it interrupts no work. On a Mac you download it yourself, because the app is not signed yet.
 - Brings the Playwright CLI and Z3 with the installer. A computer without Edge and Chrome gets a browser for QA by itself.
 - Skills, hooks, MCP servers and rules per project in [`.kanbanshift/`](docs/automation.md).
-- Everything stays on your machine: SQLite for data, Windows Credential Manager or the macOS Keychain for secrets, `127.0.0.1` only.
+- Your data stays on your computer: SQLite for tickets and chats, Windows Credential Manager or the macOS Keychain for secrets, and a backend on `127.0.0.1` only. What an agent reads goes to its provider.
 
 ## Diagnostics
 

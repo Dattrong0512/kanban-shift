@@ -16,7 +16,7 @@ export function DemoBar() {
       className="flex flex-wrap items-center justify-center gap-x-2 border-t border-border bg-card px-3.5 py-1 text-ui text-foreground"
     >
       <PlayCircle aria-hidden="true" className="size-4 shrink-0 text-primary" />
-      <span>Demo with sample data. Open a ticket in Backlog and press <strong>Start ticket</strong>.</span>
+      <span>Demo with sample data. Go to <strong>Board</strong>, double-click <strong>SHOP-21</strong> in Backlog and press <strong>Start ticket</strong>.</span>
       <button type="button" className={ACTION} onClick={() => window.location.reload()}>
         <RotateCcw aria-hidden="true" className="size-3.5" />
         Restart

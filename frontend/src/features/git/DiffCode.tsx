@@ -1,4 +1,4 @@
-import { Virtualizer, type FileDiffMetadata, type SelectedLineRange, type VirtualizedFileDiff } from '@pierre/diffs'
+import { Virtualizer, type FileDiffMetadata, type SelectedLineRange, type VirtualFileMetrics, type VirtualizedFileDiff } from '@pierre/diffs'
 import { Editor, type EditorFactory } from '@pierre/diffs/edit'
 import { EditProvider, FileDiff, VirtualizerContext, WorkerPoolContextProvider, type FileDiffOptions } from '@pierre/diffs/react'
 import { useCallback, useMemo, useState, type ReactNode, type RefCallback } from 'react'
@@ -20,6 +20,15 @@ const DIFF_CSS = `
 
 /** Files up to this size (both versions, in characters) are colored in the page. Longer ones go to a worker. */
 const COLOR_IN_PAGE_CHARS = 6000
+
+/** How far above and below the viewport lines are drawn, in pixels. */
+const OVERSCROLL = 300
+
+/**
+ * Lines are added and removed in blocks. The library's blocks of 50 draw far more lines than the viewport and its margin need.
+ * The line height is `--diffs-line-height` of `.diff-code`; the other sizes are the library's own.
+ */
+const LINE_METRICS: VirtualFileMetrics = { hunkLineCount: 10, lineHeight: 19, diffHeaderHeight: 44, spacing: 8 }
 
 const createEditor: EditorFactory<undefined, undefined> = (type, options, key) => new Editor(type, options, key)
 
@@ -50,7 +59,7 @@ export function useDiffScrollArea(): { virtualizer: Virtualizer | undefined; att
   const [virtualizer] = useState(() => {
     // The library adds `<style>` elements, and the content security policy only allows those with this page's nonce.
     ensureGlobalStyleNonce()
-    return typeof IntersectionObserver === 'undefined' ? undefined : new Virtualizer({ overscrollSize: 500 })
+    return typeof IntersectionObserver === 'undefined' ? undefined : new Virtualizer({ overscrollSize: OVERSCROLL })
   })
   const attach = useCallback(
     (node: HTMLElement | null) => {
@@ -116,6 +125,7 @@ export function DiffCode({ diff, mode, wrap, selectedLines, edit, keepResult, on
       className="diff-code"
       fileDiff={diff}
       options={options}
+      metrics={LINE_METRICS}
       selectedLines={selectedLines}
       edit={Boolean(edit)}
       editStateKey={edit?.stateKey}

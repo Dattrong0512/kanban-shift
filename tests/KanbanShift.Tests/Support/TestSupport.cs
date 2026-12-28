@@ -8,7 +8,8 @@ public sealed class TempDir : IDisposable
 {
     public TempDir()
     {
-        Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ks-tests", Guid.NewGuid().ToString("N")[..10]);
+        // Short: the terminal daemon puts its socket below it, and macOS allows 103 bytes, of which its private temporary folder takes 57.
+        Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ks-" + Guid.NewGuid().ToString("N")[..10]);
         Directory.CreateDirectory(Path);
     }
     public string Path { get; }

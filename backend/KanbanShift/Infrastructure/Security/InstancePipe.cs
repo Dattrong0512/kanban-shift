@@ -19,12 +19,14 @@ public sealed class InstancePipeServer(InstanceIdentity identity, BrowserLaunche
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        // On macOS the servers of one name share a socket, and closing the last server drops every client that waits for its turn.
+        // This one never takes a client: it keeps the socket open between two commands. On Windows a client waits for the next pipe by itself.
+        await using var keepsSocketOpen = OperatingSystem.IsWindows() ? null : CreateServer();
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                await using var server = new NamedPipeServerStream(identity.PipeName, PipeDirection.InOut, 1,
-                    PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+                await using var server = CreateServer();
                 await server.WaitForConnectionAsync(stoppingToken).ConfigureAwait(false);
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
                 timeout.CancelAfter(TimeSpan.FromSeconds(5));
@@ -43,6 +45,11 @@ public sealed class InstancePipeServer(InstanceIdentity identity, BrowserLaunche
             }
         }
     }
+
+    /// <summary>On Windows a limit of one also makes sure that no other program already owns the name.</summary>
+    private NamedPipeServerStream CreateServer() =>
+        new(identity.PipeName, PipeDirection.InOut, OperatingSystem.IsWindows() ? 1 : 2,
+            PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 
     private async Task<string> HandleAsync(Stream s, CancellationToken ct)
     {

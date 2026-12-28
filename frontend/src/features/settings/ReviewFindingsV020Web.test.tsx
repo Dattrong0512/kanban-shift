@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppShell } from '../../app/AppShell'
+import { BoardScreen, DockScreen } from '../../app/ticketScreens'
 import { Field } from '../../shared/ui'
 import type { WorkingTreeStatus } from '../git/gitApi'
 import type { JiraConnection } from '../jira/jiraApi'
@@ -96,6 +97,8 @@ const connectedJira: JiraConnection = {
 describe('v0.2.0 Web UI review findings regressions (B1-B10)', () => {
   beforeAll(async () => {
     await Promise.all([
+      BoardScreen.preload(),
+      DockScreen.preload(),
       import('../../app/TicketWorkspaceOverlay'),
       import('../jira/JiraView'),
       import('../tickets/TicketPanel'),

@@ -7,6 +7,7 @@ import { resetDiffStore } from '../features/git/diffStore'
 import { resetWorkspaceLayoutForTests } from '../features/workspace'
 import { COLUMNS } from '../features/workflow/workflowApi'
 import { AppShell, PANEL } from './AppShell'
+import { BoardScreen, DockScreen } from './ticketScreens'
 
 /** A ticket workspace without changed files, as `GET …/git/changes` returns it. */
 const NO_CHANGES = {
@@ -206,6 +207,8 @@ function stubEmptyApiFetch(opts: StubOptions = {}) {
 describe('AppShell', () => {
   beforeAll(async () => {
     await Promise.all([
+      BoardScreen.preload(),
+      DockScreen.preload(),
       import('../features/agents/TerminalLaunchDialog'),
       import('../features/agents/TerminalTabPanel'),
       import('../features/chat/TicketChatPane'),

@@ -3,7 +3,8 @@ import { AlertTriangle, Eye, Loader2, RefreshCw, Terminal, XCircle } from 'lucid
 import { Button } from '../../shared/ui/Button'
 import { Disclosure } from '../../shared/ui/Disclosure'
 import { formatProviderScope } from '../../lib/agentLabels'
-import { TerminalConflictDialog, extractConflictTerminalId, type BusyConflict } from '../agents/TerminalConflictDialog'
+import { extractConflictTerminalId } from '../agents/terminalConflict'
+import { TerminalConflictDialog, type BusyConflict } from '../agents/TerminalConflictDialog'
 import { apiErrorMessage } from '../../lib/api'
 import { useRealtimeEvents, type EventEnvelope, type Realtime } from '../../lib/realtime'
 import {

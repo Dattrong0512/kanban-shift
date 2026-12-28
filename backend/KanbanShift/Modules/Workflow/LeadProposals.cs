@@ -625,20 +625,17 @@ internal sealed partial class LeadChat
 
     private async Task ApplyProposalAtSafePointAsync(string ticketId, string proposalId, string contentHash)
     {
-        var settled = false;
         var outcome = await writer.RunAtSafePointAsync(
             ticketId,
             "proposal:" + proposalId,
-            async ct =>
-            {
-                settled = await ApplyProposalNowAsync(ticketId, proposalId, contentHash, ct).ConfigureAwait(false);
-            },
+            ct => ApplyProposalNowAsync(ticketId, proposalId, contentHash, ct),
             _life.Token).ConfigureAwait(false);
-        if (outcome.Applied && settled)
+        if (outcome.Applied)
         {
             return;
         }
 
+        // A proposal that expired or became stale at the safe point already has its final state, and the update leaves it alone.
         var nextState = outcome.Stopping ? LeadProposalStates.Approved : LeadProposalStates.Failed;
         var problem = outcome.Problem ?? "The proposal could not be applied.";
         await db.WriteAsync(async (c, tx) =>
@@ -663,12 +660,13 @@ internal sealed partial class LeadChat
         outbox.Notify();
     }
 
-    private async Task<bool> ApplyProposalNowAsync(string ticketId, string proposalId, string contentHash, CancellationToken ct)
+    /// <summary>True only when the change was applied and the workflow runs again.</summary>
+    internal async Task<bool> ApplyProposalNowAsync(string ticketId, string proposalId, string contentHash, CancellationToken ct)
     {
         var proposal = await ReadProposalAsync(ticketId, proposalId, ct).ConfigureAwait(false);
         if (proposal is null || proposal.State != LeadProposalStates.WaitingSafePoint)
         {
-            return true;
+            return false;
         }
 
         if (!string.Equals(proposal.Content_Hash, contentHash, StringComparison.Ordinal))
@@ -738,7 +736,9 @@ internal sealed partial class LeadChat
                     await AnnounceAsync(c, tx, ticketId).ConfigureAwait(false);
                     applied = true;
                     return true;
-                }).ConfigureAwait(false);
+                },
+                // The step of this change starts right after the commit. It must not see the pause that made room for it.
+                afterCommit: () => engine.EndPause(ticketId)).ConfigureAwait(false);
         }
         catch (WorkflowException) when (rejectedState is not null && rejectedProblem is not null)
         {
@@ -757,7 +757,7 @@ internal sealed partial class LeadChat
                 }
             }, ct).ConfigureAwait(false);
             outbox.Notify();
-            return true;
+            return false;
         }
 
         outbox.Notify();

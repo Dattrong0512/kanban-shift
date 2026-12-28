@@ -355,7 +355,24 @@ internal sealed partial class TeamImplement(IAutomation automation, TeamServices
         for (var attempt = 1; ; attempt++)
         {
             var fresh = folder is null;
-            folder ??= await git.CreateWorkerAsync(run.Start.Workspace, run.GitRunId, part.Position, from, ct).ConfigureAwait(false);
+            try
+            {
+                folder ??= await git.CreateWorkerAsync(run.Start.Workspace, run.GitRunId, part.Position, from, ct).ConfigureAwait(false);
+            }
+            catch (WorkspaceException ex)
+            {
+                // Git can fail for a moment, for example while a virus scanner holds a new file. It is a failed try like any other: stored for the user, and tried once more.
+                var refused = NewAgent(run, StepAgentRoles.Worker, part.Position, attempt, part.Label, part.Agent, TaskJson(part.Task));
+                await AdvanceAsync(run, agents: refused).ConfigureAwait(false);
+                await Services.Agents.FinishAsync(refused.Id, StepAgentStatus.Failed, ex.Message).ConfigureAwait(false);
+                if (++failures > 1)
+                {
+                    return ex.Message;
+                }
+
+                continue;
+            }
+
             var hookContext = new AutomationContext(run.Start.Row.Project_Id, run.Start.TicketId, folder, run.Start.Row.Col);
             var failure = fresh ? await automation.FireAsync("BeforeWorkerWorktree", hookContext, ct).ConfigureAwait(false) : null;
             failure ??= await automation.FireAsync("BeforeWorkerSession", hookContext, ct).ConfigureAwait(false);

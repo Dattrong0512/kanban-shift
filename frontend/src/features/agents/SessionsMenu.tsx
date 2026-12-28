@@ -10,7 +10,8 @@ import {
   XCircle,
 } from 'lucide-react'
 import { Button } from '../../shared/ui/Button'
-import { TerminalConflictDialog, extractConflictTerminalId, type BusyConflict } from './TerminalConflictDialog'
+import { extractConflictTerminalId } from './terminalConflict'
+import { TerminalConflictDialog, type BusyConflict } from './TerminalConflictDialog'
 import { apiErrorMessage } from '../../lib/api'
 import type { ProviderKind } from '../providers/providerApi'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'

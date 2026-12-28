@@ -1,21 +1,11 @@
 import { useEffect, useRef } from 'react'
 import { AlertTriangle, Loader2, XCircle } from 'lucide-react'
 import { Button } from '../../shared/ui/Button'
-import { ApiError } from '../../lib/api'
 import type { StartTerminalRequest } from './terminalApi'
 
 export interface BusyConflict {
   activeTerminalId: string
   request: StartTerminalRequest
-}
-
-export function extractConflictTerminalId(error: unknown): string | null {
-  if (!(error instanceof ApiError) || error.code !== 'terminal_already_open') {
-    return null
-  }
-
-  const id = error.data?.activeTerminalId
-  return typeof id === 'string' && id.trim().length > 0 ? id.trim() : null
 }
 
 export function TerminalConflictDialog({
