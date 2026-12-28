@@ -403,7 +403,7 @@ internal sealed class TicketAgentsQuery(
             usageBySession.TryGetValue(session.Id, out var sessionUsage);
             var (role, label) = ResolveStandaloneRole(session);
             var step = ParseColumn(session.WorkflowStep);
-            var title = session.WorkflowStep is null && role == AgentRoles.Lead ? "Chat" : null;
+            var title = session.WorkflowStep == LeadChat.StepName ? "Side chat" : session.WorkflowStep is null && role == AgentRoles.Lead ? "Chat" : null;
 
             groups.Add((sessionAt,
             [

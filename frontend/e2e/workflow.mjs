@@ -21,6 +21,11 @@ try {
   const tab = (name) => page.getByRole('tab', { name })
   const workspace = page.getByRole('dialog').filter({ has: button('Back to board') })
   const workspaceTab = (name) => workspace.getByRole('tablist', { name: 'Ticket workspace' }).getByRole('tab', { name })
+  // Every fresh open and reload lands on Chat (D3), so the Board is one click away in the main navigation.
+  const openBoardFromChat = async () => {
+    await page.getByRole('main', { name: 'Chat', exact: true }).waitFor()
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: /^Board/ }).click()
+  }
   const environmentRequests = []
   page.on('request', (request) => {
     if (request.url().includes('/api/onboarding')) {
@@ -104,9 +109,10 @@ try {
     }
   })
   await page.reload()
+  await openBoardFromChat()
   // Board shows the slim running-terminals pill once the surviving terminal finishes syncing after reload.
   await page.getByTestId('running-terminals-pill').waitFor()
-  // Open PROJ-1 (Backlog) workspace and verify strict per-ticket terminal isolation (zero PROJ-2 leakage, zero Activity/Logs).
+  // Open PROJ-1 (Backlog) and check that its terminal list contains only its own terminals.
   const backlogCard = page.locator('[data-card]').filter({ hasText: 'PROJ-1' }).first()
   await backlogCard.click()
   await page.getByRole('complementary', { name: 'Ticket panel' }).getByText('PROJ-1', { exact: true }).first().waitFor()
@@ -118,7 +124,8 @@ try {
   await workspaceTab(/^Terminal/).click()
   await ticketTerminal.waitFor()
   assert.equal(await workspace.getByRole('tab', { name: 'Activity' }).count(), 0)
-  assert.equal(await workspace.getByRole('tab', { name: 'Logs' }).count(), 0)
+  assert.equal(await workspaceTab('Logs').count(), 1)
+  assert.equal(await ticketTerminal.getByRole('tab', { name: 'Logs' }).count(), 0)
   assert.equal(await workspace.locator(`[data-terminal-tab="${id}"]`).count(), 0, 'PROJ-1 workspace must not leak PROJ-2 terminals')
   await workspace.getByRole('button', { name: 'Back to board' }).click()
   await workspace.waitFor({ state: 'detached' })
@@ -384,9 +391,10 @@ try {
     })
   assert.match(readFileSync(join(projectRoot, 'README.md'), 'utf8'), /Changed in the project repository\.\r?\nEdited in the diff\./)
 
-  // Verify zero Activity/Logs leakage and Advanced -> Jira watcher in the Ticket tab.
+  // Open the ticket's recorded workflow results before checking its Jira watcher settings.
   assert.equal(await workspace.getByRole('tab', { name: 'Activity' }).count(), 0)
-  assert.equal(await workspace.getByRole('tab', { name: 'Logs' }).count(), 0)
+  await workspaceTab('Logs').click()
+  await workspace.getByRole('region', { name: 'Step log' }).getByText('Explain finished', { exact: true }).waitFor()
 
   await workspaceTab('Ticket').click()
   const donePanel = workspace.getByRole('complementary', { name: 'Ticket panel' })
@@ -407,6 +415,9 @@ try {
   await setWindowSize({ width: 1024, height: 720 })
   await tab(/^Changes/).click({ timeout: 3000 })
   assert.equal(await tab(/^Changes/).getAttribute('aria-selected'), 'true')
+  // The filter bar belongs to the Board tab only.
+  await tab('Board').click({ timeout: 3000 })
+  assert.equal(await tab('Board').getAttribute('aria-selected'), 'true')
   await button('Filter').click({ timeout: 3000 })
   await page.getByRole('menu', { name: 'Board filters' }).waitFor()
   await page.getByRole('menuitemradio', { name: 'All tickets' }).click()
@@ -416,6 +427,7 @@ try {
   for (let reload = 0; reload < 5; reload++) {
     const startedAt = performance.now()
     await page.reload({ waitUntil: 'domcontentloaded' })
+    await openBoardFromChat()
     await button(/^PROJ-2 .*Done/).waitFor()
     boardReloads.push(Math.round(performance.now() - startedAt))
     if (reload === 0) {
@@ -430,6 +442,7 @@ try {
     const samples = []
     for (let i = 0; i < 5; i++) {
       await page.reload({ waitUntil: 'commit' })
+      await openBoardFromChat()
       await button(/^PROJ-2 .*Done/).waitFor()
       samples.push(await page.evaluate(() => Math.round(performance.now())))
     }
@@ -456,6 +469,8 @@ try {
   appendFileSync(join(projectRoot, 'README.md'), 'Changed again without staging.\n')
   await page.getByText('Changed again without staging.', { exact: true }).waitFor()
   await tab('Board').click()
+  // Memory opens from the top bar of Chat; it is not one of the main destinations (D3).
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Chat', exact: true }).click()
   await button(/^Memory/).click()
   await button('Add memory').first().click()
   await page.getByLabel('New memory text').fill(vietnameseSamples.signInWithEmail)

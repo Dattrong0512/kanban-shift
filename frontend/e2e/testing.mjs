@@ -20,9 +20,14 @@ try {
       await target.screenshot({ path: join(output, `${name}.png`) })
     }
   }
+  // A fresh open lands on Chat (D3), so the Board is one click away in the main navigation.
   await page.goto(origin)
+  await page.getByRole('main', { name: 'Chat', exact: true }).waitFor()
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: /^Board/ }).click()
 
   // Hold empty board space and drag: the columns move. A click there must not start anything.
+  // A wide window fits all seven columns, so this part uses a narrow one, where they overflow. The drag starts below the columns.
+  await page.setViewportSize({ width: 1000, height: 1100 })
   const backlog = page.locator('[data-column="backlog"]')
   await backlog.waitFor()
   const left = async () => (await backlog.boundingBox()).x
@@ -35,6 +40,7 @@ try {
   assert.ok((await left()) < before - 300, 'Dragging empty space scrolls the board')
   await page.mouse.move(box.x + 500, box.y + 600)
   assert.ok((await left()) < before - 300, 'The board stays when the mouse is up')
+  await page.setViewportSize({ width: 1200, height: 1100 })
 
   // Settings: an application with two accounts. A password never comes back.
   await page.getByRole('button', { name: 'Settings', exact: true }).click()

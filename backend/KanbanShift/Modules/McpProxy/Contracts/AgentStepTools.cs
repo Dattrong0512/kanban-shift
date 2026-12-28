@@ -15,6 +15,8 @@ public interface IAgentStepTools
 {
     string StepName { get; }
 
+    bool Available(string sessionId) => true;
+
     IReadOnlyList<AgentStepTool> Tools { get; }
 
     Task<AgentStepToolResult> CallAsync(string sessionId, string tool, IReadOnlyDictionary<string, JsonElement> arguments, CancellationToken ct = default);

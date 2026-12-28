@@ -303,7 +303,7 @@ internal sealed class AgentMcpHandlers(
             .ToList();
         if (http.HttpContext?.Items[typeof(AgentGrant)] is AgentGrant grant)
         {
-            tools.AddRange(stepTools.Where(s => s.StepName == grant.Step).SelectMany(s => s.Tools).Select(t => new Tool
+            tools.AddRange(stepTools.Where(s => s.StepName == grant.Step && s.Available(grant.SessionId)).SelectMany(s => s.Tools).Select(t => new Tool
             {
                 Name = t.Name,
                 Description = t.Description,
@@ -374,7 +374,7 @@ internal sealed class AgentMcpHandlers(
                 }
             }
 
-            if (stepTools.FirstOrDefault(s => s.StepName == grant.Step && s.Tools.Any(t => t.Name == name)) is { } step)
+            if (stepTools.FirstOrDefault(s => s.StepName == grant.Step && s.Available(grant.SessionId) && s.Tools.Any(t => t.Name == name)) is { } step)
             {
                 var stepResult = await step.CallAsync(grant.SessionId, name, request?.Arguments?.ToDictionary() ?? [], ct).ConfigureAwait(false);
                 outcome = stepResult.IsError ? "failed" : "ok";

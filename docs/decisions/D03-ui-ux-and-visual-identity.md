@@ -7,9 +7,14 @@
 **Type.** Self-hosted Inter, and Geist Mono for code, branches, paths and terminals, in six sizes only (`typeScale.test.ts`). Lucide icons.
 
 **Frame.**
-- A `48px` rail: Board, Agents, Jira, Memory, Usage, Settings.
-- A sidebar with the project, search (`Ctrl+K`) and every ticket, grouped as Needs you, In progress, Backlog and Done.
-- A status bar: connection, limits of the subscriptions, running agents, an update when there is one, theme and sign-out.
+- Six primary destinations (`frontend/src/app/shellNavigation.ts`): **Chat**, **Jira**, **Board**, and **Agents** (`TOP_NAV`), with **Usage** and **Settings** pinned below (`BOTTOM_NAV`). ArrowUp/ArrowDown/Home/End move focus across primary navigation buttons (`handlePrimaryNavKeyDown`).
+- **Chat-first default.** Fresh opens land on **Chat** (`DEFAULT_VIEW = 'chat'`), hosting the single-agent `ProjectChat` in `frontend/src/app/ChatLanding.tsx` (with `DictationControl` in the composer slot). When no project is selected, Chat shows an **Open folder** empty state with no Jira requirement. Unrecognized deep-link views or settings sections fall back to **Chat** (`resolveDeepLink`, `resolveInitialView`).
+- **Memory** (`MEMORY_NAV`) is a contextual / deep-link-only destination—not one of the six primary sidebar items—opened from the **Chat** top bar (`frontend/src/app/TopBar.tsx`), the `Ctrl+K` command palette, or `#/memory` / `?view=memory`.
+- **Expanded sidebar** (`frontend/src/app/Sidebar.tsx`, `--layout-sidebar: 244px`): project selector header, the four top primary destinations above the ticket list (grouped as Needs you, In progress, Backlog and Done), and **Usage** / **Settings** pinned below.
+- **Collapsed icon rail** (`frontend/src/app/IconRail.tsx`, `--layout-rail: 48px`): brand mark above and the same six primary destinations inside `nav[aria-label="Main"]`.
+- **Top bar** (`frontend/src/app/TopBar.tsx`, `38px`): reopen-sidebar button when collapsed, active view and project name, contextual **Memory** action on **Chat**, and the `Ctrl+K` command palette trigger.
+- **Status bar** (`frontend/src/app/StatusBar.tsx`, `--layout-statusbar: 28px`): connection, limits of the subscriptions, running agents, an update when there is one, theme and sign-out.
+- **Language.** Desktop/app copy supports English (`en`) and Vietnamese (`vi`), chosen in `frontend/src/app/LanguagePicker.tsx` (first-run on macOS when `initialLanguage.ask === true`) or `frontend/src/features/settings/GeneralSettings.tsx` (see D41).
 
 **Board.** Seven columns with a color and one short status per card. A click previews a ticket in the right panel, a double-click opens its workspace.
 
@@ -25,3 +30,5 @@
 **Files** open in Monaco, loaded on demand and with the style nonce of the page (D12). When a file changes on disk, an unchanged editor loads it again, and an edited one asks: Compare, Reload or Keep mine. Lists of many diffs use `@pierre/diffs`.
 
 **Shortcuts** are ignored inside inputs and terminals, except those of the terminal itself.
+
+**Ticket right rail and chat-first workspace preference.** Inside the ticket workspace (`frontend/src/app/TicketWorkspaceOverlay.tsx`), the `40px` `ToolRail` (`frontend/src/features/workspace/ToolRail.tsx`) toggles Chat, Ticket, Plan, Files and Git, Changes, Terminal, Tests and evidence, and Agent team. The `chatFirst` preference (`frontend/src/features/workspace/workspaceLayoutStore.ts`, persisted in `kanbanshift.workspaceLayout.v2`) is offered during onboarding (`frontend/src/features/onboarding/Onboarding.tsx`) and in **Settings → General** (`frontend/src/features/settings/GeneralSettings.tsx`). It closes the right sidebar, opens new tickets with the main pane hidden (`mainHidden: true`), defaults Start Ticket `defaultOpenTerminal` to `!chatFirst`, leaves explicit terminal launches available, and retains previously saved per-ticket pane trees (`kanbanshift.workspacePanes.v1`).

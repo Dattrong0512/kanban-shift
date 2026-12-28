@@ -57,8 +57,8 @@ internal sealed partial class TerminalManager
 
     private async Task AdoptAsync(DaemonSession session, TerminalSessionRecord row, CancellationToken ct)
     {
-        var issueKey = (await tickets.GetAsync(row.TicketId, ct).ConfigureAwait(false))?.IssueKey;
-        var live = LiveTerminal.FromPersisted(row, issueKey ?? row.TicketId, options.ScrollbackCapacityBytes, running: true);
+        var issueKey = row.TicketId is null ? null : (await tickets.GetAsync(row.TicketId, ct).ConfigureAwait(false))?.IssueKey ?? row.TicketId;
+        var live = LiveTerminal.FromPersisted(row, issueKey, options.ScrollbackCapacityBytes, running: true);
         live.Status = TerminalStatus.Running;
         live.Cols = session.Cols;
         live.Rows = session.Rows;

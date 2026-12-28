@@ -66,14 +66,20 @@ const connected: JiraConnection = {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('JiraConnectPanel', () => {
-  it('works standalone without a project in compact mode and starts/cancels OAuth', async () => {
+  it.each([
+    ['browser', '/api/jira/connection/oauth'],
+    ['desktop', '/api/jira/connection/oauth?returnToBrowser=false'],
+  ])('starts and cancels OAuth in compact mode on %s', async (surface, oauthUrl) => {
+    if (surface === 'desktop') {
+      vi.stubGlobal('kanbanshiftDesktop', {})
+    }
     const calls: string[] = []
     vi.stubGlobal(
       'fetch',
       vi.fn((url: string, init?: RequestInit) => {
         calls.push(`${init?.method ?? 'GET'} ${url}`)
 
-        if (url === '/api/jira/connection/oauth') {
+        if (url === oauthUrl) {
           return Promise.resolve(json({ ...disconnected, status: 'connecting', authorizeUrl: 'https://auth.atlassian.com/authorize?state=1' }))
         }
 
@@ -96,7 +102,7 @@ describe('JiraConnectPanel', () => {
     const openLink = await within(region).findByRole('link', { name: /Open sign-in page/ })
     expect(openLink).toHaveAttribute('href', 'https://auth.atlassian.com/authorize?state=1')
     expect(openLink).toHaveAttribute('rel', 'noreferrer noopener')
-    expect(calls).toContain('POST /api/jira/connection/oauth')
+    expect(calls).toContain(`POST ${oauthUrl}`)
 
     fireEvent.click(within(region).getByRole('button', { name: 'Cancel' }))
     expect(await within(region).findByRole('button', { name: /Connect with Atlassian/ })).toBeInTheDocument()

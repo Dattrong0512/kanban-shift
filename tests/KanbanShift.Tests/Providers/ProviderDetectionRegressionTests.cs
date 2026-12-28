@@ -83,7 +83,10 @@ public sealed class ProviderDetectionRegressionTests
         claude.SetState(new { loggedIn = true, version = "2.1.358" });
         var newBuild = Directory.CreateDirectory(Path.Combine(desktop, "2.1.358", "new-build"));
         CopyInto(claude, newBuild.FullName);
-        File.Delete(initial.ExecutablePath);
+
+        // Windows refuses to delete a program that is still mapped after its probe, but it can be renamed on the same volume.
+        File.Move(initial.ExecutablePath, Path.Combine(profile.Path, "retired-claude.exe"));
+        Assert.False(File.Exists(initial.ExecutablePath));
 
         var refreshed = await providers.ResolveAsync(ProviderKind.ClaudeCode, null, ct);
         Assert.Equal(Path.Combine(newBuild.FullName, "claude.exe"), refreshed.ExecutablePath, ignoreCase: true);

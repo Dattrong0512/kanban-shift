@@ -17,7 +17,7 @@ extraResources:
     to: LICENSE.txt
   - from: ../THIRD_PARTY_NOTICES.md
     to: THIRD_PARTY_NOTICES.md
-# The texts of KanbanShift are English. The other languages of Chromium would add 48 MB.
+# KanbanShift brings its own English and Vietnamese texts. The other languages of Chromium would add 48 MB.
 electronLanguages: [en-US]
 asar: true
 npmRebuild: false
@@ -50,6 +50,8 @@ nsis:
   allowElevation: false
   # The tickets of the user are never part of an uninstall.
   deleteAppDataOnUninstall: false
+  # build/installer.nsh asks which one.
+  installerLanguages: [en_US, vi_VN]
 mac:
   icon: build/icon.icns
   category: public.app-category.developer-tools
@@ -58,5 +60,7 @@ mac:
   gatekeeperAssess: false
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
+  extendInfo:
+    NSMicrophoneUsageDescription: KanbanShift turns your speech into text on this Mac. The sound never leaves it.
   # electron-updater needs the zip. package.ps1 names the processors: a list here would build all of them, also without their files.
   target: [dmg, zip]

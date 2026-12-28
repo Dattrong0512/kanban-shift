@@ -6,6 +6,7 @@ import {
   findTab,
   listGroups,
   mainGroup,
+  moveTabToOtherPane,
   openTab,
   parsePanes,
   withoutTabs,
@@ -41,6 +42,7 @@ export interface WorkspaceLayoutState {
   diffViewMode: DiffViewMode
   allDiffsCollapsed: boolean
   rightSectionsExpanded: Record<RightSectionKey, boolean>
+  chatFirst?: boolean
   byTicket: Record<string, TicketWorkspaceLayout>
 }
 
@@ -66,6 +68,7 @@ export const DEFAULT_TICKET_LAYOUT: TicketWorkspaceLayout = Object.freeze({
 })
 
 interface PersistedWorkspaceLayout {
+  chatFirst?: boolean
   leftSidebarOpen?: boolean
   rightSidebarOpen?: boolean
   rightSidebarWidth?: number
@@ -90,13 +93,13 @@ function readSavedPanes(): Record<string, TicketWorkspaceLayout> {
   const byTicket: Record<string, TicketWorkspaceLayout> = {}
 
   try {
-    const saved = JSON.parse(localStorage.getItem(WORKSPACE_PANES_STORAGE_KEY) ?? '{}') as Record<string, { panes?: unknown; step?: unknown } | null>
+    const saved = JSON.parse(localStorage.getItem(WORKSPACE_PANES_STORAGE_KEY) ?? '{}') as Record<string, { panes?: unknown; step?: unknown; mainHidden?: unknown } | null>
 
     for (const [ticketId, value] of Object.entries(saved)) {
       const panes = parsePanes(value?.panes)
 
       if (panes) {
-        byTicket[ticketId] = { ...DEFAULT_TICKET_LAYOUT, panes, step: typeof value?.step === 'string' ? normalizeColumn(value.step) : null }
+        byTicket[ticketId] = { ...DEFAULT_TICKET_LAYOUT, panes, mainHidden: value?.mainHidden === true && !!findTab(panes, 'chat'), step: typeof value?.step === 'string' ? normalizeColumn(value.step) : null }
       }
     }
   } catch {
@@ -109,7 +112,7 @@ function readSavedPanes(): Record<string, TicketWorkspaceLayout> {
 function savePanes(byTicket: Record<string, TicketWorkspaceLayout>): void {
   try {
     const newest = Object.entries(byTicket).slice(-MAX_SAVED_TICKETS)
-    localStorage.setItem(WORKSPACE_PANES_STORAGE_KEY, JSON.stringify(Object.fromEntries(newest.map(([id, { panes, step }]) => [id, { panes, step }]))))
+    localStorage.setItem(WORKSPACE_PANES_STORAGE_KEY, JSON.stringify(Object.fromEntries(newest.map(([id, { panes, step, mainHidden }]) => [id, { panes, step, mainHidden }]))))
   } catch {
     // Storage unavailable.
   }
@@ -165,6 +168,7 @@ function computeInitialState(): WorkspaceLayoutState {
       : 'split'
 
   return {
+    chatFirst: persisted?.chatFirst === true,
     leftSidebarOpen,
     rightSidebarOpen,
     rightSidebarWidth,
@@ -178,6 +182,7 @@ function computeInitialState(): WorkspaceLayoutState {
 function persistGlobalState(state: WorkspaceLayoutState): void {
   try {
     const payload: PersistedWorkspaceLayout = {
+      chatFirst: state.chatFirst,
       leftSidebarOpen: state.leftSidebarOpen,
       rightSidebarOpen: state.rightSidebarOpen,
       rightSidebarWidth: state.rightSidebarWidth,
@@ -250,6 +255,10 @@ export function toggleLeftSidebar(): void {
     ...prev,
     leftSidebarOpen: !prev.leftSidebarOpen,
   }))
+}
+
+export function setChatFirst(chatFirst: boolean): void {
+  updateLayout((prev) => ({ ...prev, chatFirst, rightSidebarOpen: chatFirst ? false : prev.rightSidebarOpen }))
 }
 
 export function toggleRightSidebar(): void {
@@ -404,7 +413,11 @@ export function syncTicketStep(ticketId: string, step: Column | string): void {
     const next = { ...current, step: normalizedStep, requestingChanges: null }
     const mode = mainModeOf(current)
 
-    if (known && (current.step === null || mode === null || mode === 'terminal' || mode === 'other')) {
+    if (!known && layoutStore.getState().chatFirst) {
+      return { ...next, mainHidden: true }
+    }
+
+    if (known && (current.step === null || mode === null || mode === 'terminal' || mode === 'logs' || mode === 'other')) {
       return next
     }
 
@@ -436,9 +449,19 @@ export function toggleChatVisible(ticketId: string): void {
   updateTicketLayout(ticketId, (layout) => ({ ...layout, chatHidden: true, mainHidden: false }))
 }
 
-/** Opens the Terminal tab. */
+/** Shows the ticket's Chat and Terminal together, including when they were in the same pane. */
 export function promoteTerminal(ticketId: string): void {
-  setRightMainMode(ticketId, 'terminal')
+  updateTicketLayout(ticketId, (current) => {
+    let panes = openTab(openTab(current.panes, builtinTab('chat')), builtinTab('terminal'))
+    const chat = findTab(panes, 'chat')
+    const terminal = findTab(panes, 'terminal')
+    if (chat && terminal?.group.id === chat.group.id) {
+      panes = moveTabToOtherPane(panes, chat.group.id, 'terminal')
+    }
+
+    panes = openTab(panes, builtinTab('chat'))
+    return { ...current, panes, chatHidden: false, mainHidden: false }
+  }, true)
 }
 
 /** Applies responsive auto-collapse on viewport resize (a narrow window hides the left sidebar when right-main is open). */
@@ -455,6 +478,10 @@ export function syncResponsiveWorkspaceLayout(ticketId: string | null): void {
   if (mainModeOf(ticketLayout) !== null && state.leftSidebarOpen) {
     setLeftSidebarOpen(false)
   }
+}
+
+export function useChatFirst(): boolean {
+  return useStore(layoutStore, (s) => s.chatFirst === true)
 }
 
 export function useLeftSidebarOpen(): boolean {

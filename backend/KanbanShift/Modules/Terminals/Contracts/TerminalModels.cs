@@ -79,8 +79,8 @@ public sealed record ResumableSessionDto(
 public sealed record TerminalDescriptor(
     string TerminalId,
     string ProjectId,
-    string TicketId,
-    string TicketKey,
+    string? TicketId,
+    string? TicketKey,
     ProviderKind Provider,
     string? ProfileId,
     string? Model,

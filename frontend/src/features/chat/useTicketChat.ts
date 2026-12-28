@@ -26,7 +26,6 @@ import { isProviderReady, listProviders, type ProviderKind, type ProviderStatus 
 import { loadAutoCompact } from '../usage/autoCompactApi'
 import { getSessionStats } from '../usage/usageApi'
 import {
-  columnLabel,
   getWorkflow,
   switchLead,
   workflowAction,
@@ -62,6 +61,7 @@ import {
   type ChatTimelineEntry,
 } from './chatStreamModel'
 import { requestWriterTurn } from '../workspace/WriterBar'
+import { getLeadChatTicketState, submitLeadChatMessage } from './lead'
 import { formatLeadChoiceLabel } from './providerDisplay'
 
 const WORKFLOW_EVENTS = ['WorkflowChanged', 'WorkflowWaitingChanged', 'WorkflowDeliveryChanged'] as const
@@ -103,9 +103,30 @@ function pickChatSession(sessions: readonly Session[]): Session | null {
   return sorted.find((s) => isActive(s.status)) ?? sorted[0] ?? null
 }
 
-/** The agent of the workflow step that works now. An idle one has finished and is closing. */
-function pickRunningStep(sessions: readonly Session[]): Session | null {
-  return sessions.find((s) => s.workflowStep && s.status !== 'idle' && isActive(s.status)) ?? null
+type TeamSession = Session & { agentRole?: string | null }
+
+function isNonLeadStepSession(session: TeamSession): boolean {
+  if (session.workflowStep === 'leadChat') {
+    return true
+  }
+
+  if (session.agentRole === 'worker' || session.agentRole === 'reviewer' || session.agentRole === 'reader') {
+    return true
+  }
+
+  if (!session.agentRole && typeof session.agentLabel === 'string') {
+    return /^(worker|reviewer)\b/i.test(session.agentLabel.trim())
+  }
+
+  return false
+}
+
+/** The active Lead or solo step session; never a worker, reviewer, or read-only side chat. */
+function pickActiveLeadOrStep(sessions: readonly Session[]): Session | null {
+  const candidates = sessions.filter(
+    (s) => Boolean(s.workflowStep) && !isNonLeadStepSession(s as TeamSession) && s.status !== 'idle' && isActive(s.status),
+  )
+  return candidates.find((s) => (s as TeamSession).agentRole === 'lead') ?? candidates[0] ?? null
 }
 
 function mergeEventsBySeq(
@@ -571,7 +592,7 @@ export function useTicketChat(
           return
         }
 
-        setRunningStep(pickRunningStep(list))
+        setRunningStep(pickActiveLeadOrStep(list))
 
         const chatOnly = list
           .filter((s) => !s.workflowStep)
@@ -1102,8 +1123,6 @@ export function useTicketChat(
 
   const planning = [workflow?.column, workflowCard?.column].some((column) => column === 'plan')
   const intent = planning && selectedIntent === 'changeCode' ? 'ask' : selectedIntent
-  // While planning, questions go to the planner. In every other step, Ask is a read-only side question that leaves the step alone.
-  const messageStep = runningStep && planning && intent === 'ask' ? runningStep : null
   // D43: one writer per workspace. An edit during a step waits for the choice of the user.
   const chatWrites = Boolean(session && !session.workflowStep && session.mode === 'write' && session.status !== 'idle' && isActive(session.status))
   const workflowWrites = !planning && intent === 'changeCode' && !chatWrites && (runningStep !== null || workflow?.substate === 'running')
@@ -1178,8 +1197,21 @@ export function useTicketChat(
           return true
         }
 
-        if (messageStep && !target) {
-          return await sendToStep(messageStep, trimmed)
+        if (intent === 'ask' && !target && !isUnconfiguredBacklog) {
+          const accepted = await submitLeadChatMessage(requestTicketId, trimmed)
+
+          if (ticketIdRef.current !== requestTicketId) {
+            return accepted
+          }
+
+          if (accepted) {
+            pendingFullAccessPromptRef.current = null
+            setNotice('Question sent to the Lead (read-only).')
+          } else {
+            setStreamError(getLeadChatTicketState(requestTicketId).error ?? 'Could not send the message to the Lead.')
+          }
+
+          return accepted
         }
 
         if (workflowWrites && !target) {
@@ -1315,9 +1347,8 @@ export function useTicketChat(
     },
     [
       intent,
-      messageStep,
+      isUnconfiguredBacklog,
       workflowWrites,
-      sendToStep,
       loadSessionsAndApprovals,
       compactSession,
       ticketId,
@@ -1737,7 +1768,7 @@ export function useTicketChat(
     writerRevision,
     tellRunningStep,
     answerInTerminal,
-    messageStep: messageStep?.workflowStep ? columnLabel(messageStep.workflowStep as Column) : null,
+    messageStep: null,
     queuedMessages,
     pendingApprovals,
     provider: effectiveProvider,

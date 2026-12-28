@@ -52,4 +52,16 @@ public class WorkspaceLeasesTest
         Assert.Null(await leases.HolderAsync(TestOs.Rooted(@"C:\Repo\b")));
         Assert.Equal("mine", (await leases.HolderAsync(TestOs.Rooted(@"C:\Repo\a")))!.HolderId);
     }
+
+    [Fact]
+    public async Task Leases_of_a_previous_host_instance_are_dropped_on_recovery()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var previous = new WorkspaceLeases(db.Db, TimeProvider.System);
+        var current = new WorkspaceLeases(db.Db, TimeProvider.System);
+        Assert.Null(await previous.TryAcquireAsync(TestOs.Rooted(@"C:\Repo\a"), "session", "terminal:t1", "t1"));
+
+        Assert.Equal(1, await current.RecoverAsync());
+        Assert.Null(await current.HolderAsync(TestOs.Rooted(@"C:\Repo\a")));
+    }
 }

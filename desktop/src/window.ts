@@ -1,7 +1,9 @@
-import { app, BrowserWindow, Menu, nativeTheme, screen, shell, type MenuItemConstructorOptions, type Session } from 'electron'
+import { app, BrowserWindow, Menu, nativeTheme, screen, shell, type MediaAccessPermissionRequest, type WebContents } from 'electron'
 import { join } from 'node:path'
-import { VERSION_ARGUMENT } from './contract'
+import { VERSION_ARGUMENT, type Language } from './contract'
 import { readAction, type PageAction } from './errorPage'
+import { menuTemplate } from './menu'
+import type { MediaRequest } from './microphone'
 import { decideNavigation, decideNewWindow, isPermissionAllowed, type Decision } from './navigation'
 import { MIN_SIZE, readWindowState, writeWindowState } from './windowState'
 
@@ -11,6 +13,9 @@ export interface WindowHooks {
   action(action: PageAction): void
   // The page could not be shown or crashed.
   broken(): void
+  // Another page took its place, also the same one after a reload.
+  replaced(): void
+  allowsMicrophone(request: MediaRequest): boolean
 }
 
 // The packaged app has the icon in its program file.
@@ -43,7 +48,7 @@ export function openWindow(hooks: WindowHooks): BrowserWindow {
 
   window.on('close', () => writeWindowState(stateFile, { bounds: window.getNormalBounds(), maximized: window.isMaximized() }))
   guardPage(window, hooks)
-  guardPermissions(window.webContents.session, hooks)
+  guardPermissions(window.webContents, hooks)
   return window
 }
 
@@ -52,7 +57,8 @@ function guardPage(window: BrowserWindow, hooks: WindowHooks): void {
   const guard = (event: { url: string; isMainFrame: boolean; preventDefault(): void }) => {
     const action = hooks.origin() === null ? readAction(event.url) : null
     const decision = decideNavigation(event.url, hooks.origin())
-    if (decision === 'allow') {
+    // A different document on the same origin can still replace the workspace.
+    if (decision === 'allow' && (!event.isMainFrame || URL.parse(page.getURL())?.pathname === new URL(event.url).pathname)) {
       return
     }
 
@@ -81,6 +87,7 @@ function guardPage(window: BrowserWindow, hooks: WindowHooks): void {
     nativeTheme.themeSource = color === null ? 'system' : isDark(color) ? 'dark' : 'light'
   })
   page.on('did-create-window', (child) => guardFile(child, hooks))
+  page.on('did-navigate', () => hooks.replaced())
   page.on('did-fail-load', (_event, code, _text, _url, isMainFrame) => {
     // -3 is a load that something newer replaced.
     if (isMainFrame && code !== -3) {
@@ -115,11 +122,21 @@ function guardFile(window: BrowserWindow, hooks: WindowHooks): void {
   })
 }
 
-function guardPermissions(session: Session, hooks: WindowHooks): void {
-  session.setPermissionRequestHandler((_page, permission, answer, details) => {
-    answer(isPermissionAllowed(permission, details.requestingUrl, hooks.origin()))
+function guardPermissions(own: WebContents, hooks: WindowHooks): void {
+  const { session } = own
+  session.setPermissionRequestHandler((page, permission, answer, details) => {
+    const { mediaTypes, securityOrigin } = details as MediaAccessPermissionRequest
+    const { isMainFrame, requestingUrl } = details
+    const microphone = hooks.allowsMicrophone({ permission, ownPage: page === own, isMainFrame, requestingUrl, securityOrigin, mediaTypes })
+    answer(microphone || isPermissionAllowed(permission, requestingUrl, hooks.origin()))
   })
-  session.setPermissionCheckHandler((_page, permission, requestingOrigin) => isPermissionAllowed(permission, requestingOrigin, hooks.origin()))
+  session.setPermissionCheckHandler((page, permission, requestingOrigin, { isMainFrame, requestingUrl, securityOrigin, mediaType }) => {
+    const mediaTypes = mediaType === undefined ? undefined : [mediaType]
+    return (
+      hooks.allowsMicrophone({ permission, ownPage: page === own, isMainFrame, requestingUrl: requestingUrl ?? requestingOrigin, securityOrigin, mediaTypes }) ||
+      isPermissionAllowed(permission, requestingOrigin, hooks.origin())
+    )
+  })
   session.setDevicePermissionHandler(() => false)
 }
 
@@ -140,24 +157,6 @@ export function bringToFront(window: BrowserWindow): void {
   window.focus()
 }
 
-// The menu stays out of sight on Windows, but its shortcuts work. Ctrl+R and Ctrl+W are not among them: they belong to the terminal.
-export function setMenu(): void {
-  const mac = process.platform === 'darwin'
-  const view: MenuItemConstructorOptions[] = [
-    { role: 'reload', accelerator: mac ? 'Cmd+R' : 'F5' },
-    { type: 'separator' },
-    { role: 'resetZoom' },
-    { role: 'zoomIn' },
-    { role: 'zoomOut' },
-    { type: 'separator' },
-    { role: 'togglefullscreen' }
-  ]
-  if (!app.isPackaged) {
-    view.push({ type: 'separator' }, { role: 'toggleDevTools' })
-  }
-
-  const template: MenuItemConstructorOptions[] = mac
-    ? [{ role: 'appMenu' }, { role: 'editMenu' }, { label: 'View', submenu: view }, { role: 'windowMenu' }]
-    : [{ label: 'View', submenu: view }]
-  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+export function setMenu(language: Language): void {
+  Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplate({ mac: process.platform === 'darwin', packaged: app.isPackaged, language })))
 }

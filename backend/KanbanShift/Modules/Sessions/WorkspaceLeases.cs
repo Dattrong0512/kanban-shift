@@ -9,18 +9,22 @@ namespace KanbanShift.Modules.Sessions;
 /// <summary>D17 writer lease per workspace, in SQLite (<c>workspace_leases</c>, owned by Sessions).</summary>
 internal sealed class WorkspaceLeases(SqliteDatabase db, TimeProvider time) : IWorkspaceLeases
 {
+    private static long _nextInstanceId;
     private static readonly int ProcessId = Environment.ProcessId;
-    private static readonly long ProcessStartedAt = Process.GetCurrentProcess().StartTime.ToUniversalTime().Ticks;
+    private static readonly long BaseProcessStartedAt = Process.GetCurrentProcess().StartTime.ToUniversalTime().Ticks;
+
+    // Distinct per host instance so an in-process restart drops leases held by the stopped host, matching a real process restart.
+    private readonly long _processStartedAt = BaseProcessStartedAt + Interlocked.Increment(ref _nextInstanceId);
 
     public event Action? Released;
 
-    /// <summary>Lease rows of any other KanbanShift process are stale: that process is gone (single instance, D12).</summary>
+    /// <summary>Lease rows of any other KanbanShift process or stopped host instance are stale (single instance, D12).</summary>
     public Task<int> RecoverAsync(CancellationToken ct = default) =>
         db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
             "DELETE FROM workspace_leases WHERE process_id != @pid OR process_started_at != @started", new
             {
                 pid = ProcessId,
-                started = ProcessStartedAt,
+                started = _processStartedAt,
             }, tx, cancellationToken: ct)), ct);
 
     public async Task<WorkspaceLeaseHolder?> TryAcquireAsync(string workspace, string holderKind, string holderId, string? ticketId, CancellationToken ct = default)
@@ -47,7 +51,7 @@ internal sealed class WorkspaceLeases(SqliteDatabase db, TimeProvider time) : IW
                         holderId,
                         ticketId,
                         pid = ProcessId,
-                        started = ProcessStartedAt,
+                        started = _processStartedAt,
                         now = time.GetUtcNow().ToUnixTimeMilliseconds(),
                     }, tx, cancellationToken: ct)).ConfigureAwait(false);
                 return null;
@@ -92,7 +96,7 @@ internal sealed class WorkspaceLeases(SqliteDatabase db, TimeProvider time) : IW
                     toHolderId,
                     ticketId,
                     pid = ProcessId,
-                    started = ProcessStartedAt,
+                    started = _processStartedAt,
                     now = time.GetUtcNow().ToUnixTimeMilliseconds(),
                 }, tx, cancellationToken: ct)).ConfigureAwait(false);
             return updated == 1;

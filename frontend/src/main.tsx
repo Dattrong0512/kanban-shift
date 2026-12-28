@@ -12,8 +12,10 @@ import '@fontsource-variable/geist-mono'
 import '@fontsource-variable/geist-mono/wght-italic.css'
 import './styles/index.css'
 import { App } from './app/App'
+import { initLanguage } from './lib/i18n'
 import { initTheme } from './lib/theme'
 
+initLanguage()
 initTheme()
 
 createRoot(document.getElementById('root')!).render(

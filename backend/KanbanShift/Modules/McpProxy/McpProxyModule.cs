@@ -70,7 +70,7 @@ internal sealed class AgentMcpProxy(AgentTokens tokens, LocalEndpoint endpoint, 
         redactor.RegisterScope("mcp:" + sessionId, token);
         return new AgentMcpAccess(new Uri(endpoint.Origin + LocalSecurityMiddleware.AgentPath), token)
         {
-            StepTools = workflowStep is null ? [] : [.. stepTools.Where(s => s.StepName == workflowStep).SelectMany(s => s.Tools).Select(t => t.Name)],
+            StepTools = workflowStep is null ? [] : [.. stepTools.Where(s => s.StepName == workflowStep && s.Available(sessionId)).SelectMany(s => s.Tools).Select(t => t.Name)],
         };
     }
 

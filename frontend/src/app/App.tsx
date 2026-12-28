@@ -3,8 +3,10 @@ import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { api } from '../lib/api'
 import { useTabReturnRefresh } from '../lib/useTabReturnRefresh'
 import { AppShell } from './AppShell'
+import { LanguagePicker } from './LanguagePicker'
 import { SignInRequired } from './SignInRequired'
 import { bootstrapAuth, logout, type AuthState } from '../lib/auth'
+import { useLanguageState, useT } from '../lib/useLanguage'
 import { getLaunch, listProjects, markProjectOpened, removeProject } from '../features/projects/projectApi'
 import { Realtime, RealtimeContext, useConnectionStatus } from '../lib/realtime'
 import type { Project } from '../lib/types'
@@ -22,6 +24,8 @@ function readCurrent() {
 }
 
 export function App() {
+  const { ask: askLanguage } = useLanguageState()
+  const t = useT()
   const [auth, setAuth] = useState<AuthState | 'loading' | 'error'>('loading')
   const [projects, setProjects] = useState<Project[] | null>(null)
   const [screen, setScreen] = useState<'onboarding' | 'workspace'>('workspace')
@@ -120,12 +124,16 @@ export function App() {
     void markProjectOpened(id).catch(() => undefined)
   }
 
+  if (askLanguage) {
+    return <LanguagePicker />
+  }
+
   if (auth === 'loading' || (auth === 'authenticated' && projects === null)) {
-    return <LoadingState splash label="Loading workspace…" />
+    return <LoadingState splash label={t('app.loadingWorkspace')} />
   }
 
   if (auth === 'error') {
-    return <div className="flex h-full items-center justify-center text-danger">Cannot reach the KanbanShift server.</div>
+    return <div className="flex h-full items-center justify-center text-danger">{t('app.cannotReachServer')}</div>
   }
 
   if (auth === 'unauthenticated' || connection === 'unauthorized') {
@@ -135,7 +143,7 @@ export function App() {
   if (screen === 'onboarding') {
     return (
       <RealtimeContext.Provider value={rt}>
-        <Suspense fallback={<LoadingState splash label="Loading setup…" />}>
+        <Suspense fallback={<LoadingState splash label={t('app.loadingSetup')} />}>
           <LazyOnboarding
             projects={projects ?? []}
             realtime={rt}

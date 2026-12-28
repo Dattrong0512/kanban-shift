@@ -306,6 +306,19 @@ public class SecurityTests
         Assert.Equal("DENY", res.Headers.GetValues("X-Frame-Options").Single());
     }
 
+    [Theory]
+    [InlineData("/board", "microphone=(self)")]
+    [InlineData("/api/auth/session", "microphone=()")] // A file of the backend has the same origin, but it is not the app.
+    public async Task Only_the_page_of_the_app_may_ask_for_the_microphone(string path, string expected)
+    {
+        await using var f = await HostFixture.StartAsync();
+        using var c = f.Client();
+        using var res = await c.GetAsync(path);
+
+        var policy = res.Headers.GetValues("Permissions-Policy").Single().Split(", ");
+        Assert.Equal(["camera=()", expected, "geolocation=()", "payment=()"], policy);
+    }
+
     [Fact]
     public async Task Auth_fallback_preserves_no_store_cache_control()
     {

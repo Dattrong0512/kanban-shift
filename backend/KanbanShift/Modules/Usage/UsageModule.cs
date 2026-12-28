@@ -22,15 +22,15 @@ internal sealed class EmptyTerminalUsageSource : ITerminalUsageSource
 internal sealed class TerminalUsageSourceAdapter(ITerminalsModule terminals) : ITerminalUsageSource
 {
     public IReadOnlyList<UsageTerminalDescriptor> ListTerminals() =>
-        [.. terminals.ListAll(includeEnded: true).Where(d => d.Kind == TerminalKind.Agent).Select(Map)];
+        [.. terminals.ListAll(includeEnded: true).Where(d => d.Kind == TerminalKind.Agent && d.TicketId is not null && d.TicketKey is not null).Select(Map)];
 
     public (int Running, int Waiting) GetLiveCounts() => terminals.GetLiveCounts();
 
     private static UsageTerminalDescriptor Map(TerminalDescriptor d) => new(
         d.TerminalId,
         d.ProjectId,
-        d.TicketId,
-        d.TicketKey,
+        d.TicketId!,
+        d.TicketKey!,
         d.Provider,
         d.Model,
         d.CliSessionId,

@@ -10,7 +10,7 @@ namespace KanbanShift.Modules.Terminals.Contracts;
 public sealed record TerminalProgramRequest(
     string SessionId,
     string ProjectId,
-    string TicketId,
+    string? TicketId,
     ProviderKind Provider,
     string? ProfileId,
     string? Model,

@@ -70,6 +70,8 @@ public static class WorkflowStepCatalog
             {
                 "BeforeStepStart",
                 "BeforeAgentStart",
+                "BeforeWorkerWorktree",
+                "BeforeWorkerSession",
                 "AfterAgentResponse",
                 "AfterStepComplete",
                 "OnReworkRequested",

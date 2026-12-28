@@ -272,6 +272,11 @@ internal sealed partial class SessionManager(
         "status_code, status_detail, last_seq, usage_json, created_at, queued_at, started_at, ended_at, approval_mode, expected_branch, workflow_step, effort, " +
         "step_group, agent_label, agent_role";
 
+    private const string ActiveThenLatest = """
+        CASE WHEN status IN ('queued', 'starting', 'running', 'awaitingApproval', 'idle') THEN 0 ELSE 1 END,
+            MAX(COALESCE(started_at, 0), queued_at, created_at) DESC, created_at DESC, id DESC
+        """;
+
     /// <summary>
     /// D17: one active session per ticket. Agents of the same step run are the only exception (D38): they work at the same time, each writer in
     /// its own worktree. A session without a group never shares the ticket. A reader (D43) shares it with the steps, but not with another chat.
@@ -324,8 +329,10 @@ internal sealed partial class SessionManager(
         List<string> busy = [];
         foreach (var live in _live.Values.Where(l => l is { TurnActive: true, WorkflowStep: null, Agent: not { OutlivesApp: true } }))
         {
-            var ticket = live.TicketId is null ? null : await tickets.GetAsync(live.TicketId, ct).ConfigureAwait(false);
-            busy.Add($"{ticket?.IssueKey ?? "KanbanShift"}: Chat");
+            var place = live.TicketId is null
+                ? (await projects.GetAsync(live.ProjectId, ct).ConfigureAwait(false))?.Name
+                : (await tickets.GetAsync(live.TicketId, ct).ConfigureAwait(false))?.IssueKey;
+            busy.Add($"{place ?? "KanbanShift"}: Chat");
         }
 
         return busy;
@@ -456,21 +463,7 @@ internal sealed partial class SessionManager(
         }
 
         var provider = handoff?.Provider ?? request.Provider;
-        var caps = launcher.CapabilitiesOf(provider);
-        if (caps.BlockedReason is { } reason)
-        {
-            throw new SessionException("provider_blocked", reason);
-        }
-
-        if (request.Mode == AgentMode.Write && !caps.ApprovalRequests)
-        {
-            throw new SessionException("provider_blocked", AgentCapabilities.NoHostApproval);
-        }
-
-        if (request.Mode == AgentMode.Review && !caps.ReadOnly)
-        {
-            throw new SessionException("provider_blocked", "The CLI cannot enforce read-only mode.");
-        }
+        var caps = RequireCapabilities(provider, request.Mode);
 
         // D39: a chat is a conversation with the ticket's Lead.
         var role = string.IsNullOrWhiteSpace(request.AgentRole) ? null : request.AgentRole;
@@ -501,16 +494,13 @@ internal sealed partial class SessionManager(
             workspace = project.RepoPath;
         }
 
-        var effectiveRequest = request with
-        {
-            Provider = provider,
-        };
         var profileId = request.ProfileId ?? handoff?.ProfileId;
         var model = requestedModel ?? (string.IsNullOrWhiteSpace(handoff?.Model) ? null : handoff.Model.Trim());
         var effort = requestedEffort ?? (EffortLevels.IsValid(handoff?.Effort) ? handoff!.Effort!.Trim() : null);
         var cliSessionId = ValidateCliSessionId(handoff?.CliSessionId) ?? requestedCliSessionId;
         var prompt = request.SystemPrompt ?? DefaultBrief(ticket);
-        var approvalMode = await ResolveStartApprovalModeAsync(ticket.ProjectId, effectiveRequest, caps, ct).ConfigureAwait(false);
+        var approvalMode = await ResolveStartApprovalModeAsync(ticket.ProjectId, ticket.Id, provider, request.Mode, request.ApprovalMode,
+            request.ConfirmFullAccess, caps, ct).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(request.WorkflowStep))
         {
             // The request is valid: an idle chat (waiting for the user, nothing running) makes room for the new one.
@@ -555,7 +545,20 @@ internal sealed partial class SessionManager(
         var messageSeq = request.AutoCompactedAt is null ? 1 : 2;
         var id = string.IsNullOrWhiteSpace(request.SessionId) ? Ulid.NewUlid(time.GetUtcNow()) : request.SessionId;
         var stepGroup = string.IsNullOrWhiteSpace(request.StepGroup) ? null : request.StepGroup;
-        var now = Now();
+        var session = new NewSession(id, ticket.ProjectId, ticket.Id, provider, request.Mode, approvalMode, workspace, prompt)
+        {
+            ProfileId = profileId,
+            Model = model,
+            Effort = effort,
+            ExpectedBranch = string.IsNullOrWhiteSpace(request.ExpectedBranch) ? null : request.ExpectedBranch.Trim(),
+            WorkflowStep = workflowStep,
+            OutputSchema = request.OutputJsonSchema,
+            CliSessionId = cliSessionId,
+            MessageSeq = messageSeq,
+            StepGroup = stepGroup,
+            AgentLabel = string.IsNullOrWhiteSpace(request.AgentLabel) ? null : request.AgentLabel.Trim(),
+            AgentRole = role,
+        };
         try
         {
             await db.WriteAsync(async (c, tx) =>
@@ -574,44 +577,11 @@ internal sealed partial class SessionManager(
                     throw new SessionException("ticket_busy", BusyMessage(busy.Workflow_Step));
                 }
 
-                await c.ExecuteAsync(new CommandDefinition(
-                    """
-                    INSERT INTO agent_sessions(id, project_id, ticket_id, provider_kind, profile_id, model, effort, mode, approval_mode, workspace_path,
-                                               expected_branch, workflow_step, system_prompt, output_schema, cli_session_id, status, last_seq, created_at, queued_at,
-                                               step_group, agent_label, agent_role)
-                    VALUES (@id, @project, @ticket, @kind, @profile, @model, @effort, @mode, @approvalMode, @workspace,
-                            @expectedBranch, @workflowStep, @prompt, @schema, @cliSessionId, 'queued', @lastSeq, @now, @now,
-                            @stepGroup, @agentLabel, @agentRole)
-                    """, new
-                    {
-                        id,
-                        project = ticket.ProjectId,
-                        ticket = ticket.Id,
-                        kind = KindDb(provider),
-                        profile = profileId,
-                        model,
-                        effort,
-                        mode = ModeDb(request.Mode),
-                        approvalMode = ApprovalPreferences.ModeDb(approvalMode),
-                        workspace,
-                        expectedBranch = string.IsNullOrWhiteSpace(request.ExpectedBranch) ? null : request.ExpectedBranch.Trim(),
-                        workflowStep,
-                        prompt,
-                        schema = request.OutputJsonSchema,
-                        cliSessionId,
-                        lastSeq = messageSeq,
-                        now,
-                        stepGroup,
-                        agentLabel = string.IsNullOrWhiteSpace(request.AgentLabel) ? null : request.AgentLabel.Trim(),
-                        agentRole = role,
-                    }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                await InsertSessionAsync(c, tx, session, text, ct).ConfigureAwait(false);
                 if (request.AutoCompactedAt is { } threshold)
                 {
-                    await InsertCompactionNoticeAsync(c, tx, id, threshold, now, ct).ConfigureAwait(false);
+                    await InsertCompactionNoticeAsync(c, tx, id, threshold, Now(), ct).ConfigureAwait(false);
                 }
-
-                await InsertMessageAsync(c, tx, Ulid.NewUlid(time.GetUtcNow()), id, messageSeq, "user", text, "queued", now, ct).ConfigureAwait(false);
-                await AppendChangedAsync(c, tx, id, ticket.ProjectId, ticket.Id, "queued", null, ct).ConfigureAwait(false);
             }, ct).ConfigureAwait(false);
         }
         catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
@@ -624,6 +594,27 @@ internal sealed partial class SessionManager(
             model, effort, request.Mode, workflowStep, SessionStatus.Queued, null, null);
         await PumpQueueAsync().ConfigureAwait(false);
         return (await GetAsync(id, ct).ConfigureAwait(false))!;
+    }
+
+    private AgentCapabilities RequireCapabilities(ProviderKind provider, AgentMode mode)
+    {
+        var caps = launcher.CapabilitiesOf(provider);
+        if (caps.BlockedReason is { } reason)
+        {
+            throw new SessionException("provider_blocked", reason);
+        }
+
+        if (mode == AgentMode.Write && !caps.ApprovalRequests)
+        {
+            throw new SessionException("provider_blocked", AgentCapabilities.NoHostApproval);
+        }
+
+        if (mode == AgentMode.Review && !caps.ReadOnly)
+        {
+            throw new SessionException("provider_blocked", "The CLI cannot enforce read-only mode.");
+        }
+
+        return caps;
     }
 
     internal const string SwitchedAgentCode = "switched_agent";
@@ -671,6 +662,11 @@ internal sealed partial class SessionManager(
                 }, cancellationToken: ct)).ConfigureAwait(false)];
         }
 
+        await EndIdleAsync(idleIds, code, ct).ConfigureAwait(false);
+    }
+
+    private async Task EndIdleAsync(List<string> idleIds, string code, CancellationToken ct)
+    {
         foreach (var idleId in idleIds)
         {
             try
@@ -701,7 +697,7 @@ internal sealed partial class SessionManager(
             ? await PreviousConversationAsync(c, ticketId, provider, profileId, model, workspace, ct).ConfigureAwait(false)
             : null;
         var summary = includeSummary
-            ? await ConversationHandoff.BuildSummaryAsync(c, ticketId, previous?.Last_Message ?? 0, () => ChangedFilesAsync(workspace, ct), ct)
+            ? await ConversationHandoff.BuildSummaryAsync(c, ticketId, sessionId: null, previous?.Last_Message ?? 0, () => ChangedFilesAsync(workspace, ct), ct)
                 .ConfigureAwait(false)
             : null;
         return (cliSessionId ?? previous?.Cli_Session_Id, summary is null ? prompt : ConversationHandoff.AppendTo(prompt, summary));
@@ -747,20 +743,12 @@ internal sealed partial class SessionManager(
     /// </summary>
     private async Task<bool> RestartWithoutResumeAsync(Live live)
     {
-        if (!live.ReopenedConversation || (live.WorkflowStep is not null && !live.IsLead) || live.TicketId is not { } ticketId
-            || live.StopStatus is SessionStatus.Cancelled or SessionStatus.Interrupted)
+        if (!live.ReopenedConversation || (live.WorkflowStep is not null && !live.IsLead)
+            || live.StopStatus is SessionStatus.Cancelled or SessionStatus.Interrupted
+            || await FreshBriefAsync(live).ConfigureAwait(false) is not { } brief)
         {
             return false;
         }
-
-        var ticket = await tickets.GetAsync(ticketId).ConfigureAwait(false);
-        if (ticket is null)
-        {
-            return false;
-        }
-
-        // The brief of a step holds everything the step needs.
-        var brief = live.WorkflowStep is null ? null : (await ReadRowAsync(live.Id, default).ConfigureAwait(false))?.System_Prompt;
 
         // The message never reached a conversation: queue it again so the new one answers it.
         await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
@@ -768,8 +756,15 @@ internal sealed partial class SessionManager(
             {
                 id = live.LastDispatchedMessageId,
             }, tx))).ConfigureAwait(false);
-        var (_, prompt) = await ContinueConversationAsync(ticketId, live.Kind, null, live.Workspace, null, brief ?? DefaultBrief(ticket), null,
-            reopen: false, includeSummary: true, CancellationToken.None).ConfigureAwait(false);
+        string? summary;
+        await using (var c = await db.OpenReadAsync().ConfigureAwait(false))
+        {
+            // The chats of a ticket are one conversation. Those of a project have nothing to do with each other (D44).
+            summary = await ConversationHandoff.BuildSummaryAsync(c, live.TicketId, live.TicketId is null ? live.Id : null, 0,
+                () => ChangedFilesAsync(live.Workspace, CancellationToken.None), CancellationToken.None).ConfigureAwait(false);
+        }
+
+        var prompt = summary is null ? brief : ConversationHandoff.AppendTo(brief, summary);
         await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
             "UPDATE agent_sessions SET cli_session_id = NULL, system_prompt = @prompt WHERE id = @id", new
             {
@@ -786,6 +781,24 @@ internal sealed partial class SessionManager(
         live.StopCode = "conversation_restarted";
         live.RequeueOnFinish = true;
         return true;
+    }
+
+    /// <summary>What a new conversation of this session starts with, or null when its ticket or project is gone.</summary>
+    private async Task<string?> FreshBriefAsync(Live live)
+    {
+        if (live.TicketId is not { } ticketId)
+        {
+            return await projects.GetAsync(live.ProjectId).ConfigureAwait(false) is { } project ? ProjectBrief(project) : null;
+        }
+
+        if (await tickets.GetAsync(ticketId).ConfigureAwait(false) is not { } ticket)
+        {
+            return null;
+        }
+
+        // The brief of a step holds everything the step needs.
+        var stepBrief = live.WorkflowStep is null ? null : (await ReadRowAsync(live.Id, default).ConfigureAwait(false))?.System_Prompt;
+        return stepBrief ?? DefaultBrief(ticket);
     }
 
     public async Task<SessionDto?> GetAsync(string sessionId, CancellationToken ct = default)
@@ -897,11 +910,7 @@ internal sealed partial class SessionManager(
             $"""
              SELECT {SessionColumns} FROM agent_sessions
              WHERE ticket_id = @ticketId
-             ORDER BY
-                 CASE WHEN status IN ('queued', 'starting', 'running', 'awaitingApproval', 'idle') THEN 0 ELSE 1 END,
-                 MAX(COALESCE(started_at, 0), queued_at, created_at) DESC,
-                 created_at DESC,
-                 id DESC
+             ORDER BY {ActiveThenLatest}
              """, new
             {
                 ticketId,
@@ -1063,6 +1072,7 @@ internal sealed partial class SessionManager(
     public async Task<SessionDto> SendAsync(string sessionId, string text, MessageDelivery delivery, CancellationToken ct = default)
     {
         text = redactor.Redact(ValidateText(text));
+        await MakeRoomForProjectChatAsync(sessionId, ct).ConfigureAwait(false);
         var pump = false;
         Live? restartLive = null;
         using var gateReference = _gates.Rent(sessionId);
@@ -1421,20 +1431,21 @@ internal sealed partial class SessionManager(
         return (await GetAsync(sessionId, ct).ConfigureAwait(false))!;
     }
 
-    private async Task<ApprovalMode> ResolveStartApprovalModeAsync(string projectId, StartSessionRequest request, AgentCapabilities caps, CancellationToken ct)
+    private async Task<ApprovalMode> ResolveStartApprovalModeAsync(string projectId, string? ticketId, ProviderKind provider, AgentMode mode,
+        ApprovalMode? wanted, bool confirmFullAccess, AgentCapabilities caps, CancellationToken ct)
     {
         // D8 / D11 / D15 invariant: Ask and Review sessions always remain strictly read-only regardless of selector.
-        if (request.Mode != AgentMode.Write)
+        if (mode != AgentMode.Write)
         {
             return ApprovalMode.ReadOnly;
         }
 
-        if (request.ApprovalMode is { } requested)
+        if (wanted is { } requested)
         {
             if (!caps.SupportedApprovalModes.Contains(requested))
             {
                 throw new SessionException("unsupported_approval_mode",
-                    $"Approval mode '{ApprovalPreferences.ModeDb(requested)}' is not supported by {request.Provider}.");
+                    $"Approval mode '{ApprovalPreferences.ModeDb(requested)}' is not supported by {provider}.");
             }
 
             if (requested == ApprovalMode.FullAccess)
@@ -1442,20 +1453,22 @@ internal sealed partial class SessionManager(
                 var confirmed = await approvalPreferences.IsFullAccessConfirmedAsync(projectId, ct).ConfigureAwait(false);
                 if (!confirmed)
                 {
-                    if (!request.ConfirmFullAccess)
+                    if (!confirmFullAccess)
                     {
                         throw new SessionException("full_access_confirmation_required",
                             "Confirm the Full access risk dialog before enabling it for this project.");
                     }
 
-                    await approvalPreferences.ConfirmFullAccessAsync(projectId, request.Provider, ct).ConfigureAwait(false);
+                    await approvalPreferences.ConfirmFullAccessAsync(projectId, provider, ct).ConfigureAwait(false);
                 }
             }
 
             return requested;
         }
 
-        var chosen = await approvalPreferences.GetForTicketAsync(request.TicketId, projectId, request.Provider, ct).ConfigureAwait(false);
+        var chosen = ticketId is null
+            ? await approvalPreferences.GetDefaultAsync(projectId, provider, ct).ConfigureAwait(false)
+            : await approvalPreferences.GetForTicketAsync(ticketId, projectId, provider, ct).ConfigureAwait(false);
         return caps.SupportedApprovalModes.Contains(chosen) ? chosen : ApprovalMode.Ask;
     }
 

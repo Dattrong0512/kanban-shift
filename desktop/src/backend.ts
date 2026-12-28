@@ -4,6 +4,7 @@ import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
 import { backendOrigin } from './navigation'
 import { Problem } from './problem'
+import { text, type Text } from './text'
 
 export const COMMAND_LIMIT_MS = 60_000
 const MAX_LINE_LENGTH = 64 * 1024
@@ -36,7 +37,7 @@ export function readStarted(answer: Record<string, unknown>): RunningBackend {
   failWhenNotOk(answer)
   const origin = backendOrigin(answer.url)
   if (origin === null) {
-    throw new Problem('KanbanShift gave a wrong address.', 'Install KanbanShift again.')
+    throw new Problem(text('problem.address'), text('problem.address.hint'))
   }
 
   return {
@@ -110,11 +111,11 @@ function ask(command: BackendCommand, args: string[], limitMs: number): Promise<
     }
     const timer = setTimeout(() => {
       child.kill()
-      finish(() => reject(new Problem('KanbanShift did not answer in time.', 'Try again. If it happens again, restart the computer.')))
+      finish(() => reject(new Problem(text('problem.timeout'), text('problem.timeout.hint'))))
     }, limitMs)
-    child.on('error', () => finish(() => reject(new Problem('KanbanShift could not be started.', 'Your security software may block it. Or install KanbanShift again.'))))
+    child.on('error', () => finish(() => reject(new Problem(text('problem.blocked'), text('problem.blocked.hint')))))
     // "close" comes after the last line was read.
-    child.on('close', (code) => finish(() => reject(new Problem('KanbanShift stopped before it was ready.', `Try again. Exit code: ${code ?? 'none'}.`))))
+    child.on('close', (code) => finish(() => reject(new Problem(text('problem.exited'), code === null ? text('problem.exited.noCode') : text('problem.exited.hint', { code })))))
     createInterface({ input: child.stdout }).on('line', (line) => {
       const answer = line.length <= MAX_LINE_LENGTH ? readAnswer(line) : null
       if (answer) {
@@ -126,10 +127,10 @@ function ask(command: BackendCommand, args: string[], limitMs: number): Promise<
 
 function failWhenNotOk(answer: Record<string, unknown>): void {
   if (answer.ok !== true) {
-    throw new Problem(textOr(answer.message, 'KanbanShift could not start.'), textOr(answer.hint, 'Try again.'))
+    throw new Problem(textOr(answer.message, text('problem.start')), textOr(answer.hint, text('problem.again')))
   }
 }
 
-function textOr(value: unknown, fallback: string): string {
+function textOr(value: unknown, fallback: Text): Text {
   return typeof value === 'string' && value !== '' ? value : fallback
 }

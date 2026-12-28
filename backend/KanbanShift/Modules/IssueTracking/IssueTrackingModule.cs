@@ -48,8 +48,11 @@ public sealed class IssueTrackingModule : IAppModule
             scopes = options.Scopes,
             readOnly = options.Scopes.All(s => !s.StartsWith("write:", StringComparison.Ordinal) && !s.StartsWith("delete:", StringComparison.Ordinal)),
         }));
-        jira.MapPost("/connection/oauth", (HttpContext ctx, JiraConnectionService s, CancellationToken ct) =>
-            Run(() => s.StartOAuthAsync(LoopbackAuthorization.TryGetReturnOrigin(ctx.Request.Scheme, ctx.Request.Host.Value), ct)));
+        jira.MapPost("/connection/oauth", (HttpContext ctx, bool? returnToBrowser, JiraConnectionService s, CancellationToken ct) =>
+        {
+            var returnOrigin = returnToBrowser == false ? null : LoopbackAuthorization.TryGetReturnOrigin(ctx.Request.Scheme, ctx.Request.Host.Value);
+            return Run(() => s.StartOAuthAsync(returnOrigin, ct));
+        });
         jira.MapPost("/connection/cancel", (JiraConnectionService s, CancellationToken ct) => Run(() => s.CancelConnectAsync(ct)));
         jira.MapPost("/connection/api-token", (ApiTokenRequest body, JiraConnectionService s, CancellationToken ct) =>
             Run(() => s.ConnectApiTokenAsync(body.Email, body.Token, body.SiteUrl, ct)));

@@ -1,27 +1,41 @@
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { useDraggable } from '@dnd-kit/core'
 import {
+  AlertTriangle,
   BookOpen,
   Bug,
   CheckSquare,
+  CircleDot,
+  CloudUpload,
+  Eye,
+  GitCommitHorizontal,
+  Hand,
+  Hourglass,
+  Loader2,
   MoreHorizontal,
+  PauseCircle,
   Ticket,
   Zap,
 } from 'lucide-react'
+import { useT } from '../../lib/useLanguage'
 import { AgentIcon } from '../../shared/ui/AgentIcon'
 import type { ChipTone } from '../../shared/ui/Chip'
 import { OpenInJiraLink, sanitizeJiraUrl } from '../../shared/ui/OpenInJiraLink'
 import { formatAgentFooter, type AgentSummary } from '../agents/agentApi'
 import type { TicketCard } from '../jira/jiraApi'
-import { columnLabel, moveTargets, normalizeColumn, skipTargets, type Column, type Substate, type WorkflowCard } from '../workflow/workflowApi'
+import { moveTargets, normalizeColumn, skipTargets, type Column, type Substate, type WorkflowCard } from '../workflow/workflowApi'
 import {
   buildCardAriaLabel,
   buildCardTooltip,
+  localizedColumnLabel,
   priorityIcon,
   providerLabel,
+  relativeTimeCompact,
   resolveCardStatus,
+  resolveNextStep,
   resolveReason,
   type CardStatus,
+  type StatusIconKind,
 } from './cardMeta'
 import { useAgentSummary } from './useAgentSummaries'
 import { useWorkflowCard } from './useWorkflowCards'
@@ -33,6 +47,7 @@ export interface CardProps {
   selected: boolean
   onSelect?: (id: string, open?: boolean) => void
   onOpenTerminal?: (id: string) => void
+  onQuickView?: (id: string) => void
   onMove?: (id: string, target: Column) => void
 }
 
@@ -46,6 +61,7 @@ export interface DraggableCardProps {
   selected: boolean
   onSelect?: (id: string, open?: boolean) => void
   onOpenTerminal?: (id: string) => void
+  onQuickView?: (id: string) => void
   onMove?: (id: string, target: Column) => void
 }
 
@@ -73,26 +89,47 @@ function TypeGlyph({ type }: { type: string | null }) {
   return <Ticket aria-label={label} className={cls} />
 }
 
-const STATUS_TONE: Record<ChipTone, { pill: string; dot: string }> = {
-  neutral: { pill: 'bg-muted', dot: 'bg-subtle-foreground' },
-  success: { pill: 'bg-tint-green', dot: 'bg-success' },
-  danger: { pill: 'bg-danger/12', dot: 'bg-danger' },
-  warning: { pill: 'bg-tint-amber', dot: 'bg-warning' },
-  running: { pill: 'bg-tint-teal', dot: 'bg-running' },
-  primary: { pill: 'bg-primary/12', dot: 'bg-primary' },
+const STATUS_TONE: Record<ChipTone, { pill: string; icon: string }> = {
+  neutral: { pill: 'bg-muted', icon: 'text-muted-foreground' },
+  success: { pill: 'bg-tint-green', icon: 'text-success' },
+  danger: { pill: 'bg-danger/12', icon: 'text-danger' },
+  warning: { pill: 'bg-tint-amber', icon: 'text-warning' },
+  running: { pill: 'bg-tint-teal', icon: 'text-running' },
+  primary: { pill: 'bg-primary/12', icon: 'text-primary' },
 }
 
-function StatusPill({ status }: { status: CardStatus }) {
+function StatusGlyph({ kind, className }: { kind: StatusIconKind; className: string }) {
+  switch (kind) {
+    case 'running':
+      return <Loader2 aria-hidden="true" className={`${className} animate-spin motion-reduce:animate-none`} />
+    case 'waiting':
+      return <Hourglass aria-hidden="true" className={className} />
+    case 'needsUser':
+      return <Hand aria-hidden="true" className={className} />
+    case 'blocked':
+      return <AlertTriangle aria-hidden="true" className={className} />
+    case 'interrupted':
+      return <PauseCircle aria-hidden="true" className={className} />
+    case 'pushed':
+      return <CloudUpload aria-hidden="true" className={className} />
+    case 'committed':
+      return <GitCommitHorizontal aria-hidden="true" className={className} />
+    case 'uncommitted':
+    case 'success':
+    case 'idle':
+      return <CircleDot aria-hidden="true" className={className} />
+  }
+}
+
+export function StatusPill({ status }: { status: CardStatus }) {
   const tone = STATUS_TONE[status.tone]
+  const liveClass = status.live ? 'agent-pulse motion-reduce:animate-none' : ''
   return (
     <span
       data-card-status={status.tone}
-      className={`inline-flex min-w-0 max-w-full items-center gap-1.5 self-start rounded-control px-2 py-0.5 text-meta font-medium text-foreground ${tone.pill}`}
+      className={`ks-status-pill inline-flex min-w-0 max-w-full items-center gap-1 self-start rounded-control px-1.5 py-0.5 text-meta font-medium text-foreground ${tone.pill}`}
     >
-      <span
-        aria-hidden="true"
-        className={`size-1.5 shrink-0 rounded-pill ${tone.dot} ${status.live ? 'agent-pulse motion-reduce:animate-none' : ''}`}
-      />
+      <StatusGlyph kind={status.icon} className={`size-3 shrink-0 ${tone.icon} ${liveClass}`} />
       <span className="truncate">{status.label}</span>
     </span>
   )
@@ -106,6 +143,7 @@ export const DraggableCard = memo(function DraggableCard({
   selected,
   onSelect,
   onOpenTerminal,
+  onQuickView,
   onMove,
 }: DraggableCardProps) {
   const storeWorkflow = useWorkflowCard(workflowProp === undefined ? projectId : null, ticket.id)
@@ -128,6 +166,7 @@ export const DraggableCard = memo(function DraggableCard({
         selected={selected}
         onSelect={onSelect}
         onOpenTerminal={onOpenTerminal}
+        onQuickView={onQuickView}
         onMove={onMove}
         dragProps={dragProps}
       />
@@ -168,15 +207,18 @@ export const TicketCardView = memo(function TicketCardView({
   dragging = false,
   onSelect,
   onOpenTerminal,
+  onQuickView,
   onMove,
   dragProps,
 }: CardProps & { dragging?: boolean; dragProps?: Record<string, unknown> }) {
+  const t = useT()
   const column = normalizeColumn(workflow?.column ?? ticket.column)
   const substate = (workflow?.substate ?? ticket.substate ?? 'idle') as Substate
   const cardJiraUrl = sanitizeJiraUrl((ticket as TicketCard & { jiraUrl?: string | null }).jiraUrl)
   const priority = priorityIcon(ticket.priority)
-  const reasonLabel = resolveReason(workflow?.reason, workflow?.signInRestored)
-  const status = resolveCardStatus(column, substate, workflow, reasonLabel, agentSummary)
+  const reasonLabel = resolveReason(workflow?.reason, workflow?.signInRestored, t)
+  const status = resolveCardStatus(column, substate, workflow, reasonLabel, agentSummary, t)
+  const nextStep = resolveNextStep(column, substate, workflow, agentSummary, t)
   const provider = providerLabel(workflow?.codeProvider)
   const agentNeedsUser = Boolean(agentSummary?.needsUser || agentSummary?.status === 'needs_user')
   const agentLabel = (agentSummary ? formatAgentFooter(agentSummary, workflow) : null) ?? provider
@@ -184,8 +226,9 @@ export const TicketCardView = memo(function TicketCardView({
     agentSummary?.contextPercent !== null && agentSummary?.contextPercent !== undefined
       ? Math.max(0, Math.min(100, Math.round(agentSummary.contextPercent)))
       : null
-  const ariaLabel = buildCardAriaLabel(ticket, workflow, column, substate, reasonLabel, agentSummary)
-  const tooltip = buildCardTooltip(ticket, workflow, column, substate, reasonLabel, undefined, agentSummary)
+  const ageText = relativeTimeCompact(workflow?.updatedAt ?? agentSummary?.updatedAt ?? ticket.lastActivityAt, undefined, t)
+  const ariaLabel = buildCardAriaLabel(ticket, workflow, column, substate, reasonLabel, agentSummary, t)
+  const tooltip = buildCardTooltip(ticket, workflow, column, substate, reasonLabel, undefined, agentSummary, t)
 
   const onKeyDown = (e: ReactKeyboardEvent) => {
     if (e.key === 'Enter') {
@@ -196,6 +239,12 @@ export const TicketCardView = memo(function TicketCardView({
         e.preventDefault()
         onSelect(ticket.id)
       }
+      return
+    }
+
+    if ((e.key === 'q' || e.key === 'Q') && !e.ctrlKey && !e.metaKey && !e.altKey && onQuickView) {
+      e.preventDefault()
+      onQuickView(ticket.id)
     }
   }
 
@@ -211,8 +260,8 @@ export const TicketCardView = memo(function TicketCardView({
     <div
       data-workflow-live={status?.live ? column : undefined}
       data-needs-user={agentNeedsUser ? 'true' : undefined}
-      className={`group relative rounded-card text-left transition-[background-color,border-color,box-shadow] duration-150 ease-out ${shadowClass} ${
-        selected ? 'card-selected border border-primary/70' : 'border border-transparent bg-card hover:bg-muted'
+      className={`ks-board-card group relative text-left ${shadowClass} ${
+        selected ? 'card-selected border border-primary/70' : 'border border-transparent'
       }`}
     >
       <button
@@ -220,33 +269,33 @@ export const TicketCardView = memo(function TicketCardView({
         data-card={ticket.id}
         {...dragProps}
         // dnd-kit's attributes give the button role="button"/aria-roledescription; keep ours readable.
-        aria-roledescription="draggable ticket"
+        aria-roledescription={t('board.card.draggableRole')}
         onClick={() => onSelect?.(ticket.id)}
         onDoubleClick={() => onSelect?.(ticket.id, true)}
         onKeyDown={onKeyDown}
         aria-pressed={selected}
         aria-label={ariaLabel}
         title={tooltip}
-        className="flex w-full cursor-grab flex-col gap-1.5 rounded-card px-3 py-2.5 text-left active:cursor-grabbing"
+        className="ks-board-card-body"
       >
-        <span className={`flex w-full items-center gap-1.5 text-muted-foreground ${cardJiraUrl ? 'pr-14' : 'pr-7'}`}>
-          <span className="font-mono text-code leading-none">{ticket.issueKey}</span>
+        <span className="flex w-full min-w-0 items-center gap-1.5 text-muted-foreground">
+          <span className="shrink-0 font-mono text-code leading-none">{ticket.issueKey}</span>
           <TypeGlyph type={ticket.type} />
-          {priority && <priority.icon aria-label={`Priority ${ticket.priority}`} className={`size-3.5 shrink-0 ${priority.tone}`} />}
+          {priority && (
+            <priority.icon
+              aria-label={t('board.card.priorityAria', { priority: ticket.priority ?? '' })}
+              className={`size-3.5 shrink-0 ${priority.tone}`}
+            />
+          )}
         </span>
-        <span className="line-clamp-2 text-body font-medium text-foreground">{ticket.title}</span>
+        <span className="line-clamp-2 text-body font-medium leading-snug text-foreground">{ticket.title}</span>
         {status && <StatusPill status={status} />}
-        {agentLabel && (
-          <span className="flex w-full min-w-0 items-center gap-1.5 text-meta text-muted-foreground">
-            <AgentIcon
-              provider={workflow?.codeProvider ?? agentSummary?.provider}
-              label={`Agent ${provider ?? agentLabel}`}
-              className="size-3.5 shrink-0" />
-            <span className="truncate">{agentLabel}</span>
-          </span>
-        )}
+        <span className="truncate text-meta text-muted-foreground">{t('board.nextPrefix', { step: nextStep })}</span>
         {contextPercent !== null && contextPercent > 0 && (
-          <span className="flex w-full items-center gap-2" title={`Context used: ${contextPercent}%`}>
+          <span
+            className="flex w-full items-center gap-1.5"
+            title={t('board.card.contextTitle', { percent: contextPercent })}
+          >
             <span className="block h-1 min-w-0 flex-1 overflow-hidden rounded-pill bg-muted" aria-hidden="true">
               <span
                 data-context-bar
@@ -259,14 +308,52 @@ export const TicketCardView = memo(function TicketCardView({
                 className={`block h-full rounded-pill ${contextPercent > 70 ? 'bg-warning' : 'bg-primary'}`}
               />
             </span>
-            <span className="shrink-0 font-mono text-code text-muted-foreground" aria-label={`Context ${contextPercent}%`}>
+            <span
+              className="shrink-0 font-mono text-code text-muted-foreground tabular-nums"
+              aria-label={t('board.card.contextAria', { percent: contextPercent })}
+            >
               {contextPercent}%
             </span>
           </span>
         )}
+        <span data-card-footer className="ks-board-card-footer">
+          {agentLabel ? (
+            <span className="flex min-w-0 items-center gap-1 text-meta text-muted-foreground">
+              <AgentIcon
+                provider={workflow?.codeProvider ?? agentSummary?.provider}
+                label={t('board.card.agentAria', { name: provider ?? agentLabel })}
+                className="size-3.5 shrink-0"
+              />
+              <span className="truncate">{agentLabel}</span>
+            </span>
+          ) : (
+            <span className="min-w-0" />
+          )}
+          {ageText && (
+            <span className="shrink-0 font-mono text-code text-muted-foreground tabular-nums">
+              {ageText}
+            </span>
+          )}
+        </span>
       </button>
-      {(cardJiraUrl || onMove) && (
-        <div className="absolute right-2 top-2 flex items-center gap-0.5">
+      {(onQuickView || cardJiraUrl || onMove) && (
+        <div className="ks-card-actions absolute right-1 top-1 flex items-center gap-0.5">
+          {onQuickView && (
+            <button
+              type="button"
+              aria-label={t('board.action.quickViewAria', { issueKey: ticket.issueKey })}
+              title={`${t('board.action.quickView')} (Q)`}
+              onPointerDown={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation()
+                onQuickView(ticket.id)
+              }}
+              className="inline-flex size-6 items-center justify-center rounded-pill text-muted-foreground transition-colors duration-150 ease-out hover:bg-muted hover:text-foreground"
+            >
+              <Eye aria-hidden="true" className="size-3.5" />
+            </button>
+          )}
           {cardJiraUrl && <OpenInJiraLink url={cardJiraUrl} variant="card" issueKey={ticket.issueKey} />}
           {onMove && (
             <MoveMenu
@@ -297,6 +384,7 @@ const MoveMenu = memo(function MoveMenu({
   isConfigured: boolean
   onMove: (id: string, c: Column) => void
 }) {
+  const t = useT()
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -329,8 +417,8 @@ const MoveMenu = memo(function MoveMenu({
         type="button"
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={`Move ${ticket.issueKey} to…`}
-        title="Move to…"
+        aria-label={t('board.card.moveTriggerAria', { issueKey: ticket.issueKey })}
+        title={t('board.card.moveTriggerTitle')}
         onClick={() => setOpen((o) => !o)}
         className="inline-flex size-6 items-center justify-center rounded-pill text-muted-foreground transition-colors duration-150 ease-out hover:bg-muted hover:text-foreground"
       >
@@ -339,10 +427,12 @@ const MoveMenu = memo(function MoveMenu({
       {open && (
         <ul
           role="menu"
-          aria-label={`Move ${ticket.issueKey} to`}
+          aria-label={t('board.card.moveMenuAria', { issueKey: ticket.issueKey })}
           className="absolute right-0 z-20 mt-1 w-44 rounded-card border border-border bg-card p-1 text-ui shadow-card-drag"
           onKeyDown={(e) => {
             if (e.key === 'Escape') {
+              e.preventDefault()
+              e.stopPropagation()
               setOpen(false)
               triggerRef.current?.focus()
             }
@@ -362,35 +452,38 @@ const MoveMenu = memo(function MoveMenu({
               >
                 {column === 'backlog'
                   ? isConfigured
-                    ? 'Explain'
-                    : 'Start…'
+                    ? localizedColumnLabel('explain', t)
+                    : t('board.card.startAction')
                   : c === 'testing' && column !== 'implement'
-                    ? 'Testing (run tests)'
-                    : columnLabel(c)}
+                    ? t('board.card.testingRerun')
+                    : localizedColumnLabel(c, t)}
               </button>
             </li>
           ))}
           {later.length > 0 && (
             <li role="none" className="mt-1 border-t border-border px-2.5 pb-1 pt-2 text-meta text-muted-foreground">
-              Skip to
+              {t('board.card.skipTo')}
             </li>
           )}
-          {later.map((c) => (
-            <li key={c} role="none">
-              <button
-                type="button"
-                role="menuitem"
-                aria-label={`Skip to ${columnLabel(c)}`}
-                onClick={() => {
-                  setOpen(false)
-                  onMove(ticket.id, c)
-                }}
-                className="w-full rounded-input px-2.5 py-1.5 text-left text-foreground hover:bg-muted focus-visible:bg-muted"
-              >
-                {columnLabel(c)}
-              </button>
-            </li>
-          ))}
+          {later.map((c) => {
+            const label = localizedColumnLabel(c, t)
+            return (
+              <li key={c} role="none">
+                <button
+                  type="button"
+                  role="menuitem"
+                  aria-label={t('board.card.skipToAria', { column: label })}
+                  onClick={() => {
+                    setOpen(false)
+                    onMove(ticket.id, c)
+                  }}
+                  className="w-full rounded-input px-2.5 py-1.5 text-left text-foreground hover:bg-muted focus-visible:bg-muted"
+                >
+                  {label}
+                </button>
+              </li>
+            )
+          })}
         </ul>
       )}
     </div>

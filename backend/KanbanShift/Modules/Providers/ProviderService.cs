@@ -1304,6 +1304,34 @@ internal sealed partial class ProviderService(
         return await GetAsync(kind, ct).ConfigureAwait(false);
     }
 
+    /// <summary>Only for a missing CLI. The client cannot supply an executable, package, version or command.</summary>
+    public async Task OpenInstallAsync(ProviderKind kind, CancellationToken ct)
+    {
+        if (ProviderLocator.Find(kind) is not null || (kind != ProviderKind.GeminiCli && (await GetAsync(kind, ct).ConfigureAwait(false)).Installed))
+        {
+            throw new ProviderException("already_installed", "This agent is already installed.");
+        }
+
+        var npm = Infrastructure.Diagnostics.CommandProbe.Find("npm")
+            ?? throw new ProviderException("missing_npm", "Install Node.js with npm and try again.");
+        var version = kind == ProviderKind.GeminiCli ? Agents.GeminiCliAgent.VerifiedVersion : ProviderCatalog.VerifiedVersion(kind);
+        var package = ProviderCatalog.NpmPackage(kind) + "@" + version;
+        var closed = terminal.Open("Install " + ProviderCatalog.DisplayName(kind), npm,
+            ["install", "--global", "--registry=https://registry.npmjs.org/", package], ct: _shutdown.Token);
+        RunInBackground(kind, async () =>
+        {
+            await closed.ConfigureAwait(false);
+            if (kind == ProviderKind.GeminiCli)
+            {
+                await additional.CheckAsync(_shutdown.Token).ConfigureAwait(false);
+            }
+            else
+            {
+                await RefreshAsync(kind, _shutdown.Token).ConfigureAwait(false);
+            }
+        });
+    }
+
     /// <summary>D5: opens a console running the provider's official login command; KanbanShift never sees the credentials.</summary>
     public async Task OpenLoginAsync(ProviderKind kind, CancellationToken ct = default)
     {

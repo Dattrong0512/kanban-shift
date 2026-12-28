@@ -49,9 +49,11 @@ internal sealed class WorkspaceWriter(
     private readonly ConcurrentDictionary<string, WriterDto> _told = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _life = new();
 
-    private sealed class Handover(CancellationToken life) : IDisposable
+    private sealed class Handover(CancellationToken life, CancellationToken caller = default) : IDisposable
     {
-        public CancellationTokenSource Cancel { get; } = CancellationTokenSource.CreateLinkedTokenSource(life);
+        public CancellationTokenSource Cancel { get; } = caller.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(life, caller)
+            : CancellationTokenSource.CreateLinkedTokenSource(life);
 
         public Task Done { get; set; } = Task.CompletedTask;
 
@@ -333,6 +335,143 @@ internal sealed class WorkspaceWriter(
 
                 await PublishAsync(ticketId).ConfigureAwait(false);
             }
+        }
+    }
+
+    /// <summary>Result of waiting for a safe point and invoking a proposal apply callback.</summary>
+    internal sealed record SafePointResult(bool Applied, bool Stopping, string? Problem);
+
+    /// <summary>
+    /// D45: waits for a safe point without interrupting any running agent, team, test or chat turn, takes the workspace lease, verifies there is no
+    /// <c>index.lock</c>, saves a checkpoint, and then runs <paramref name="applyAsync"/>. Reports what it waits for via <see cref="GetAsync"/> and
+    /// can be stopped with <see cref="CancelTakeoverAsync"/>.
+    /// </summary>
+    internal async Task<SafePointResult> RunAtSafePointAsync(string ticketId, string heir, Func<CancellationToken, Task> applyAsync, CancellationToken ct)
+    {
+        Handover handover;
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using (var gateReference = _gates.Rent(ticketId))
+        {
+            var gate = gateReference.Value;
+            await gate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                if (_takeovers.ContainsKey(ticketId))
+                {
+                    return new SafePointResult(false, false, "The workflow already waits for a safe point.");
+                }
+
+                handover = new Handover(_life.Token, ct)
+                {
+                    Done = done.Task,
+                };
+                _takeovers[ticketId] = handover;
+                engine.BeginPause(ticketId);
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+
+        await PublishAsync(ticketId).ConfigureAwait(false);
+        var applied = false;
+        try
+        {
+            var token = handover.Cancel.Token;
+            await WaitForIdleAsync(ticketId, handover, token).ConfigureAwait(false);
+            var workspace = await WorkspaceAsync(ticketId, token).ConfigureAwait(false);
+            while (await leases.TryAcquireAsync(workspace, "session", heir, ticketId, token).ConfigureAwait(false) is { } holder)
+            {
+                await WaitAsync(ticketId, handover, WorkspaceLeaseHolders.IsTerminal(holder) ? "an agent in a terminal" : "another agent", token).ConfigureAwait(false);
+            }
+
+            while (File.Exists(IndexLock(workspace)))
+            {
+                await WaitAsync(ticketId, handover, "Git", token).ConfigureAwait(false);
+            }
+
+            await checkpoints.SaveAsync(ticketId, workspace, CheckpointReason.Takeover, null, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            await applyAsync(token).ConfigureAwait(false);
+            applied = true;
+            return new SafePointResult(true, false, null);
+        }
+        catch (OperationCanceledException)
+        {
+            var stopping = _life.IsCancellationRequested || ct.IsCancellationRequested;
+            var problem = stopping
+                ? "KanbanShift was closed before the change could be applied. Retry when you are ready."
+                : "Waiting for a safe point was cancelled. Retry when you are ready.";
+            return new SafePointResult(false, stopping, problem);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            log.LogWarning("Ticket {Ticket}: could not apply a proposal at a safe point: {Reason}", ticketId, ex.Message);
+            return new SafePointResult(false, false, ex.Message);
+        }
+        finally
+        {
+            engine.EndPause(ticketId);
+            _takeovers.TryRemove(ticketId, out _);
+            await leases.ReleaseAsync(heir, CancellationToken.None).ConfigureAwait(false);
+            if (!_life.IsCancellationRequested && !ct.IsCancellationRequested)
+            {
+                if (!applied)
+                {
+                    await GoOnAsync(ticketId).ConfigureAwait(false);
+                }
+
+                await PublishAsync(ticketId).ConfigureAwait(false);
+            }
+
+            handover.Dispose();
+            done.TrySetResult();
+        }
+    }
+
+    /// <summary>Cancels a pending safe-point wait if one is active for <paramref name="ticketId"/>.</summary>
+    internal async Task CancelSafePointWaitAsync(string ticketId)
+    {
+        if (_takeovers.TryGetValue(ticketId, out var handover))
+        {
+            try
+            {
+                await handover.Cancel.CancelAsync().ConfigureAwait(false);
+            }
+            catch (ObjectDisposedException)
+            {
+                // It ended at this moment.
+            }
+        }
+    }
+
+    /// <summary>Waits until no workflow step and no non-reader chat is running, without cutting into any tool or turn.</summary>
+    private async Task WaitForIdleAsync(string ticketId, Handover handover, CancellationToken ct)
+    {
+        while (true)
+        {
+            if (await engine.RunningStepAsync(ticketId, ct).ConfigureAwait(false) is { } step)
+            {
+                var label = step.Team
+                    ? "the team of agents"
+                    : step.Step == Column.Testing
+                        ? "the tests"
+                        : step.SessionId is not null
+                            ? "the running step"
+                            : "the step to start";
+                await WaitAsync(ticketId, handover, label, ct).ConfigureAwait(false);
+                continue;
+            }
+
+            if ((await sessions.ListForTicketAsync(ticketId, ct).ConfigureAwait(false)).Any(s =>
+                s.WorkflowStep is null && s.AgentRole != AgentRoles.Reader && s.Status != SessionStatus.Idle && WorkflowEngine.IsOpen(s.Status)))
+            {
+                await WaitAsync(ticketId, handover, "the answer in the chat", ct).ConfigureAwait(false);
+                continue;
+            }
+
+            break;
         }
     }
 

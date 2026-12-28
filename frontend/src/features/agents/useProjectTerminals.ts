@@ -244,12 +244,16 @@ export function focusProjectTab(projectId: string | null, tabId: string, showIfM
   }))
 }
 
-export function findProjectTicketTerminal(projectId: string | null, ticketId: string): TerminalDescriptor | undefined {
+export function findProjectTicketTerminal(projectId: string | null, ticketId: string, preferChat = false): TerminalDescriptor | undefined {
   if (!projectId) {
     return undefined
   }
 
-  return selectTicketTerminalFromList(terminalsRegistry.getState(projectId).terminals, ticketId)
+  const terminals = terminalsRegistry.getState(projectId).terminals
+  const chat = preferChat
+    ? terminals.findLast((terminal) => terminal.ticketId === ticketId && terminal.kind === 'chat' && isTerminalActive(terminal.status))
+    : undefined
+  return chat ?? selectTicketTerminalFromList(terminals, ticketId)
 }
 
 function upsertProjectTerminal(projectId: string | null, next: TerminalDescriptor): void {

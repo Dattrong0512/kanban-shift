@@ -113,8 +113,8 @@ public sealed record AgentSessionSpec(
     public long? AutoCompactAtTokens { get; init; }
 }
 
-/// <summary>Where the terminal of a chat belongs.</summary>
-public sealed record ChatPlace(string ProjectId, string TicketId);
+/// <summary>Where the terminal of a chat belongs (ticketId is null for D44 project chats without a ticket).</summary>
+public sealed record ChatPlace(string ProjectId, string? TicketId = null);
 
 /// <summary>One slash command reported live by a structured CLI session (Claude init or ACP available_commands_update).</summary>
 public sealed record AgentSlashCommand(string Name, string? Description = null, string? ArgumentHint = null);

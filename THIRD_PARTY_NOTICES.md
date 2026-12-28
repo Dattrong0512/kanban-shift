@@ -46,6 +46,7 @@ KanbanShift is licensed under Apache-2.0. It includes or depends on the followin
 | Transitive npm deps of @microsoft/signalr (fetch-cookie, tough-cookie, ws, eventsource, …) | Unlicense / BSD-3-Clause / MIT |
 | sqlite-vec-windows-x64, sqlite-vec-darwin-arm64, sqlite-vec-darwin-x64 0.1.9 (Alex Garcia, extracted on demand) | MIT OR Apache-2.0 |
 | [Model2Vec potion-multilingual-128M](https://huggingface.co/minishlab/potion-multilingual-128M) (MinishLab, separate opt-in download) | MIT |
+| [whisper.cpp `ggml-base.bin`](https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin) (converted from [OpenAI Whisper](https://github.com/openai/whisper/blob/main/LICENSE), Copyright (c) 2022 OpenAI; separate opt-in download, 147,951,465 bytes, SHA-256 `60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe`) | MIT |
 | Playwright CLI 0.1.27 (`@playwright/cli`, Microsoft) with playwright and playwright-core 1.67.0-alpha-2026-12-17, in the installer with their notices | Apache-2.0 |
 | [Z3](https://github.com/Z3Prover/z3) 5.5.0 (Microsoft), in the installer, on Windows with the Visual C++ runtime of its release | MIT |
 

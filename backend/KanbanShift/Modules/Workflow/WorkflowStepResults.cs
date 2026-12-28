@@ -69,6 +69,12 @@ internal sealed partial class WorkflowEngine
             return;
         }
 
+        // D45: the side chat is no step and no chat turn of the workflow, so it proves nothing about a new Lead either.
+        if (await IsLeadChatAsync(sessionId, ct).ConfigureAwait(false))
+        {
+            return;
+        }
+
         // D38: before FindRunAsync, which waits while a running step has no session. That is normal for a team, and would hold up every event.
         if (await HandleTeamSessionAsync(sessionId, envelope, ct).ConfigureAwait(false))
         {
@@ -463,10 +469,10 @@ internal sealed partial class WorkflowEngine
         {
             case Column.Explain:
                 {
-                    var explain = StepContracts.ParseExplain(output);
+                    var (explain, error) = StepContracts.ParseExplain(output);
                     if (explain is null)
                     {
-                        return new StepOutcome(OutcomeKind.Invalid, WorkflowReasons.InvalidStructuredOutput, "The Explain answer did not match the schema.");
+                        return new StepOutcome(OutcomeKind.Invalid, WorkflowReasons.InvalidStructuredOutput, error);
                     }
 
                     // D16: persist Explain summary and open questions as a SQLite artifact regardless of AC presence.

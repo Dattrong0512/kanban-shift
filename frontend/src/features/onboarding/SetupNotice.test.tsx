@@ -1,5 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import viCatalog from '../../../locales/vi.json'
+import { changeLanguage, resetLanguageForTests } from '../../lib/i18n'
 import type { AdditionalCliReadiness, ProviderStatus } from '../providers/providerApi'
 import type { EventEnvelope, Realtime } from '../../lib/realtime'
 import { SETUP_NOTICE_DISMISSED_KEY, SetupNotice } from './SetupNotice'
@@ -80,10 +82,13 @@ function createFakeRealtime() {
 
 describe('SetupNotice', () => {
   beforeEach(() => {
+    localStorage.clear()
     sessionStorage.clear()
+    resetLanguageForTests()
   })
 
   afterEach(() => {
+    resetLanguageForTests()
     vi.unstubAllGlobals()
   })
 
@@ -259,5 +264,29 @@ describe('SetupNotice', () => {
     await waitFor(() => {
       expect(screen.queryByRole('region', { name: 'Setup notice' })).not.toBeInTheDocument()
     })
+  })
+
+  it('switches notice text and action buttons to Vietnamese live', async () => {
+    render(
+      <SetupNotice
+        onOpenProviders={vi.fn()}
+        onOpenJira={vi.fn()}
+        loadProviders={() => Promise.resolve([makeProvider()])}
+        loadAdditionalProviders={() => Promise.resolve([])}
+        jiraStatus="disconnected"
+      />,
+    )
+
+    expect(await screen.findByRole('region', { name: 'Setup notice' })).toBeInTheDocument()
+
+    await act(async () => {
+      await changeLanguage('vi')
+    })
+
+    const viNotice = screen.getByRole('region', { name: viCatalog['setupNotice.regionAria'] })
+    expect(viNotice).toHaveTextContent(viCatalog['setupNotice.prefix'])
+    expect(within(viNotice).getByRole('button', { name: viCatalog['setupNotice.providerSettings'] })).toBeInTheDocument()
+    expect(within(viNotice).getByRole('button', { name: viCatalog['setupNotice.connectJira'] })).toBeInTheDocument()
+    expect(within(viNotice).getByRole('button', { name: viCatalog['setupNotice.dismiss'] })).toBeInTheDocument()
   })
 })

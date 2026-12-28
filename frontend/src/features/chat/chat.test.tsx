@@ -7,6 +7,7 @@ import type { ProviderStatus } from '../providers/providerApi'
 import { StartTicketModal } from '../workflow/StartTicketModal'
 import type { Workflow } from '../workflow/workflowApi'
 import { ChatComposer } from './ChatComposer'
+import { ChatDock } from './ChatDock'
 import { ChatStream } from './ChatStream'
 import { buildChatTimeline, buildDisplayTimeline, buildMultiSessionTimeline } from './chatStreamModel'
 import { ModelEffortPopover } from './ModelEffortPopover'
@@ -503,6 +504,43 @@ describe('ModelEffortPopover & PermissionModePopover', () => {
     rerender(<PermissionModePopover mode="readOnly" readOnlyLocked onSelect={onSelect} />)
     expect(screen.getByLabelText('Permission mode: Read-only')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Permission mode/ })).not.toBeInTheDocument()
+  })
+})
+
+describe('ChatDock', () => {
+  it('shows the Explain failure and a recovery action before opening ticket logs', () => {
+    const onOpenLogs = vi.fn()
+    const onRunAction = vi.fn()
+    const detail = "Explain expected 'summary' to be a string."
+    render(
+      <ChatDock
+        workflow={makeWorkflow({ column: 'explain', substate: 'blocked', reason: 'invalidStructuredOutput', detail, allowedActions: ['retry'] })}
+        workflowBusy={false}
+        pendingApprovals={[]}
+        approvalBusyId={null}
+        approvalError={null}
+        failure={null}
+        busy={false}
+        error={null}
+        notice={null}
+        onOpenLogs={onOpenLogs}
+        onResolveApproval={vi.fn()}
+        onStopStep={vi.fn()}
+        onRunAction={onRunAction}
+        onOpenTab={vi.fn()}
+        onRetryFailed={vi.fn()}
+        onSwitchAfterFailure={vi.fn()}
+        onDismissNotice={vi.fn()}
+      />,
+    )
+
+    const stopped = within(screen.getByRole('region', { name: 'Step stopped' }))
+    expect(stopped.getByText(detail)).toBeInTheDocument()
+    expect(stopped.getByText(/choose another model/)).toBeInTheDocument()
+    fireEvent.click(stopped.getByRole('button', { name: 'View logs' }))
+    expect(onOpenLogs).toHaveBeenCalledOnce()
+    fireEvent.click(stopped.getByRole('button', { name: 'Retry' }))
+    expect(onRunAction).toHaveBeenCalledWith('retry')
   })
 })
 
@@ -2716,5 +2754,220 @@ describe('automatic compaction', () => {
     expect(posts).toHaveLength(1)
     expect(posts[0]!.url).toBe('/api/sessions/s1/messages')
     expect(screen.queryByText(NOTICE)).not.toBeInTheDocument()
+  })
+})
+
+describe('TicketChatPane Lead side chat routing (LEAD-01, LEAD-03)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  it('LEAD-01: never routes Ask or WriterBar through Worker 1 when workers and reviewer appear first in sessions list', async () => {
+    const calls: Array<{ method: string; url: string; body?: unknown }> = []
+    const worker1 = {
+      ...makeSession({ id: 'sess-w1', workflowStep: 'implement', status: 'running', agentLabel: 'Worker 1' }),
+      agentRole: 'worker',
+    }
+    const worker2 = {
+      ...makeSession({ id: 'sess-w2', workflowStep: 'implement', status: 'running', agentLabel: 'Worker 2' }),
+      agentRole: 'worker',
+    }
+    const reviewer = {
+      ...makeSession({ id: 'sess-rev', workflowStep: 'codeReview', status: 'running', agentLabel: 'Reviewer 1' }),
+      agentRole: 'reviewer',
+    }
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        const method = (init?.method ?? 'GET').toUpperCase()
+        const body = init?.body ? (JSON.parse(String(init.body)) as unknown) : undefined
+        calls.push({ method, url, body })
+
+        if (url === '/api/providers') {
+          return Promise.resolve(Response.json([makeProvider()]))
+        }
+
+        if (url.endsWith('/approval-modes')) {
+          return Promise.resolve(Response.json({ projectId: 'p1', fullAccessConfirmed: false, providers: [] }))
+        }
+
+        if (url.endsWith('/tickets/t-43/workflow')) {
+          return Promise.resolve(Response.json(makeWorkflow({ ticketId: 't-43', column: 'implement', substate: 'running' })))
+        }
+
+        if (url.endsWith('/tickets/t-43/sessions')) {
+          return Promise.resolve(Response.json([worker1, worker2, reviewer]))
+        }
+
+        if (url.endsWith('/tickets/t-43/lead-chat/messages') && method === 'POST') {
+          const payload = body as { text: string; requestId: string }
+          return Promise.resolve(
+            Response.json({
+              ticketId: 't-43',
+              lead: { provider: 'claudeCode', profileId: null, model: 'claude-opus-5-6', effort: 'medium' },
+              column: 'implement',
+              substate: 'running',
+              reason: null,
+              revision: 1,
+              workers: [],
+              messages: [
+                {
+                  id: 'lm-1',
+                  text: payload.text,
+                  state: 'waiting',
+                  answer: null,
+                  problem: null,
+                  proposalId: null,
+                  lead: null,
+                  createdAt: 1000,
+                  answeredAt: null,
+                },
+              ],
+              proposals: [],
+            }),
+          )
+        }
+
+        return Promise.resolve(Response.json([]))
+      }),
+    )
+
+    render(
+      <TicketChatPane
+        projectId="p1"
+        ticketId="t-43"
+        realtime={null}
+        diffStats={{ filesChanged: 0, linesAdded: 0, linesRemoved: 0 }}
+        activeTerminal={null}
+        onFocusChanges={vi.fn()}
+        onFocusTerminal={vi.fn()}
+      />,
+    )
+
+    // Switch intent to Ask and submit a progress question.
+    const modeBtn = await screen.findByRole('button', { name: 'Prompt options and intent' })
+    fireEvent.click(modeBtn)
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /Ask/ }))
+
+    const input = screen.getByRole('textbox', { name: 'Message to agent' })
+    fireEvent.change(input, { target: { value: 'How far are both workers?' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
+
+    await waitFor(() => {
+      const posts = calls.filter((c) => c.method === 'POST')
+      expect(posts).toHaveLength(1)
+      expect(posts[0]?.url).toBe('/api/tickets/t-43/lead-chat/messages')
+      expect((posts[0]?.body as { text: string; requestId: string }).text).toBe('How far are both workers?')
+    })
+
+    expect(calls.some((c) => c.method === 'POST' && c.url.includes('/sessions/'))).toBe(false)
+    expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/sessions'))).toBe(false)
+    expect(calls.some((c) => c.url.includes('/interrupt'))).toBe(false)
+  })
+
+  it.each(['plan', 'implement', 'codeReview'] as const)(
+    'LEAD-03: sends %s Ask progress questions immediately to lead-chat without queuing or touching step sessions',
+    async (column) => {
+    const calls: Array<{ method: string; url: string; body?: unknown }> = []
+    const stepSession = {
+      ...makeSession({ id: `sess-${column}`, workflowStep: column, status: 'running' }),
+      agentRole: column === 'codeReview' ? 'reviewer' : 'lead',
+    }
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        const method = (init?.method ?? 'GET').toUpperCase()
+        const body = init?.body ? (JSON.parse(String(init.body)) as unknown) : undefined
+        calls.push({ method, url, body })
+
+        if (url === '/api/providers') {
+          return Promise.resolve(Response.json([makeProvider()]))
+        }
+
+        if (url.endsWith('/approval-modes')) {
+          return Promise.resolve(Response.json({ projectId: 'p1', fullAccessConfirmed: false, providers: [] }))
+        }
+
+        if (url.endsWith(`/tickets/t-${column}/workflow`)) {
+          return Promise.resolve(Response.json(makeWorkflow({ ticketId: `t-${column}`, column, substate: 'running' })))
+        }
+
+        if (url.endsWith(`/tickets/t-${column}/sessions`)) {
+          return Promise.resolve(Response.json([stepSession]))
+        }
+
+        if (url.endsWith(`/tickets/t-${column}/lead-chat/messages`) && method === 'POST') {
+          const payload = body as { text: string; requestId: string }
+          return Promise.resolve(
+            Response.json({
+              ticketId: `t-${column}`,
+              lead: { provider: 'claudeCode', profileId: null, model: 'claude-opus-5-6', effort: 'medium' },
+              column,
+              substate: 'running',
+              reason: null,
+              revision: 1,
+              workers: [],
+              messages: [
+                {
+                  id: 'lm-1',
+                  text: payload.text,
+                  state: 'waiting',
+                  answer: null,
+                  problem: null,
+                  proposalId: null,
+                  lead: null,
+                  createdAt: 1000,
+                  answeredAt: null,
+                },
+              ],
+              proposals: [],
+            }),
+          )
+        }
+
+        return Promise.resolve(Response.json([]))
+      }),
+    )
+
+    render(
+      <TicketChatPane
+        projectId="p1"
+        ticketId={`t-${column}`}
+        realtime={null}
+        diffStats={{ filesChanged: 0, linesAdded: 0, linesRemoved: 0 }}
+        activeTerminal={null}
+        onFocusChanges={vi.fn()}
+        onFocusTerminal={vi.fn()}
+      />,
+    )
+
+    if (column !== 'plan') {
+      const modeBtn = await screen.findByRole('button', { name: 'Prompt options and intent' })
+      fireEvent.click(modeBtn)
+      fireEvent.click(screen.getByRole('menuitemradio', { name: /Ask/ }))
+    } else {
+      await waitFor(() => expect(screen.getByRole('textbox', { name: 'Message to agent' })).toBeEnabled())
+    }
+
+    const input = screen.getByRole('textbox', { name: 'Message to agent' })
+    fireEvent.change(input, { target: { value: `Status of ${column}?` } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
+
+    await waitFor(() => {
+      const posts = calls.filter((c) => c.method === 'POST')
+      expect(posts).toHaveLength(1)
+      expect(posts[0]?.url).toBe(`/api/tickets/t-${column}/lead-chat/messages`)
+      expect((posts[0]?.body as { text: string }).text).toBe(`Status of ${column}?`)
+    })
+
+    // Never queued in React state, never sent to the running step/reviewer session, never mutated workflow.
+    expect(screen.queryByText(/Question queued until planning pauses/i)).not.toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'POST' && c.url.includes('/sessions'))).toBe(false)
+    expect(calls.some((c) => c.method === 'POST' && c.url.includes('/workflow'))).toBe(false)
   })
 })

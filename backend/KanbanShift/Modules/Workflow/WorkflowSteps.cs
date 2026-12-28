@@ -127,7 +127,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
         foreach (var s in ticketSessions)
         {
             // D43: a reader does not write, so it goes on beside the step.
-            if (handled.Contains(s.Id) || runningStepIds.Contains(s.Id) || (s.AgentRole == AgentRoles.Reader && s.WorkflowStep is null))
+            if (handled.Contains(s.Id) || runningStepIds.Contains(s.Id) || (s.AgentRole == AgentRoles.Reader && s.WorkflowStep is null or LeadChat.StepName))
             {
                 continue;
             }

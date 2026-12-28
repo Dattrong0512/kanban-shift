@@ -38,7 +38,7 @@ import {
   useSyncProjectTerminals,
   useTicketTerminal,
 } from '../features/agents/useProjectTerminals'
-import { promoteTerminal, setLeftSidebarOpen, setRightMainMode, toggleLeftSidebar, useLeftSidebarOpen, type WorkspaceTab } from '../features/workspace/workspaceLayoutStore'
+import { getWorkspaceLayoutState, promoteTerminal, setLeftSidebarOpen, setRightMainMode, toggleLeftSidebar, useLeftSidebarOpen, type WorkspaceTab } from '../features/workspace/workspaceLayoutStore'
 import type { TicketDiffStats, WorkspaceFileChangeDto } from '../features/git/gitApi'
 import { refreshTicket, removeTicket } from '../features/jira/jiraApi'
 import { announcement } from '../features/board/announce'
@@ -67,12 +67,15 @@ import type { Project } from '../lib/types'
 import { desktop } from '../lib/desktop'
 import { canConfirmSkip, dragTicket, getWorkflow, stepsBetween, type Column, type StartTicketBody, type Workflow } from '../features/workflow/workflowApi'
 import { BoardWorkspace, type MainTab } from './BoardWorkspace'
+import { ChatLanding } from './ChatLanding'
 import { DockContainer } from './DockContainer'
-import { ALL_NAV, IconRail, TOP_NAV, type View } from './IconRail'
+import { IconRail, type View } from './IconRail'
+import { ALL_DESTINATIONS, navItemFor, resolveDeepLink, resolveInitialView } from './shellNavigation'
 import { PANEL, TicketPanelContainer } from './TicketPanelContainer'
 import { preloadTicketScreens, StartTicketScreen, TicketChatScreen, TicketWorkspaceScreen } from './ticketScreens'
 import { Sidebar } from './Sidebar'
 import { StatusBar } from './StatusBar'
+import { TopBar } from './TopBar'
 
 export { PANEL }
 export type { View }
@@ -177,7 +180,7 @@ const ShellCommandPalette = memo(function ShellCommandPalette({
       return []
     }
 
-    const list: Command[] = ALL_NAV.map((n) => ({
+    const list: Command[] = ALL_DESTINATIONS.map((n) => ({
       id: `nav-${n.id}`,
       label: `Go to ${n.label}`,
       icon: n.icon,
@@ -188,6 +191,7 @@ const ShellCommandPalette = memo(function ShellCommandPalette({
       { id: 'settings-general', label: 'Settings: General', hint: 'Settings', icon: SlidersHorizontal, run: () => onOpenSettingsSection('general') },
       { id: 'settings-projects', label: 'Manage projects', hint: 'Settings · General', icon: FolderGit2, run: () => onOpenSettingsSection('general', true) },
       { id: 'settings-providers', label: 'Settings: Providers', hint: 'Settings', icon: Bot, run: () => onOpenSettingsSection('providers') },
+      { id: 'settings-extensions', label: 'Settings: Local extensions', hint: 'Settings', icon: Plug, run: () => onOpenSettingsSection('extensions') },
       { id: 'settings-jira', label: 'Settings: Jira', hint: 'Settings', icon: Plug, run: () => onOpenSettingsSection('jira') },
       { id: 'settings-global', label: 'Settings: Global defaults', hint: 'Settings', icon: Globe, run: () => onOpenSettingsSection('global') },
       { id: 'settings-verification', label: 'Settings: Verification', hint: 'Settings · Project', icon: CheckCircle2, run: () => onOpenSettingsSection('verification') },
@@ -382,6 +386,7 @@ const WorkspaceChatHost = memo(function WorkspaceChatHost({
   onFocusTerminal,
   onPromoteTerminal,
   onOpenTab,
+  onOpenLogs,
   onRequestStart,
   onStepStarted,
   onResumeSessionInTerminal,
@@ -397,6 +402,7 @@ const WorkspaceChatHost = memo(function WorkspaceChatHost({
   onFocusTerminal: () => void
   onPromoteTerminal: () => void
   onOpenTab: (tab: WorkspaceTab, requestChanges?: boolean) => void
+  onOpenLogs: (error?: string) => void
   onRequestStart: (ticketId: string) => void
   onStepStarted: (ticketId: string, column: Column) => void
   onResumeSessionInTerminal: (ticketId: string, request: StartTerminalRequest) => Promise<boolean | void>
@@ -425,6 +431,7 @@ const WorkspaceChatHost = memo(function WorkspaceChatHost({
         onFocusTerminal={onFocusTerminal}
         onPromoteTerminal={onPromoteTerminal}
         onOpenTab={onOpenTab}
+        onOpenLogs={onOpenLogs}
         onRequestStart={onRequestStart}
         onStepStarted={onStepStarted}
         onResumeSessionInTerminal={onResumeSessionInTerminal}
@@ -449,7 +456,7 @@ interface Props {
 export function AppShell({
   connection,
   system = null,
-  initialView = 'board',
+  initialView,
   projects = [],
   currentProject = null,
   onSelectProject,
@@ -458,8 +465,15 @@ export function AppShell({
   onLogout,
   realtime = null,
 }: Props) {
-  const [view, setView] = useState<View>(initialView)
-  const [settingsSection, setSettingsSection] = useState<SettingsSection>('general')
+  const initialDeepLink = useMemo(
+    () => (typeof window !== 'undefined' ? resolveDeepLink(window.location) : null),
+    [],
+  )
+  const initialTicketTarget = !initialView && initialDeepLink?.view === 'board' ? initialDeepLink.ticketId : null
+  const [view, setView] = useState<View>(() => resolveInitialView(initialView))
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>(
+    () => initialDeepLink?.settingsSection ?? 'general',
+  )
   const [focusProjectsToken, setFocusProjectsToken] = useState(0)
   const [focusBoardSourceToken, setFocusBoardSourceToken] = useState(0)
   const [panelOpen, setPanelOpen] = useState<boolean>(loadPanelOpen)
@@ -478,8 +492,15 @@ export function AppShell({
   const [boardError, setBoardError] = useState<string | null>(null)
   const [skipRequest, setSkipRequest] = useState<{ ticketId: string; from: Column; target: Column } | null>(null)
   const [skipping, setSkipping] = useState(false)
-  const [selection, setSelection] = useState<{ projectId: string; ticketId: string } | null>(null)
-  const [workspaceOverlay, setWorkspaceOverlay] = useState<{ projectId: string; ticketId: string } | null>(null)
+  const [selection, setSelection] = useState<{ projectId: string; ticketId: string } | null>(() =>
+    initialTicketTarget && currentProject ? { projectId: currentProject.id, ticketId: initialTicketTarget } : null,
+  )
+  const [workspaceOverlay, setWorkspaceOverlay] = useState<{ projectId: string; ticketId: string } | null>(() =>
+    initialTicketTarget && currentProject ? { projectId: currentProject.id, ticketId: initialTicketTarget } : null,
+  )
+  const [pendingDeepLinkTicketId, setPendingDeepLinkTicketId] = useState<string | null>(() =>
+    initialTicketTarget && !currentProject ? initialTicketTarget : null,
+  )
   const [autoLaunchNotice, setAutoLaunchNotice] = useState<{ projectId: string; ticketId: string; message: string } | null>(null)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const autoLaunchInFlightRef = useRef<Set<string>>(new Set())
@@ -488,6 +509,12 @@ export function AppShell({
   const lastWorkspaceTicketIdRef = useRef<string | null>(null)
 
   const projectId = currentProject?.id ?? null
+
+  if (pendingDeepLinkTicketId !== null && projectId !== null) {
+    setPendingDeepLinkTicketId(null)
+    setSelection((prev) => prev ?? { projectId, ticketId: pendingDeepLinkTicketId })
+    setWorkspaceOverlay((prev) => prev ?? { projectId, ticketId: pendingDeepLinkTicketId })
+  }
 
   // Sync project-scoped external stores without subscribing AppShell itself to live data changes.
   useSyncGitStatus(projectId, realtime)
@@ -585,14 +612,36 @@ export function AppShell({
   }, [])
 
   const goHome = useCallback(() => {
-    setView('board')
+    setView('chat')
     setWorkspaceOverlay(null)
-    setMainTab('board')
   }, [])
 
   const openManageProjects = useCallback(() => {
     openSettingsSection('general', true)
   }, [openSettingsSection])
+
+  const onSelectProjectRef = useRef(onSelectProject)
+  const onAddProjectRef = useRef(onAddProject)
+
+  useEffect(() => {
+    onSelectProjectRef.current = onSelectProject
+  }, [onSelectProject])
+
+  useEffect(() => {
+    onAddProjectRef.current = onAddProject
+  }, [onAddProject])
+
+  const handleSelectProjectForChat = useCallback((nextProject: Project) => {
+    onSelectProjectRef.current?.(nextProject.id)
+  }, [])
+
+  const handleAddProjectForChat = useCallback(() => {
+    if (onAddProjectRef.current) {
+      onAddProjectRef.current()
+    } else {
+      openManageProjects()
+    }
+  }, [openManageProjects])
 
   const openProvidersSettings = useCallback(() => {
     openSettingsSection('providers')
@@ -684,7 +733,7 @@ export function AppShell({
       setStartModalRequest({
         ticketId,
         targetColumn: opts?.targetColumn,
-        defaultOpenTerminal: opts?.defaultOpenTerminal ?? true,
+        defaultOpenTerminal: opts?.defaultOpenTerminal ?? !getWorkspaceLayoutState().chatFirst,
         reason: opts?.reason,
       })
     },
@@ -759,7 +808,7 @@ export function AppShell({
         return
       }
 
-      const existing = findProjectTicketTerminal(projectId, ticketId)
+      const existing = findProjectTicketTerminal(projectId, ticketId, !automatic)
 
       if (!opts?.previous && existing && isTerminalActive(existing.status)) {
         focusProjectTab(projectId, existing.terminalId, true)
@@ -825,7 +874,7 @@ export function AppShell({
       }
 
       if (opts?.keyboardEnter && isBacklogTicket(ticketId) && !isConfiguredTicket(ticketId)) {
-        openSetupModal(ticketId, { targetColumn: 'explain', defaultOpenTerminal: true })
+        openSetupModal(ticketId, { targetColumn: 'explain' })
         return
       }
 
@@ -1237,7 +1286,37 @@ export function AppShell({
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  const current = ALL_NAV.find((n) => n.id === view) ?? TOP_NAV[0]!
+  useEffect(() => {
+    const syncFromLocation = () => {
+      const target = resolveDeepLink(window.location)
+
+      if (!target) {
+        return
+      }
+
+      setView(target.view)
+
+      if (target.settingsSection) {
+        setSettingsSection(target.settingsSection)
+      }
+
+      if (target.ticketId && projectId) {
+        setSelection({ projectId, ticketId: target.ticketId })
+        setWorkspaceOverlay({ projectId, ticketId: target.ticketId })
+      } else if (target.view !== 'board') {
+        setWorkspaceOverlay(null)
+      }
+    }
+
+    window.addEventListener('popstate', syncFromLocation)
+    window.addEventListener('hashchange', syncFromLocation)
+    return () => {
+      window.removeEventListener('popstate', syncFromLocation)
+      window.removeEventListener('hashchange', syncFromLocation)
+    }
+  }, [projectId])
+
+  const current = navItemFor(view)
 
   return (
     <>
@@ -1305,32 +1384,54 @@ export function AppShell({
       ))}
       <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_var(--layout-statusbar)]">
         <div className="flex min-h-0">
-          <IconRail
-            view={view}
-            projectId={projectId}
-            sidebarOpen={sidebarOpen}
-            onSelectView={handleSelectView}
-            onGoHome={goHome}
-            onOpenSidebar={openSidebar}
-          />
+          {!sidebarOpen && (
+            <IconRail
+              view={view}
+              projectId={projectId}
+              sidebarOpen={false}
+              onSelectView={handleSelectView}
+              onGoHome={goHome}
+              onOpenSidebar={openSidebar}
+            />
+          )}
           {sidebarOpen && (
             <Sidebar
+              view={view}
+              realtime={realtime}
               projects={projects}
               currentProject={currentProject}
               activeTicketId={workspaceTicketId}
+              onSelectView={handleSelectView}
+              onGoHome={goHome}
               onSelectProject={onSelectProject}
               onAddProject={onAddProject}
               onManageProjects={openManageProjects}
-              onOpenPalette={openPalette}
               onSelectTicket={selectTicket}
               onClose={closeSidebar}
             />
           )}
 
-          <main className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background" aria-label={current.label}>
-            <SetupNotice realtime={realtime} jiraStatus={jiraLoaded ? (jira.connection?.status ?? null) : undefined} onOpenProviders={openProvidersSettings} onOpenJira={openJiraSettings} />
-            <div className="min-h-0 flex-1">
-              {view === 'board' ? (
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <TopBar
+              view={view}
+              project={currentProject}
+              sidebarOpen={sidebarOpen}
+              onOpenSidebar={openSidebar}
+              onOpenPalette={openPalette}
+              onSelectView={handleSelectView}
+            />
+            <main className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background" aria-label={current.label}>
+              <SetupNotice realtime={realtime} jiraStatus={jiraLoaded ? (jira.connection?.status ?? null) : undefined} onOpenProviders={openProvidersSettings} onOpenJira={openJiraSettings} />
+              <div className="min-h-0 flex-1" data-chat-canvas={view === 'chat' ? 'true' : undefined}>
+                {view === 'chat' ? (
+                  <ChatLanding
+                    project={currentProject}
+                    projects={projects}
+                    realtime={realtime}
+                    onSelectProject={handleSelectProjectForChat}
+                    onAddProject={handleAddProjectForChat}
+                  />
+                ) : view === 'board' ? (
                 <div data-dock-workspace className="flex h-full min-h-0 flex-col">
                   <div inert={workspaceOpen} className="flex min-h-0 flex-1 flex-col">
                     <BoardWorkspace
@@ -1375,7 +1476,7 @@ export function AppShell({
                         nestedOverlayOpen={Boolean(startModalRequest || launchDialog || conflict || paletteOpen)}
                         agentsOpenRequest={agentsOpenRequest}
                         onClose={closeWorkspaceOverlay}
-                        renderChatPane={({ diffStats, changedFiles, onOpenFile, onFocusChanges, onFocusTerminal, onPromoteTerminal, onOpenTab }) =>
+                        renderChatPane={({ diffStats, changedFiles, onOpenFile, onFocusChanges, onFocusTerminal, onPromoteTerminal, onOpenTab, onOpenLogs }) =>
                           projectId && workspaceTicketId ? (
                             <WorkspaceChatHost
                               projectId={projectId}
@@ -1389,6 +1490,7 @@ export function AppShell({
                               onFocusTerminal={onFocusTerminal}
                               onPromoteTerminal={onPromoteTerminal}
                               onOpenTab={onOpenTab}
+                              onOpenLogs={onOpenLogs}
                               onRequestStart={requestStartFromPanel}
                               onStepStarted={handleStepStarted}
                               onResumeSessionInTerminal={launchTerminal}
@@ -1484,6 +1586,7 @@ export function AppShell({
               )}
             </div>
           </main>
+          </div>
 
           {isBoardView && panelOpen && !workspaceOpen && (
             <TicketPanelContainer

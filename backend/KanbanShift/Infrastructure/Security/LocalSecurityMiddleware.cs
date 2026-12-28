@@ -126,7 +126,9 @@ public sealed class LocalSecurityMiddleware(RequestDelegate next, LocalEndpoint 
         h["Referrer-Policy"] = "no-referrer";
         h["Cross-Origin-Opener-Policy"] = "same-origin";
         h["Cross-Origin-Resource-Policy"] = "same-origin";
-        h["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=()";
+        // Dictation of the desktop app. A file from /api, such as evidence of a test, has the same origin and gets nothing.
+        var microphone = path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase) ? "()" : "(self)";
+        h["Permissions-Policy"] = $"camera=(), microphone={microphone}, geolocation=(), payment=()";
         if (ctx.Request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase)
             || ctx.Request.Path.StartsWithSegments("/auth", StringComparison.OrdinalIgnoreCase))
         {

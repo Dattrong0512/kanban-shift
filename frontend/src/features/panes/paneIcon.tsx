@@ -1,4 +1,4 @@
-import { FileText, FlaskConical, GitCompare, GitPullRequest, MessageSquare, Terminal, Ticket, type LucideIcon } from 'lucide-react'
+import { FileText, FlaskConical, GitCompare, GitPullRequest, Logs, MessageSquare, Terminal, Ticket, type LucideIcon } from 'lucide-react'
 import { FileTypeIcon } from '../git/fileTypeIcon'
 import type { PaneTab } from './paneTree'
 
@@ -9,6 +9,7 @@ const ICONS: Record<Exclude<PaneTab['kind'], 'file' | 'diff'>, LucideIcon> = {
   test: FlaskConical,
   ticket: Ticket,
   terminal: Terminal,
+  logs: Logs,
   pullRequest: GitPullRequest,
 }
 

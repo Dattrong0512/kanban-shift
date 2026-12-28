@@ -6,7 +6,9 @@ import { defaultTerminalPool } from '../agents/terminalPool'
 import { TerminalSession } from '../agents/terminalSession'
 import { TerminalSurface } from '../agents/TerminalSurface'
 import { refreshWorkflowCards } from '../board/useWorkflowCards'
+import { findTab, moveTabToGroup } from '../panes/paneTree'
 import {
+  changePanes,
   getTicketLayout,
   getWorkspaceLayoutState,
   mainModeOf,
@@ -16,6 +18,7 @@ import {
   setRightMainMode,
   setRightSidebarWidth,
   syncTicketStep,
+  toggleChatVisible,
   WORKSPACE_LAYOUT_STORAGE_KEY,
   WorkspaceNavbar,
   WorkspaceRightSidebar,
@@ -183,6 +186,24 @@ describe('4-Zone Workspace modules', () => {
     setRightMainMode('t1', null)
     syncTicketStep('t1', 'implement')
     expect(tab()).toBeNull()
+  })
+
+  it('opens the terminal next to the current chat when chat is hidden and both tabs share a pane', () => {
+    const layout = () => getTicketLayout(getWorkspaceLayoutState(), 't1')
+    promoteTerminal('t1')
+    const chatGroup = findTab(layout().panes, 'chat')!.group.id
+    const terminalGroup = findTab(layout().panes, 'terminal')!.group.id
+    changePanes('t1', (panes) => moveTabToGroup(panes, terminalGroup, 'terminal', chatGroup))
+    toggleChatVisible('t1')
+
+    promoteTerminal('t1')
+
+    const chat = findTab(layout().panes, 'chat')!.group
+    const terminal = findTab(layout().panes, 'terminal')!.group
+    expect(chat.id).not.toBe(terminal.id)
+    expect(chat.active).toBe('chat')
+    expect(terminal.active).toBe('terminal')
+    expect(layout()).toMatchObject({ chatHidden: false, mainHidden: false })
   })
 
   it('keeps the saved widths and moves the v1 layout over', () => {

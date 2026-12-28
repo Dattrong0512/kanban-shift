@@ -418,7 +418,7 @@ export const WorkspaceNavbar = memo(function WorkspaceNavbar({
     <>
       <header
         aria-label="Workspace navigation"
-        className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border bg-tabbar px-2"
+        className="flex h-[38px] shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-surface px-2"
       >
       {/* Left: ← Board + compact ticket key + title + status badge */}
       <div className="flex min-w-0 items-center gap-1.5">

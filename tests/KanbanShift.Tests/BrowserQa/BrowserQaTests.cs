@@ -529,6 +529,32 @@ public sealed partial class BrowserQaTests
         Assert.Equal(expected, ok ? url.AbsoluteUri : null);
     }
 
+    [Fact]
+    public async Task Closing_a_browser_waits_until_its_processes_are_gone()
+    {
+        await using var env = await SessionsTests.SetupAsync();
+        using var temp = new TempDir();
+        using var cli = FakeAgent.Create(ProviderKind.ClaudeCode);
+        var url = new Uri($"http://127.0.0.1:{FreePort()}/");
+        var folder = Path.Combine(temp.Path, "qa");
+        await using var browser = new PlaywrightBrowser(env.Ctx.F.App.Services.GetRequiredService<ProcessLauncher>(), new PlaywrightCommand(cli.Exe, [], null), "msedge",
+            new Dictionary<string, string>(), url, [url], new Dictionary<string, string>(), folder, "ks-close", TimeSpan.FromSeconds(60));
+        var config = Assert.Single(Directory.GetFiles(folder, "cli.config*"));
+        for (var i = 0; i < 5; i++)
+        {
+            var opened = await browser.RunAsync(["open", "--config=" + config], CancellationToken.None);
+            Assert.True(opened.Ok, opened.Output);
+        }
+
+        // With the start time: another test can get the id of a process that ended.
+        var processes = browser.ProcessIds().Select(id => (Id: id, Started: ProcessInfo.CreationTimeUtcTicks(id))).Where(p => p.Started is not null).ToList();
+        Assert.True(processes.Count >= 5);
+
+        await browser.DisposeAsync();
+
+        Assert.DoesNotContain(processes, p => ProcessInfo.CreationTimeUtcTicks(p.Id) == p.Started);
+    }
+
     private static string RefOf(string snapshot, string role) =>
         Regex.Match(snapshot, role + @".*\[ref=([a-z0-9]+)\]").Groups[1].Value;
 

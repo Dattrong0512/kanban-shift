@@ -516,6 +516,21 @@ describe('project terminals', () => {
     expect(findProjectTicketTerminal('p-scope', 't-a')?.terminalId).toBe('term-a')
   })
 
+  it('prefers the running chat CLI for an explicit Open in CLI action', async () => {
+    const terminals = [
+      makeTerminal({ terminalId: 'agent' }),
+      makeTerminal({ terminalId: 'chat', kind: 'chat', chatSessionId: 'session-1' }),
+      makeTerminal({ terminalId: 'other-chat', kind: 'chat', ticketId: 't2', chatSessionId: 'session-2' }),
+      makeTerminal({ terminalId: 'ended-chat', kind: 'chat', status: 'exited', chatSessionId: 'session-3' }),
+    ]
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(json(terminals))))
+    const { realtime } = fakeRealtime()
+    renderHook(() => useTerminals('p1', sampleTickets, realtime))
+
+    await waitFor(() => expect(findProjectTicketTerminal('p1', 't1', true)?.terminalId).toBe('chat'))
+    expect(findProjectTicketTerminal('p1', 't1')?.terminalId).toBe('agent')
+  })
+
   it('ignores workspace shells in findProjectTicketTerminal when no agent CLI terminal is open', async () => {
     vi.stubGlobal(
       'fetch',

@@ -311,6 +311,11 @@ internal static partial class ProviderSignals
 
     private static string ClassifyByMessage(string? message)
     {
+        if (LooksLikeResumeNotFound(message))
+        {
+            return ResumeNotFound;
+        }
+
         if (LooksLikeAuthFailure(message))
         {
             return AuthExpired;
@@ -328,6 +333,9 @@ internal static partial class ProviderSignals
 
         return AgentError;
     }
+
+    private static bool LooksLikeResumeNotFound(string? text) =>
+        text is not null && text.Contains("No conversation found with session ID", StringComparison.OrdinalIgnoreCase);
 
     private static string WindowName(string key) => key switch
     {

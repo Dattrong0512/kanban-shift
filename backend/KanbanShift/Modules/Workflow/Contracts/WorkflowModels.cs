@@ -394,6 +394,9 @@ public static class WorkflowEvents
     /// (then without a stepRunId). It never replaces <see cref="Changed"/>: other modules act on that one.
     /// </summary>
     public const string TeamChanged = "WorkflowTeamChanged";
+
+    /// <summary>D45: {ticketId} when a question to the Lead, or a change it proposed, enters another state.</summary>
+    public const string LeadChatChanged = "WorkflowLeadChatChanged";
 }
 
 /// <summary>D17 reasons a running step has not started yet.</summary>

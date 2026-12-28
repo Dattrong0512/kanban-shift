@@ -10,6 +10,7 @@ import type { TicketDiffStats } from '../git/gitApi'
 import type { ChangedFile } from './ChangedFilesCard'
 import { SessionStatsTrigger } from '../usage/SessionStatsPopover'
 import type { Column } from '../workflow/workflowApi'
+import type { WorkspaceTab } from '../workspace/workspaceTabs'
 import { WriterBar } from '../workspace/WriterBar'
 import type { SlashCommand, SlashCommandAppAction } from './chatApi'
 import { ChatComposer, type SessionStatsSlotProps } from './ChatComposer'
@@ -58,7 +59,8 @@ export interface TicketChatPaneProps {
   /** Purely promotes/focuses the terminal pane without launching a new terminal (used after session resume succeeds). */
   onPromoteTerminal?: () => void
   /** Opens a tab of the workspace's main pane, optionally with its change request box. */
-  onOpenTab?: (tab: 'plan' | 'changes' | 'test' | 'ticket', requestChanges?: boolean) => void
+  onOpenTab?: (tab: WorkspaceTab, requestChanges?: boolean) => void
+  onOpenLogs?: (error?: string) => void
   onRequestStart?: (ticketId: string) => void
   onStepStarted?: (ticketId: string, column: Column) => void
   onResumeSessionInTerminal?: (ticketId: string, request: StartTerminalRequest) => Promise<boolean | void>
@@ -82,6 +84,7 @@ export const TicketChatPane = memo(function TicketChatPane({
   onFocusTerminal,
   onPromoteTerminal,
   onOpenTab,
+  onOpenLogs,
   onRequestStart,
   onStepStarted,
   onResumeSessionInTerminal,
@@ -146,10 +149,8 @@ export const TicketChatPane = memo(function TicketChatPane({
 
   const chat = useTicketChat(projectId, ticketId, realtime, handleStepStarted)
 
-  const { workflow, setIntent, intent, sendMessage } = chat
+  const { workflow, setIntent } = chat
   const planning = workflow?.column === 'plan'
-  const [pending, setPending] = useState<{ ticketId: string; revision: number; text: string } | null>(null)
-  const sending = useRef(false)
 
   useEffect(() => {
     if (!planning) {
@@ -184,30 +185,6 @@ export const TicketChatPane = memo(function TicketChatPane({
     return () => window.removeEventListener('kanbanshift:chat-draft', add)
   }, [ticketId, setDraft])
 
-  useEffect(() => {
-    if (!pending || sending.current || pending.ticketId !== ticketId || !workflow || workflow.substate === 'running') {
-      return
-    }
-
-    const restore = () => setDraft((old) => [pending.text, old].filter(Boolean).join('\n'))
-
-    if (!planning || intent !== 'ask' || pending.revision !== workflow.revision) {
-      restore()
-      setPending(null)
-      return
-    }
-
-    sending.current = true
-    void sendMessage(pending.text).then((accepted) => {
-      if (!accepted) {
-        restore()
-      }
-
-      setPending(null)
-      sending.current = false
-    })
-  }, [pending, ticketId, planning, intent, workflow, sendMessage, setDraft])
-
   const timeline = useMemo(
     () => withWorkflowMilestones(chat.timeline, chat.workflow, chat.stepMessages, chat.providers),
     [chat.timeline, chat.workflow, chat.stepMessages, chat.providers],
@@ -234,7 +211,7 @@ export const TicketChatPane = memo(function TicketChatPane({
 
   const chatSessionId = chat.session?.id
   const chatTerminal = useTicketTerminals(projectId, ticketId).find(
-    (terminal) => terminal.kind === 'chat' && terminal.chatSessionId === chatSessionId && isTerminalActive(terminal.status),
+    (terminal) => chatSessionId && terminal.kind === 'chat' && terminal.chatSessionId === chatSessionId && isTerminalActive(terminal.status),
   )
 
   const handleOpenChatInTerminal = useCallback(() => {
@@ -403,6 +380,7 @@ export const TicketChatPane = memo(function TicketChatPane({
         onStopStep={() => void chat.stopStep()}
         onRunAction={(action) => void chat.runAction(action)}
         onOpenTab={(tab, requestChanges) => onOpenTab?.(tab, requestChanges)}
+        onOpenLogs={onOpenLogs}
         onDismissNotice={chat.dismissNotice}
         onRetryFailed={() => void chat.retryFailed()}
         onSwitchAfterFailure={() => void chat.switchAfterFailure()}
@@ -415,22 +393,6 @@ export const TicketChatPane = memo(function TicketChatPane({
         revision={chat.writerRevision}
         className="mx-auto w-full max-w-[768px] shrink-0 px-5 pb-2"
       />
-
-      {pending?.ticketId === ticketId && (
-        <div className="flex items-center justify-between gap-2 px-3 text-meta" role="status">
-          <span>Question queued until planning pauses</span>
-          <button
-            type="button"
-            className="text-link"
-            onClick={() => {
-              setDraft((old) => [pending.text, old].filter(Boolean).join('\n'))
-              setPending(null)
-            }}
-          >
-            Cancel
-          </button>
-        </div>
-      )}
 
       <ChatComposer
         planning={planning}
@@ -464,17 +426,6 @@ export const TicketChatPane = memo(function TicketChatPane({
         onDraftChange={setDraft}
         onSend={async (text) => {
           const submittedTicketId = ticketId
-
-          // The step is between two agents, so nothing can take the question yet.
-          if (planning && chat.intent === 'ask' && chat.workflow?.substate === 'running' && !chat.messageStep) {
-            setPending((old) => ({
-              ticketId,
-              revision: chat.workflow?.revision ?? 0,
-              text: [old?.ticketId === ticketId ? old.text : '', text].filter(Boolean).join('\n'),
-            }))
-            return true
-          }
-
           const accepted = await chat.sendMessage(text)
 
           if (accepted) {
@@ -495,7 +446,7 @@ export const TicketChatPane = memo(function TicketChatPane({
         onModelEffortChange={(next) => void chat.updateModelEffort(next)}
         onApprovalModeChange={(next) => void chat.requestApprovalMode(next)}
         onFocusChanges={onFocusChanges}
-        onFocusTerminal={onFocusTerminal}
+        onFocusTerminal={handleOpenChatInTerminal}
         onSlashAppAction={handleSlashAppAction}
         onSlashTerminalCommand={handleSlashTerminalCommand}
         renderStatsTrigger={renderStatsTrigger ?? defaultRenderStatsTrigger}

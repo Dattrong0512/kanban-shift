@@ -279,6 +279,34 @@ test('when the installer fails the backend starts again', async () => {
   assert.equal(calls.starts, 1)
 })
 
+test('a failure says what failed, so that its message can change the language', async () => {
+  const reasons: unknown[] = []
+  const collect = ({ update }: Updates) => reasons.push(update.state === 'failed' && update.reason)
+
+  const offline = create()
+  offline.updater.offline = true
+  await offline.updates.check()
+  collect(offline.updates)
+
+  const loading = create()
+  await loading.updates.check()
+  loading.updater.offline = true
+  await loading.updates.install()
+  collect(loading.updates)
+
+  const stuck = create({ stop: () => Promise.reject(new Error('no answer')) })
+  await stuck.updates.check()
+  await stuck.updates.install()
+  collect(stuck.updates)
+
+  const blocked = create()
+  await blocked.updates.check()
+  await blocked.updates.install()
+  blocked.updater.emit('error', new Error('blocked'))
+  collect(blocked.updates)
+  assert.deepEqual(reasons, ['check', 'download', 'stop', 'install'])
+})
+
 test('a listener can leave', async () => {
   const { updates } = create()
   let calls = 0

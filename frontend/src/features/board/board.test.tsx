@@ -326,6 +326,17 @@ describe('Board', () => {
     rerender(<Board tickets={[ticket({ id: 't1', issueKey: 'ABC-123', column: 'backlog' })]} jiraConnected={true} onLoadFromJira={onLoadFromJira} />)
     expect(screen.queryByRole('button', { name: 'Load tickets from a Jira board' })).not.toBeInTheDocument()
   })
+
+  it('shows Connect Jira CTA in an empty Backlog when disconnected and never offers local ticket creation', () => {
+    const onConnectJira = vi.fn()
+    render(<Board tickets={[]} jiraConnected={false} onConnectJira={onConnectJira} />)
+
+    const backlog = screen.getByRole('region', { name: 'Backlog' })
+    expect(within(backlog).getByText('Connect Jira to import tickets into your Backlog.')).toBeInTheDocument()
+    fireEvent.click(within(backlog).getByRole('button', { name: 'Connect Jira' }))
+    expect(onConnectJira).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('button', { name: 'Create ticket' })).not.toBeInTheDocument()
+  })
 })
 
 describe('board realtime reconciliation', () => {
@@ -489,5 +500,80 @@ describe('board realtime reconciliation', () => {
 
     expect(screen.queryByRole('link', { name: 'Open PROJ-2 in Jira' })).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Open PROJ-3 in Jira' })).not.toBeInTheDocument()
+  })
+})
+
+describe('board redesign requirements', () => {
+  it('BOARD-01: shows a status icon and text plus a concise next step on cards', () => {
+    const { container } = render(
+      <Board
+        tickets={[
+          ticket({ id: 't1', issueKey: 'PROJ-1', title: 'Review plan', column: 'plan', substate: 'awaitingUser' }),
+          ticket({ id: 't2', issueKey: 'PROJ-2', title: 'Fix tests', column: 'testing', substate: 'blocked' }),
+        ]}
+        workflows={
+          new Map([
+            ['t1', card({ ticketId: 't1', column: 'plan', substate: 'awaitingUser', reason: 'approveImplementation' })],
+            ['t2', card({ ticketId: 't2', column: 'testing', substate: 'blocked', reason: 'testsFailed' })],
+          ])
+        }
+      />,
+    )
+
+    const statuses = container.querySelectorAll('[data-card-status]')
+    expect(statuses).toHaveLength(2)
+    expect(statuses[0]?.querySelector('svg')).not.toBeNull()
+    expect(statuses[0]).toHaveTextContent('Approve plan')
+    expect(statuses[1]?.querySelector('svg')).not.toBeNull()
+    expect(statuses[1]).toHaveTextContent('Tests failed')
+
+    expect(within(screen.getByRole('region', { name: 'Plan' })).getByText(/Next: Approve plan/)).toBeInTheDocument()
+    expect(within(screen.getByRole('region', { name: 'Testing' })).getByText(/Next: Re-run tests/)).toBeInTheDocument()
+  })
+
+  it('BOARD-02: distinguishes empty Backlog with active tickets elsewhere from a truly empty repository', () => {
+    const onLoadFromJira = vi.fn()
+    render(
+      <Board
+        tickets={[ticket({ id: 't1', issueKey: 'PROJ-1', column: 'implement' })]}
+        totalTicketCount={1}
+        isFiltered={false}
+        jiraConnected
+        onLoadFromJira={onLoadFromJira}
+      />,
+    )
+
+    const backlog = screen.getByRole('region', { name: 'Backlog' })
+    expect(within(backlog).getByText('No tickets')).toBeInTheDocument()
+    expect(within(backlog).queryByRole('button', { name: 'Load tickets from a Jira board' })).not.toBeInTheDocument()
+    expect(within(screen.getByRole('region', { name: 'Implement' })).getByLabelText('1 ticket')).toHaveTextContent('1')
+  })
+
+  it('BOARD-02: hides the empty-repo Jira CTA and shows Clear filter when filtered to zero tickets', () => {
+    const onResetFilters = vi.fn()
+    const onLoadFromJira = vi.fn()
+    render(
+      <Board
+        tickets={[]}
+        totalTicketCount={3}
+        isFiltered
+        onResetFilters={onResetFilters}
+        jiraConnected
+        onLoadFromJira={onLoadFromJira}
+      />,
+    )
+
+    expect(screen.queryByRole('button', { name: 'Load tickets from a Jira board' })).not.toBeInTheDocument()
+    const clearBtn = screen.getByRole('button', { name: 'Clear filter' })
+    fireEvent.click(clearBtn)
+    expect(onResetFilters).toHaveBeenCalledTimes(1)
+  })
+
+  it('BOARD-03: deduplicates duplicate ticket ids so reconnect races never render duplicate cards', () => {
+    const dup = ticket({ id: 't-dup', issueKey: 'PROJ-9', title: 'Reconnect ticket', column: 'implement' })
+    render(<Board tickets={[dup, { ...dup }]} />)
+
+    expect(screen.getAllByRole('button', { name: /^PROJ-9 Reconnect ticket/ })).toHaveLength(1)
+    expect(within(screen.getByRole('region', { name: 'Implement' })).getByLabelText('1 ticket')).toHaveTextContent('1')
   })
 })

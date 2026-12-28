@@ -239,8 +239,8 @@ internal sealed partial class SessionManager
 
                 // Its first start copies the conversation it was given. Later starts go on in the copy.
                 Fork = row is { Agent_Role: AgentRoles.Reader, Cli_Session_Id: not null, Started_At: null },
-                Chat = row is { Workflow_Step: null, Ticket_Id: { } ticketId } && await appSettings.UsesTerminalChatsAsync(ct).ConfigureAwait(false)
-                    ? new ChatPlace(row.Project_Id, ticketId)
+                Chat = row is { Workflow_Step: null } && await appSettings.UsesTerminalChatsAsync(ct).ConfigureAwait(false)
+                    ? new ChatPlace(row.Project_Id, row.Ticket_Id)
                     : null,
             };
             agent = await launcher.StartAsync(spec, ct).ConfigureAwait(false);
@@ -254,7 +254,6 @@ internal sealed partial class SessionManager
 
             var (code, message) = ex switch
             {
-                AgentStartException { Code: AgentErrorCodes.ResumeNotFound } a => (AgentErrorCodes.AgentError, a.Message),
                 AgentStartException a => (a.Code, a.Message),
                 ProviderException p => (p.Code, p.Message),
                 OperationCanceledException => (live.StopCode ?? "cancelled", "The session was stopped before it started."),

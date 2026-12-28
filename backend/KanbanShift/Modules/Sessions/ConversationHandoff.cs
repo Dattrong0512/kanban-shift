@@ -67,19 +67,23 @@ internal static class ConversationHandoff
                 workspace,
             }, cancellationToken: ct))!;
 
-    /// <summary>Messages of the ticket's chats after <paramref name="afterMessage"/>, newest kept when they do not all fit; null when there are none.</summary>
-    internal static async Task<string?> BuildSummaryAsync(SqliteConnection c, string ticketId, long afterMessage, Func<Task<IReadOnlyList<FileChange>>> files,
-        CancellationToken ct)
+    /// <summary>
+    /// Messages of the ticket's chats, or of one session without a ticket, after <paramref name="afterMessage"/>. The newest are kept when they do
+    /// not all fit; null when there are none.
+    /// </summary>
+    internal static async Task<string?> BuildSummaryAsync(SqliteConnection c, string? ticketId, string? sessionId, long afterMessage,
+        Func<Task<IReadOnlyList<FileChange>>> files, CancellationToken ct)
     {
         var messages = (await c.QueryAsync<HandoffMessage>(new CommandDefinition(
             """
             SELECT m.role, s.provider_kind, m.content
             FROM session_messages m JOIN agent_sessions s ON s.id = m.session_id
-            WHERE s.ticket_id = @ticketId AND s.workflow_step IS NULL AND m.status <> 'queued' AND m.rowid > @afterMessage
+            WHERE (s.ticket_id = @ticketId OR s.id = @sessionId) AND s.workflow_step IS NULL AND m.status <> 'queued' AND m.rowid > @afterMessage
             ORDER BY m.rowid DESC LIMIT 200
             """, new
             {
                 ticketId,
+                sessionId,
                 afterMessage,
             }, cancellationToken: ct)).ConfigureAwait(false)).ToList();
         if (messages.Count == 0)

@@ -202,6 +202,8 @@ export const DEFAULT_HOOK_EVENTS = [
   'BeforeStepStart',
   'AfterStepComplete',
   'BeforeAgentStart',
+  'BeforeWorkerWorktree',
+  'BeforeWorkerSession',
   'AfterAgentResponse',
   'OnPlanRejected',
   'OnCodeRejected',

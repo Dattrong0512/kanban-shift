@@ -57,13 +57,23 @@
   --shadow-composer: 0 2px 14px rgb(0 0 0 / 0.07);
 
   --layout-rail: 48px;
-  --layout-sidebar: 248px;
+  --layout-sidebar: 244px;
   --layout-statusbar: 28px;
   --layout-column: 280px;
   color-scheme: light;
   --column-implement: #713AC1;
   --brand-text: #6435B9;
   --action-gradient-end: #2865C0;
+
+  /* Compact warm-white desktop shell tokens with subtle muted violet active row and fine dividers. */
+  --shell-sidebar-bg: #F8F7F4;
+  --shell-topbar-bg: #FCFBFA;
+  --shell-active-bg: #EDE9F6;
+  --shell-active-fg: #4C2E96;
+  --shell-hover-bg: #F0EFEA;
+  --shell-divider: #E6E3DC;
+  --shell-text: #23202A;
+  --shell-muted-fg: #5E5866;
 }
 
 .dark {
@@ -110,6 +120,15 @@
   --column-implement: #B79BFF;
   --brand-text: #BDA5FF;
   --action-gradient-end: #60A5FA;
+
+  --shell-sidebar-bg: #101117;
+  --shell-topbar-bg: #0F1016;
+  --shell-active-bg: #241F35;
+  --shell-active-fg: #C8B6FF;
+  --shell-hover-bg: #191B24;
+  --shell-divider: #262936;
+  --shell-text: #F3F4F6;
+  --shell-muted-fg: #9CA3AF;
 }
 
 @theme inline {
@@ -140,6 +159,14 @@
   --color-column-plan: var(--column-plan);
   --color-column-implement: var(--column-implement);
   --color-brand-text: var(--brand-text);
+  --color-shell-sidebar: var(--shell-sidebar-bg);
+  --color-shell-topbar: var(--shell-topbar-bg);
+  --color-shell-active: var(--shell-active-bg);
+  --color-shell-active-fg: var(--shell-active-fg);
+  --color-shell-hover: var(--shell-hover-bg);
+  --color-shell-divider: var(--shell-divider);
+  --color-shell-text: var(--shell-text);
+  --color-shell-muted: var(--shell-muted-fg);
   --color-tint-blue: var(--tint-blue);
   --color-tint-violet: var(--tint-violet);
   --color-tint-amber: var(--tint-amber);
@@ -406,4 +433,17 @@ input[type='radio'] {
   --diffs-bg-context-gutter-override: var(--surface);
   --diffs-bg-separator-override: var(--surface);
   --diffs-bg-buffer-override: var(--border);
+}
+
+/* Scoped chat canvas: pure white in light theme without changing global --background; dark theme unchanged. */
+:root:not(.dark) [data-chat-canvas='true'],
+:root:not(.dark) [data-chat-canvas='true'] > div,
+:root:not(.dark) [data-chat-canvas='true'] .project-chat-root {
+  background: var(--card);
+}
+
+nav[aria-label="Workspace tools"] svg { stroke-width: 1.65; }
+
+@media (hover: hover) {
+  .group:not(:hover, :focus-within) .ks-card-actions:not(:has([aria-expanded="true"])) { opacity: 0; }
 }

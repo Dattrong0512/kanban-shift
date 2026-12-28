@@ -1,3 +1,4 @@
+import { HookScope } from './HookScope'
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { Button, Card, CardHeader, CardTitle, FIELD_INPUT_CLASS, Field } from '../../../shared/ui'
@@ -329,6 +330,7 @@ export function HooksTab({ projectId, externalRefreshKey = 0 }: { projectId: str
                         const nextEvent = e.target.value
                         updateDraft({
                           event: nextEvent,
+                        ...(nextEvent.startsWith('BeforeWorker') ? { step: 'implement', steps: ['implement'], repoRoot: false } : {}),
                           blocking: nextEvent.startsWith('Before') ? draft.blocking : false,
                         })
                       }}
@@ -343,6 +345,7 @@ export function HooksTab({ projectId, externalRefreshKey = 0 }: { projectId: str
                   </Field>
                   <Field id="settings-hook-step" label="Step" className="min-w-0">
                     <select
+                      disabled={draft.event.startsWith('BeforeWorker')}
                       value={draft.step}
                       onChange={(e) => updateDraft({ step: e.target.value, steps: [e.target.value] })}
                       className={FIELD_INPUT_CLASS}
@@ -359,6 +362,7 @@ export function HooksTab({ projectId, externalRefreshKey = 0 }: { projectId: str
                     </select>
                   </Field>
                 </div>
+                <HookScope rule={draft} change={updateDraft} />
 
                 <div className="grid gap-3 @[480px]:grid-cols-2">
                   <Field id="settings-hook-order" label="Order" className="min-w-0">
@@ -396,7 +400,7 @@ export function HooksTab({ projectId, externalRefreshKey = 0 }: { projectId: str
                   </label>
 
                   <label className="inline-flex items-center gap-2 text-ui text-foreground">
-                    <input type="checkbox" className="settings-switch" checked={draft.repoRoot} onChange={(e) => updateDraft({ repoRoot: e.target.checked })} />
+                    <input type="checkbox" className="settings-switch" disabled={draft.event.startsWith('BeforeWorker')} checked={draft.repoRoot} onChange={(e) => updateDraft({ repoRoot: e.target.checked })} />
                     <span>Run from repository root</span>
                   </label>
                 </div>

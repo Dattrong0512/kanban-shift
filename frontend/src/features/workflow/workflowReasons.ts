@@ -35,6 +35,18 @@ export const REASON_TEXT: Record<WorkflowReason, string> = {
   formalDecision: 'Code review passed. Formal verification needs your decision.',
 }
 
+const RECOVERY_TEXT: Partial<Record<WorkflowReason, string>> = {
+  invalidStructuredOutput: 'Retry the step to request a fresh reply. If it fails again, choose another model for this step and retry.',
+  stepFailed: 'Check the failed attempt in Logs. Fix the reported issue, then retry.',
+  verificationError: 'Open Verification to see which command failed, then retry after fixing it.',
+  cancelled: 'Retry when you are ready to run this step again.',
+  appRestarted: 'Retry to restart this step.',
+}
+
+export function workflowRecovery(reason: WorkflowReason | null): string | undefined {
+  return reason ? RECOVERY_TEXT[reason] : undefined
+}
+
 const TEST_REASONS: readonly WorkflowReason[] = ['testProtection', 'testOutdated', 'testCauseUnknown', 'testsFailed', 'testEnvironment']
 
 /** The user decides these in the Verification tab, where the failed tests and the changes are. */

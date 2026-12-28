@@ -1,6 +1,9 @@
 import { useState } from 'react'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import viCatalog from '../../../locales/vi.json'
+import type { DesktopLanguage, KanbanShiftDesktop, Language } from '../../lib/desktop'
+import { initLanguage, resetLanguageForTests } from '../../lib/i18n'
 import type { Theme } from '../../lib/theme'
 import type { Project } from '../../lib/types'
 import { SettingsView, type SettingsSection } from './SettingsView'
@@ -12,7 +15,17 @@ const sampleProjects: Project[] = [
   { id: 'p2', name: 'docs-site', repoPath: 'C:\\Users\\dev\\OneDrive\\docs-site', currentBranch: 'docs', inSyncedFolder: true, createdAt: 1, lastOpenedAt: 1 },
 ]
 
-afterEach(() => vi.unstubAllGlobals())
+beforeEach(() => {
+  localStorage.clear()
+  delete window.kanbanshiftDesktop
+  resetLanguageForTests()
+})
+
+afterEach(() => {
+  delete window.kanbanshiftDesktop
+  resetLanguageForTests()
+  vi.unstubAllGlobals()
+})
 
 describe('SettingsView', () => {
   it('renders 2-column navigation and Diagnostics telemetry with expandable Runtime details', () => {
@@ -341,5 +354,104 @@ describe('SettingsView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit JSON' }))
     expect(screen.getByRole('textbox', { name: 'Hooks JSON' })).toBeInTheDocument()
     expect(await screen.findByRole('heading', { name: 'Recent hook runs' })).toBeInTheDocument()
+  })
+
+  it('switches language live in General settings, persists via desktop bridge, and updates document lang without reload', async () => {
+    const initial: DesktopLanguage = { language: 'en', ask: false }
+    const setLanguage = vi.fn(async (language: Language) => ({ language, ask: false }))
+    window.kanbanshiftDesktop = {
+      platform: 'win32',
+      version: '0.13.3',
+      initialLanguage: initial,
+      getLanguage: vi.fn(async () => initial),
+      setLanguage,
+      getUpdate: vi.fn(async () => ({ state: 'none' as const })),
+      checkForUpdate: vi.fn(async () => ({ state: 'none' as const })),
+      installUpdate: vi.fn(async () => ({ state: 'none' as const })),
+      cancelUpdate: vi.fn(async () => ({ state: 'none' as const })),
+      getUpdateMode: vi.fn(async () => 'check' as const),
+      setUpdateMode: vi.fn(async (mode) => mode),
+      onUpdate: vi.fn(() => () => undefined),
+      notify: vi.fn(),
+      onOpenTicket: vi.fn(() => () => undefined),
+    } satisfies KanbanShiftDesktop
+    initLanguage()
+
+    render(
+      <SettingsView
+        connection="connected"
+        system={sampleSystem}
+        theme="dark"
+        onThemeChange={vi.fn()}
+        projects={sampleProjects}
+        currentProject={sampleProjects[0]}
+        section="general"
+        onSectionChange={vi.fn()}
+      />,
+    )
+
+    const languageGroup = screen.getByRole('radiogroup', { name: 'Display language' })
+    expect(within(languageGroup).getByRole('radio', { name: 'English' })).toHaveAttribute('aria-checked', 'true')
+
+    await act(async () => {
+      fireEvent.click(within(languageGroup).getByRole('radio', { name: viCatalog['language.vi'] }))
+    })
+
+    await waitFor(() => {
+      expect(setLanguage).toHaveBeenCalledWith('vi')
+      expect(document.documentElement.lang).toBe('vi')
+      expect(screen.getByRole('heading', { name: viCatalog['settings.title'] })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: viCatalog['language.sectionTitle'] })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: viCatalog['settings.general.appearance.title'] })).toBeInTheDocument()
+    })
+
+    const nav = screen.getByRole('navigation', { name: viCatalog['settings.navAria'] })
+    expect(within(nav).getByRole('button', { name: viCatalog['settings.section.general'] })).toBeInTheDocument()
+    expect(within(nav).getByRole('button', { name: viCatalog['settings.section.updates'] })).toBeInTheDocument()
+  })
+
+  it('shows a localized save error when desktop persistence fails while keeping the chosen language active', async () => {
+    const initial: DesktopLanguage = { language: 'en', ask: false }
+    window.kanbanshiftDesktop = {
+      platform: 'win32',
+      version: '0.13.3',
+      initialLanguage: initial,
+      getLanguage: vi.fn(async () => initial),
+      setLanguage: vi.fn(async () => {
+        throw new Error('denied')
+      }),
+      getUpdate: vi.fn(async () => ({ state: 'none' as const })),
+      checkForUpdate: vi.fn(async () => ({ state: 'none' as const })),
+      installUpdate: vi.fn(async () => ({ state: 'none' as const })),
+      cancelUpdate: vi.fn(async () => ({ state: 'none' as const })),
+      getUpdateMode: vi.fn(async () => 'check' as const),
+      setUpdateMode: vi.fn(async (mode) => mode),
+      onUpdate: vi.fn(() => () => undefined),
+      notify: vi.fn(),
+      onOpenTicket: vi.fn(() => () => undefined),
+    } satisfies KanbanShiftDesktop
+    initLanguage()
+
+    render(
+      <SettingsView
+        connection="connected"
+        system={sampleSystem}
+        theme="dark"
+        onThemeChange={vi.fn()}
+        projects={sampleProjects}
+        currentProject={sampleProjects[0]}
+        section="general"
+        onSectionChange={vi.fn()}
+      />,
+    )
+
+    const languageGroup = screen.getByRole('radiogroup', { name: 'Display language' })
+    await act(async () => {
+      fireEvent.click(within(languageGroup).getByRole('radio', { name: viCatalog['language.vi'] }))
+    })
+
+    const languageCard = await screen.findByRole('region', { name: viCatalog['language.sectionTitle'] })
+    expect(await within(languageCard).findByRole('alert')).toHaveTextContent(viCatalog['language.saveError'])
+    expect(document.documentElement.lang).toBe('vi')
   })
 })

@@ -28,6 +28,7 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
         "BeforeTicketStart", "BeforeWorkflowStart", "AfterWorkflowComplete", "BeforeStepStart", "AfterStepComplete",
         "BeforeAgentStart", "AfterAgentResponse", "OnPlanRejected", "OnCodeRejected", "OnReworkRequested", "BeforeTesting",
         "AfterTesting", "OnError", "OnSessionCancelled",
+        "BeforeWorkerWorktree", "BeforeWorkerSession",
     ];
 
     [GeneratedRegex("^[a-zA-Z][a-zA-Z0-9_-]{0,63}\\z")]
@@ -193,7 +194,7 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
         [.. (await ResolveRulesAsync(project, kind, readOnly: false, ct).ConfigureAwait(false)).Where(v => v.Active)];
 
     internal static bool HookMatchesStep(Rule rule, string step) =>
-        rule.Step == "*" || string.Equals(rule.Step, step, StringComparison.Ordinal);
+        rule.Step == "*" || RepositoryManifestReader.SplitScopeTokens(rule.Step).Contains(step, StringComparer.Ordinal);
 
     internal static List<ResolvedRule> SelectHooksForEvent(IReadOnlyList<ResolvedRule> hooks, string eventName, string step) =>
         [.. hooks.Where(h => h.Active && string.Equals(h.Rule.Event, eventName, StringComparison.Ordinal) && HookMatchesStep(h.Rule, step))];
@@ -401,7 +402,7 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
             }
         }
 
-        var stepResult = TryNormalizeScopeSteps(kind, request.Steps, request.Step);
+        var stepResult = TryNormalizeScopeSteps(request.Steps, request.Step);
         if (stepResult.Problem is not null)
         {
             return (null, stepResult.Problem);
@@ -467,6 +468,12 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
                     ? "Select a valid hook lifecycle event."
                     : $"Unsupported hook lifecycle event '{SummarizeOffending(eventName)}'.";
                 return (null, new RuleValidationProblem("invalid_hook_event", detail));
+            }
+
+            if (eventName is "BeforeWorkerWorktree" or "BeforeWorkerSession"
+                && (request.RepoRoot == true || stepResult.JoinedToken is not ("*" or "implement")))
+            {
+                return (null, new RuleValidationProblem("invalid_step", "Worker hooks run in the implementation worktree only."));
             }
 
             var blocking = request.Blocking ?? false;
@@ -564,7 +571,6 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
     }
 
     private (string JoinedToken, RuleValidationProblem? Problem) TryNormalizeScopeSteps(
-        string kind,
         IReadOnlyList<string>? stepsArray,
         string? stepString)
     {
@@ -618,11 +624,6 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
         }
 
         var distinctSorted = normalized.Distinct(StringComparer.Ordinal).OrderBy(s => s, StringComparer.Ordinal).ToList();
-        if (kind == "hook" && distinctSorted.Count > 1)
-        {
-            return (string.Empty, new RuleValidationProblem("invalid_step", "A hook step must be '*' or a single workflow step."));
-        }
-
         return (RepositoryManifestReader.JoinScopeTokens(distinctSorted), null);
     }
 
@@ -983,7 +984,7 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
             var rule = item.Rule;
             var version = item.Version;
 
-            var cwd = rule.RepoRoot ? (await projects.GetAsync(context.ProjectId, ct).ConfigureAwait(false))?.RepoPath : context.Workspace;
+            var cwd = rule.RepoRoot && eventName is not ("BeforeWorkerWorktree" or "BeforeWorkerSession") ? (await projects.GetAsync(context.ProjectId, ct).ConfigureAwait(false))?.RepoPath : context.Workspace;
             var status = "denied";
             var output = "";
             if (cwd is not null && AllowedCommand(rule.Body) && policy.CanRun(rule.Body, cwd))

@@ -307,13 +307,15 @@ function SessionLog({
   )
 }
 
-/** Ticket Logs view: workflow step results and every Code & Review agent session's events, with `Open in terminal` resume. */
+/** Ticket Logs view: workflow outcomes, terminal errors and agent session events. */
 export function TicketLogs({
   ticketId,
   ticketKey = null,
   projectId,
   realtime,
   suppressLiveStream = false,
+  chatError,
+  terminalErrors = [],
   onOpenInTerminal,
   onFocusTerminal,
 }: {
@@ -322,6 +324,8 @@ export function TicketLogs({
   projectId: string | null
   realtime: Realtime | null
   suppressLiveStream?: boolean
+  chatError?: string
+  terminalErrors?: readonly string[]
   onOpenInTerminal?: (req: StartTerminalRequest) => void | Promise<void>
   onFocusTerminal?: (terminalId: string) => void
   onStopTerminal?: (terminalId: string) => Promise<unknown>
@@ -566,6 +570,28 @@ export function TicketLogs({
         </p>
       )}
 
+      {chatError && (
+        <section aria-label="Chat error" className="flex flex-col gap-1.5">
+          <h4 className="text-ui font-semibold text-muted-foreground">Chat error</h4>
+          <p className="whitespace-pre-wrap text-ui text-danger [overflow-wrap:anywhere]">{chatError}</p>
+        </section>
+      )}
+
+      {terminalErrors.length > 0 && (
+        <section aria-label="Terminal errors" className="flex flex-col gap-1.5">
+          <h4 className="text-ui font-semibold text-muted-foreground">Terminal errors</h4>
+          <ul className="space-y-1.5 text-ui text-danger">
+            {terminalErrors.map((message) => (
+              <li key={message} className="flex items-start gap-1.5">
+                <XCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+                <span className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{message}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="text-meta text-muted-foreground">Check the terminal error above before reopening the session.</p>
+        </section>
+      )}
+
       {!suppressLiveStream && workflow && workflow.substate === 'running' && (
         workflow.column === 'testing' ? (
           <div className="flex items-center gap-2 rounded-card border border-running/35 bg-surface px-3 py-2 text-ui text-foreground">
@@ -584,6 +610,7 @@ export function TicketLogs({
           <StepTimeline
             steps={finishedSteps}
             reviews={workflow.reviews}
+            showDiagnostics
             openingStepId={openingStepId}
             stepError={stepError}
             onOpenStepInTerminal={onOpenInTerminal ? handleOpenStepInTerminal : undefined}

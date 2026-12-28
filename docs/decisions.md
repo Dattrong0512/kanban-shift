@@ -14,7 +14,7 @@ Windows x64 and macOS from one code base; use the primitives of each system dire
 
 ## D3. UI/UX and visual identity
 
-Violet accents with dark as the default, color-coded workflow stages, Inter + Geist Mono in six text sizes, sidebar of tickets, split panes with tabs, actions always in view, Lucide icons, status = icon + text. → [D03](decisions/D03-ui-ux-and-visual-identity.md)
+Violet accents with dark as the default, color-coded workflow stages, Inter + Geist Mono in six text sizes, six primary sidebar destinations (Chat-first by default) plus contextual Memory and ticket list, split panes with tabs, actions always in view, Lucide icons, status = icon + text. → [D03](decisions/D03-ui-ux-and-visual-identity.md)
 
 ## D4. Official agent CLI integration over structured stdio
 
@@ -58,7 +58,7 @@ Jira and Confluence are read through the official Atlassian Remote MCP only, str
 
 ## D14. Read-only KanbanShift MCP Proxy for agents
 
-Agents see only the scoped, read-only `kanbanshift` MCP proxy; KanbanShift holds the Atlassian credential. → [D14](decisions/D14-read-only-kanbanshift-mcp-proxy.md)
+Agents see the scoped `kanbanshift` proxy with read-only context and narrowly scoped QA and worker tools; KanbanShift holds the Atlassian credential. → [D14](decisions/D14-read-only-kanbanshift-mcp-proxy.md)
 
 ## D15. Two-layer agent permission policy and approval modes
 
@@ -166,7 +166,7 @@ Agents hand over structured, versioned facts in SQLite. Conversations, diffs and
 
 ## D41. Desktop app, terminal daemon and updates
 
-An Electron window, the C# backend and a Node daemon for terminals, each able to end without the next. GitHub Releases is the only download. An update never interrupts work. → [D41](decisions/D41-desktop-app-and-terminal-daemon.md)
+An Electron window (language, updates, notifications, local `whisper.cpp` dictation), the C# backend and a Node daemon for terminals, each able to end without the next. GitHub Releases is the only download. An update never interrupts work. → [D41](decisions/D41-desktop-app-and-terminal-daemon.md)
 
 ## D42. Chat and Terminal show the same CLI
 
@@ -175,3 +175,11 @@ One process of Claude Code or Codex for both views. Text is typed only when the 
 ## D43. One writer, many readers
 
 While a workflow writes, the chat reads. The user chooses to wait, to pause and take over at a safe point after a checkpoint, or to cancel. → [D43](decisions/D43-one-writer-many-readers.md)
+
+## D44. Project chats without a ticket
+
+One agent chats in the folder of a project, found by the project's id. No hidden ticket, no workflow, no team; another project cannot reach the chat. → [D44](decisions/D44-project-chats-without-a-ticket.md)
+
+## D45. Lead side chat and approval gates
+
+The user chats with the ticket's Lead in a read-only fork while the workflow runs. Proposed `code` or `scope` changes run only after explicit user approval of the exact hash and basis at a safe point with a checkpoint; time and agents never approve. → [D45](decisions/D45-lead-side-chat-and-approval-gates.md)

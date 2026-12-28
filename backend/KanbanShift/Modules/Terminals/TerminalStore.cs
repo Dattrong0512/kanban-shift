@@ -9,7 +9,7 @@ namespace KanbanShift.Modules.Terminals;
 internal sealed record TerminalSessionRecord(
     string Id,
     string ProjectId,
-    string TicketId,
+    string? TicketId,
     ProviderKind Provider,
     string? ProfileId,
     string? Model,
@@ -52,7 +52,7 @@ internal sealed class TerminalStore(SqliteDatabase db)
     private sealed record DbRow(
         string Id,
         string Project_Id,
-        string Ticket_Id,
+        string? Ticket_Id,
         string Provider_Kind,
         string? Profile_Id,
         string? Model,

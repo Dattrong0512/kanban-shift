@@ -383,10 +383,15 @@ public class IssueTrackingTests
         var errorHtml = LoopbackAuthorization.RenderCallbackHtml(false, new Uri("http://127.0.0.1:43210/"));
         Assert.Contains("Could not connect to Jira", errorHtml, StringComparison.Ordinal);
         Assert.Contains("Return to KanbanShift", errorHtml, StringComparison.Ordinal);
+    }
 
-        // End-to-end POST /api/jira/connection/oauth captures the active KanbanShift loopback origin for the callback redirect.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Jira_oauth_callback_returns_only_to_a_browser_session(bool returnToBrowser)
+    {
         await using var ctx = await SetupAsync();
-        await ctx.JsonAsync(HttpMethod.Post, "/api/jira/connection/oauth");
+        await ctx.JsonAsync(HttpMethod.Post, returnToBrowser ? "/api/jira/connection/oauth" : "/api/jira/connection/oauth?returnToBrowser=false");
         string? authorizeUrl = null;
         var deadline = DateTimeOffset.UtcNow.AddSeconds(10);
         while (DateTimeOffset.UtcNow < deadline && authorizeUrl is null)
@@ -413,8 +418,17 @@ public class IssueTrackingTests
         callbackRes.EnsureSuccessStatusCode();
         var endToEndHtml = await callbackRes.Content.ReadAsStringAsync();
         var expectedOrigin = ctx.F.Origin.TrimEnd('/') + "/";
-        Assert.Contains($"<meta http-equiv=\"refresh\" content=\"1;url={expectedOrigin}\">", endToEndHtml, StringComparison.Ordinal);
-        Assert.Contains($"href=\"{expectedOrigin}\"", endToEndHtml, StringComparison.Ordinal);
+        if (returnToBrowser)
+        {
+            Assert.Contains($"<meta http-equiv=\"refresh\" content=\"1;url={expectedOrigin}\">", endToEndHtml, StringComparison.Ordinal);
+            Assert.Contains($"href=\"{expectedOrigin}\"", endToEndHtml, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Contains("You can close this tab.", endToEndHtml, StringComparison.Ordinal);
+            Assert.DoesNotContain(expectedOrigin, endToEndHtml, StringComparison.Ordinal);
+            Assert.DoesNotContain("http-equiv=\"refresh\"", endToEndHtml, StringComparison.OrdinalIgnoreCase);
+        }
     }
 
     [Fact]

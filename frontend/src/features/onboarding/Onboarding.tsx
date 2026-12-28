@@ -1,3 +1,5 @@
+import { DiscoveredAgents } from './DiscoveredAgents'
+import { setChatFirst } from '../workspace/workspaceLayoutStore'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import {
   AlertTriangle,
@@ -19,6 +21,7 @@ import {
 } from 'lucide-react'
 import { Button, Card, Chip, Disclosure, FIELD_INPUT_CLASS, InlineCodeText, type ChipTone } from '../../shared/ui'
 import { apiErrorMessage } from '../../lib/api'
+import { useT, type TranslateFn } from '../../lib/useLanguage'
 import { getJiraConnection, type JiraConnection } from '../jira/jiraApi'
 import { addProject, dismissSuggestion, getOnboarding, pickFolder } from '../projects/projectApi'
 import {
@@ -96,6 +99,7 @@ function summarizeProviders(
   providers: ProviderStatus[] | null,
   additionalProviders: AdditionalCliReadiness[] | null,
   allLoaded: boolean,
+  t: TranslateFn,
 ): ChipSummary {
   const readyNames = getReadyProviderNames(providers, additionalProviders)
 
@@ -103,7 +107,7 @@ function summarizeProviders(
     return {
       icon: CheckCircle2,
       tone: 'success',
-      text: `Ready: ${readyNames.join(', ')}`,
+      text: t('onboarding.step2.providersReady', { names: readyNames.join(', ') }),
     }
   }
 
@@ -113,7 +117,7 @@ function summarizeProviders(
     return {
       icon: Loader2,
       tone: 'neutral',
-      text: 'Checking…',
+      text: t('common.checkingEllipsis'),
       spin: true,
     }
   }
@@ -121,7 +125,7 @@ function summarizeProviders(
   return {
     icon: AlertTriangle,
     tone: 'warning',
-    text: 'Not set up',
+    text: t('onboarding.step2.providersNotSetUp'),
   }
 }
 
@@ -155,12 +159,12 @@ function getJiraSiteName(connection: JiraConnection): string {
   return 'Atlassian'
 }
 
-function summarizeJira(connection: JiraConnection | null, loaded: boolean): ChipSummary {
+function summarizeJira(connection: JiraConnection | null, loaded: boolean, t: TranslateFn): ChipSummary {
   if (!loaded) {
     return {
       icon: Loader2,
       tone: 'neutral',
-      text: 'Checking…',
+      text: t('common.checkingEllipsis'),
       spin: true,
     }
   }
@@ -169,7 +173,7 @@ function summarizeJira(connection: JiraConnection | null, loaded: boolean): Chip
     return {
       icon: CheckCircle2,
       tone: 'success',
-      text: `Connected to ${getJiraSiteName(connection)}`,
+      text: t('onboarding.step2.jiraConnected', { site: getJiraSiteName(connection) }),
     }
   }
 
@@ -177,20 +181,20 @@ function summarizeJira(connection: JiraConnection | null, loaded: boolean): Chip
     return {
       icon: AlertTriangle,
       tone: 'warning',
-      text: 'Not connected',
+      text: t('onboarding.step2.jiraNotConnected'),
     }
   }
 
   return {
     icon: CircleAlert,
     tone: 'neutral',
-    text: 'Not connected',
+    text: t('onboarding.step2.jiraNotConnected'),
   }
 }
 
-function summarizeEnvironment(state: OnboardingState | null): string {
+function summarizeEnvironment(state: OnboardingState | null, t: TranslateFn): string {
   if (!state) {
-    return 'Checking environment…'
+    return t('onboarding.step1.checkingEnvironment')
   }
 
   const agentChecks = state.checks.filter((c) => AGENT_CLI_IDS.has(c.id))
@@ -200,11 +204,13 @@ function summarizeEnvironment(state: OnboardingState | null): string {
   const okCount = nonAgentChecks.filter((c) => c.state === 'ok').length + (anyAgentCliInstalled ? 1 : 0)
 
   if (okCount === total) {
-    return `${okCount}/${total} checks passed`
+    return t('onboarding.step1.envPassed', { ok: okCount, total })
   }
 
   const issues = total - okCount
-  return `${okCount}/${total} passed · ${issues} ${issues === 1 ? 'note' : 'notes'}`
+  return issues === 1
+    ? t('onboarding.step1.envPassedOneNote', { ok: okCount, total, issues })
+    : t('onboarding.step1.envPassedManyNotes', { ok: okCount, total, issues })
 }
 
 /**
@@ -224,7 +230,9 @@ export function Onboarding({
   loadAdditionalProviders = listAdditionalProviders,
   loadJira = getJiraConnection,
 }: OnboardingProps) {
+  const t = useT()
   const [step, setStep] = useState<'project' | 'tools'>('project')
+  const [compact, setCompact] = useState(true)
   const [addedProject, setAddedProject] = useState<Project | null>(null)
   const [openPanel, setOpenPanel] = useState<'providers' | 'jira' | null>(null)
   const [state, setState] = useState<OnboardingState | null>(null)
@@ -280,14 +288,14 @@ export function Onboarding({
       })
       .catch(() => {
         if (!cancelled) {
-          setLoadError('Could not run the environment check.')
+          setLoadError(t('onboarding.step1.loadError'))
         }
       })
 
     return () => {
       cancelled = true
     }
-  }, [load])
+  }, [load, t])
 
   const reloadProviders = useCallback(() => {
     const providersPromise = loadProviders()
@@ -440,7 +448,7 @@ export function Onboarding({
       }
     } catch (e) {
       if (mountedRef.current) {
-        setError(apiErrorMessage(e, 'Could not add the project.'))
+        setError(apiErrorMessage(e, t('onboarding.step1.addError')))
       }
     } finally {
       if (mountedRef.current) {
@@ -460,7 +468,7 @@ export function Onboarding({
       picked = result.path
     } catch {
       if (mountedRef.current) {
-        setError('Could not open the folder picker. Paste the path instead.')
+        setError(t('onboarding.step1.browseError'))
         setBusy(null)
       }
 
@@ -493,7 +501,7 @@ export function Onboarding({
       }
 
       setCopiedCheckId(check.id)
-      setCopyAnnouncement(`Copied ${check.label} command`)
+      setCopyAnnouncement(t('onboarding.step1.copiedCommandAria', { label: check.label }))
 
       if (copyTimerRef.current !== null) {
         clearTimeout(copyTimerRef.current)
@@ -509,20 +517,20 @@ export function Onboarding({
       }, 2000)
     } catch {
       if (mountedRef.current) {
-        setCopyAnnouncement('Could not copy command to clipboard')
+        setCopyAnnouncement(t('onboarding.step1.copyFailed'))
       }
     }
   }
 
   const pending = state?.pendingProject
   const showSuggestion = Boolean(pending && pending.repoRoot && !pending.alreadyAdded)
-  const envSummary = summarizeEnvironment(state)
+  const envSummary = summarizeEnvironment(state, t)
   const agentChecks = state?.checks.filter((c) => AGENT_CLI_IDS.has(c.id)) ?? []
   const anyAgentCliInstalled = agentChecks.some((c) => c.state === 'ok')
   const noAgentCliInstalled = agentChecks.length > 0 && !anyAgentCliInstalled
   const activeProject = addedProject ?? projects[0] ?? null
-  const providerChip = summarizeProviders(providers, additionalProviders, providersLoaded && additionalLoaded)
-  const jiraChip = summarizeJira(jira, jiraLoaded)
+  const providerChip = summarizeProviders(providers, additionalProviders, providersLoaded && additionalLoaded, t)
+  const jiraChip = summarizeJira(jira, jiraLoaded, t)
 
   if (step === 'tools') {
     return (
@@ -532,18 +540,16 @@ export function Onboarding({
             <header className="flex items-start gap-3.5">
               <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" className="mt-0.5 size-10 shrink-0" />
               <div className="flex min-w-0 flex-1 flex-col gap-1">
-                <p className="text-ui font-medium text-muted-foreground">Step 2 of 2 · Optional</p>
+                <p className="text-ui font-medium text-muted-foreground">{t('onboarding.step2.eyebrow')}</p>
                 <h1
                   ref={step2HeadingRef}
                   id="onboarding-title"
                   tabIndex={-1}
                   className="font-serif text-heading font-medium leading-tight text-foreground"
                 >
-                  Connect your tools
+                  {t('onboarding.step2.title')}
                 </h1>
-                <p className="text-ui text-muted-foreground">
-                  Set up an agent CLI and Atlassian Jira now, or launch the workspace and configure them later in Settings.
-                </p>
+                <p className="text-ui text-muted-foreground">{t('onboarding.step2.description')}</p>
               </div>
             </header>
 
@@ -564,13 +570,13 @@ export function Onboarding({
                       setStep('project')
                     }}
                   >
-                    Change
+                    {t('common.change')}
                   </Button>
                 </div>
                 {activeProject.inSyncedFolder && (
                   <p className="flex items-center gap-1.5 text-meta text-warning">
                     <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
-                    <span>Synced folder (OneDrive/Dropbox) — git may be slow or hit file locks</span>
+                    <span>{t('onboarding.step2.syncedWarning')}</span>
                   </p>
                 )}
               </div>
@@ -580,7 +586,7 @@ export function Onboarding({
               <div className="overflow-hidden rounded-card border border-border bg-card">
                 <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <span className="text-ui font-semibold text-foreground">Agent CLI</span>
+                    <span className="text-ui font-semibold text-foreground">{t('onboarding.step2.agentCli')}</span>
                     <Chip tone={providerChip.tone} icon={providerChip.icon} spin={providerChip.spin}>
                       {providerChip.text}
                     </Chip>
@@ -593,9 +599,10 @@ export function Onboarding({
                     onClick={() => setOpenPanel((current) => (current === 'providers' ? null : 'providers'))}
                   >
                     <Settings aria-hidden="true" className="size-4" />
-                    Provider settings
+                    {t('onboarding.step2.providerSettings')}
                   </Button>
                 </div>
+                <DiscoveredAgents providers={providers ?? []} extra={additionalProviders ?? []} reload={reloadProviders} />
                 {openPanel === 'providers' && (
                   <div
                     id="onboarding-providers-panel"
@@ -611,7 +618,7 @@ export function Onboarding({
               <div className="overflow-hidden rounded-card border border-border bg-card">
                 <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <span className="text-ui font-semibold text-foreground">Jira (Atlassian)</span>
+                    <span className="text-ui font-semibold text-foreground">{t('onboarding.step2.jiraLabel')}</span>
                     <Chip tone={jiraChip.tone} icon={jiraChip.icon} spin={jiraChip.spin}>
                       {jiraChip.text}
                     </Chip>
@@ -624,7 +631,7 @@ export function Onboarding({
                     onClick={() => setOpenPanel((current) => (current === 'jira' ? null : 'jira'))}
                   >
                     <Link2 aria-hidden="true" className="size-4" />
-                    Connect to Atlassian
+                    {t('onboarding.step2.jiraConnect')}
                   </Button>
                 </div>
                 {openPanel === 'jira' && (
@@ -640,13 +647,24 @@ export function Onboarding({
               </div>
             </div>
 
+            {!fromWorkspace && (
+              <label className="flex items-center gap-2 text-ui">
+                <input type="checkbox" checked={compact} onChange={(e) => setCompact(e.target.checked)} />
+                {t('settings.general.chatFirst')}
+              </label>
+            )}
             <footer className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
-              <Button variant="primary" onClick={onLaunch} disabled={activeProject === null}>
+              <Button variant="primary" onClick={() => {
+                if (!fromWorkspace) {
+                  setChatFirst(compact)
+                }
+                onLaunch()
+              }} disabled={activeProject === null}>
                 <Rocket aria-hidden="true" className="size-4" />
-                Launch workspace
+                {t('onboarding.step2.launch')}
               </Button>
               <Button variant="secondary" onClick={onLaunch} disabled={activeProject === null}>
-                Set up later
+                {t('onboarding.step2.later')}
               </Button>
             </footer>
           </div>
@@ -663,21 +681,19 @@ export function Onboarding({
             <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" className="mt-0.5 size-10 shrink-0" />
             <div className="flex min-w-0 flex-1 flex-col gap-1">
               <div className="flex items-center justify-between gap-2">
-                <p className="text-ui font-medium text-muted-foreground">Step 1 of 2 · Add a project</p>
+                <p className="text-ui font-medium text-muted-foreground">{t('onboarding.step1.eyebrow')}</p>
                 {fromWorkspace && onCancel && (
                   <Button variant="ghost" className="h-8 px-3 text-ui" onClick={onCancel}>
                     <ArrowLeft aria-hidden="true" className="size-4" />
-                    Back
+                    {t('common.back')}
                   </Button>
                 )}
               </div>
               <h1 id="onboarding-title" className="font-serif text-heading font-medium leading-tight text-foreground">
-                {fromWorkspace ? 'Add a project' : 'Welcome to KanbanShift'}
+                {fromWorkspace ? t('onboarding.step1.titleAdd') : t('onboarding.step1.titleWelcome')}
               </h1>
               <p className="text-ui text-muted-foreground">
-                {fromWorkspace
-                  ? 'Select a local Git repository folder to add to your workspace.'
-                  : 'Add a local Git repository to turn Jira tickets into verified code with your installed AI agent.'}
+                {fromWorkspace ? t('onboarding.step1.descAdd') : t('onboarding.step1.descWelcome')}
               </p>
             </div>
           </header>
@@ -688,11 +704,11 @@ export function Onboarding({
                 <span className="flex min-w-0 flex-1 items-center gap-2 text-ui text-foreground">
                   <FolderGit2 aria-hidden="true" className="size-4 shrink-0 text-primary" />
                   <span className="min-w-0 break-all">
-                    Detected repository <code className="font-mono">{pending.repoRoot}</code>
+                    {t('onboarding.step1.detectedRepo')} <code className="font-mono">{pending.repoRoot}</code>
                     {pending.branch && (
                       <>
                         {' '}
-                        on <code className="font-mono">{pending.branch}</code>
+                        {t('onboarding.step1.onBranch')} <code className="font-mono">{pending.branch}</code>
                       </>
                     )}
                   </span>
@@ -700,7 +716,7 @@ export function Onboarding({
                 <span className="ml-auto flex shrink-0 gap-2">
                   <Button variant="secondary" disabled={busy !== null} onClick={() => void submit(pending.repoRoot!)}>
                     <Plus aria-hidden="true" className="size-4" />
-                    Add this project
+                    {t('onboarding.step1.addThisProject')}
                   </Button>
                   <Button
                     variant="ghost"
@@ -710,7 +726,7 @@ export function Onboarding({
                       setPath('')
                     }}
                   >
-                    Not now
+                    {t('onboarding.step1.notNow')}
                   </Button>
                 </span>
               </div>
@@ -725,7 +741,7 @@ export function Onboarding({
             >
               <div className="flex flex-col gap-1.5">
                 <label htmlFor="project-path" className="text-ui font-medium text-foreground">
-                  Repository folder
+                  {t('onboarding.step1.repoFolderLabel')}
                 </label>
                 <div className="flex flex-wrap items-center gap-2">
                   <input
@@ -743,7 +759,7 @@ export function Onboarding({
                     ) : (
                       <FolderOpen aria-hidden="true" className="size-4" />
                     )}
-                    Browse
+                    {t('onboarding.step1.browse')}
                   </Button>
                 </div>
               </div>
@@ -764,7 +780,7 @@ export function Onboarding({
                   ) : (
                     <Plus aria-hidden="true" className="size-4" />
                   )}
-                  Add project
+                  {t('onboarding.step1.addProject')}
                 </Button>
               </div>
             </form>
@@ -779,14 +795,14 @@ export function Onboarding({
                 </span>
               </p>
             )}
-            <Disclosure title="Show details" summary={envSummary}>
+            <Disclosure title={t('onboarding.step1.showDetails')} summary={envSummary}>
               <span role="status" className="sr-only">
                 {copyAnnouncement}
               </span>
               {!state && !loadError && (
                 <p className="flex items-center gap-2 text-ui text-muted-foreground">
                   <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
-                  <span>Checking this computer, Git and agent CLIs…</span>
+                  <span>{t('onboarding.step1.checkingComputer')}</span>
                 </p>
               )}
               {state && (
@@ -794,10 +810,10 @@ export function Onboarding({
                   {noAgentCliInstalled && (
                     <p className="flex items-center gap-1.5 text-ui text-warning">
                       <AlertTriangle aria-hidden="true" className="size-4 shrink-0" />
-                      <span>No agent CLI is installed — install at least one below.</span>
+                      <span>{t('onboarding.step1.noAgentCli')}</span>
                     </p>
                   )}
-                  <ul className="flex flex-col gap-2.5 text-ui" aria-label="Environment checks">
+                  <ul className="flex flex-col gap-2.5 text-ui" aria-label={t('onboarding.step1.envChecksAria')}>
                     {state.checks.map((c) => (
                       <CheckRow
                         key={c.id}
@@ -829,6 +845,7 @@ function CheckRow({
   copied: boolean
   onCopy: (check: EnvironmentCheck) => void
 }) {
+  const t = useT()
   const isNeutral = neutralMissing && check.state === 'missing'
   const Icon = isNeutral ? CircleMinus : STATE[check.state].icon
   const tone = isNeutral ? 'text-muted-foreground' : STATE[check.state].tone
@@ -853,7 +870,11 @@ function CheckRow({
           <Button
             variant="secondary"
             className="h-8 px-3 text-ui"
-            aria-label={copied ? `Copied ${check.label} command` : `Copy ${check.label} command`}
+            aria-label={
+              copied
+                ? t('onboarding.step1.copiedCommandAria', { label: check.label })
+                : t('onboarding.step1.copyCommandAria', { label: check.label })
+            }
             onClick={() => onCopy(check)}
           >
             {copied ? (
@@ -861,7 +882,7 @@ function CheckRow({
             ) : (
               <Copy aria-hidden="true" className="size-3.5" />
             )}
-            {copied ? 'Copied' : 'Copy'}
+            {copied ? t('common.copied') : t('common.copy')}
           </Button>
         </div>
       )}

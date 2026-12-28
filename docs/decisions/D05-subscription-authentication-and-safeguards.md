@@ -15,3 +15,5 @@ Usage displays API-equivalent cost estimates separately from subscription billin
 **An expired sign-in stays expired.** `claude auth status` only says that a sign-in exists. After a session reports that the sign-in expired, a refresh does not turn it back to "Signed in". It changes when the CLI's sign-in file changes or a session works again.
 
 Codex keeps its own home. It replaces its sign-in file on each token refresh, so two homes that share one sign-in would sign each other out.
+
+Onboarding lists detected providers automatically. Users can request a sign-in in the CLI or rescan. With npm installed, the user can confirm installation of a missing Claude Code, Codex or Gemini CLI in a visible terminal. The backend fixes the official package and version. Antigravity remains a discovery option in the Gemini slot. Sign-in and configuration isolation are unchanged.

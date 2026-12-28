@@ -34,7 +34,7 @@ internal sealed partial class TerminalManager
 
         var program = new ChatProgram(daemon, request.SessionId, request.State);
         var spec = new ConPtySpec(request.FileName, request.Arguments, request.WorkspacePath, "chat", 120, 32, request.Environment, SessionId: request.SessionId,
-            WorkspaceId: request.TicketId);
+            WorkspaceId: request.TicketId ?? request.ProjectId);
         _programs[program.Id] = program;
         if (!request.Visible)
         {
@@ -51,12 +51,28 @@ internal sealed partial class TerminalManager
             }
         }
 
-        var ticket = await tickets.GetAsync(request.TicketId, ct).ConfigureAwait(false) ?? throw new TerminalException("not_found", "Ticket not found.");
+        string? ticketKey;
+        if (request.TicketId is { } ticketId)
+        {
+            var ticket = await tickets.GetAsync(ticketId, ct).ConfigureAwait(false) ?? throw new TerminalException("not_found", "Ticket not found.");
+            ticketKey = ticket.IssueKey;
+        }
+        else
+        {
+            var project = await projects.GetAsync(request.ProjectId, ct).ConfigureAwait(false) ?? throw new TerminalException("not_found", "Project not found.");
+            if (!PathsEqual(request.WorkspacePath, project.RepoPath))
+            {
+                throw new TerminalException("invalid_request", "A project chat terminal must run in the project's own folder.");
+            }
+
+            ticketKey = null;
+        }
+
         var live = new LiveTerminal(
             request.SessionId,
             request.ProjectId,
             request.TicketId,
-            ticket.IssueKey,
+            ticketKey,
             TerminalKind.Chat,
             profile: null,
             request.Provider,
@@ -127,8 +143,22 @@ internal sealed partial class TerminalManager
             return program.Process is null ? null : program;
         }
 
-        var issueKey = (await tickets.GetAsync(row.TicketId, ct).ConfigureAwait(false))?.IssueKey;
-        var live = LiveTerminal.FromPersisted(row, issueKey ?? row.TicketId, options.ScrollbackCapacityBytes, running: true);
+        string? issueKey;
+        if (row.TicketId is null)
+        {
+            if (await projects.GetAsync(row.ProjectId, ct).ConfigureAwait(false) is null)
+            {
+                return null;
+            }
+
+            issueKey = null;
+        }
+        else
+        {
+            issueKey = (await tickets.GetAsync(row.TicketId, ct).ConfigureAwait(false))?.IssueKey ?? row.TicketId;
+        }
+
+        var live = LiveTerminal.FromPersisted(row, issueKey, options.ScrollbackCapacityBytes, running: true);
         live.Cols = session.Cols;
         live.Rows = session.Rows;
         live.OutputFlushTask = Task.Run(() => FlushOutputLoopAsync(live), CancellationToken.None);

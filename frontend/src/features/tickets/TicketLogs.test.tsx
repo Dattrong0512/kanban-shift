@@ -65,6 +65,35 @@ describe('TicketLogs', () => {
     getSessionMock.mockReset()
   })
 
+  it('shows the recorded failure detail and attempt for Explain', async () => {
+    const detail = "Explain expected 'questions' to be an array of strings."
+    getWorkflowMock.mockResolvedValue({
+      column: 'explain',
+      substate: 'blocked',
+      steps: [{
+        id: 'run-2',
+        step: 'explain',
+        attempt: 2,
+        status: 'failed',
+        sessionId: null,
+        outcomeCode: 'invalidStructuredOutput',
+        outcomeDetail: detail,
+        startedAt: 1000,
+        endedAt: 2000,
+      }],
+      reviews: [],
+    })
+    listTicketSessionsMock.mockResolvedValue([])
+    listResumableSessionsMock.mockResolvedValue([])
+
+    render(<TicketLogs ticketId="t1" projectId="p1" realtime={null} terminalErrors={['The terminal could not start.']} />)
+
+    expect(await screen.findByText(detail)).toBeInTheDocument()
+    expect(screen.getByText('invalidStructuredOutput')).toBeInTheDocument()
+    expect(screen.getByText(/Attempt 2/)).toBeInTheDocument()
+    expect(screen.getByText('The terminal could not start.')).toBeInTheDocument()
+  })
+
   it('streams readable Explain Summary and Open questions live inside dock Logs before completion', async () => {
     getWorkflowMock.mockResolvedValue({
       ticketId: 't1',

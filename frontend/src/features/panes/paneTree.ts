@@ -27,7 +27,7 @@ export type PaneNode = PaneGroup | PaneSplit
 
 export type DropZone = 'center' | 'left' | 'right' | 'top' | 'bottom'
 
-export const WORKSPACE_TABS: readonly WorkspaceTab[] = ['plan', 'changes', 'test', 'ticket', 'terminal']
+export const WORKSPACE_TABS: readonly WorkspaceTab[] = ['plan', 'changes', 'test', 'ticket', 'terminal', 'logs']
 const BUILTIN_KINDS = new Set<string>(['chat', ...WORKSPACE_TABS, 'pullRequest'])
 const MIN_SPLIT_SIZE = 15
 
@@ -77,6 +77,8 @@ export function paneTabLabel(tab: PaneTab): string {
       return 'Ticket'
     case 'terminal':
       return 'Terminal'
+    case 'logs':
+      return 'Logs'
     case 'pullRequest':
       return 'Pull request'
     case 'file': {

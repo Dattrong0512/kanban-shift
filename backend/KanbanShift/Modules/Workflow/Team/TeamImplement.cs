@@ -1,3 +1,4 @@
+using KanbanShift.Modules.Automation.Contracts;
 using System.Text.Json;
 using Dapper;
 using KanbanShift.Infrastructure.Events;
@@ -17,7 +18,7 @@ namespace KanbanShift.Modules.Workflow.Team;
 /// D38: Implement with a team of agents. The Lead divides the plan, workers do the parts in their own worktrees, the host merges the results into the
 /// ticket's workspace, and the Lead completes the work.
 /// </summary>
-internal sealed partial class TeamImplement(TeamServices services, SqliteDatabase db, ITeamWorkspaces git, IWorkspaceLeases leases, SharedContext context,
+internal sealed partial class TeamImplement(IAutomation automation, TeamServices services, SqliteDatabase db, ITeamWorkspaces git, IWorkspaceLeases leases, SharedContext context,
     IApprovalPreferences approvals, IProjectsFacade projects, WorkflowOptions options, ILogger<TeamImplement> logger) : TeamDriver<TeamImplement.Run>(services)
 {
     private const int MaxQuestions = 2;
@@ -50,6 +51,8 @@ internal sealed partial class TeamImplement(TeamServices services, SqliteDatabas
         public int Position { get; } = position;
 
         public AgentChoiceDto Agent { get; } = agent;
+
+        public string? HookFailure { get; set; }
 
         public string Label => "Worker " + Position;
 
@@ -242,6 +245,11 @@ internal sealed partial class TeamImplement(TeamServices services, SqliteDatabas
         if (run.Phase != TeamPhases.Integrate && run.Parts.Count > 0)
         {
             await WorkAsync(run, ct).ConfigureAwait(false);
+            if (run.Parts.FirstOrDefault(p => p.HookFailure is not null) is { } blocked)
+            {
+                await CompleteAsync(run, new StepOutcome(OutcomeKind.Blocked, "hookFailed", blocked.HookFailure)).ConfigureAwait(false);
+                return;
+            }
         }
 
         if (run.Parts.Any(p => p.Commit is not null) && !await IntegrateAsync(run, ct).ConfigureAwait(false))
@@ -346,7 +354,17 @@ internal sealed partial class TeamImplement(TeamServices services, SqliteDatabas
         var failures = 0;
         for (var attempt = 1; ; attempt++)
         {
+            var fresh = folder is null;
             folder ??= await git.CreateWorkerAsync(run.Start.Workspace, run.GitRunId, part.Position, from, ct).ConfigureAwait(false);
+            var hookContext = new AutomationContext(run.Start.Row.Project_Id, run.Start.TicketId, folder, run.Start.Row.Col);
+            var failure = fresh ? await automation.FireAsync("BeforeWorkerWorktree", hookContext, ct).ConfigureAwait(false) : null;
+            failure ??= await automation.FireAsync("BeforeWorkerSession", hookContext, ct).ConfigureAwait(false);
+            if (failure is not null)
+            {
+                part.HookFailure = $"{part.Label}: {failure}";
+                return part.HookFailure;
+            }
+
             var row = NewAgent(run, StepAgentRoles.Worker, part.Position, attempt, part.Label, part.Agent, TaskJson(part.Task), folder);
             await AdvanceAsync(run, agents: row).ConfigureAwait(false);
             var facts = await context.ReadAsync(run.Start.TicketId, run.Start.Ticket.Version, ct).ConfigureAwait(false);

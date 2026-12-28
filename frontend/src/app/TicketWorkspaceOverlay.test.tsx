@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { refreshWorkflowCards } from '../features/board/useWorkflowCards'
 import type { EventEnvelope, Realtime } from '../lib/realtime'
 import { resetDiffStore, resetDiffViewPrefs, setTicketChangesSnapshot } from '../features/git/diffStore'
+import { resetLeadChatStoreForTests } from '../features/chat/lead'
 import { getWorkspaceLayoutState, resetWorkspaceLayoutForTests, setLeftSidebarOpen } from '../features/workspace'
 import { TicketWorkspaceOverlay } from './TicketWorkspaceOverlay'
 
@@ -29,6 +30,7 @@ describe('TicketWorkspaceOverlay', () => {
     resetDiffStore()
     resetDiffViewPrefs()
     resetWorkspaceLayoutForTests()
+    resetLeadChatStoreForTests()
   })
 
   afterEach(() => {
@@ -55,7 +57,7 @@ describe('TicketWorkspaceOverlay', () => {
     expect(screen.queryByText('Changes body')).not.toBeInTheDocument()
   })
 
-  it('opens the workspace beside the sidebar with Plan, Changes, Test, Ticket and Terminal tabs, Escape close, and focus restoration', () => {
+  it('opens the workspace beside the sidebar with workflow, Terminal and Logs tabs, Escape close, and focus restoration', () => {
     const onOpenCustomTerminalDialog = vi.fn()
     const onOpenAgentCli = vi.fn()
 
@@ -100,7 +102,7 @@ describe('TicketWorkspaceOverlay', () => {
 
     // A ticket without a plan opens on its Ticket tab.
     const tabs = within(within(dialog).getByRole('tablist', { name: 'Ticket workspace' })).getAllByRole('tab')
-    expect(tabs.map((tab) => tab.textContent)).toEqual(['Plan', 'Changes', 'Verification', 'Ticket', 'Terminal'])
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['Plan', 'Changes', 'Verification', 'Ticket', 'Terminal', 'Logs'])
     expect(within(dialog).getByRole('tab', { name: 'Ticket' })).toHaveAttribute('aria-selected', 'true')
     expect(within(dialog).getByTestId('info-pane')).toBeInTheDocument()
 
@@ -108,9 +110,9 @@ describe('TicketWorkspaceOverlay', () => {
     const changesRegion = within(dialog).getByRole('region', { name: 'Workspace changes' })
     expect(within(changesRegion).getByText('No changes yet')).toBeInTheDocument()
 
-    // ZERO Activity tab, ZERO Logs tab, ZERO project-global AgentDock leakage!
+    // Logs belongs to the ticket workspace. The project-wide dock stays closed.
     expect(within(dialog).queryByRole('tab', { name: 'Activity' })).not.toBeInTheDocument()
-    expect(within(dialog).queryByRole('tab', { name: 'Logs' })).not.toBeInTheDocument()
+    expect(within(dialog).getByRole('tab', { name: 'Logs' })).toHaveAttribute('aria-selected', 'false')
     expect(within(dialog).queryByRole('region', { name: 'Agent terminals' })).not.toBeInTheDocument()
 
     // The right column holds only Files and Git.
@@ -473,5 +475,152 @@ describe('TicketWorkspaceOverlay', () => {
     act(() => setLeftSidebarOpen(true))
     rerender(overlay('t1'))
     expect(getWorkspaceLayoutState().leftSidebarOpen).toBe(true)
+  })
+
+  it('wires the right-side LeadSideChat to the ToolRail Chat action with scoped ticket, close focus restoration, separate transcript, and proposal decisions', async () => {
+    const t43Proposal = {
+      id: 'prop-43',
+      messageId: 'm-43',
+      ticketId: 't-43',
+      kind: 'code',
+      summary: 'Add retry test.',
+      impact: 'One extra test.',
+      unchanged: 'API stays unchanged.',
+      handling: 'Lead applies at safe point.',
+      basis: { projectId: 'p-lead', ticketId: 't-43', revision: 2, planVersion: 1 },
+      contentHash: 'hash-43',
+      state: 'pending',
+      problem: null,
+      events: [{ type: 'proposed', actor: 'lead', at: 100 }],
+      appliedRevision: null,
+    }
+    const snapshots: Record<string, unknown> = {
+      't-43': {
+        ticketId: 't-43',
+        lead: { provider: 'claudeCode', profileId: null, model: 'claude-opus-5-6', effort: 'medium' },
+        column: 'implement',
+        substate: 'running',
+        reason: null,
+        revision: 2,
+        workers: [
+          { id: 'w-1', role: 'worker', label: 'Worker 1', status: 'running', task: 'Build endpoint' },
+          { id: 'w-2', role: 'worker', label: 'Worker 2', status: 'running', task: 'Write tests' },
+        ],
+        messages: [
+          {
+            id: 'm-43',
+            text: 'Add one retry test',
+            state: 'answered',
+            answer: 'Proposal ready.',
+            problem: null,
+            proposalId: 'prop-43',
+            lead: { provider: 'claudeCode', profileId: null, model: 'claude-opus-5-6', effort: 'medium' },
+            createdAt: 100,
+            answeredAt: 101,
+          },
+        ],
+        proposals: [t43Proposal],
+      },
+      't-44': {
+        ticketId: 't-44',
+        lead: { provider: 'codex', profileId: null, model: 'gpt-5.4', effort: 'high' },
+        column: 'plan',
+        substate: 'awaitingUser',
+        reason: null,
+        revision: 1,
+        workers: [],
+        messages: [],
+        proposals: [],
+      },
+    }
+
+    const fetchCalls: Array<{ method: string; url: string; body?: unknown }> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        const method = (init?.method ?? 'GET').toUpperCase()
+        const body = init?.body ? (JSON.parse(String(init.body)) as unknown) : undefined
+        fetchCalls.push({ method, url, body })
+
+        if (url === '/api/tickets/t-43/lead-chat' && method === 'GET') {
+          return Promise.resolve(Response.json(snapshots['t-43']))
+        }
+
+        if (url === '/api/tickets/t-44/lead-chat' && method === 'GET') {
+          return Promise.resolve(Response.json(snapshots['t-44']))
+        }
+
+        if (url === '/api/tickets/t-43/lead-chat/proposals/prop-43/approve' && method === 'POST') {
+          const updated = {
+            ...(snapshots['t-43'] as Record<string, unknown>),
+            proposals: [{ ...t43Proposal, state: 'waitingSafePoint', decidedBy: 'user' }],
+          }
+          snapshots['t-43'] = updated
+          return Promise.resolve(Response.json(updated))
+        }
+
+        return Promise.resolve(Response.json(url.includes('/git/changes') ? NO_CHANGES : []))
+      }),
+    )
+
+    const renderOverlay = (ticketId: string) => (
+      <TicketWorkspaceOverlay
+        open
+        projectId="p-lead"
+        ticketId={ticketId}
+        onClose={vi.fn()}
+        chatPane={<div data-testid="earlier-transcript">Earlier transcript</div>}
+        changesPanel={<div>Changes</div>}
+      />
+    )
+
+    const { rerender } = render(renderOverlay('t-43'))
+
+    // Lead side chat stays closed until the user clicks the Chat tool button.
+    expect(screen.queryByTestId('lead-side-chat')).not.toBeInTheDocument()
+    const chatTool = screen.getByRole('button', { name: 'Show or hide Chat' })
+    expect(chatTool).toHaveAttribute('aria-pressed', 'false')
+
+    fireEvent.click(chatTool)
+    expect(chatTool).toHaveAttribute('aria-pressed', 'true')
+    const sideChat = await screen.findByTestId('lead-side-chat')
+    expect(await within(sideChat).findByText('Worker 1')).toBeVisible()
+    expect(within(sideChat).getByText('Add retry test.')).toBeVisible()
+    expect(within(sideChat).queryByRole('button', { name: /^send$/i })).not.toBeInTheDocument()
+
+    // Draft in NS-43 is isolated from NS-44.
+    const leadInput = within(sideChat).getByLabelText('Message the Lead') as HTMLTextAreaElement
+    fireEvent.change(leadInput, { target: { value: 'NS-43 draft' } })
+
+    rerender(renderOverlay('t-44'))
+    await waitFor(() => expect(within(screen.getByTestId('lead-side-chat')).getByTestId('lead-chat-lead')).toHaveTextContent(/Codex/i))
+    expect((within(screen.getByTestId('lead-side-chat')).getByLabelText('Message the Lead') as HTMLTextAreaElement).value).toBe('')
+    expect(within(screen.getByTestId('lead-side-chat')).queryByText('Add retry test.')).not.toBeInTheDocument()
+
+    rerender(renderOverlay('t-43'))
+    expect(await within(screen.getByTestId('lead-side-chat')).findByText('Add retry test.')).toBeVisible()
+    expect((within(screen.getByTestId('lead-side-chat')).getByLabelText('Message the Lead') as HTMLTextAreaElement).value).toBe('NS-43 draft')
+
+    // Approving a proposal inside the overlay calls the exact scoped endpoint with contentHash.
+    fireEvent.click(within(screen.getByTestId('lead-side-chat')).getByRole('button', { name: /Approve/i }))
+    expect(await within(screen.getByTestId('lead-side-chat')).findByText('Approved · waiting for safe point')).toBeVisible()
+    expect(fetchCalls).toContainEqual({
+      method: 'POST',
+      url: '/api/tickets/t-43/lead-chat/proposals/prop-43/approve',
+      body: { contentHash: 'hash-43' },
+    })
+
+    // Previous transcript button opens the separate main chat pane without clearing LeadSideChat.
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle chat pane' }))
+    expect(screen.queryByTestId('earlier-transcript')).not.toBeInTheDocument()
+    fireEvent.click(within(screen.getByTestId('lead-side-chat')).getByRole('button', { name: /Previous transcript/i }))
+    expect(screen.getByTestId('earlier-transcript')).toBeInTheDocument()
+
+    // Accessible close button hides LeadSideChat and restores focus to the Chat tool button.
+    fireEvent.click(within(screen.getByTestId('lead-side-chat')).getByRole('button', { name: 'Close Lead chat' }))
+    expect(screen.queryByTestId('lead-side-chat')).not.toBeInTheDocument()
+    expect(chatTool).toHaveAttribute('aria-pressed', 'false')
+    expect(chatTool).toHaveFocus()
   })
 })

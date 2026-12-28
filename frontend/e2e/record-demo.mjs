@@ -107,8 +107,16 @@ try {
     await pause()
   }
 
-  await page.goto(origin)
-  await page.locator('[data-column="backlog"]').waitFor()
+  // A fresh open lands on Chat (D3), so the Board is one click away in the main navigation.
+  const mainNav = page.getByRole('navigation', { name: 'Main' })
+  const openBoard = async () => {
+    await page.goto(origin)
+    await page.getByRole('main', { name: 'Chat', exact: true }).waitFor()
+    await mainNav.getByRole('button', { name: /^Board/ }).click()
+    await page.locator('[data-column="backlog"]').waitFor()
+  }
+
+  await openBoard()
   await pause(1500)
 
   // Every ticket with its tabs. A single click shows the preview.
@@ -126,9 +134,10 @@ try {
     await pause(300)
   }
 
-  // The other pages of the project.
-  for (const name of ['Agents', 'Jira', 'Memory', 'Board']) {
-    await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: new RegExp(`^${name}`) }).click()
+  // The other pages of the project. Memory opens from the top bar of Chat.
+  for (const name of ['Agents', 'Jira', 'Chat', 'Memory', 'Board']) {
+    const area = name === 'Memory' ? page : mainNav
+    await area.getByRole('button', { name: new RegExp(`^${name}`) }).first().click()
     await pause()
   }
   await page.getByRole('tab', { name: 'Changes' }).or(page.getByRole('button', { name: 'Changes', exact: true })).first().click()
@@ -152,8 +161,7 @@ try {
     await pause()
   }
 
-  await page.goto(origin)
-  await page.locator('[data-column="backlog"]').waitFor()
+  await openBoard()
   await pause(1500)
   await Promise.all(waiting)
   entries.push({ at: Date.now(), kind: 'start' })

@@ -1335,10 +1335,12 @@ async function main() {
     const cdp = await context.newCDPSession(page)
     await cdp.send('Performance.enable')
 
-    // 1. Load 100-ticket board and wait for initial data + SignalR connection.
+    // 1. Fresh open lands on Chat; navigate to the 100-ticket Board and wait for data + SignalR connection.
     await page.goto(origin, { waitUntil: 'domcontentloaded' })
-    await page.getByRole('button', { name: /^PERF-100 Performance benchmark ticket 100/ }).waitFor()
+    await page.getByRole('heading', { name: 'Chat' }).waitFor()
     await Promise.race([mock.signalRConnected, sleep(5000)])
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: /^Board/ }).click()
+    await page.getByRole('main').getByRole('button', { name: /^PERF-100 Performance benchmark ticket 100/ }).waitFor()
     await sleep(600)
 
     // 2. Measure AgentSummaryChanged component renders on a 100-ticket board.

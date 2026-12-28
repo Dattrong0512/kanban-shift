@@ -1,3 +1,4 @@
+import { HookScope } from './agent/HookScope'
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { BookMarked, FolderGit2, RefreshCw, Webhook } from 'lucide-react'
 import { Button, Card, CardHeader, CardTitle, Chip, FIELD_INPUT_CLASS, Field } from '../../shared/ui'
@@ -418,6 +419,7 @@ export function GlobalAgentSettings() {
                       const nextEvent = e.target.value
                       updateHookDraft({
                         event: nextEvent,
+                        ...(nextEvent.startsWith('BeforeWorker') ? { step: 'implement', steps: ['implement'], repoRoot: false } : {}),
                         blocking: nextEvent.startsWith('Before') ? hookDraft.blocking : false,
                       })
                     }}
@@ -432,7 +434,8 @@ export function GlobalAgentSettings() {
                 </Field>
                 <Field id="global-hook-step" label="Step" className="min-w-0">
                   <select
-                    value={hookDraft.step}
+                    disabled={hookDraft.event.startsWith('BeforeWorker')}
+                      value={hookDraft.step}
                     onChange={(e) => updateHookDraft({ step: e.target.value, steps: [e.target.value] })}
                     className={FIELD_INPUT_CLASS}
                   >
@@ -448,6 +451,7 @@ export function GlobalAgentSettings() {
                   </select>
                 </Field>
               </div>
+              <HookScope rule={hookDraft} change={updateHookDraft} />
 
               <div className="grid gap-3 @[480px]:grid-cols-2">
                 <Field id="global-hook-order" label="Order" className="min-w-0">
@@ -484,7 +488,7 @@ export function GlobalAgentSettings() {
                 </label>
 
                 <label className="inline-flex items-center gap-2 text-ui text-foreground">
-                  <input type="checkbox" checked={hookDraft.repoRoot} onChange={(e) => updateHookDraft({ repoRoot: e.target.checked })} />
+                  <input type="checkbox" disabled={hookDraft.event.startsWith('BeforeWorker')} checked={hookDraft.repoRoot} onChange={(e) => updateHookDraft({ repoRoot: e.target.checked })} />
                   <span>Run from repository root</span>
                 </label>
               </div>

@@ -563,15 +563,29 @@ internal static class StepContracts
         public IReadOnlyList<ReviewQuestionDto?>? Questions { get; init; }
     }
 
-    public static ExplainOutput? ParseExplain(JsonNode? n)
+    public static (ExplainOutput? Output, string? Error) ParseExplain(JsonNode? n)
     {
-        if (n is not JsonObject o || Str(o["summary"]) is not { } summary || Strings(o["acceptanceCriteria"]) is not { } acs
-            || Strings(o["questions"]) is not { } questions)
+        if (n is not JsonObject o)
         {
-            return null;
+            return (null, "Explain expected a structured JSON object.");
         }
 
-        return new ExplainOutput(summary, [.. acs.Select(a => a.Trim()).Where(a => a.Length > 0)], questions);
+        if (Str(o["summary"]) is not { } summary)
+        {
+            return (null, "Explain expected 'summary' to be a string.");
+        }
+
+        if (Strings(o["acceptanceCriteria"]) is not { } acs)
+        {
+            return (null, "Explain expected 'acceptanceCriteria' to be an array of strings.");
+        }
+
+        if (Strings(o["questions"]) is not { } questions)
+        {
+            return (null, "Explain expected 'questions' to be an array of strings.");
+        }
+
+        return (new ExplainOutput(summary, [.. acs.Select(a => a.Trim()).Where(a => a.Length > 0)], questions), null);
     }
 
     public static PlanOutput? ParsePlan(JsonNode? n)

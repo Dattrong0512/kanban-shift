@@ -94,6 +94,17 @@ internal sealed partial class WorkflowEngine
     internal static bool IsWorkingChat(SessionDto s) =>
         s.WorkflowStep is null && s.AgentRole != AgentRoles.Reader && s.Status != SessionStatus.Idle && IsOpen(s.Status);
 
+    /// <summary>D45: the session answers a question to the Lead, or did before the question went to a new one.</summary>
+    private async Task<bool> IsLeadChatAsync(string sessionId, CancellationToken ct)
+    {
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        return await c.ExecuteScalarAsync<bool>(new CommandDefinition(
+            "SELECT EXISTS(SELECT 1 FROM lead_messages WHERE session_id = @sessionId) OR EXISTS(SELECT 1 FROM lead_messages WHERE first_session_id = @sessionId)", new
+            {
+                sessionId,
+            }, cancellationToken: ct)).ConfigureAwait(false);
+    }
+
     /// <summary>The agent that writes for this ticket, for a chat that has not started yet.</summary>
     internal async Task<AgentChoiceDto> ChatAgentAsync(string ticketId, CancellationToken ct)
     {

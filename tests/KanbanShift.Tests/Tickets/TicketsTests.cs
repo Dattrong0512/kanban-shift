@@ -5,6 +5,8 @@ using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Modules.IssueTracking;
 using KanbanShift.Modules.IssueTracking.Contracts;
 using KanbanShift.Modules.Tickets;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Routing.Template;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace KanbanShift.Tests;
@@ -573,5 +575,57 @@ public class TicketLinksAndCommentsTests
         Assert.Null(JiraSafeUrl.Sanitize("data:text/html,<script>"));
         Assert.Null(JiraSafeUrl.Sanitize("https://user:pass@example.com/issue"));
         Assert.NotNull(JiraSafeUrl.Sanitize("https://example.atlassian.net/browse/PROJ-11"));
+    }
+
+    [Fact]
+    public async Task Local_ticket_creation_endpoint_and_schema_are_removed_and_jira_is_the_sole_source()
+    {
+        var migrations = MigrationRunner.LoadEmbedded();
+        Assert.DoesNotContain(migrations, m => m.Version == 74 || m.Name.Contains("local_ticket", StringComparison.OrdinalIgnoreCase));
+
+        await using var ctx = await IssueTrackingTests.SetupAsync();
+        using var repo = await GitTestRepo.CreateAsync(withRemote: false);
+        var project = await ctx.JsonAsync(HttpMethod.Post, "/api/projects", new { path = repo.Path }, HttpStatusCode.Created);
+        var projectId = project.GetProperty("id").GetString()!;
+
+        using var post = await ctx.SendAsync(HttpMethod.Post, $"/api/projects/{projectId}/tickets", new
+        {
+            requestId = "local-req-12345678",
+            title = "Should be rejected",
+            description = "Jira is the only ticket source.",
+        });
+
+        // The host fallback accepts every verb, so a missing API route answers 404 and never the automatic 405.
+        Assert.Equal(HttpStatusCode.NotFound, post.StatusCode);
+
+        // The fallback has the last order. Without it, listing is the only endpoint that can serve this path; "*" is an endpoint for any verb.
+        var endpoints = ctx.F.App.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>().ToList();
+        string[] VerbsServing(string path) => [.. endpoints
+            .Where(e => e.Order != int.MaxValue
+                && new TemplateMatcher(new RouteTemplate(e.RoutePattern), []).TryMatch(path, []))
+            .SelectMany(e => e.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods is { Count: > 0 } verbs ? verbs : ["*"])];
+        Assert.Equal(["GET"], VerbsServing($"/api/projects/{projectId}/tickets"));
+        Assert.Equal(["POST"], VerbsServing($"/api/projects/{projectId}/tickets/import"));
+
+        var list = await ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{projectId}/tickets");
+        Assert.Equal(0, list.GetArrayLength());
+
+        await using var c = await ctx.F.App.Services.GetRequiredService<SqliteDatabase>().OpenReadAsync();
+        var columns = (await c.QueryAsync<string>("SELECT name FROM pragma_table_info('tickets')")).ToHashSet(StringComparer.Ordinal);
+        Assert.DoesNotContain("source", columns);
+        Assert.DoesNotContain("create_request_id", columns);
+        Assert.DoesNotContain("create_request_hash", columns);
+
+        // Import from Jira still creates tickets.
+        await ctx.ConnectAsync();
+        ctx.Fake.AddIssue("PROJ-1", "From Jira", "## Acceptance Criteria\n- Imported");
+        var imported = await ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{projectId}/tickets/import", new
+        {
+            issueKeys = new[] { "PROJ-1" },
+        });
+        Assert.Equal("imported", Assert.Single(imported.EnumerateArray()).GetProperty("outcome").GetString());
+
+        var afterImport = await ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{projectId}/tickets");
+        Assert.Equal("PROJ-1", Assert.Single(afterImport.EnumerateArray()).GetProperty("issueKey").GetString());
     }
 }

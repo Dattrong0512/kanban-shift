@@ -1,8 +1,10 @@
-import { Activity, ArrowUpCircle, Bot, Cpu, Globe, HardDrive, Plug, SlidersHorizontal } from 'lucide-react'
+import { Activity, ArrowUpCircle, Bot, Cpu, Puzzle, Globe, HardDrive, Plug, SlidersHorizontal } from 'lucide-react'
 import { Card, CardHeader, CardTitle } from '../../shared/ui'
 import type { ConnectionStatus, Realtime, SystemStatus } from '../../lib/realtime'
 import type { Theme } from '../../lib/theme'
 import type { Project } from '../../lib/types'
+import { useT } from '../../lib/useLanguage'
+import { ExtensionsView } from './ExtensionsView'
 import { ProvidersSettings } from '../providers/ProvidersSettings'
 import { DiagnosticsSettings } from './DiagnosticsSettings'
 import { EvidenceSettings } from './EvidenceSettings'
@@ -12,7 +14,7 @@ import { JiraSettings } from './JiraSettings'
 import { UpdatesSettings } from './UpdatesSettings'
 import { ProjectSettings, isAgentSection, type ProjectSubSection } from './ProjectSettings'
 
-export type SettingsSection = 'general' | 'providers' | 'jira' | 'global' | ProjectSubSection | 'storage' | 'updates' | 'diagnostics'
+export type SettingsSection = 'extensions' | 'general' | 'providers' | 'jira' | 'global' | ProjectSubSection | 'storage' | 'updates' | 'diagnostics'
 
 interface Props {
   realtime?: Realtime | null
@@ -50,6 +52,7 @@ export function SettingsView({
   onSectionChange,
   focusProjectsToken = 0,
 }: Props) {
+  const t = useT()
   const agentActive = isAgentSection(section)
   const splitLayoutActive = agentActive && currentProject !== null
 
@@ -63,11 +66,11 @@ export function SettingsView({
       {/* One fixed width for every section, so the section list never moves when the content changes. */}
       <div className="mx-auto flex w-full max-w-[1380px] flex-1 flex-col gap-6 p-6">
         <header className="flex flex-col gap-1">
-          <h1 className="text-heading font-semibold leading-tight text-foreground">Settings</h1>
+          <h1 className="text-heading font-semibold leading-tight text-foreground">{t('settings.title')}</h1>
         </header>
 
         <div className="flex flex-col gap-6 @[720px]:flex-row @[720px]:items-start">
-          <nav aria-label="Settings sections" className="w-full shrink-0 @[720px]:sticky @[720px]:top-0 @[720px]:w-[216px]">
+          <nav aria-label={t('settings.navAria')} className="w-full shrink-0 @[720px]:sticky @[720px]:top-0 @[720px]:w-[216px]">
             <ul className="flex flex-col gap-1">
               <li>
                 <button
@@ -77,7 +80,7 @@ export function SettingsView({
                   className={navItemClass(section === 'general')}
                 >
                   <SlidersHorizontal aria-hidden="true" className={`size-4 shrink-0 ${section === 'general' ? 'text-primary' : ''}`} />
-                  <span>General</span>
+                  <span>{t('settings.section.general')}</span>
                 </button>
               </li>
 
@@ -89,7 +92,7 @@ export function SettingsView({
                   className={navItemClass(section === 'providers')}
                 >
                   <Bot aria-hidden="true" className={`size-4 shrink-0 ${section === 'providers' ? 'text-primary' : ''}`} />
-                  <span>Providers</span>
+                  <span>{t('settings.section.providers')}</span>
                 </button>
               </li>
 
@@ -101,7 +104,14 @@ export function SettingsView({
                   className={navItemClass(section === 'jira')}
                 >
                   <Plug aria-hidden="true" className={`size-4 shrink-0 ${section === 'jira' ? 'text-primary' : ''}`} />
-                  <span>Jira</span>
+                  <span>{t('settings.section.jira')}</span>
+                </button>
+              </li>
+
+              <li>
+                <button type="button" aria-current={section === 'extensions' ? 'location' : undefined}
+                  className={navItemClass(section === 'extensions')} onClick={() => onSectionChange('extensions')}>
+                  <Puzzle aria-hidden className="size-4 shrink-0" /> <span>{t('settings.section.extensions')}</span>
                 </button>
               </li>
 
@@ -113,7 +123,7 @@ export function SettingsView({
                   className={navItemClass(section === 'global')}
                 >
                   <Globe aria-hidden="true" className={`size-4 shrink-0 ${section === 'global' ? 'text-primary' : ''}`} />
-                  <span>Global defaults</span>
+                  <span>{t('settings.section.global')}</span>
                 </button>
               </li>
 
@@ -129,7 +139,7 @@ export function SettingsView({
                   className={navItemClass(agentActive)}
                 >
                   <Cpu aria-hidden="true" className={`size-4 shrink-0 ${agentActive ? 'text-primary' : ''}`} />
-                  <span>AI agent</span>
+                  <span>{t('settings.section.agent')}</span>
                 </button>
               </li>
 
@@ -141,7 +151,7 @@ export function SettingsView({
                   className={navItemClass(section === 'storage')}
                 >
                   <HardDrive aria-hidden="true" className={`size-4 shrink-0 ${section === 'storage' ? 'text-primary' : ''}`} />
-                  <span>Storage</span>
+                  <span>{t('settings.section.storage')}</span>
                 </button>
               </li>
 
@@ -153,7 +163,7 @@ export function SettingsView({
                   className={navItemClass(section === 'updates')}
                 >
                   <ArrowUpCircle aria-hidden="true" className={`size-4 shrink-0 ${section === 'updates' ? 'text-primary' : ''}`} />
-                  <span>Updates</span>
+                  <span>{t('settings.section.updates')}</span>
                 </button>
               </li>
 
@@ -165,7 +175,7 @@ export function SettingsView({
                   className={navItemClass(section === 'diagnostics')}
                 >
                   <Activity aria-hidden="true" className={`size-4 shrink-0 ${section === 'diagnostics' ? 'text-primary' : ''}`} />
-                  <span>Diagnostics</span>
+                  <span>{t('settings.section.diagnostics')}</span>
                 </button>
               </li>
             </ul>
@@ -186,11 +196,11 @@ export function SettingsView({
             )}
 
             {section === 'providers' && (
-              <Card as="section" aria-label="AI providers" padding="none">
+              <Card as="section" aria-label={t('settings.providers.aria')} padding="none">
                 <CardHeader>
                   <div className="flex flex-col gap-0.5">
-                    <CardTitle serif>Providers</CardTitle>
-                    <p className="text-ui text-muted-foreground">Use your locally installed agent CLIs with subscription sign-in or an API key.</p>
+                    <CardTitle serif>{t('settings.providers.title')}</CardTitle>
+                    <p className="text-ui text-muted-foreground">{t('settings.providers.description')}</p>
                   </div>
                 </CardHeader>
                 <div className="p-4">
@@ -201,6 +211,7 @@ export function SettingsView({
 
             {section === 'jira' && <JiraSettings realtime={realtime} />}
 
+            {section === 'extensions' && <ExtensionsView projectId={currentProject?.id} open={onSectionChange} />}
             {section === 'global' && <GlobalAgentSettings />}
 
             {isAgentSection(section) && (

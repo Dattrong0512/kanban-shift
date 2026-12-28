@@ -1,3 +1,4 @@
+import { ToolRail } from '../features/workspace/ToolRail'
 import { LoadingState } from '../shared/ui/LoadingState'
 import {
   lazy,
@@ -23,6 +24,7 @@ import { PaneLayout } from '../features/panes/PaneLayout'
 import { builtinTab, diffTab, fileTab, findTab, WORKSPACE_TABS, type PaneNode, type PaneTab } from '../features/panes/paneTree'
 import { isTerminalActive, type StartTerminalRequest } from '../features/agents/terminalApi'
 import {
+  focusProjectTab,
   openWorkspaceShellTerminal,
   useTicketTerminals,
 } from '../features/agents/useProjectTerminals'
@@ -96,6 +98,7 @@ import { ChangesSummary } from '../features/workflow/ChangesSummary'
 import { PlanWorkspace } from '../features/workflow/PlanWorkspace'
 import type { Column } from '../features/workflow/workflowApi'
 import { editorFileKey, useEditorFiles } from '../features/editor/editorStore'
+import { LeadSideChat } from '../features/chat/lead'
 import { ReviewCommentsPanel } from './ReviewCommentsPanel'
 import { ChangesScreen, FileTab, PullRequestTab, TestScreen } from './ticketScreens'
 
@@ -105,6 +108,7 @@ const TicketAgentsDialog = lazy(() =>
 const TicketAgentsMonitorDialog = lazy(() =>
   import('../features/agents/TicketAgentsPanel').then((m) => ({ default: m.TicketAgentsMonitorDialog })),
 )
+const TicketLogs = lazy(() => import('../features/tickets/TicketLogs').then((m) => ({ default: m.TicketLogs })))
 
 export interface TicketWorkspaceOverlayProps {
   open: boolean
@@ -141,6 +145,7 @@ export interface TicketWorkspaceOverlayProps {
     onFocusTerminal: () => void
     onPromoteTerminal: () => void
     onOpenTab: (tab: WorkspaceTab, requestChanges?: boolean) => void
+    onOpenLogs: (error?: string) => void
   }) => ReactNode
   /** Fallback static left pane for simple test harnesses. */
   chatPane?: ReactNode
@@ -255,6 +260,8 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
     message: null,
   })
   const shellInFlightTicketsRef = useRef<Set<string>>(new Set())
+  const [chatLogError, setChatLogError] = useState<{ ticketId: string; message: string } | null>(null)
+  const [leadChatOpen, setLeadChatOpen] = useState(false)
 
   const launchingShell = ticketId !== null && launchingShellTicketId === ticketId
   const shellError = shellErrorState.ticketId === ticketId ? shellErrorState.message : null
@@ -498,7 +505,31 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
     [ticketId, step],
   )
 
-  const handleOpenTerminalTab = useCallback(() => handleOpenTab('terminal'), [handleOpenTab])
+  const handleOpenTerminalTab = useCallback(() => {
+    if (ticketId) {
+      promoteTerminal(ticketId)
+    }
+  }, [ticketId])
+
+  const handleOpenPreviousTranscript = useCallback(() => {
+    if (ticketId) {
+      openPaneTab(ticketId, builtinTab('chat'))
+    }
+  }, [ticketId])
+
+  const handleCloseLeadChat = useCallback(() => {
+    setLeadChatOpen(false)
+    const trigger = dialogRef.current?.querySelector<HTMLButtonElement>('button[aria-label="Show or hide Chat"]')
+    trigger?.focus()
+  }, [])
+
+  const handleOpenLogs = useCallback((error?: string) => {
+    if (ticketId && error) {
+      setChatLogError({ ticketId, message: error })
+    }
+
+    handleOpenTab('logs')
+  }, [ticketId, handleOpenTab])
 
   const handleRequestPlanChanges = useCallback(
     (open: boolean) => {
@@ -526,6 +557,17 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
     },
     [ticketId, onResumeSessionInTerminal],
   )
+
+  const handleOpenLogTerminal = useCallback(async (request: StartTerminalRequest) => {
+    if (ticketId) {
+      await onResumeSessionInTerminal?.(ticketId, request)
+    }
+  }, [ticketId, onResumeSessionInTerminal])
+
+  const handleFocusLogTerminal = useCallback((terminalId: string) => {
+    focusProjectTab(projectId, terminalId, true)
+    handleOpenTerminalTab()
+  }, [projectId, handleOpenTerminalTab])
 
   const handleOpenAgentCli = useCallback(() => {
     if (!ticketId) {
@@ -691,6 +733,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
         onFocusTerminal: handleOpenAgentCli,
         onPromoteTerminal: handleOpenTerminalTab,
         onOpenTab: handleOpenTab,
+        onOpenLogs: handleOpenLogs,
       })
     : chatPane
 
@@ -819,6 +862,23 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
             onOpenAgentCli={handleOpenAgentCli}
           />
         )
+      case 'logs':
+        return (
+          <Suspense fallback={<LoadingState label="Loading logs…" />}>
+            <TicketLogs
+              key={ticketId}
+              ticketId={ticketId}
+              ticketKey={storeTicket?.issueKey}
+              projectId={projectId}
+              realtime={realtime}
+              chatError={chatLogError?.ticketId === ticketId ? chatLogError.message : undefined}
+              terminalErrors={[...new Set([autoLaunchNotice, shellError, ...ticketTerminals.map((terminal) => terminal.errorDetail)]
+                .filter((error): error is string => Boolean(error)))]}
+              onOpenInTerminal={onResumeSessionInTerminal ? handleOpenLogTerminal : undefined}
+              onFocusTerminal={handleFocusLogTerminal}
+            />
+          </Suspense>
+        )
       case 'ticket':
         return infoPanel
       case 'pullRequest':
@@ -881,6 +941,9 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
         >
           <Info aria-hidden="true" className="size-3.5 shrink-0 text-running" />
           <span className="min-w-0 flex-1">{autoLaunchNotice}</span>
+          <Button variant="secondary" onClick={() => handleOpenTab('logs')}>
+            View logs
+          </Button>
           {onDismissAutoLaunchNotice && (
             <Button
               variant="icon"
@@ -928,6 +991,35 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
             onOpenPullRequest={handleOpenPullRequest}
           />
         )}
+        {leadChatOpen && (
+          <div className="flex min-h-0 w-[360px] min-w-[280px] max-w-[42vw] shrink-0 flex-col overflow-hidden">
+            <LeadSideChat
+              projectId={projectId}
+              ticketId={ticketId}
+              ticketKey={storeTicket?.issueKey ?? ticketId}
+              realtime={realtime}
+              onOpenTranscript={handleOpenPreviousTranscript}
+              onClose={handleCloseLeadChat}
+            />
+          </div>
+        )}
+        <ToolRail
+          current={mainMode}
+          files={rightSidebarOpen}
+          chat={leadChatOpen}
+          changes={diffStats.filesChanged}
+          terminals={activeTerminalCount}
+          onTab={(tab) => {
+            if (mainMode === tab && isChatVisible(ticketLayout)) {
+              setRightMainMode(ticketId, null)
+            } else {
+              handleOpenTab(tab)
+            }
+          }}
+          onFiles={toggleRightSidebar}
+          onTeam={() => setAgentsMonitorTicketId(ticketId)}
+          onChat={() => setLeadChatOpen((open) => !open)}
+        />
       </div>
 
       {agentsMonitorOpen && (

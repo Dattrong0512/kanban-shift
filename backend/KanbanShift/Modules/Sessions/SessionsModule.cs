@@ -1,6 +1,7 @@
 using System.Text.Json;
 using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Hosting;
+using KanbanShift.Modules.Projects.Contracts;
 using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions.AgentSummaries;
 using KanbanShift.Modules.Sessions.Contracts;
@@ -28,6 +29,17 @@ public sealed record StartTicketSessionRequest(
     bool ContinueConversation = false,
     bool IncludeSummary = false,
     long? AutoCompactedAt = null);
+
+/// <summary>D44: a new chat of a project without a ticket. It always starts a new conversation; a message to an earlier chat continues that one.</summary>
+public sealed record StartProjectSessionRequest(
+    ProviderKind? Provider,
+    AgentMode? Mode,
+    string Text,
+    string? ProfileId = null,
+    string? Model = null,
+    string? Effort = null,
+    ApprovalMode? ApprovalMode = null,
+    bool ConfirmFullAccess = false);
 
 /// <summary>Why the user stopped a session; <c>switched_agent</c> marks a handover instead of a plain stop.</summary>
 public sealed record StopSessionRequest(string? Reason);
@@ -68,6 +80,7 @@ public sealed class SessionsModule : IAppModule
         services.AddSingleton<ISessionUsageQuery>(sp => sp.GetRequiredService<SessionManager>());
         services.AddHostedService(sp => sp.GetRequiredService<SessionManager>());
         services.AddSingleton<IBusyWork>(sp => sp.GetRequiredService<SessionManager>());
+        services.AddSingleton<IProjectRemovalHook, ProjectChatRemoval>();
         services.AddSingleton<AgentActivityFeed>();
         services.AddSingleton<INewsSource, SessionNews>();
         services.AddSingleton<AgentNews>();
@@ -123,7 +136,28 @@ public sealed class SessionsModule : IAppModule
         api.MapAgentNews();
         api.MapGet("/agent-activity/{id}", (string id, AgentActivityFeed activity) => Results.Ok(activity.Events(id)));
 
-        var session = api.MapGroup("/sessions/{sessionId}");
+        MapSession(api.MapGroup("/sessions/{sessionId}"));
+
+        // D44: chats without a ticket. Each route names the project, and a chat of another project does not exist there.
+        var project = api.MapGroup("/projects/{projectId}/sessions");
+        project.MapGet("", (string projectId, SessionManager sessions, CancellationToken ct) =>
+            Run(() => sessions.ListForProjectAsync(projectId, ct)));
+        project.MapPost("", (string projectId, StartProjectSessionRequest body, SessionManager sessions, CancellationToken ct) =>
+            Run(() => sessions.StartForProjectAsync(projectId, body, ct)));
+        MapSession(project.MapGroup("/{sessionId}").AddEndpointFilter(async (context, next) =>
+        {
+            var route = context.HttpContext.Request.RouteValues;
+            var sessions = context.HttpContext.RequestServices.GetRequiredService<SessionManager>();
+            return await sessions.IsProjectChatAsync((string)route["projectId"]!, (string)route["sessionId"]!, context.HttpContext.RequestAborted).ConfigureAwait(false)
+                ? await next(context).ConfigureAwait(false)
+                : NotFound();
+        }));
+
+        MapProjectSettings(api);
+    }
+
+    private static void MapSession(RouteGroupBuilder session)
+    {
         session.MapGet("", async (string sessionId, SessionManager sessions, CancellationToken ct) =>
             await sessions.GetDetailAsync(sessionId, ct).ConfigureAwait(false) is { } detail ? Results.Ok(detail) : NotFound());
         session.MapGet("/events", async (string sessionId, long? afterSeq, SessionManager sessions, CancellationToken ct) =>
@@ -171,7 +205,10 @@ public sealed class SessionsModule : IAppModule
             Run(() => sessions.RunNextAsync(sessionId, ct)));
         session.MapPost("/approvals/{requestId}", (string sessionId, string requestId, ResolveApprovalRequest body, SessionManager sessions,
             CancellationToken ct) => Run(() => sessions.ResolveApprovalAsync(sessionId, requestId, body.Decision, body.Scope ?? ApprovalScope.Once, ct)));
+    }
 
+    private static void MapProjectSettings(IEndpointRouteBuilder api)
+    {
         api.MapGet("/projects/{projectId}/agents", async (string projectId, IAgentSummaries summaries, CancellationToken ct) =>
             Results.Ok(await summaries.ListForProjectAsync(projectId, ct).ConfigureAwait(false)));
 
@@ -351,7 +388,7 @@ public sealed class SessionsModule : IAppModule
         var status = ex.Code switch
         {
             "not_found" or "unknown_rule" => StatusCodes.Status404NotFound,
-            "ticket_busy" or "busy" or "not_running" or "step_finished" or "unknown_approval" or "not_queued" or "already_dispatched"
+            "ticket_busy" or "project_busy" or "busy" or "not_running" or "step_finished" or "unknown_approval" or "not_queued" or "already_dispatched"
                 or "not_cancellable" or "full_access_confirmation_required" or "confirmation_required" => StatusCodes.Status409Conflict,
             _ => StatusCodes.Status400BadRequest,
         };

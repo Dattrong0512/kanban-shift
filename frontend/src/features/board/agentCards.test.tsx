@@ -187,6 +187,54 @@ describe('TicketCardView agent enhancements', () => {
     rerender(<TicketCardView ticket={ticket({ column: 'backlog', substate: 'idle' })} workflow={null} selected={false} />)
     expect(container.querySelector('[data-card-status]')).toBeNull()
   })
+
+  it('shows exactly one visual icon inside StatusPill (no duplicate dot plus spinner)', () => {
+    const { container } = render(
+      <TicketCardView
+        ticket={ticket()}
+        workflow={workflow({ substate: 'running' })}
+        agentSummary={agent({ status: 'running', needsUser: false })}
+        selected={false}
+      />,
+    )
+
+    const pill = container.querySelector('[data-card-status="running"]')
+    expect(pill).not.toBeNull()
+    expect(pill?.querySelectorAll('svg')).toHaveLength(1)
+    expect(pill?.querySelector('.agent-pulse')).not.toBeNull()
+    expect(pill?.querySelectorAll('span[aria-hidden="true"]')).toHaveLength(0)
+  })
+
+  it('maps raw workflow reason codes in agentSummary.needsUserReason to readable labels and renders compact age footer', () => {
+    const now = Date.now()
+    const { container } = render(
+      <TicketCardView
+        ticket={ticket({ id: 't-rq', issueKey: 'SHOP-102', lastActivityAt: now - 300_000 })}
+        workflow={workflow({ ticketId: 't-rq', column: 'plan', substate: 'awaitingUser', reason: 'reviewQuestion', codeProvider: 'codex', updatedAt: now - 300_000 })}
+        agentSummary={agent({
+          ticketId: 't-rq',
+          status: 'needs_user',
+          provider: 'codex',
+          model: 'gpt-5',
+          effort: 'medium',
+          needsUser: true,
+          needsUserReason: 'reviewQuestion',
+          updatedAt: now - 300_000,
+        })}
+        selected={false}
+      />,
+    )
+
+    const pill = container.querySelector('[data-card-status="warning"]')
+    expect(pill).toHaveTextContent('Question for you')
+    expect(container.textContent).not.toContain('reviewQuestion')
+    expect(container.querySelector('[data-card="t-rq"]')?.getAttribute('aria-label')).not.toContain('reviewQuestion')
+
+    const footer = container.querySelector('[data-card-footer]')
+    expect(footer).not.toBeNull()
+    expect(footer).toHaveTextContent('Codex · gpt-5 · Medium')
+    expect(footer).toHaveTextContent('5m')
+  })
 })
 
 describe('agent summaries', () => {

@@ -5,6 +5,7 @@ import { cp, mkdir, open, readdir, rename, rm, stat } from 'node:fs/promises'
 import { join, sep } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Problem } from './problem'
+import { text } from './text'
 
 const PARTS = ['backend', 'terminal-daemon', 'tools']
 const RENAME_TRIES = 40
@@ -39,7 +40,7 @@ export async function prepareRuntime({ source, root, version }: RuntimeOptions):
     await moveAside(target)
     await renameWithPatience(temporary, target)
   } catch {
-    throw new Problem('KanbanShift could not prepare its files.', 'Check that the disk has free space. If KanbanShift still runs, stop it and try again.')
+    throw new Problem(text('problem.files'), text('problem.files.hint'))
   }
 
   return target
@@ -95,7 +96,7 @@ async function moveAside(target: string): Promise<void> {
 }
 
 // Security software often looks into new files for a moment, and Windows does not rename a folder meanwhile.
-async function renameWithPatience(from: string, to: string): Promise<void> {
+export async function renameWithPatience(from: string, to: string): Promise<void> {
   for (let attempt = 1; ; attempt++) {
     try {
       await rename(from, to)

@@ -279,7 +279,15 @@ describe('v0.2.0 Web UI review findings regressions (B1-B10)', () => {
       }),
     )
 
-    render(<AppShell connection="connected" system={sampleSystem} projects={[sampleProject]} currentProject={sampleProject} />)
+    render(
+      <AppShell
+        connection="connected"
+        system={sampleSystem}
+        initialView="board"
+        projects={[sampleProject]}
+        currentProject={sampleProject}
+      />,
+    )
 
     // Collapsed on first launch on Board, while repository-level Changes remains reachable via top-bar toggle.
     expect(screen.queryByRole('complementary', { name: 'Ticket panel' })).not.toBeInTheDocument()
@@ -1108,7 +1116,15 @@ describe('v0.2.0 Web UI review findings regressions (B1-B10)', () => {
       }),
     )
 
-    render(<AppShell connection="connected" system={sampleSystem} projects={[sampleProject]} currentProject={sampleProject} />)
+    render(
+      <AppShell
+        connection="connected"
+        system={sampleSystem}
+        initialView="board"
+        projects={[sampleProject]}
+        currentProject={sampleProject}
+      />,
+    )
 
     const backlog = screen.getByRole('region', { name: 'Backlog' })
     const connectBtn = await within(backlog).findByRole('button', { name: 'Connect Jira' })

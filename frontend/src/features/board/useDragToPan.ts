@@ -12,11 +12,19 @@ function onScrollbar(target: Element, x: number, y: number): boolean {
   )
 }
 
-/** Hold the mouse on empty space and drag to scroll sideways. Cards and controls keep their own behaviour; touch scrolls by itself. */
-export function useDragToPan() {
+/**
+ * Hold the mouse on empty space and drag to scroll sideways. Cards and controls keep their own behaviour; touch scrolls by itself.
+ * With `areaSelector`, the element is only a frame: its own empty space scrolls the area inside it, and its content keeps its own behaviour.
+ */
+export function useDragToPan(areaSelector?: string) {
   return useCallback((e: ReactPointerEvent<HTMLElement>) => {
-    const area = e.currentTarget
+    const host = e.currentTarget
     const target = e.target as Element
+    const area = areaSelector ? host.querySelector<HTMLElement>(areaSelector) : host
+
+    if (!area || (area !== host && target !== host)) {
+      return
+    }
 
     if (e.pointerType !== 'mouse' || e.button !== 0 || target.closest(INTERACTIVE) || onScrollbar(target, e.clientX, e.clientY)) {
       return
@@ -24,14 +32,14 @@ export function useDragToPan() {
 
     const startX = e.clientX
     const startScroll = area.scrollLeft
-    area.classList.add(...PANNING)
+    host.classList.add(...PANNING)
 
     const move = (event: PointerEvent) => {
       area.scrollLeft = startScroll - (event.clientX - startX)
     }
 
     const stop = () => {
-      area.classList.remove(...PANNING)
+      host.classList.remove(...PANNING)
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', stop)
       window.removeEventListener('pointercancel', stop)
@@ -42,5 +50,5 @@ export function useDragToPan() {
     window.addEventListener('pointerup', stop)
     window.addEventListener('pointercancel', stop)
     window.addEventListener('blur', stop)
-  }, [])
+  }, [areaSelector])
 }

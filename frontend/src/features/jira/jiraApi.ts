@@ -1,4 +1,5 @@
 import { ApiError, api } from '../../lib/api'
+import { desktop } from '../../lib/desktop'
 
 type JiraConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnectRequired' | 'error'
 
@@ -172,7 +173,8 @@ export interface JiraPermissions {
 }
 
 export const getJiraPermissions = () => api<JiraPermissions>('/api/jira/permissions')
-export const startJiraOAuth = () => api<JiraConnection>('/api/jira/connection/oauth', { method: 'POST' })
+export const startJiraOAuth = () =>
+  api<JiraConnection>(desktop() ? '/api/jira/connection/oauth?returnToBrowser=false' : '/api/jira/connection/oauth', { method: 'POST' })
 export const cancelJiraConnect = () => api<JiraConnection>('/api/jira/connection/cancel', { method: 'POST' })
 export const connectJiraApiToken = (email: string, token: string, siteUrl: string | null) =>
   api<JiraConnection>('/api/jira/connection/api-token', { method: 'POST', body: { email, token, siteUrl } })

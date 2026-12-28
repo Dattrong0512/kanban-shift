@@ -1,5 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import viCatalog from '../../../locales/vi.json'
+import { changeLanguage, resetLanguageForTests } from '../../lib/i18n'
 import type { JiraConnection } from '../jira/jiraApi'
 import type { AdditionalCliReadiness, ProviderStatus } from '../providers/providerApi'
 import type { EventEnvelope, Realtime } from '../../lib/realtime'
@@ -152,7 +154,15 @@ const connectedJira: JiraConnection = {
   sites: [{ cloudId: 'c1', name: 'Acme Workspace', url: 'https://acme.atlassian.net' }],
 }
 
-afterEach(() => vi.unstubAllGlobals())
+beforeEach(() => {
+  localStorage.clear()
+  resetLanguageForTests()
+})
+
+afterEach(() => {
+  resetLanguageForTests()
+  vi.unstubAllGlobals()
+})
 
 describe('Onboarding', () => {
   it('renders Step 1 with a 24px serif heading, no Launch button, and doctor checks hidden behind Disclosure', async () => {
@@ -787,5 +797,28 @@ describe('Onboarding', () => {
     expect(await screen.findByText('Ready: Claude Code')).toBeInTheDocument()
     expect(await screen.findByText('Connected to Acme Workspace')).toBeInTheDocument()
     expect(loadProviders.mock.calls.length).toBe(callsBeforeReturn + 1)
+  })
+
+  it('renders Step 1 and Step 2 in Vietnamese when the selected language is vi', async () => {
+    await act(async () => {
+      await changeLanguage('vi')
+    })
+
+    render(
+      <Onboarding
+        projects={[]}
+        load={() => Promise.resolve(baseState)}
+        loadProviders={() => Promise.resolve([makeProvider()])}
+        loadAdditionalProviders={() => Promise.resolve([])}
+        loadJira={() => Promise.resolve(disconnectedJira)}
+        onProjectAdded={() => {}}
+        onLaunch={() => {}}
+      />,
+    )
+
+    expect(screen.getByRole('heading', { name: viCatalog['onboarding.step1.titleWelcome'] })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: viCatalog['onboarding.step1.addProject'] })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: viCatalog['onboarding.step1.browse'] })).toBeInTheDocument()
+    expect(screen.getByLabelText(viCatalog['onboarding.step1.repoFolderLabel'])).toBeInTheDocument()
   })
 })

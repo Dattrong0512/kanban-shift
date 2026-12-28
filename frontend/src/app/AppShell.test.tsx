@@ -301,17 +301,23 @@ describe('AppShell', () => {
     expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith('/api/jira/connection'))).toHaveLength(1)
   })
 
-  it('renders the icon rail (Board, Agents, Jira, Memory, Usage, Settings), the sidebar, the Board · Changes toolbar with its branch, and the status bar', async () => {
+  it('renders the 6 primary destinations (Chat, Jira, Board, Agents; Usage, Settings pinned), the sidebar, the Board · Changes toolbar with its branch, and the status bar', async () => {
     stubEmptyApiFetch()
-    render(<AppShell connection="connected" system={system} projects={sampleProjects} currentProject={sampleProjects[0]} />)
+    render(<AppShell connection="connected" initialView="board" system={system} projects={sampleProjects} currentProject={sampleProjects[0]} />)
 
     const mainNav = screen.getByRole('navigation', { name: 'Main' })
-    expect(mainNav.className).toContain('w-[var(--layout-rail)]')
-    const navButtons = within(mainNav)
-      .getAllByRole('button')
-      .map((b) => b.getAttribute('aria-label'))
-    expect(navButtons).toEqual(['KanbanShift', 'Board', 'Agents', 'Jira', 'Memory', 'Usage', 'Settings'])
-    for (const button of within(mainNav).getAllByRole('button')) {
+    const pinnedNav = screen.getByRole('navigation', { name: 'Pinned navigation' })
+    expect(within(mainNav).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual([
+      'Chat',
+      'Jira',
+      'Board',
+      'Agents',
+    ])
+    expect(within(pinnedNav).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual([
+      'Usage',
+      'Settings',
+    ])
+    for (const button of [...within(mainNav).getAllByRole('button'), ...within(pinnedNav).getAllByRole('button')]) {
       expect(button).toHaveAttribute('title')
     }
 
@@ -348,7 +354,7 @@ describe('AppShell', () => {
     expect(screen.queryByText('RAM 61 MB')).not.toBeInTheDocument()
   })
 
-  it('shows warning badge count on Board rail when tickets need attention, hides right panel off Board, and logo returns to Board', async () => {
+  it('shows warning badge count on Board nav when tickets need attention, hides right panel off Board, and logo returns to Chat', async () => {
     stubEmptyApiFetch({
       workflows: [
         {
@@ -365,7 +371,7 @@ describe('AppShell', () => {
         },
       ],
     })
-    render(<AppShell connection="connected" system={system} projects={sampleProjects} currentProject={sampleProjects[0]} />)
+    render(<AppShell connection="connected" initialView="board" system={system} projects={sampleProjects} currentProject={sampleProjects[0]} />)
 
     expect(await screen.findByTestId('board-attention-badge')).toHaveTextContent('1')
 
@@ -378,8 +384,12 @@ describe('AppShell', () => {
     expect(await screen.findByRole('heading', { name: 'Usage' })).toBeInTheDocument()
     expect(screen.queryByRole('complementary', { name: 'Ticket panel' })).not.toBeInTheDocument()
 
-    // Clicking KanbanShift brand logo always returns to Board view.
+    // Clicking KanbanShift brand logo returns to the default Chat view.
     fireEvent.click(screen.getByRole('button', { name: 'KanbanShift' }))
+    expect(await screen.findByRole('heading', { name: 'Chat' })).toBeInTheDocument()
+
+    // Returning to Board restores the saved right panel.
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('button', { name: /Board/ }))
     expect(screen.getByRole('region', { name: 'Agent terminals' })).toBeInTheDocument()
     expect(screen.getByRole('complementary', { name: 'Ticket panel' })).toBeInTheDocument()
   })
@@ -415,7 +425,7 @@ describe('AppShell', () => {
     }
 
     stubEmptyApiFetch({ terminals: [openTerm] })
-    render(<AppShell connection="connected" system={system} projects={sampleProjects} currentProject={sampleProjects[0]} />)
+    render(<AppShell connection="connected" initialView="board" system={system} projects={sampleProjects} currentProject={sampleProjects[0]} />)
 
     expect(screen.queryByPlaceholderText('Search board…')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Model ·/ })).not.toBeInTheDocument()
@@ -431,7 +441,7 @@ describe('AppShell', () => {
     const overlay = await screen.findByRole('dialog')
     expect(within(overlay).getByRole('tab', { name: 'Ticket' })).toHaveAttribute('aria-selected', 'true')
     expect(within(overlay).queryByRole('tab', { name: 'Activity' })).not.toBeInTheDocument()
-    expect(within(overlay).queryByRole('tab', { name: 'Logs' })).not.toBeInTheDocument()
+    expect(within(overlay).getByRole('tab', { name: 'Logs' })).toHaveAttribute('aria-selected', 'false')
 
     // Board toolbar still has no duplicate Model control, and Board right sidebar stays closed.
     expect(screen.queryByRole('button', { name: /^Model ·/ })).not.toBeInTheDocument()
@@ -441,7 +451,7 @@ describe('AppShell', () => {
 
   it('opens Projects management when selecting Manage projects from the sidebar', async () => {
     stubEmptyApiFetch()
-    render(<AppShell connection="connected" system={system} projects={sampleProjects} currentProject={sampleProjects[0]} />)
+    render(<AppShell connection="connected" initialView="board" system={system} projects={sampleProjects} currentProject={sampleProjects[0]} />)
 
     expect(await screen.findByRole('button', { name: /main/ })).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('Project', { selector: 'select' }), { target: { value: '__manage' } })
@@ -536,7 +546,7 @@ describe('AppShell', () => {
   it('resizes the right panel from the keyboard within Warm Paper limits (480px default, 360-760px)', async () => {
     stubEmptyApiFetch()
     expect(PANEL).toEqual({ min: 360, max: 760, initial: 480 })
-    render(<AppShell connection="connected" system={null} />)
+    render(<AppShell connection="connected" initialView="board" system={null} />)
     expect(await screen.findByRole('region', { name: 'Setup notice' })).toBeInTheDocument()
 
     expect(screen.queryByRole('complementary', { name: 'Ticket panel' })).not.toBeInTheDocument()
@@ -647,7 +657,7 @@ describe('AppShell', () => {
       }),
     )
 
-    render(<AppShell connection="connected" system={system} projects={sampleProjects} currentProject={sampleProjects[0]} />)
+    render(<AppShell connection="connected" initialView="board" system={system} projects={sampleProjects} currentProject={sampleProjects[0]} />)
 
     const cta = await screen.findByRole('button', { name: 'Load tickets from a Jira board' })
     fireEvent.click(cta)
@@ -918,7 +928,7 @@ describe('AppShell', () => {
       }),
     )
 
-    render(<AppShell connection="connected" system={system} projects={sampleProjects} currentProject={sampleProjects[0]} />)
+    render(<AppShell connection="connected" initialView="board" system={system} projects={sampleProjects} currentProject={sampleProjects[0]} />)
 
     // Pressing Enter on a Backlog card opens the Setup Gate Modal (not TerminalLaunchDialog).
     const cardBtn = await screen.findByRole('button', { name: /^PROJ-42 Add audit trail/ })
@@ -956,7 +966,7 @@ describe('AppShell', () => {
     expect(calls.some((c) => c.endsWith('/tickets/t1/terminals'))).toBe(false)
     const workspace = await screen.findByRole('dialog')
     expect(within(workspace).getByRole('tablist', { name: 'Ticket workspace' })).toBeInTheDocument()
-    expect(within(workspace).queryByRole('tab', { name: 'Logs' })).not.toBeInTheDocument()
+    expect(within(workspace).getByRole('tab', { name: 'Logs' })).toHaveAttribute('aria-selected', 'false')
   })
 
   it('does not re-open setup for a configured ticket returned to Backlog on click, Enter, or Move menu', async () => {
@@ -1017,7 +1027,7 @@ describe('AppShell', () => {
       return fallback(input, init)
     }))
 
-    render(<AppShell connection="connected" system={system} projects={sampleProjects} currentProject={sampleProjects[0]} />)
+    render(<AppShell connection="connected" initialView="board" system={system} projects={sampleProjects} currentProject={sampleProjects[0]} />)
 
     // Wait for workflow card to hydrate before interacting.
     const cardBtn = await screen.findByRole('button', { name: /^PROJ-42 Add audit trail/ })
@@ -1083,19 +1093,20 @@ describe('AppShell', () => {
       ],
     })
 
-    render(<AppShell connection="connected" system={system} projects={sampleProjects} currentProject={sampleProjects[0]} />)
+    render(<AppShell connection="connected" initialView="board" system={system} projects={sampleProjects} currentProject={sampleProjects[0]} />)
     const runningPill = await screen.findByTestId('running-terminals-pill')
     expect(runningPill).toHaveTextContent('1 terminal running')
 
     fireEvent.click(runningPill)
     const overlay = await screen.findByRole('dialog')
-    // The five tabs replace the sidebar accordions; Terminal shows strictly this ticket's terminal.
-    expect(within(within(overlay).getByRole('tablist', { name: 'Ticket workspace' })).getAllByRole('tab')).toHaveLength(5)
+    // Logs is a sibling of Terminal, which shows only this ticket's terminal.
+    const workspaceTabs = within(overlay).getByRole('tablist', { name: 'Ticket workspace' })
+    expect(within(workspaceTabs).getAllByRole('tab')).toHaveLength(6)
     fireEvent.click(within(overlay).getByRole('tab', { name: /^Terminal/ }))
     const termTab = await within(overlay).findByRole('tab', { name: /PROJ-42 · Claude Code/ })
     expect(termTab).toHaveAttribute('aria-selected', 'true')
     expect(within(overlay).queryByRole('tab', { name: 'Activity' })).not.toBeInTheDocument()
-    expect(within(overlay).queryByRole('tab', { name: 'Logs' })).not.toBeInTheDocument()
+    expect(within(workspaceTabs).getByRole('tab', { name: 'Logs' })).toHaveAttribute('aria-selected', 'false')
 
     // The Ticket tab shows the ticket without tabs of its own.
     expect(within(overlay).queryByRole('complementary', { name: 'Ticket panel' })).not.toBeInTheDocument()
@@ -1373,7 +1384,7 @@ describe('AppShell', () => {
       }),
     )
 
-    render(<AppShell connection="connected" system={system} projects={sampleProjects} currentProject={sampleProjects[0]} />)
+    render(<AppShell connection="connected" initialView="board" system={system} projects={sampleProjects} currentProject={sampleProjects[0]} />)
 
     await screen.findByRole('button', { name: /^PROJ-42 Add audit trail/ })
     fireEvent.click(screen.getByRole('button', { name: 'Move PROJ-42 to…' }))
@@ -1473,7 +1484,7 @@ describe('AppShell', () => {
       return fallback(input, init)
     }))
 
-    render(<AppShell connection="connected" system={system} projects={[project]} currentProject={project} />)
+    render(<AppShell connection="connected" initialView="board" system={system} projects={[project]} currentProject={project} />)
 
     const cardBtn = await screen.findByRole('button', { name: /^PROJ-42 Add audit trail/ })
     await waitFor(() => expect(screen.getByTestId('running-terminals-pill')).toBeInTheDocument())
@@ -1488,7 +1499,7 @@ describe('AppShell', () => {
     expect(within(overlay).queryByRole('complementary', { name: 'Ticket panel' })).not.toBeInTheDocument()
     expect(within(overlay).getByRole('region', { name: 'Workspace changes' })).toBeInTheDocument()
     expect(within(overlay).queryByRole('tab', { name: 'Activity' })).not.toBeInTheDocument()
-    expect(within(overlay).queryByRole('tab', { name: 'Logs' })).not.toBeInTheDocument()
+    expect(within(overlay).getByRole('tab', { name: 'Logs' })).toHaveAttribute('aria-selected', 'false')
     expect(screen.queryByRole('region', { name: 'Agent terminals' })).not.toBeInTheDocument()
 
     // Demoted Custom launch… inside ⋯ overflow menu opens TerminalLaunchDialog when explicitly requested.
@@ -1711,7 +1722,7 @@ describe('AppShell', () => {
       }),
     )
 
-    render(<AppShell connection="connected" system={system} projects={[project]} currentProject={project} />)
+    render(<AppShell connection="connected" initialView="board" system={system} projects={[project]} currentProject={project} />)
 
     const cardBtn = await screen.findByRole('button', { name: /^PROJ-42 Add audit trail/ })
     await waitFor(() => expect(screen.getByRole('button', { name: 'Move PROJ-42 to…' })).toBeInTheDocument())
@@ -1727,7 +1738,7 @@ describe('AppShell', () => {
     // Zero other-ticket terminal leakage (SHOP-1051 MUST NOT appear inside PROJ-42 workspace!).
     expect(within(overlay).queryByText(/SHOP-1051/)).not.toBeInTheDocument()
     expect(within(overlay).queryByRole('tab', { name: 'Activity' })).not.toBeInTheDocument()
-    expect(within(overlay).queryByRole('tab', { name: 'Logs' })).not.toBeInTheDocument()
+    expect(within(overlay).getByRole('tab', { name: 'Logs' })).toHaveAttribute('aria-selected', 'false')
 
     // The theme switch of the status bar works over an open workspace: dark -> system -> light -> dark.
     expect(document.documentElement).toHaveClass('dark')
@@ -1861,7 +1872,7 @@ describe('AppShell', () => {
       }),
     )
 
-    render(<AppShell connection="connected" system={system} projects={[planProject]} currentProject={planProject} />)
+    render(<AppShell connection="connected" initialView="board" system={system} projects={[planProject]} currentProject={planProject} />)
     const planCard = await screen.findByRole('button', { name: /^PROJ-42 Add audit trail/ })
     await waitFor(() => expect(screen.getByRole('button', { name: 'Move PROJ-42 to…' })).toBeInTheDocument())
     fireEvent.doubleClick(planCard)
@@ -2007,7 +2018,7 @@ describe('AppShell', () => {
     )
 
     // Render without SignalR (realtime=null) to prove moveTicket refreshes the board directly on HTTP 200.
-    render(<AppShell connection="connected" system={system} projects={[project]} currentProject={project} />)
+    render(<AppShell connection="connected" initialView="board" system={system} projects={[project]} currentProject={project} />)
 
     const implementColumn = screen.getByRole('region', { name: 'Implement' })
     await within(implementColumn).findByRole('button', { name: /^PROJ-42 Add audit trail/ })
@@ -2080,7 +2091,7 @@ describe('AppShell', () => {
       }),
     )
 
-    render(<AppShell connection="connected" system={system} projects={[project]} currentProject={project} />)
+    render(<AppShell connection="connected" initialView="board" system={system} projects={[project]} currentProject={project} />)
     await within(screen.getByRole('region', { name: 'Plan' })).findByRole('button', { name: /^PROJ-42 Add audit trail/ })
     const skipToTesting = () => {
       fireEvent.click(screen.getByRole('button', { name: 'Move PROJ-42 to…' }))

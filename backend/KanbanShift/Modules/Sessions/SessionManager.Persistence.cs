@@ -51,9 +51,9 @@ internal sealed partial class SessionManager
             }, ct).ConfigureAwait(false);
         }
 
-        // Streamed only to the ticket's group: board clients never receive deltas.
+        // Streamed only to the ticket's group: board clients never receive deltas. A chat without a ticket streams to its project (D44).
         realtime.Enqueue(new EventEnvelope(Ulid.NewUlid(time.GetUtcNow()), SessionEventTypes.Event, at,
-            JsonSerializer.SerializeToElement(dto, EventEnvelope.Json), null, live.TicketId, live.Id, null, seq));
+            JsonSerializer.SerializeToElement(dto, EventEnvelope.Json), live.TicketId is null ? live.ProjectId : null, live.TicketId, live.Id, null, seq));
     }
 
     private async Task SetLiveStatusAsync(Live live, SessionStatus status, string? code, string? detail, CancellationToken ct, bool ended = false)
@@ -153,6 +153,63 @@ internal sealed partial class SessionManager
                 now,
                 resolvedAt = resolved ? (long?)now : null,
             }, tx)));
+    }
+
+    private sealed record NewSession(string Id, string ProjectId, string? TicketId, ProviderKind Provider, AgentMode Mode, ApprovalMode ApprovalMode,
+        string Workspace, string Prompt)
+    {
+        public string? ProfileId { get; init; }
+        public string? Model { get; init; }
+        public string? Effort { get; init; }
+        public string? ExpectedBranch { get; init; }
+        public string? WorkflowStep { get; init; }
+        public string? OutputSchema { get; init; }
+        public string? CliSessionId { get; init; }
+
+        /// <summary>The place of the first message. What comes before it is saved by the caller.</summary>
+        public long MessageSeq { get; init; } = 1;
+        public string? StepGroup { get; init; }
+        public string? AgentLabel { get; init; }
+        public string? AgentRole { get; init; }
+    }
+
+    /// <summary>Queues a new session with its first message.</summary>
+    private async Task InsertSessionAsync(SqliteConnection c, SqliteTransaction tx, NewSession session, string text, CancellationToken ct)
+    {
+        var now = Now();
+        await c.ExecuteAsync(new CommandDefinition(
+            """
+            INSERT INTO agent_sessions(id, project_id, ticket_id, provider_kind, profile_id, model, effort, mode, approval_mode, workspace_path,
+                                       expected_branch, workflow_step, system_prompt, output_schema, cli_session_id, status, last_seq, created_at, queued_at,
+                                       step_group, agent_label, agent_role)
+            VALUES (@Id, @ProjectId, @TicketId, @kind, @ProfileId, @Model, @Effort, @mode, @approvalMode, @Workspace,
+                    @ExpectedBranch, @WorkflowStep, @Prompt, @OutputSchema, @CliSessionId, 'queued', @MessageSeq, @now, @now,
+                    @StepGroup, @AgentLabel, @AgentRole)
+            """, new
+            {
+                session.Id,
+                session.ProjectId,
+                session.TicketId,
+                kind = KindDb(session.Provider),
+                session.ProfileId,
+                session.Model,
+                session.Effort,
+                mode = ModeDb(session.Mode),
+                approvalMode = ApprovalPreferences.ModeDb(session.ApprovalMode),
+                session.Workspace,
+                session.ExpectedBranch,
+                session.WorkflowStep,
+                session.Prompt,
+                session.OutputSchema,
+                session.CliSessionId,
+                session.MessageSeq,
+                now,
+                session.StepGroup,
+                session.AgentLabel,
+                session.AgentRole,
+            }, tx, cancellationToken: ct)).ConfigureAwait(false);
+        await InsertMessageAsync(c, tx, Ulid.NewUlid(time.GetUtcNow()), session.Id, session.MessageSeq, "user", text, "queued", now, ct).ConfigureAwait(false);
+        await AppendChangedAsync(c, tx, session.Id, session.ProjectId, session.TicketId, "queued", null, ct).ConfigureAwait(false);
     }
 
     private static Task<int> InsertMessageAsync(SqliteConnection c, SqliteTransaction tx, string id, string sessionId, long seq, string role, string content,

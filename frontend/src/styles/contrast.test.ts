@@ -222,7 +222,7 @@ describe('WCAG 2.x design token contrast', () => {
       '--diff-add-bg': '#20361D', '--diff-del-bg': '#4B1C1C',
     })
 
-    expect(lightTokens).toMatchObject({ '--layout-rail': '48px', '--layout-sidebar': '248px', '--layout-column': '280px', '--layout-statusbar': '28px' })
+    expect(lightTokens).toMatchObject({ '--layout-rail': '48px', '--layout-sidebar': '244px', '--layout-column': '280px', '--layout-statusbar': '28px' })
     expect(lightTokens['--layout-topbar']).toBeUndefined()
 
     expect(themeTokens['--font-sans']).toContain('Inter')

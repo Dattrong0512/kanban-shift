@@ -98,7 +98,7 @@ try {
 
   assert.equal(await workspaceTab('Ticket').getAttribute('aria-selected'), 'true')
   assert.equal(await workspace.getByRole('tab', { name: 'Activity' }).count(), 0, 'Workspace must not show Activity tab')
-  assert.equal(await workspace.getByRole('tab', { name: 'Logs' }).count(), 0, 'Workspace must not show Logs tab')
+  assert.equal(await workspaceTab('Logs').getAttribute('aria-selected'), 'false', 'Logs is available without taking focus from Ticket')
 
   // The status bar stays in view under the workspace: dark, system, light and dark again.
   const statusBar = page.getByRole('contentinfo')
@@ -271,7 +271,7 @@ try {
   assert.equal(await workspaceTab('Plan').getAttribute('aria-selected'), 'true')
   await workspace.getByRole('region', { name: 'Running step' }).getByRole('button', { name: 'Stop' }).waitFor()
   assert.equal(await workspace.getByRole('tab', { name: 'Activity' }).count(), 0, 'No Activity tab inside ticket workspace')
-  assert.equal(await workspace.getByRole('tab', { name: 'Logs' }).count(), 0, 'No Logs tab inside ticket workspace')
+  assert.equal(await workspaceTab('Logs').getAttribute('aria-selected'), 'false', 'Logs is available without taking focus from Plan')
   assert.equal(await workspace.getByRole('region', { name: 'Agent terminals' }).count(), 0, 'No global AgentDock inside ticket workspace')
 
   await workspaceTab(/^Terminal/).click()
@@ -308,7 +308,10 @@ try {
   await modelPopover.getByRole('button', { name: 'Apply' }).click()
   await opus.waitFor()
 
+  // A reload lands on Chat (D3), so the Board is one click away in the main navigation.
   await page.reload()
+  await page.getByRole('main', { name: 'Chat', exact: true }).waitFor()
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: /^Board/ }).click()
   await openCardWorkspace('PROJ-30')
   await opus.waitFor()
   await workspace.getByRole('button', { name: 'Back to board' }).click()

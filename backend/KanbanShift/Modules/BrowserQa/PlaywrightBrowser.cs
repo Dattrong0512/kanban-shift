@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -21,6 +22,8 @@ internal sealed class PlaywrightBrowser : IAsyncDisposable
     private const int MaxOutput = 200_000;
     private const string DeadProxy = "http://127.0.0.1:1";
     private static readonly TimeSpan PipeGrace = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan EndLimit = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan EndPoll = TimeSpan.FromMilliseconds(20);
 
     private readonly ProcessLauncher _launcher;
     private readonly PlaywrightCommand _command;
@@ -28,6 +31,7 @@ internal sealed class PlaywrightBrowser : IAsyncDisposable
     private readonly JobObject _job = new();
     private readonly Dictionary<string, string> _environment;
     private readonly string _configFile;
+    private bool _closed;
 
     /// <param name="launcher">Starts the CLI.</param>
     /// <param name="command">The CLI.</param>
@@ -226,9 +230,42 @@ internal sealed class PlaywrightBrowser : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        if (_closed)
+        {
+            return;
+        }
+
         try
         {
             await RunAsync(["close"], CancellationToken.None).ConfigureAwait(false);
+        }
+        finally
+        {
+            await EndProcessesAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Ends every process of this browser and waits until they are gone. Windows only starts to end them when a job is terminated, and the run
+    /// must not report its end or release the workspace before that is done.
+    /// </summary>
+    private async Task EndProcessesAsync()
+    {
+        try
+        {
+            // With the start time, because another program can get the id of a process that ended.
+            var processes = _job.ProcessIds().Select(id => (Id: id, Started: ProcessInfo.CreationTimeUtcTicks(id))).Where(p => p.Started is not null).ToList();
+            _job.Terminate();
+            var watch = Stopwatch.StartNew();
+            while (processes.Any(p => ProcessInfo.CreationTimeUtcTicks(p.Id) == p.Started) || _job.ProcessIds().Length > 0)
+            {
+                if (watch.Elapsed > EndLimit)
+                {
+                    throw new TimeoutException("The browser processes did not end.");
+                }
+
+                await Task.Delay(EndPoll).ConfigureAwait(false);
+            }
         }
         finally
         {
@@ -236,9 +273,10 @@ internal sealed class PlaywrightBrowser : IAsyncDisposable
         }
     }
 
-    /// <summary>Ends every process of this browser, also when the CLI does not answer any more.</summary>
+    /// <summary>Ends every process of this browser, also when the CLI does not answer any more. It does not wait for them.</summary>
     internal void CloseJob()
     {
+        _closed = true;
         _job.Terminate();
         _job.Dispose();
     }

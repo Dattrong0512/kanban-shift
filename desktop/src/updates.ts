@@ -1,5 +1,6 @@
-import type { DesktopUpdate, UpdateMode } from './contract'
+import type { DesktopUpdate, Language, UpdateMode } from './contract'
 import type { StopResult } from './backend'
+import { translate } from './text'
 
 const RELEASES = 'https://github.com/Dattrong0512/kanban-shift/releases/tag/v'
 const FIRST_CHECK_MS = 10_000
@@ -176,7 +177,7 @@ export class Updates {
         this.set({ state: 'none' })
       }
     } catch {
-      this.set(quiet ? before : { state: 'failed', message: 'KanbanShift could not check for an update. Check your internet connection and try again.' })
+      this.set(quiet ? before : failed('check'))
     }
 
     return this.current
@@ -202,7 +203,7 @@ export class Updates {
       await updater.downloadUpdate()
       this.set({ state: 'ready', ...found })
     } catch {
-      this.set(quiet ? { state: 'available', ...found, manual: false } : { state: 'failed', message: 'KanbanShift could not load the update. Try again later.' })
+      this.set(quiet ? { state: 'available', ...found, manual: false } : failed('download'))
     }
   }
 
@@ -211,7 +212,7 @@ export class Updates {
     try {
       result = await this.options.stopBackend(this.terminalProtocol)
     } catch {
-      this.set({ state: 'failed', message: 'KanbanShift could not stop for the update. Try again.' })
+      this.set(failed('stop'))
       return
     }
 
@@ -253,7 +254,7 @@ export class Updates {
     }
 
     this.handedOver = false
-    this.set({ state: 'failed', message: 'KanbanShift could not install the update. Try again.' })
+    this.set(failed('install'))
     this.options.startBackend()
   }
 
@@ -267,6 +268,17 @@ export class Updates {
       listener(update)
     }
   }
+}
+
+type Failed = Extract<DesktopUpdate, { state: 'failed' }>
+
+function failed(reason: Failed['reason'], language: Language = 'en'): Failed {
+  return { state: 'failed', reason, message: translate(language, `update.failed.${reason}`) }
+}
+
+// Only a failure has a text of this app.
+export function localizeUpdate(update: DesktopUpdate, language: Language): DesktopUpdate {
+  return update.state === 'failed' ? failed(update.reason, language) : update
 }
 
 // Reads what `codesign --display` says. macOS only replaces an app that a known developer signed.

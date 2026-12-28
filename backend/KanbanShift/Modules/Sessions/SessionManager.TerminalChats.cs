@@ -51,7 +51,7 @@ internal sealed partial class SessionManager
             row.Cli_Session_Id, live.ApprovalMode, row.Effort)
         {
             DisabledBuiltInRules = await permissionRules.GetDisabledBuiltInRulesAsync(live.ProjectId, ct).ConfigureAwait(false),
-            Chat = new ChatPlace(row.Project_Id, row.Ticket_Id!),
+            Chat = new ChatPlace(row.Project_Id, row.Ticket_Id),
         };
 
         // Text that was cut off comes again from the CLI, as a whole.
@@ -201,18 +201,25 @@ internal sealed partial class SessionManager
 
     private async Task<string?> RefuseTypedTurnAsync(Live live)
     {
-        if (live.StopStatus is not null || live.TicketId is not { } ticketId)
+        if (live.StopStatus is not null)
         {
             return "This chat is ending.";
         }
 
-        try
+        if (live.TicketId is { } ticketId)
         {
-            await CheckChatAsync(ticketId, live.Mode, CancellationToken.None).ConfigureAwait(false);
+            try
+            {
+                await CheckChatAsync(ticketId, live.Mode, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (SessionException ex)
+            {
+                return ex.Message;
+            }
         }
-        catch (SessionException ex)
+        else if (await projects.GetAsync(live.ProjectId, CancellationToken.None).ConfigureAwait(false) is null)
         {
-            return ex.Message;
+            return "Project not found.";
         }
 
         if (live.Mode != AgentMode.Write || live.HoldsWorkspaceLease)

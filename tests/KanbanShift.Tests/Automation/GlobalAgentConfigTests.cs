@@ -14,6 +14,16 @@ public sealed class GlobalAgentConfigTests
     private static Rule HookRule(string name, string body, string evt = "BeforeStepStart", string step = "*", int order = 10, bool blocking = false, bool global = false) =>
         new("hook", name, body, evt, step, "*", order, 5, blocking, global, false);
 
+    [Fact]
+    public void A_shared_hook_only_matches_the_selected_steps()
+    {
+        var hook = HookRule("check", "git status", step: "implement,plan", global: true);
+        Assert.True(AutomationStore.HookMatchesStep(hook, "plan"));
+        Assert.True(AutomationStore.HookMatchesStep(hook, "implement"));
+        Assert.False(AutomationStore.HookMatchesStep(hook, "testing"));
+        Assert.False(AutomationStore.HookMatchesStep(hook, "codeReview"));
+    }
+
     private static Rule McpRule(string name, string endpoint = "https://example.invalid/mcp") =>
         new("mcp", name, endpoint, "BeforeStepStart", "*", "*", 10, 60, false, false, false);
 
@@ -112,7 +122,9 @@ public sealed class GlobalAgentConfigTests
         Assert.Equal("Gamma", projectMap[projectC]);
 
         var events = overview.GetProperty("events").EnumerateArray().Select(e => e.GetString()!).ToList();
-        Assert.Equal(14, events.Count);
+        Assert.Equal(16, events.Count);
+        Assert.Contains("BeforeWorkerWorktree", events);
+        Assert.Contains("BeforeWorkerSession", events);
         Assert.Contains("BeforeStepStart", events);
         Assert.Contains("BeforeTesting", events);
 

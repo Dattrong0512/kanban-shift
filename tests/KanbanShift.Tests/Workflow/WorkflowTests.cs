@@ -314,7 +314,11 @@ public sealed class WorkflowTests
         await StartAsync(env);
         var w = await WaitAsync(env, "explain/blocked");
         Assert.Equal("invalidStructuredOutput", w.GetProperty("reason").GetString());
-        Assert.Equal(2, (await StepRunsAsync(env)).Count);
+        const string expectedDetail = "Explain expected 'summary' to be a string.";
+        Assert.Equal(expectedDetail, w.GetProperty("detail").GetString());
+        var attempts = await StepRunsAsync(env);
+        Assert.Equal(2, attempts.Count);
+        Assert.All(attempts, run => Assert.Equal(expectedDetail, run.GetProperty("outcomeDetail").GetString()));
 
         // Drag back to Backlog: new revision, idle. Forward drags are refused.
         var back = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/drag", new

@@ -101,8 +101,8 @@ internal sealed partial class TerminalManager(
         public LiveTerminal(
             string id,
             string projectId,
-            string ticketId,
-            string ticketKey,
+            string? ticketId,
+            string? ticketKey,
             TerminalKind kind,
             ResolvedProfile? profile,
             ProviderKind provider,
@@ -148,7 +148,7 @@ internal sealed partial class TerminalManager(
         }
 
         /// <param name="running">The program outlived the app (D41).</param>
-        public static LiveTerminal FromPersisted(TerminalSessionRecord row, string ticketKey, int scrollbackCapacityBytes, bool running = false)
+        public static LiveTerminal FromPersisted(TerminalSessionRecord row, string? ticketKey, int scrollbackCapacityBytes, bool running = false)
         {
             var isReadOnly = row.Kind == TerminalKind.Agent
                              && (row.Role == TerminalRole.Review || row.PermissionMode == TerminalPermissionMode.ReadOnly);
@@ -194,8 +194,8 @@ internal sealed partial class TerminalManager(
 
         public string Id { get; }
         public string ProjectId { get; }
-        public string TicketId { get; }
-        public string TicketKey { get; }
+        public string? TicketId { get; }
+        public string? TicketKey { get; }
         public TerminalKind Kind { get; }
         public ResolvedProfile? Profile { get; }
         public ProviderKind Provider { get; }
@@ -348,8 +348,32 @@ internal sealed partial class TerminalManager(
         }
 
         var ticketKeys = new Dictionary<string, string?>(StringComparer.Ordinal);
+        var validProjects = new Dictionary<string, bool>(StringComparer.Ordinal);
         foreach (var row in visibleRows)
         {
+            if (row.TicketId is null)
+            {
+                if (row.Kind != TerminalKind.Chat)
+                {
+                    continue;
+                }
+
+                if (!validProjects.TryGetValue(row.ProjectId, out var projectExists))
+                {
+                    projectExists = await projects.GetAsync(row.ProjectId, cancellationToken).ConfigureAwait(false) is not null;
+                    validProjects[row.ProjectId] = projectExists;
+                }
+
+                if (!projectExists)
+                {
+                    continue;
+                }
+
+                var chatHydrated = LiveTerminal.FromPersisted(row, ticketKey: null, options.ScrollbackCapacityBytes);
+                _terminals.TryAdd(chatHydrated.Id, chatHydrated);
+                continue;
+            }
+
             if (!ticketKeys.TryGetValue(row.TicketId, out var issueKey))
             {
                 var ticket = await tickets.GetAsync(row.TicketId, cancellationToken).ConfigureAwait(false);
@@ -496,7 +520,7 @@ internal sealed partial class TerminalManager(
         {
             resumeInfo = await sessions.GetResumeInfoAsync(request.ResumeSessionId.Trim(), ct).ConfigureAwait(false)
                          ?? throw new TerminalException("session_not_found", "Session to resume was not found.");
-            if (resumeInfo.TicketId is not null && !string.Equals(resumeInfo.TicketId, ticket.Id, StringComparison.Ordinal))
+            if (!string.Equals(resumeInfo.TicketId, ticket.Id, StringComparison.Ordinal))
             {
                 throw new TerminalException("invalid_request", "That session does not belong to this ticket.");
             }
@@ -1180,8 +1204,15 @@ internal sealed partial class TerminalManager(
         return Task.CompletedTask;
     }
 
-    public Task<TerminalDescriptor> HandBackAsync(string terminalId, CancellationToken ct = default) =>
-        StopByIdAsync(terminalId, "hand_back", handBack: true, ct);
+    public Task<TerminalDescriptor> HandBackAsync(string terminalId, CancellationToken ct = default)
+    {
+        if (_terminals.TryGetValue(terminalId, out var live) && live.Kind == TerminalKind.Chat)
+        {
+            throw new TerminalException("invalid_request", "Cannot hand back a chat terminal.");
+        }
+
+        return StopByIdAsync(terminalId, "hand_back", handBack: true, ct);
+    }
 
     public Task<TerminalDescriptor> StopAsync(string terminalId, string? reason = null, CancellationToken ct = default) =>
         StopByIdAsync(terminalId, string.IsNullOrWhiteSpace(reason) ? "stopped_by_user" : reason.Trim(), handBack: false, ct);
@@ -1204,7 +1235,7 @@ internal sealed partial class TerminalManager(
         }
 
         var ticketId = live?.TicketId ?? persisted!.TicketId;
-        if (!string.Equals(ticketId, expectedTicketId, StringComparison.Ordinal))
+        if (ticketId is null || !string.Equals(ticketId, expectedTicketId, StringComparison.Ordinal))
         {
             throw new TerminalException("invalid_request", "That terminal does not belong to this ticket.");
         }
@@ -1356,7 +1387,7 @@ internal sealed partial class TerminalManager(
             return null;
         }
 
-        using var ticketLockReference = _ticketLocks.Rent(live.TicketId);
+        using var ticketLockReference = _ticketLocks.Rent(live.TicketId ?? "project:" + live.ProjectId);
         var ticketLock = ticketLockReference.Value;
         await RequestTiming.WaitForLockAsync(ticketLock, ct).ConfigureAwait(false);
         try
@@ -2193,10 +2224,10 @@ internal sealed partial class TerminalManager(
             await FinishTerminalAsync(live, exitCode: process?.ExitCode, errorDetail: null).ConfigureAwait(false);
         }
 
-        if (handBack)
+        if (handBack && live.TicketId is { } handBackTicketId)
         {
             await live.Done.Task.WaitAsync(ct).ConfigureAwait(false);
-            await workflow.RunIdleStepAsync(live.TicketId, ct).ConfigureAwait(false);
+            await workflow.RunIdleStepAsync(handBackTicketId, ct).ConfigureAwait(false);
         }
 
         lock (_stateLock)
@@ -2295,7 +2326,7 @@ internal sealed partial class TerminalManager(
             live.WaitingCode = null;
             live.WaitingDetail = null;
             live.EndedAt = Now();
-            if (live.Kind == TerminalKind.Chat)
+            if (live.Kind == TerminalKind.Chat && live.TicketId is not null)
             {
                 // The chat keeps the conversation, so an ended screen is only in the way.
                 live.HiddenAt = live.EndedAt;
@@ -2387,8 +2418,13 @@ internal sealed partial class TerminalManager(
 
     // ================================================================ helpers
 
-    private void TrackActiveLocked(string ticketId, string terminalId)
+    private void TrackActiveLocked(string? ticketId, string terminalId)
     {
+        if (ticketId is null)
+        {
+            return;
+        }
+
         if (!_activeByTicket.TryGetValue(ticketId, out var set))
         {
             set = new HashSet<string>(StringComparer.Ordinal);
@@ -2398,9 +2434,9 @@ internal sealed partial class TerminalManager(
         set.Add(terminalId);
     }
 
-    private void UntrackActiveLocked(string ticketId, string terminalId)
+    private void UntrackActiveLocked(string? ticketId, string terminalId)
     {
-        if (!_activeByTicket.TryGetValue(ticketId, out var set))
+        if (ticketId is null || !_activeByTicket.TryGetValue(ticketId, out var set))
         {
             return;
         }
@@ -2468,7 +2504,7 @@ internal sealed partial class TerminalManager(
 
     private TerminalDescriptor ToDescriptorWithResumeLocked(LiveTerminal live)
     {
-        if (live.Kind != TerminalKind.Agent)
+        if (live.Kind != TerminalKind.Agent || live.TicketId is null)
         {
             return live.ToDescriptor(resume: null);
         }

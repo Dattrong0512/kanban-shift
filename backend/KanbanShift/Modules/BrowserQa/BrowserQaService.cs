@@ -378,8 +378,10 @@ internal sealed class BrowserQaService(
             }
             catch
             {
-                await window.Browser.DisposeAsync().ConfigureAwait(false);
+                // A problem while closing must not hide why the browser could not be used.
+                var failed = window.Browser;
                 window.Browser = null;
+                await TryAsync(run, "close the browser", () => failed.DisposeAsync().AsTask()).ConfigureAwait(false);
                 throw;
             }
         }

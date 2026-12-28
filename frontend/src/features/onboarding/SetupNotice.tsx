@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Bot, Plug, X } from 'lucide-react'
 import { Button } from '../../shared/ui'
+import { useT, type TranslateFn } from '../../lib/useLanguage'
 import type { JiraConnection } from '../jira/jiraApi'
 import {
   isProviderChecking,
@@ -54,18 +55,23 @@ function isPrimaryProviderRecord(value: unknown): value is ProviderStatus {
   return value !== null && typeof value === 'object' && 'auth' in value && 'profiles' in value && 'installed' in value
 }
 
-function describeMissing(needsProvider: boolean, needsJira: boolean, jiraStatus: JiraConnection['status'] | null): string {
-  const jiraIssue = jiraStatus === 'reconnectRequired' ? 'Jira needs to be reconnected' : 'Jira is not connected'
+function describeMissing(
+  needsProvider: boolean,
+  needsJira: boolean,
+  jiraStatus: JiraConnection['status'] | null,
+  t: TranslateFn,
+): string {
+  const jiraIssue = jiraStatus === 'reconnectRequired' ? t('setupNotice.jiraReconnect') : t('setupNotice.jiraDisconnected')
 
   if (needsProvider && needsJira) {
-    return `No agent CLI is ready, and ${jiraIssue}.`
+    return t('setupNotice.missingBoth', { jiraIssue })
   }
 
   if (needsProvider) {
-    return 'No agent CLI is ready yet.'
+    return t('setupNotice.missingProvider')
   }
 
-  return `${jiraIssue}.`
+  return t('setupNotice.missingJiraOnly', { jiraIssue })
 }
 
 /**
@@ -80,6 +86,7 @@ export function SetupNotice({
   loadProviders = listProviders,
   loadAdditionalProviders = listAdditionalProviders,
 }: SetupNoticeProps) {
+  const t = useT()
   const [dismissed, setDismissed] = useState<boolean>(readDismissed)
   const [providerReady, setProviderReady] = useState<boolean | null | undefined>()
   const mounted = useRef(true)
@@ -146,18 +153,18 @@ export function SetupNotice({
     return null
   }
 
-  const summary = describeMissing(needsProvider, needsJira, jiraStatus)
+  const summary = describeMissing(needsProvider, needsJira, jiraStatus, t)
 
   return (
     <div
       role="region"
-      aria-label="Setup notice"
+      aria-label={t('setupNotice.regionAria')}
       className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-surface px-4 py-2"
     >
       <div className="flex min-w-0 flex-1 items-center gap-2 text-ui">
         <AlertTriangle aria-hidden="true" className="size-4 shrink-0 text-warning" />
         <p className="min-w-0 text-foreground">
-          <span className="font-semibold">Finish setup:</span>{' '}
+          <span className="font-semibold">{t('setupNotice.prefix')}</span>{' '}
           <span className="text-muted-foreground">{summary}</span>
         </p>
       </div>
@@ -165,16 +172,16 @@ export function SetupNotice({
         {needsProvider && (
           <Button variant="secondary" onClick={onOpenProviders}>
             <Bot aria-hidden="true" className="size-4 shrink-0" />
-            Provider settings
+            {t('setupNotice.providerSettings')}
           </Button>
         )}
         {needsJira && (
           <Button variant="secondary" onClick={onOpenJira}>
             <Plug aria-hidden="true" className="size-4 shrink-0" />
-            Connect Jira
+            {t('setupNotice.connectJira')}
           </Button>
         )}
-        <Button variant="icon" aria-label="Dismiss setup notice" title="Dismiss setup notice" onClick={dismiss}>
+        <Button variant="icon" aria-label={t('setupNotice.dismiss')} title={t('setupNotice.dismiss')} onClick={dismiss}>
           <X aria-hidden="true" className="size-4" />
         </Button>
       </div>

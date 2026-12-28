@@ -12,7 +12,7 @@ namespace KanbanShift.Modules.Workflow.Team;
 /// <summary>
 /// D38: runs one agent of a team and waits for its answer. Events only complete the wait: work in the event loop would hold up every ticket.
 /// </summary>
-internal sealed partial class TeamSessions(ISessions sessions, StepAgents agents, IProviderRegistry providers, ILogger<TeamSessions> logger)
+internal sealed partial class TeamSessions(WorkerMailbox mailbox, ISessions sessions, StepAgents agents, IProviderRegistry providers, ILogger<TeamSessions> logger)
 {
     private static readonly TimeSpan EndTime = TimeSpan.FromSeconds(20);
 
@@ -40,6 +40,7 @@ internal sealed partial class TeamSessions(ISessions sessions, StepAgents agents
         var id = agent.Session_Id!;
         var pending = new Pending(waits);
         _pending[id] = pending;
+        mailbox.Enter(agent);
         try
         {
             try
@@ -64,6 +65,7 @@ internal sealed partial class TeamSessions(ISessions sessions, StepAgents agents
         }
         finally
         {
+            mailbox.Leave(id);
             _pending.TryRemove(id, out _);
             await waits.LeftAsync(id).ConfigureAwait(false);
         }

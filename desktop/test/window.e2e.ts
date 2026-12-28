@@ -1,7 +1,7 @@
 // Opens the real window, so it runs only with KANBANSHIFT_E2E=1. ELECTRON_OVERRIDE_DIST_PATH uses another copy of Electron.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { once } from 'node:events'
+import { once, type EventEmitter } from 'node:events'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -15,7 +15,8 @@ const skip = process.env.KANBANSHIFT_E2E !== '1'
 const ROOT = join(import.meta.dirname, '..')
 
 const PAGE = `<!doctype html><title>Fake</title><h1>Board</h1>
-<a id="own" href="/other">own</a>
+<a id="own" href="#board">own</a>
+<a id="backend-file" href="/api/files/1">backend file</a>
 <a id="foreign" href="https://example.com/issue">foreign</a>
 <a id="blank" href="https://example.com/blank" target="_blank">blank</a>
 <a id="file" href="file:///C:/Windows/win.ini">file</a>`
@@ -46,8 +47,18 @@ function environment(): Record<string, string> {
 
 async function listen(): Promise<void> {
   server = createServer((request, response) => {
-    if (request.url === '/leave') {
+    if (request.url === '/signin?redirect=outside') {
       response.writeHead(302, { location: 'https://example.com/redirected' }).end()
+      return
+    }
+
+    if (request.url === '/signin?redirect=file') {
+      response.writeHead(302, { location: '/api/files/1' }).end()
+      return
+    }
+
+    if (request.url === '/api/files/1') {
+      response.writeHead(200, { 'content-type': 'text/html' }).end('<h1>Evidence</h1>')
       return
     }
 
@@ -89,9 +100,12 @@ before(async () => {
   answerFile = join(folder, 'answer.json')
   await listen()
   works()
-  app = await _electron.launch({ executablePath: electronPath(), args: [ROOT], env: environment() })
-  // Nothing may reach the browser or the notification centre of the person who runs this.
-  await app.evaluate(({ shell, Notification }) => {
+  // Chromium makes a sound of its own, so the microphone of the person who runs this is never opened.
+  app = await _electron.launch({ executablePath: electronPath(), args: ['--use-fake-device-for-media-stream', ROOT], env: environment() })
+  // Nothing may reach the browser or the notification centre of the person who runs this, or ask for a real microphone.
+  await app.evaluate(({ shell, Notification, systemPreferences }) => {
+    systemPreferences.getMediaAccessStatus = () => 'granted'
+    systemPreferences.askForMediaAccess = async () => true
     const seen: string[] = ((globalThis as any).outside = [])
     shell.openExternal = async (url) => void seen.push(url)
     Notification.prototype.show = function () {
@@ -122,7 +136,7 @@ test('the window shows the page of the backend and gives it only the agreed inte
     const api = (window as any).kanbanshiftDesktop
     return { keys: Object.keys(api).sort(), platform: api.platform, version: api.version, update: await api.getUpdate(), node: typeof (window as any).require + typeof (window as any).process }
   })
-  assert.deepEqual(seen.keys, ['cancelUpdate', 'checkForUpdate', 'getUpdate', 'getUpdateMode', 'installUpdate', 'notify', 'onOpenTicket', 'onUpdate', 'platform', 'setUpdateMode', 'version'])
+  assert.deepEqual(seen.keys, ['cancelUpdate', 'checkForUpdate', 'dictation', 'getLanguage', 'getUpdate', 'getUpdateMode', 'initialLanguage', 'installUpdate', 'notify', 'onOpenTicket', 'onUpdate', 'platform', 'setLanguage', 'setUpdateMode', 'version'])
   assert.equal(seen.platform, process.platform)
   assert.equal(seen.version, JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version)
   assert.deepEqual(seen.update, { state: 'unsupported' })
@@ -134,13 +148,37 @@ test('the window shows the page of the backend and gives it only the agreed inte
   assert.deepEqual(modes, ['check', 'install', 'install', 'check'])
 })
 
+test('the page gets the language before it draws, and a change is saved without another page or backend', { skip }, async () => {
+  const ask = process.platform === 'darwin'
+  const url = page.url()
+  const calls = readFileSync(`${answerFile}.calls`, 'utf8')
+  const menuLabel = () => app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.items.map((item) => item.label).join())
+  const englishMenu = await menuLabel()
+  const seen = await page.evaluate(async () => {
+    const api = (window as any).kanbanshiftDesktop
+    return [api.initialLanguage, await api.getLanguage(), await api.setLanguage('fr'), await api.setLanguage('vi'), await api.getLanguage()]
+  })
+  const before = { language: 'en', ask }
+  assert.deepEqual(seen, [before, before, before, { language: 'vi', ask: false }, { language: 'vi', ask: false }])
+  assert.equal(readFileSync(join(folder, 'data', 'language.txt'), 'utf8'), 'vi')
+  assert.notEqual(await menuLabel(), englishMenu)
+  assert.equal(page.url(), url)
+  assert.equal(readFileSync(`${answerFile}.calls`, 'utf8'), calls)
+
+  // A page that loads again starts with the new language, not with the one of the first load.
+  await page.reload()
+  assert.deepEqual(await page.evaluate(() => (window as any).kanbanshiftDesktop.initialLanguage), { language: 'vi', ask: false })
+  await page.evaluate(() => (window as any).kanbanshiftDesktop.setLanguage('en'))
+  assert.equal(await menuLabel(), englishMenu)
+})
+
 test('the window stays on the backend, and foreign links go to the browser', { skip }, async () => {
   const expected = ['https://example.com/issue', 'https://example.com/blank', 'https://example.com/script', 'https://example.com/redirected']
   const steps = [
     () => click('#foreign'),
     () => click('#blank'),
     () => page.evaluate(() => void window.open('https://example.com/script')),
-    () => page.evaluate(() => void (location.href = '/leave'))
+    () => page.evaluate(() => void (location.href = '/signin?redirect=outside'))
   ]
   // One after the other: a new navigation replaces one that has not started yet.
   for (const [index, step] of steps.entries()) {
@@ -153,8 +191,29 @@ test('the window stays on the backend, and foreign links go to the browser', { s
   assert.equal(app.windows().length, 1)
   assert.ok(page.url().startsWith(`http://127.0.0.1:${port}/`))
   await click('#own')
-  await page.waitForURL('**/other')
+  await page.waitForURL('**/signin?code=1#board')
   assert.deepEqual(await outside(), expected)
+})
+
+test('backend links and redirects cannot replace the workspace with a file', { skip }, async () => {
+  const workspaceUrl = page.url()
+  const attempts = [
+    ['will-redirect', () => page.evaluate(() => void (location.href = '/signin?redirect=file'))],
+    ['will-frame-navigate', () => click('#backend-file')],
+  ] as const
+
+  for (const [event, navigate] of attempts) {
+    await app.evaluate(({ BrowserWindow }, name) => {
+      const contents: EventEmitter = BrowserWindow.getAllWindows()[0].webContents
+      ;(globalThis as any).navigationPrevented = new Promise<boolean>((resolve) => {
+        contents.once(name, (navigation: Electron.Event) => resolve(navigation.defaultPrevented))
+      })
+    }, event)
+    await navigate()
+    assert.equal(await app.evaluate(() => (globalThis as any).navigationPrevented), true, event)
+    assert.equal(page.url(), workspaceUrl)
+    assert.equal(await page.locator('h1').textContent(), 'Board')
+  }
 })
 
 test('a file of the backend opens in a window without the interface of the page', { skip }, async () => {
@@ -163,6 +222,7 @@ test('a file of the backend opens in a window without the interface of the page'
   const file = await opened
   await file.waitForSelector('h1')
   assert.equal(file.url(), `http://127.0.0.1:${port}/api/files/1`)
+  assert.equal(await file.locator('h1').textContent(), 'Evidence')
   assert.equal(await file.evaluate(() => typeof (window as any).kanbanshiftDesktop), 'undefined')
   // The app itself does not open here.
   await file.evaluate(() => void (location.href = '/other'))
@@ -191,10 +251,60 @@ test('the title bar follows the theme of the page', { skip }, async () => {
 
 test('the page may copy and paste, but gets no other permission', { skip }, async () => {
   const states = await page.evaluate(async () => {
-    const names = ['clipboard-read', 'geolocation', 'notifications', 'camera'] as PermissionName[]
+    const names = ['clipboard-read', 'geolocation', 'notifications', 'camera', 'microphone'] as PermissionName[]
     return Promise.all(names.map((name) => navigator.permissions.query({ name }).then((permission) => permission.state)))
   })
-  assert.deepEqual(states, ['granted', 'denied', 'denied', 'denied'])
+  assert.deepEqual(states, ['granted', 'denied', 'denied', 'denied', 'denied'])
+})
+
+// The answer of the browser to a page that wants to record.
+const record = (wanted: MediaStreamConstraints) =>
+  page.evaluate(async (constraints) => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia(constraints)
+      const kinds = stream.getTracks().map((track) => track.kind)
+      stream.getTracks().forEach((track) => track.stop())
+      return kinds.join()
+    } catch (error) {
+      return (error as Error).name
+    }
+  }, wanted)
+
+test('the microphone opens only after the user asked for it, and the camera never does', { skip }, async () => {
+  assert.equal(await record({ audio: true }), 'NotAllowedError')
+
+  // Playwright counts as the click of the user here.
+  assert.equal(await page.evaluate(() => (window as any).kanbanshiftDesktop.dictation.openMicrophone()), 'ready')
+  const inputs = await page.evaluate(async () => (await navigator.mediaDevices.enumerateDevices()).filter((device) => device.kind === 'audioinput').map((device) => device.label))
+  assert.ok(inputs.length > 0 && inputs.every((label) => /fake/i.test(label)), `not only the devices of the test: ${inputs.join()}`)
+  assert.equal(await record({ video: true }), 'NotAllowedError')
+  assert.equal(await record({ audio: true, video: true }), 'NotAllowedError')
+  assert.equal(await record({ audio: true }), 'audio')
+
+  // Another page has to ask again.
+  await page.reload()
+  assert.equal(await record({ audio: true }), 'NotAllowedError')
+})
+
+test('without a model the page gets the next step, and wrong sound is refused', { skip }, async () => {
+  const seen = await page.evaluate(async () => {
+    const { dictation } = (window as any).kanbanshiftDesktop
+    return {
+      keys: Object.keys(dictation).sort(),
+      status: await dictation.getStatus(),
+      setup: await dictation.importModel('not a checksum'),
+      wrong: await dictation.transcribe('C:\\sound.wav', 'vi'),
+      silence: await dictation.transcribe(new ArrayBuffer(32_000), 'vi'),
+      canceled: await dictation.cancel()
+    }
+  })
+  assert.deepEqual(seen.keys, ['cancel', 'downloadModel', 'getStatus', 'importModel', 'onProgress', 'openMicrophone', 'transcribe'])
+  assert.equal(seen.status.model, 'missing')
+  assert.ok(seen.status.help.length > 0)
+  assert.deepEqual(seen.setup, { state: 'failed', reason: 'checksum' })
+  assert.deepEqual(seen.wrong, { state: 'failed', reason: 'audio' })
+  assert.deepEqual(seen.silence, { state: 'empty' })
+  assert.equal(seen.canceled, undefined)
 })
 
 test('a note of the page is shown, and nonsense is not', { skip }, async () => {

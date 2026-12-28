@@ -52,7 +52,7 @@ describe('paneTree', () => {
   it('splits, resizes, moves and closes without losing a tab', () => {
     let panes = activateTab(defaultPanes('plan'), 'right', 'terminal')
     panes = splitGroupWithTab(panes, 'right', 'terminal', 'right', 'bottom')
-    expect(kinds(panes)).toEqual([['chat'], ['plan', 'changes', 'test', 'ticket'], ['terminal']])
+    expect(kinds(panes)).toEqual([['chat'], ['plan', 'changes', 'test', 'ticket', 'logs'], ['terminal']])
 
     const [chat, work, terminal] = listGroups(panes)
     const split = panes.type === 'split' ? panes.children[1]! : panes
@@ -62,7 +62,7 @@ describe('paneTree', () => {
     expect(resized.type === 'split' && resized.sizes.map(Math.round)).toEqual([70, 30])
 
     panes = moveTabToGroup(panes, work!.id, 'plan', chat!.id)
-    expect(kinds(panes)).toEqual([['chat', 'plan'], ['changes', 'test', 'ticket'], ['terminal']])
+    expect(kinds(panes)).toEqual([['chat', 'plan'], ['changes', 'test', 'ticket', 'logs'], ['terminal']])
     panes = moveTabToOtherPane(panes, chat!.id, 'plan')
     expect(findTab(panes, 'plan')?.group.id).not.toBe(chat!.id)
 

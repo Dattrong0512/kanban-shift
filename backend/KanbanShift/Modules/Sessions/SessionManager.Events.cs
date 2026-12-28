@@ -521,18 +521,10 @@ internal sealed partial class SessionManager
 
     private async Task OnTurnCompletedAsync(Live live, AgentEvent e)
     {
-        if (e.Code == AgentErrorCodes.ResumeNotFound)
+        if (e.Code == AgentErrorCodes.ResumeNotFound && await RestartWithoutResumeAsync(live).ConfigureAwait(false))
         {
-            if (await RestartWithoutResumeAsync(live).ConfigureAwait(false))
-            {
-                _ = Task.Run(() => DisposeAgentAsync(live), CancellationToken.None);
-                return;
-            }
-
-            e = e with
-            {
-                Code = AgentErrorCodes.AgentError,
-            };
+            _ = Task.Run(() => DisposeAgentAsync(live), CancellationToken.None);
+            return;
         }
 
         await FlushReasoningTailAsync(live, default).ConfigureAwait(false);
@@ -1126,6 +1118,10 @@ internal sealed partial class SessionManager
                 {
                     throw new SessionException("ticket_busy", "Another agent session is active on this ticket.");
                 }
+            }
+            else if (IsProjectChat(row))
+            {
+                await RequireNoOtherProjectChatAsync(c, tx, row.Project_Id, row.Id, ct).ConfigureAwait(false);
             }
 
             var seq = await c.ExecuteScalarAsync<long>(new CommandDefinition(

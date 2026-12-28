@@ -342,6 +342,7 @@ describe('AppShell performance invariants', () => {
       <Profiler id="AppShellRoot" onRender={onProfilerRender}>
         <AppShell
           connection="connected"
+          initialView="board"
           projects={[sampleProject]}
           currentProject={sampleProject}
           realtime={realtime}
@@ -400,6 +401,7 @@ describe('AppShell performance invariants', () => {
     render(
       <AppShell
         connection="connected"
+        initialView="board"
         projects={[sampleProject]}
         currentProject={sampleProject}
         realtime={realtime}
@@ -433,6 +435,7 @@ describe('AppShell performance invariants', () => {
       <Profiler id="AppShellRoot" onRender={onProfilerRender}>
         <AppShell
           connection="connected"
+          initialView="board"
           projects={[sampleProject]}
           currentProject={sampleProject}
           realtime={realtime}

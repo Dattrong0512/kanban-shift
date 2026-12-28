@@ -28,12 +28,12 @@ internal sealed class TerminalSessionSourceAdapter : ITerminalSessionSource, IDi
 
     public IReadOnlyList<TerminalSessionDescriptor> ListAll(bool includeEnded = true) =>
         [.. _terminals.ListAllIncludingHiddenActive(includeEnded)
-            .Where(d => d.Kind == TerminalKind.Agent)
+            .Where(d => d.Kind == TerminalKind.Agent && d.TicketId is not null && d.TicketKey is not null)
             .Select(Map)];
 
     public IReadOnlyList<TerminalSessionDescriptor> ListForProject(string projectId, bool includeEnded = true) =>
         [.. _terminals.ListForProjectIncludingHiddenActive(projectId, includeEnded)
-            .Where(d => d.Kind == TerminalKind.Agent)
+            .Where(d => d.Kind == TerminalKind.Agent && d.TicketId is not null && d.TicketKey is not null)
             .Select(Map)];
 
     public void Dispose()
@@ -44,8 +44,8 @@ internal sealed class TerminalSessionSourceAdapter : ITerminalSessionSource, IDi
     private static TerminalSessionDescriptor Map(TerminalDescriptor d) => new(
         d.TerminalId,
         d.ProjectId,
-        d.TicketId,
-        d.TicketKey,
+        d.TicketId!,
+        d.TicketKey!,
         d.Provider,
         d.Model,
         d.Effort,

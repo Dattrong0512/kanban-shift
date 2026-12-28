@@ -192,12 +192,14 @@ export function StepTimeline({
   onOpenStepInTerminal,
   openingStepId = null,
   stepError = null,
+  showDiagnostics = false,
 }: {
   steps: StepRun[]
   reviews?: readonly ReviewResult[]
   onOpenStepInTerminal?: (step: StepRun) => void | Promise<void>
   openingStepId?: string | null
   stepError?: { stepId: string; message: string } | null
+  showDiagnostics?: boolean
 }) {
   return (
     <ol className="flex flex-col">
@@ -209,7 +211,7 @@ export function StepTimeline({
         const isOpening = openingStepId === step.id
         const errorForStep = stepError?.stepId === step.id ? stepError.message : null
         const isFilled = index === 0 || step.status === 'running'
-        const reason = step.status === 'failed' || step.status === 'blocked' ? step.outcomeDetail : null
+        const failed = step.status === 'failed' || step.status === 'blocked' || (showDiagnostics && step.status === 'interrupted')
         return (
           <li key={step.id} className="group relative flex items-start gap-3 pb-3 last:pb-0">
             {index < steps.length - 1 && <span aria-hidden="true" className="absolute bottom-0 left-[4.5px] top-3 w-px bg-border" />}
@@ -226,10 +228,15 @@ export function StepTimeline({
                   {relativeTime(at)}
                 </time>
                 {step.endedAt !== null && ` · ${durationLabel(step.endedAt - step.startedAt)}`}
+                {showDiagnostics && failed && ` · Attempt ${step.attempt}`}
               </p>
-              {reason && (
-                <p className="truncate text-meta text-muted-foreground" title={reason}>
-                  {reason}
+              {showDiagnostics && failed && step.outcomeCode && <p className="font-mono text-code text-muted-foreground">{step.outcomeCode}</p>}
+              {failed && step.outcomeDetail && (
+                <p
+                  className={`text-meta text-muted-foreground ${showDiagnostics ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'truncate'}`}
+                  title={showDiagnostics ? undefined : step.outcomeDetail}
+                >
+                  {step.outcomeDetail}
                 </p>
               )}
               {errorForStep && (

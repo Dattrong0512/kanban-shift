@@ -1,3 +1,4 @@
+using KanbanShift.Modules.McpProxy.Contracts;
 using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Hosting;
 using KanbanShift.Modules.Providers.Contracts;
@@ -38,6 +39,8 @@ public sealed class WorkflowModule : IAppModule
         services.AddSingleton<IApprovedCommandSource, ApprovedVerificationCommands>();
         services.AddSingleton<ITicketWorkspaceLookup, TicketWorkspaceLookup>();
         services.AddSingleton<StepAgents>();
+        services.AddSingleton<WorkerMailbox>();
+        services.AddSingleton<IAgentStepTools>(sp => sp.GetRequiredService<WorkerMailbox>());
         services.AddSingleton<AgentChoices>();
         services.AddSingleton<SharedContext>();
         services.AddSingleton<TeamSessions>();
@@ -55,6 +58,10 @@ public sealed class WorkflowModule : IAppModule
         services.AddSingleton<ITicketChat>(sp => sp.GetRequiredService<WorkspaceWriter>());
         services.AddSingleton<IEventHandler>(sp => sp.GetRequiredService<WorkspaceWriter>());
         services.AddHostedService(sp => sp.GetRequiredService<WorkspaceWriter>());
+        services.AddSingleton<LeadChat>();
+        services.AddSingleton<IEventHandler>(sp => sp.GetRequiredService<LeadChat>());
+        services.AddSingleton<ITicketRemovalHook>(sp => sp.GetRequiredService<LeadChat>());
+        services.AddHostedService(sp => sp.GetRequiredService<LeadChat>());
         services.AddSingleton<INewsSource, WorkflowNews>();
         services.AddSingleton<IBusyWork>(sp => ActivatorUtilities.CreateInstance<BusyTickets>(sp, """
             SELECT ticket_id AS TicketId, CASE col WHEN 'explain' THEN 'Explain' WHEN 'plan' THEN 'Plan' WHEN 'planReview' THEN 'Plan review'
@@ -78,6 +85,7 @@ public sealed class WorkflowModule : IAppModule
     {
         api.MapEvidence();
         api.MapWriter();
+        api.MapLeadChat();
 
         // D10: verification commands are project settings; detected ones stay proposed until the user approves them.
         var v = api.MapGroup("/projects/{projectId}/verification");

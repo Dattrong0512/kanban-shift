@@ -1,3 +1,4 @@
+using KanbanShift.Modules.Projects.Contracts;
 using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Hosting;
 using KanbanShift.Infrastructure.Processes;
@@ -104,6 +105,12 @@ public sealed class ProvidersModule : IAppModule
     public void MapEndpoints(IEndpointRouteBuilder api)
     {
         var g = api.MapGroup("/providers");
+        g.MapGet("/extensions", async (string? projectId, IProjectsFacade projects, CancellationToken ct) =>
+        {
+            var root = projectId is null ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
+                : (await projects.GetAsync(projectId, ct).ConfigureAwait(false))?.RepoPath;
+            return string.IsNullOrWhiteSpace(root) ? Results.NotFound() : Results.Ok(LocalExtensions.Scan(root, ct));
+        });
         g.MapGet("/additional", (AdditionalCli probes, CancellationToken ct) => probes.ListAsync(ct));
         g.MapPost("/check-additional", (AdditionalCli probes, CancellationToken ct) => probes.CheckAsync(ct));
         g.MapPut("/additional/{kind}/path", (string kind, ProviderPathRequest body, AdditionalCli probes, CancellationToken ct) =>
@@ -120,6 +127,11 @@ public sealed class ProvidersModule : IAppModule
         g.MapPost("/{kind}/quota/refresh", (string kind, ProviderService s, CancellationToken ct) => WithAnyKind(kind, k => s.RefreshQuotaAsync(k, ct)));
         g.MapPut("/{kind}/path", (string kind, ProviderPathRequest body, ProviderService s, CancellationToken ct) =>
             WithKind(kind, k => s.SetPathAsync(k, body.Path, ct)));
+        g.MapPost("/{kind}/install", (string kind, ProviderService s, CancellationToken ct) => WithAnyKind(kind, async k =>
+        {
+            await s.OpenInstallAsync(k, ct).ConfigureAwait(false);
+            return new { opened = true };
+        }));
         g.MapPost("/{kind}/login", (string kind, ProviderService s, CancellationToken ct) => WithAnyKind(kind, async k =>
         {
             await s.OpenLoginAsync(k, ct).ConfigureAwait(false);

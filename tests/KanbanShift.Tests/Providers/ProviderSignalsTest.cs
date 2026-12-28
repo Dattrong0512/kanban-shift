@@ -113,6 +113,7 @@ public class ProviderSignalsTest
     [InlineData("API Error: 403 {\"type\":\"permission_error\"}", null, "provider_policy")]
     [InlineData("This organization has been disabled.", null, "provider_policy")]
     [InlineData("Tool failed: file not found", null, "agent_error")]
+    [InlineData("No conversation found with session ID: abc-123", null, "resume_not_found")]
     [InlineData(null, "contextWindowExceeded", "agent_error")]
     [InlineData("You hit your usage limit of context tokens", "contextWindowExceeded", "agent_error")]
     [InlineData("Selected model hit policy capacity limit", "policyCapacityUnavailable", "agent_error")]

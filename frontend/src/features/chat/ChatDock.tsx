@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { AlertTriangle, ArrowRight, ArrowRightLeft, CheckCircle2, CirclePlay, Hand, Hourglass, Loader2, Moon, RotateCcw, Square, Terminal, X, XCircle } from 'lucide-react'
+import { AlertTriangle, ArrowRight, ArrowRightLeft, CheckCircle2, CirclePlay, Hand, Hourglass, Loader2, Logs, Moon, RotateCcw, Square, Terminal, X, XCircle } from 'lucide-react'
 import { Button } from '../../shared/ui/Button'
 import { InlineCodeText } from '../../shared/ui/InlineCodeText'
 import type { ApprovalChoice, PendingApproval } from '../agents/sessionApi'
@@ -7,7 +7,7 @@ import { terminalProviderLabel } from '../agents/terminalApi'
 import { ProviderSignIn } from '../providers/ProviderSignIn'
 import { ApprovalCard } from '../workflow/ApprovalCard'
 import { columnLabel, readyExplain, type Workflow, type WorkflowAction } from '../workflow/workflowApi'
-import { REASON_TEXT, isTestDecision } from '../workflow/workflowReasons'
+import { REASON_TEXT, isTestDecision, workflowRecovery } from '../workflow/workflowReasons'
 import type { ChatFailure } from './useTicketChat'
 
 type DockTab = 'plan' | 'changes' | 'test' | 'ticket'
@@ -25,6 +25,7 @@ export interface ChatDockProps {
   /** The agent was stopped because nothing happened for a while. */
   asleep?: boolean
   onOpenTerminal?: () => void
+  onOpenLogs?: (error?: string) => void
   busy: boolean
   error: string | null
   notice: string | null
@@ -82,7 +83,17 @@ function OpenButton({ tab, onOpenTab }: { tab: DockTab; onOpenTab: ChatDockProps
   )
 }
 
-function FailureRow({ failure, busy, onRetry, onSwitch }: { failure: ChatFailure; busy: boolean; onRetry: () => void; onSwitch: () => void }) {
+function LogsButton({ onOpenLogs }: Pick<ChatDockProps, 'onOpenLogs'>) {
+  return onOpenLogs ? (
+    <Button variant="secondary" onClick={() => onOpenLogs()}>
+      <Logs aria-hidden="true" className="size-4" /> View logs
+    </Button>
+  ) : null
+}
+
+function FailureRow({ failure, busy, onRetry, onSwitch, onOpenLogs }: {
+  failure: ChatFailure; busy: boolean; onRetry: () => void; onSwitch: () => void; onOpenLogs?: () => void
+}) {
   const name = terminalProviderLabel(failure.provider)
   const reset = resetLabel(failure.resetsAt)
   const signedOut = failure.code === 'auth_expired'
@@ -96,12 +107,14 @@ function FailureRow({ failure, busy, onRetry, onSwitch }: { failure: ChatFailure
       title={title}
       detail={
         <>
-          <p>{reset ? `Resets ${reset}.` : failure.message}</p>
+          <p>{failure.message}</p>
+          {reset ? <p>Retry after the limit resets at {reset}.</p> : !signedOut && <p>Check the session log before retrying or switching providers.</p>}
           {failure.prompt && <p>Your message was not answered.</p>}
           {signedOut && <ProviderSignIn kind={failure.provider} />}
         </>
       }
     >
+      <LogsButton onOpenLogs={onOpenLogs} />
       {failure.prompt && (
         <Button variant="secondary" disabled={busy} onClick={onRetry}>
           <RotateCcw aria-hidden="true" className="size-4" /> Try again
@@ -123,7 +136,8 @@ function WorkflowRow({
   onStopStep,
   onRunAction,
   onOpenTab,
-}: { workflow: Workflow; busy: boolean } & Pick<ChatDockProps, 'onStopStep' | 'onRunAction' | 'onOpenTab'>) {
+  onOpenLogs,
+}: { workflow: Workflow; busy: boolean } & Pick<ChatDockProps, 'onStopStep' | 'onRunAction' | 'onOpenTab' | 'onOpenLogs'>) {
   const can = (action: WorkflowAction) => workflow.allowedActions.includes(action)
   const { column, substate, reason } = workflow
   const step = columnLabel(column)
@@ -221,6 +235,7 @@ function WorkflowRow({
     const signedOut = reason === 'authExpired' && !workflow.signInRestored
     const provider = column === 'codeReview' ? (workflow.reviewProvider ?? workflow.codeProvider) : workflow.codeProvider
     const text = reason && !(reason === 'authExpired' && workflow.signInRestored) ? REASON_TEXT[reason] : null
+    const recovery = workflowRecovery(reason)
     return (
       <DockRow
         label="Step stopped"
@@ -229,11 +244,13 @@ function WorkflowRow({
         detail={
           <>
             {text && <p>{text}</p>}
-            {workflow.detail && workflow.detail !== text && reason !== 'retryBudgetExhausted' && <p className="line-clamp-3"><InlineCodeText text={workflow.detail} /></p>}
+            {workflow.detail && workflow.detail !== text && reason !== 'retryBudgetExhausted' && <p><InlineCodeText text={workflow.detail} /></p>}
+            {recovery && <p>{recovery}</p>}
             {signedOut && provider && <ProviderSignIn key={provider} kind={provider} />}
           </>
         }
       >
+        <LogsButton onOpenLogs={onOpenLogs} />
         {isTestDecision(workflow) && (
           <Button variant="secondary" onClick={() => onOpenTab('test')}>
             Open Verification
@@ -300,10 +317,10 @@ export function ChatDock(props: ChatDockProps) {
     >
       <div className="mx-auto flex w-full max-w-[768px] flex-col divide-y divide-border px-5 empty:p-0">
         {error && (
-          <p role="alert" className="flex items-start gap-2.5 py-2.5 text-ui text-danger">
-            <XCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-            <span>{error}</span>
-          </p>
+          <DockRow label="Chat error" icon={<XCircle aria-hidden="true" className="size-4 text-danger" />} title="Chat could not continue"
+            detail={<><p role="alert">{error}</p><p>Check the logs before retrying.</p></>}>
+            <LogsButton onOpenLogs={props.onOpenLogs ? () => props.onOpenLogs?.(error) : undefined} />
+          </DockRow>
         )}
         {notice && (
           <div role="status" data-testid="chat-notice" className="flex items-start gap-2.5 py-2.5 text-ui text-foreground">
@@ -335,7 +352,7 @@ export function ChatDock(props: ChatDockProps) {
             />
           </div>
         ))}
-        {failure && <FailureRow failure={failure} busy={busy} onRetry={props.onRetryFailed} onSwitch={props.onSwitchAfterFailure} />}
+        {failure && <FailureRow failure={failure} busy={busy} onRetry={props.onRetryFailed} onSwitch={props.onSwitchAfterFailure} onOpenLogs={props.onOpenLogs} />}
         {workflow && (
           <WorkflowRow
             workflow={workflow}
@@ -343,6 +360,7 @@ export function ChatDock(props: ChatDockProps) {
             onStopStep={props.onStopStep}
             onRunAction={props.onRunAction}
             onOpenTab={props.onOpenTab}
+            onOpenLogs={props.onOpenLogs}
           />
         )}
       </div>
