@@ -372,6 +372,8 @@ try {
   await changes.getByRole('button', { name: 'Edit README.md' }).waitFor()
   await changes.getByText('Changed in the project repository.', { exact: true }).dblclick()
   await changes.getByRole('button', { name: 'Save README.md' }).waitFor()
+  // The editor takes the focus some frames after the Save button shows, and keys pressed before that are lost. The locator reaches into its shadow root.
+  await changes.locator('[role="textbox"][contenteditable="true"]:focus').waitFor()
   // The column is narrow, so End would stop where the line wraps.
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End')
   await page.keyboard.press('Enter')
