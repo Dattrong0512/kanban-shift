@@ -365,8 +365,9 @@ public class GitPerfAndWatcherTests
 
             // Prime cache and verify worktree file write invalidates cache and emits workspaceId.
             var git = new GitService(new SecretRedactor(), cache);
-            _ = await git.GetStatusAsync(worktreePath);
+            await PrimeCacheUntilQuietAsync(git, cache, worktreePath);
             Assert.True(cache.TryGetUntrackedFiles(worktreePath, out _));
+            hub.Events.Clear();
 
             File.WriteAllText(Path.Combine(worktreePath, "worktree-change.txt"), "hello from worktree\n");
 
@@ -588,16 +589,8 @@ public class GitPerfAndWatcherTests
             Assert.True(watcher.HasGitDirWatcherForTest(worktreePath));
 
             // Prime cache and verify ignored ks-fp-* / *.lock files inside external gitDir do not invalidate cache or emit GitChanged.
-            // macOS can report the creation of the worktree a moment after the watch started, so prime until nothing arrives any more.
             var git = new GitService(new SecretRedactor(), cache);
-            var priming = DateTime.UtcNow;
-            do
-            {
-                _ = await git.GetStatusAsync(worktreePath);
-                await Task.Delay(250);
-            }
-            while (!cache.TryGetUntrackedFiles(worktreePath, out _) && DateTime.UtcNow - priming < TimeSpan.FromSeconds(5));
-
+            await PrimeCacheUntilQuietAsync(git, cache, worktreePath);
             Assert.True(cache.TryGetUntrackedFiles(worktreePath, out _));
             hub.Events.Clear();
 
@@ -844,6 +837,18 @@ public class GitPerfAndWatcherTests
         req.Headers.Add("Origin", f.Origin);
         req.Headers.Add(LocalSecurityMiddleware.CsrfHeader, csrf);
         return await c.SendAsync(req);
+    }
+
+    // macOS can report the creation of the worktree a moment after the watch started, so prime until nothing arrives any more.
+    private static async Task PrimeCacheUntilQuietAsync(GitService git, WorkspaceGitCache cache, string worktreePath)
+    {
+        var priming = DateTime.UtcNow;
+        do
+        {
+            _ = await git.GetStatusAsync(worktreePath);
+            await Task.Delay(250);
+        }
+        while (!cache.TryGetUntrackedFiles(worktreePath, out _) && DateTime.UtcNow - priming < TimeSpan.FromSeconds(5));
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition, TimeSpan timeout)
