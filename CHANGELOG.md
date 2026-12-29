@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.14.0
 
 - **Chat without a ticket.** KanbanShift opens on **Chat**. Work with one agent in a project folder, without Jira, and continue an earlier chat later. Claude Code and Codex can share a live terminal with the chat.
 - **Ask the Lead while it works.** Questions in the ticket's side chat are read-only. A proposed code or scope change runs only after you approve it, at a safe point and after a checkpoint.
@@ -18,6 +18,7 @@
 - **Fixed:** on a Mac, a command to the running KanbanShift, such as opening its window, no longer fails when another one is still being answered.
 - **Fixed:** after a Jira sign-in from the desktop app, the browser no longer opens KanbanShift a second time.
 - **Fixed:** Browser QA waits until its browser has ended before it reports the end of a run.
+- **Fixed:** when Git fails to set up a worker, KanbanShift tries once more and then tells the Lead. A workflow also resumes correctly after changes you approved.
 
 ## 0.13.3
 
